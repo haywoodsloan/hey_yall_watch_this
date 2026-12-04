@@ -113,6 +113,22 @@ def test_the_tag_is_the_commit_or_tells_uncommitted_builds_apart() -> None:
     assert deploy.image_tag(Recorder(git=False), NOW) == "20261204050607"
 
 
+def test_a_program_is_started_by_the_whole_name_the_path_gives_it(monkeypatch) -> None:
+    # On Windows `az` is `az.cmd`, which starts only when it is named in full.
+    found = {"az": r"C:\Azure\CLI2\wbin\az.cmd"}
+    started: list[list[str]] = []
+
+    def start(command, **options):
+        started.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=" abc \n")
+
+    monkeypatch.setattr(deploy.shutil, "which", found.get)
+    monkeypatch.setattr(deploy.subprocess, "run", start)
+    assert deploy.run(["az", "account", "show"], capture=True) == "abc"
+    deploy.run(["terraform", "init"])
+    assert started == [[found["az"], "account", "show"], ["terraform", "init"]]
+
+
 def test_missing_tools_are_named_before_anything_runs() -> None:
     have = {"az": "/usr/bin/az"}
     assert deploy.missing_tools("acr", have.get) == ["terraform"]
