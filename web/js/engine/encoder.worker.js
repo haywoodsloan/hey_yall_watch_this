@@ -1,0 +1,570 @@
+// A share's encoder: it takes the captured pictures and sound, encodes them in two layers,
+// seals every chunk under the room's key and sends it to the relay and, through the page,
+// to the direct viewers. Runs as a module worker.
+// Ported from Untitled Friends Game (scripts/media/web_media_worker_js.gd).
+
+import {sealKit} from './seal.js';
+
+const kit = sealKit();
+const WIRE = 2, ACCEPTED = 0, CONFIG = 1, VIDEO = 2, AUDIO = 3, VIEWERS = 4;
+const KEY = 1, START = 2, END = 4, FULL = 8;
+const MAX = 65536, KEY_EVERY = 60, BACKLOG = 1 << 20, OVERFLOW = 6 << 20;
+// A newer room key seals 1.5 s after it arrives, once every viewer should hold it.
+const SWITCH_MS = 1500;
+const CODECS = ['avc1.42e01f', 'vp8', 'vp09.00.10.08'], WORLD_RATE = 30;
+const ENDING_CODES = [1000, 1001, 4106, 4107];
+let ws = null, state = 'connecting', error = '', code = 0, viewers = 0, live = false;
+// `viewers` watch through the relay, `peers` over the page's direct channels; the relay gets
+// a body only while it has viewers, the page only while it has peers, and both every
+// configuration. `worldConfig` is the world layer's last, as sent.
+let peers = 0, relayFull = 0, peersFull = 0, worldConfig = null;
+let video = null, audio = null, videoSetup = null, audioSetup = null, codec = '';
+let videoName = '', frames = 0, packets = 0, sent = 0, sinceKey = 0, wantKey = true;
+let port = null, timer = 0;
+let epoch = null, accepted = false;
+// A share made `onDemand` drops its pictures unencoded while nobody watches, so a screen
+// shared to an empty room costs no encoding; the first viewer's arrival asks for a keyframe
+// as any new viewer does. Its sound
+// still encodes (Opus is cheap, and nobody watching means nothing is sent): Chromium's
+// AudioEncoder stamps its output by counting samples from its first input, so a gap in what
+// it is fed would put the sound behind the pictures by the gap, and a sound-led watch would
+// then hold every picture back.
+let onDemand = false;
+const unwatched = () => onDemand && viewers === 0 && peers === 0;
+// The key id sealing now (0 before the first), one waiting out SWITCH_MS, and the bytes
+// sealing meanwhile; `chain` keeps bodies in encoding order.
+let using = 0, pending = 0, switching = 0, sealing = 0, chain = Promise.resolve();
+// The full layer's encoder runs while a viewer wants it: 'off' until then, 'setting',
+// 'ready', or 'broken' once no rung can run, which leaves the world layer sharing.
+// `fullSetup` is the plan `resolve` chose from the ladder (ladder.js), null
+// before the page names a rung; `fullGen` retires an encoder a newer plan replaced.
+let fullEncoder = null, fullSetup = null, fullName = '', fullState = 'off', fullViewers = 0;
+let fullFrames = 0, fullSinceKey = 0, fullWantKey = true, fullAsked = 0, fullGen = 0;
+// Full-layer pictures dropped while a viewer watched because the encoder's queue was full or
+// the relay socket backed up: auto-quality.js's strain.
+let fullLost = 0;
+// The ladder, the rung and source size the page asked for, the newest `choose` running, and
+// whether the source is no larger than the world layer, which then stands in for any rung.
+let ladder = null, choice = null, choosing = 0, whole = false;
+// A captured track's frames, read here rather than on the page: its reader, the page's
+// audible clock minus the wall clock in seconds, and each layer's pictures being made.
+let trackReader = null, clockOffset = null;
+// A still screen sends no frames, so a viewer who arrived then would wait for a picture until
+// something moved: the last frame is held, and encoded again every REFRESH_MS without a new one.
+let held = null, heldAt = 0;
+const REFRESH_MS = 500;
+const making = [0, 0], nextAt = [-Infinity, -Infinity];
+// The full layer's plan as the page reads it: the rung, the size sent, the frame rate now,
+// and whether it repeats the world layer.
+const plan = () => (fullSetup && fullState !== 'broken' ? {rung: fullSetup.rung,
+	width: fullSetup.width, height: fullSetup.height, framerate: rates(FULL)[1],
+	alias: fullSetup.alias} : null);
+const report = () => postMessage({type: 'status', state, error, code, viewers, frames,
+	audio: packets, bytes: sent, codec, full: fullState === 'ready' && fullViewers > 0,
+	fullFrames, fullLost, plan: plan()});
+const finish = (last, reason) => {
+	if (state === 'ended' || state === 'failed') return;
+	state = last;
+	error = reason;
+	live = false;
+	clearInterval(timer);
+	clearTimeout(switching);
+	if (trackReader) trackReader.cancel().catch(() => {});
+	if (held) held.close();
+	held = null;
+	for (const coder of [video, audio, fullEncoder]) {
+		if (coder && coder.state !== 'closed') {
+			try { coder.close(); } catch (e) { /* already closed */ }
+		}
+	}
+	if (port) port.close();
+	if (ws && ws.readyState < 2) {
+		try { ws.close(1000); } catch (e) { /* already closing */ }
+	}
+	report();
+};
+const backlog = () => ws.bufferedAmount + sealing;
+// Seals `plain` under the current key and sends it as one chunk: every message carries the
+// FULL bit of `flags`, the first START and KEY, the last END. A configuration or a sound
+// packet is always one message. Sound and video nobody watches are not sealed at all.
+const post = (kind, flags, plain) => {
+	if (kind !== CONFIG && viewers === 0 && peers === 0) return;
+	const id = using, aad = new Uint8Array([WIRE, kind, flags & (KEY | FULL)]);
+	sealing += plain.length;
+	chain = chain.then(() => kit.seal(id, aad, plain)).then((body) => {
+		sealing -= plain.length;
+		if (!live || !body || (kind !== VIDEO && body.length > MAX - 3)) return;
+		const relay = kind === CONFIG || viewers > 0, page = kind === CONFIG || peers > 0;
+		let offset = 0;
+		do {
+			const length = Math.min(MAX - 3, body.length - offset);
+			const out = new Uint8Array(3 + length);
+			out[0] = WIRE;
+			out[1] = kind;
+			out[2] = (flags & FULL) | (offset === 0 ? START | (flags & KEY) : 0)
+				| (offset + length >= body.length ? END : 0);
+			out.set(body.subarray(offset, offset + length), 3);
+			if (kind === CONFIG && !(flags & FULL)) worldConfig = out;
+			if (relay) {
+				ws.send(out);
+				sent += out.byteLength;
+			}
+			if (page) postMessage({type: 'wire', data: out}, relay ? [] : [out.buffer]);
+			offset += length;
+		} while (offset < body.length);
+	}, () => { sealing -= plain.length; });
+};
+// Who watches: `relay` viewers (`relayWanting` of them the full layer) and `direct` peers
+// (`directWanting`). A new viewer on either path needs a keyframe, and more full-layer
+// viewers a full one, at most once a second.
+const audience = (relay, relayWanting, direct, directWanting) => {
+	const wanting = relayWanting + directWanting, now = performance.now();
+	if (relay > viewers || direct > peers) wantKey = true;
+	if (wanting > fullViewers && (fullViewers === 0 || now - fullAsked >= 1000)) {
+		fullWantKey = true;
+		fullAsked = now;
+	}
+	// The relay keeps its world cache while nobody there watches: the configuration again
+	// clears it, so its next viewer waits for a keyframe instead of old pictures.
+	if (viewers > 0 && relay === 0 && live && worldConfig && ws.readyState === 1) {
+		ws.send(worldConfig);
+		sent += worldConfig.byteLength;
+	}
+	viewers = relay;
+	relayFull = relayWanting;
+	peers = direct;
+	peersFull = directWanting;
+	fullViewers = wanting;
+	if (live && fullViewers > 0 && fullSetup && fullState === 'off') setupFull();
+};
+// `layer` is FULL for the full layer's video, else 0.
+const chunk = (kind, key, stamp, encoded, layer) => {
+	if (!live) return;
+	if (backlog() > OVERFLOW) return finish('failed', 'overflow');
+	const plain = new Uint8Array(8 + encoded.byteLength);
+	new DataView(plain.buffer).setFloat64(0, stamp, true);
+	encoded.copyTo(plain.subarray(8));
+	post(kind, layer | (key ? KEY : 0), plain);
+};
+// A layer's bitrate and frame rate: the world layer's, or the full layer's rung's (as the
+// world layer's when it repeats that layer). The world layer has a keyframe every two
+// seconds, the full one every second.
+const rates = (layer) => (layer === FULL && fullSetup && !fullSetup.alias
+	? [fullSetup.bitrate, fullSetup.framerate] : [1200000, WORLD_RATE]);
+const keyEvery = () => KEY_EVERY;
+const fullKeyEvery = () => rates(FULL)[1];
+const supports = async (config) => {
+	try {
+		return !!(await VideoEncoder.isConfigSupported(config)).supported;
+	} catch (e) {
+		return false;
+	}
+};
+const encoderConfig = (name, setup) => {
+	const config = Object.assign({codec: name, latencyMode: 'realtime'}, setup);
+	if (name.startsWith('avc1')) config.avc = {format: 'annexb'};
+	return config;
+};
+// The first of `codecs` the browser encodes `setup` with, configured: [encoder, codec].
+const encoderFor = async (codecs, setup, output, failed) => {
+	for (const name of codecs) {
+		const config = encoderConfig(name, setup);
+		try {
+			if (!(await supports(config))) continue;
+			const encoder = new VideoEncoder({output, error: failed});
+			encoder.configure(config);
+			return [encoder, name];
+		} catch (e) { /* the next codec */ }
+	}
+	return [null, ''];
+};
+// Whether the full layer repeats the world layer's chunks now.
+const aliased = () => fullState === 'ready' && fullSetup && fullSetup.alias && fullViewers > 0;
+const setupVideo = async (width, height) => {
+	const [bitrate, framerate] = rates(0);
+	const [encoder, name] = await encoderFor(CODECS,
+		{width, height, bitrate, framerate}, (encoded) => {
+			const key = encoded.type === 'key';
+			frames++;
+			chunk(VIDEO, key, encoded.timestamp, encoded, 0);
+			if (!aliased()) return;
+			fullFrames++;
+			chunk(VIDEO, key, encoded.timestamp, encoded, FULL);
+		}, () => finish('failed', 'codec'));
+	video = encoder;
+	videoName = name;
+	codec = name.split('.')[0];
+	return !!encoder;
+};
+// A layer's configuration: its video at its nominal frame rate, the sound both layers
+// share, and the wall clock at timestamp 0.
+const sendConfig = (name, size, layer) => {
+	const framerate = layer === FULL && size && !size.alias ? size.framerate : WORLD_RATE;
+	post(CONFIG, layer, new TextEncoder().encode(JSON.stringify({
+		video: size && {codec: name, width: size.width, height: size.height, framerate},
+		audio: audioSetup && {codec: 'opus', sampleRate: audioSetup.sampleRate,
+			numberOfChannels: 2},
+		epoch,
+	})));
+};
+// Every layer's configuration again, and a keyframe on each, as after a key switch.
+const resend = () => {
+	wantKey = fullWantKey = true;
+	sendConfig(videoName, videoSetup, 0);
+	if (fullState === 'ready') sendConfig(fullName, fullSetup, FULL);
+	else if (fullState === 'broken') sendConfig('', null, FULL);
+};
+// The share goes live once the relay admitted it and it holds a key to seal with.
+const begin = () => {
+	if (live || !accepted || !using || state !== 'connecting') return;
+	live = true;
+	state = 'live';
+	resend();
+	report();
+};
+// The room's keys for this share. The first seals at once; a newer one after SWITCH_MS,
+// or at once when the key sealing now is gone.
+const rekey = (list, current) => {
+	kit.set(list);
+	if (current === using) {
+		clearTimeout(switching);
+		pending = 0;
+		return;
+	}
+	if (current === pending || !kit.has(current)) return;
+	clearTimeout(switching);
+	pending = current;
+	const move = () => {
+		pending = 0;
+		using = current;
+		if (live) resend();
+		else begin();
+	};
+	if (using && kit.has(using)) switching = setTimeout(move, SWITCH_MS);
+	else move();
+};
+// A full layer no rung can run says so with a configuration without video, so its viewers
+// go back to the world layer.
+const breakFull = () => {
+	if (fullState === 'broken') return;
+	fullState = 'broken';
+	if (live) sendConfig('', null, FULL);
+	report();
+};
+const fit = (width, height, most, tall) => {
+	const scale = Math.min(1, most / width, tall / height);
+	return [Math.max(2, Math.round(width * scale / 2) * 2),
+		Math.max(2, Math.round(height * scale / 2) * 2)];
+};
+// The full layer's plan: the first rung from `from` down the browser can encode, fitted to
+// `source` and never scaled up, with its codecs from the first supported one; null when none
+// can run. A rung no larger and no faster than the world layer, or any rung for a source no
+// larger than it (`whole`), repeats the world layer rather than encoding it twice.
+const resolve = async (from, source) => {
+	for (let index = Math.max(0, from); index < ladder.rungs.length; index++) {
+		const rung = ladder.rungs[index];
+		const [width, height] = fit(source.width, source.height, rung.width, rung.height);
+		const setup = {rung: index, alias: false, width, height, framerate: rung.framerate,
+			bitrate: rung.bitrate, codecs: []};
+		if (width <= videoSetup.width && height <= videoSetup.height
+			&& (rung.framerate <= WORLD_RATE || whole)) {
+			return Object.assign(setup, {alias: true, width: videoSetup.width,
+				height: videoSetup.height, framerate: WORLD_RATE, codecs: [videoName]});
+		}
+		for (let at = 0; at < rung.codecs.length; at++) {
+			const config = encoderConfig(rung.codecs[at],
+				{width, height, bitrate: rung.bitrate, framerate: rung.framerate});
+			if (await supports(config)) {
+				return Object.assign(setup, {codecs: rung.codecs.slice(at)});
+			}
+		}
+	}
+	return null;
+};
+// Moves the full layer to the page's choice, from rung `from` down.
+const choose = async (from) => {
+	if (!choice || !ladder || !video || !videoSetup) return;
+	const token = ++choosing;
+	const next = await resolve(from, choice.source);
+	if (token === choosing && state !== 'ended' && state !== 'failed') requality(next);
+};
+// A rung whose encoder cannot start, or fails, gives way to the next one down.
+const fallBack = () => (fullSetup ? choose(fullSetup.rung + 1) : breakFull());
+// Moves the full layer to plan `next`: the old encoder stops, and the new one starts once a
+// viewer wants it (at once when one does), sending its configuration and a keyframe, where
+// the relay switches its viewers. Null stops the full layer.
+const requality = (next) => {
+	if (next && fullSetup && fullState !== 'broken'
+		&& JSON.stringify(next) === JSON.stringify(fullSetup)) return;
+	fullGen++;
+	if (fullEncoder && fullEncoder.state !== 'closed') {
+		try { fullEncoder.close(); } catch (e) { /* already closed */ }
+	}
+	fullEncoder = null;
+	fullSetup = next;
+	fullState = 'off';
+	fullWantKey = true;
+	fullSinceKey = 0;
+	nextAt[1] = -Infinity;
+	if (!next) breakFull();
+	else if (live && fullViewers > 0) setupFull();
+	report();
+};
+const setupFull = async () => {
+	const gen = fullGen, setup = fullSetup;
+	fullState = 'setting';
+	if (setup.alias) {
+		fullName = videoName;
+		fullState = 'ready';
+		wantKey = true;
+		sendConfig(fullName, setup, FULL);
+		return report();
+	}
+	const [bitrate, framerate] = rates(FULL);
+	const [encoder, name] = await encoderFor(setup.codecs,
+		{width: setup.width, height: setup.height, bitrate, framerate},
+		(encoded) => {
+			if (gen !== fullGen) return;
+			fullFrames++;
+			chunk(VIDEO, encoded.type === 'key', encoded.timestamp, encoded, FULL);
+		}, () => {
+			if (gen === fullGen) fallBack();
+		});
+	if (!live || gen !== fullGen) {
+		if (encoder) encoder.close();
+		return;
+	}
+	if (!encoder) return fallBack();
+	fullEncoder = encoder;
+	fullName = name;
+	fullState = 'ready';
+	fullWantKey = true;
+	sendConfig(fullName, setup, FULL);
+	report();
+};
+const encode = (encoder, bitmap, timestamp, key) => {
+	const frame = new VideoFrame(bitmap, {timestamp});
+	bitmap.close();
+	encoder.encode(frame, {keyFrame: key});
+	frame.close();
+};
+const takeVideo = (bitmap, timestamp) => {
+	if (!live || !videoSetup || video.state !== 'configured' || video.encodeQueueSize > 2
+		|| backlog() > BACKLOG || unwatched()) {
+		bitmap.close();
+		wantKey = true;
+		return;
+	}
+	// A full layer that repeats this one takes its keyframes from it.
+	if (fullWantKey && aliased()) {
+		wantKey = true;
+		fullWantKey = false;
+	}
+	const key = wantKey || ++sinceKey >= keyEvery();
+	if (key) {
+		sinceKey = 0;
+		wantKey = false;
+	}
+	encode(video, bitmap, timestamp, key);
+};
+// The world layer's viewers come first: this layer yields at half the backlog. A picture
+// made for an older plan's size is dropped.
+const takeFull = (bitmap, timestamp) => {
+	if (!fullSetup || fullSetup.alias) return bitmap.close();
+	const running = live && fullState === 'ready' && fullViewers > 0 && fullEncoder
+		&& fullEncoder.state === 'configured' && bitmap.width === fullSetup.width
+		&& bitmap.height === fullSetup.height;
+	if (!running || fullEncoder.encodeQueueSize > 2 || backlog() > BACKLOG / 2) {
+		if (running) fullLost++;
+		bitmap.close();
+		fullWantKey = true;
+		return;
+	}
+	const key = fullWantKey || ++fullSinceKey >= fullKeyEvery();
+	if (key) {
+		fullSinceKey = 0;
+		fullWantKey = false;
+	}
+	encode(fullEncoder, bitmap, timestamp, key);
+};
+const make = (frame, size, layer, take, stamp) => {
+	making[layer]++;
+	return createImageBitmap(frame, {resizeWidth: size.width, resizeHeight: size.height,
+		resizeQuality: 'medium'}).then((bitmap) => {
+		making[layer]--;
+		take(bitmap, stamp);
+	}, () => { making[layer]--; });
+};
+// Paces one layer on the frames' capture times: on average at most one frame a `gap`,
+// with a frame up to a quarter gap early still on time, so an uneven source (a window
+// drawing 45 frames a second) still gives the layer its whole rate. A clock that jumps
+// back, as a new track's does, starts again.
+const paced = (layer, at, gap) => {
+	let next = nextAt[layer];
+	if (at < next - 2 * gap) next = -Infinity;
+	if (at < next - gap / 4) return false;
+	nextAt[layer] = (at - next > gap ? at : next) + gap;
+	return true;
+};
+const keep = (frame) => {
+	try {
+		const copy = frame.clone();
+		if (held) held.close();
+		held = copy;
+		heldAt = performance.now();
+	} catch (e) { /* a frame already closed: the last one stays held */ }
+};
+// Each layer's picture again from the held frame, stamped now, while someone watches.
+const refresh = () => {
+	const now = performance.now();
+	if (!held || !live || !videoSetup || clockOffset === null || unwatched()
+		|| now - heldAt < REFRESH_MS) return;
+	heldAt = now;
+	const stamp = Math.round(((performance.timeOrigin + now) / 1000 + clockOffset) * 1e6);
+	if (fullSetup && !fullSetup.alias && fullState === 'ready' && fullViewers > 0
+		&& making[1] < 2) make(held, fullSetup, 1, takeFull, stamp);
+	if (making[0] < 2) make(held, videoSetup, 0, takeVideo, stamp);
+};
+// Reads a captured track's frames, as the page's frame callbacks would have: the world
+// layer at up to 30 a second, the full layer at up to its rung's rate while wanted. Each is
+// stamped on the page's audible clock when it arrives.
+// Every frame closes once its pictures are made.
+const pull = async (readable) => {
+	const reader = trackReader = readable.getReader();
+	nextAt[0] = nextAt[1] = -Infinity;
+	for (;;) {
+		let read;
+		try {
+			read = await reader.read();
+		} catch (e) {
+			break;
+		}
+		if (read.done) break;
+		const frame = read.value;
+		keep(frame);
+		if (!live || !videoSetup || clockOffset === null || unwatched()) {
+			frame.close();
+			continue;
+		}
+		const wall = (performance.timeOrigin + performance.now()) / 1000;
+		const stamp = Math.round((wall + clockOffset) * 1e6);
+		const at = frame.timestamp / 1000;
+		const made = [];
+		if (fullSetup && !fullSetup.alias && fullState === 'ready' && fullViewers > 0
+			&& making[1] < 2 && paced(1, at, 1000 / rates(FULL)[1])) {
+			made.push(make(frame, fullSetup, 1, takeFull, stamp));
+		}
+		if (making[0] < 2 && paced(0, at, 1000 / rates(0)[1])) {
+			made.push(make(frame, videoSetup, 0, takeVideo, stamp));
+		}
+		if (made.length) Promise.allSettled(made).then(() => frame.close());
+		else frame.close();
+	}
+	if (trackReader === reader) trackReader = null;
+};
+const setupAudio = async (sampleRate) => {
+	const config = {codec: 'opus', sampleRate, numberOfChannels: 2,
+		bitrate: audioSetup.bitrate || 160000};
+	try {
+		if (!(await AudioEncoder.isConfigSupported(config)).supported) return false;
+		audio = new AudioEncoder({
+			output: (encoded) => {
+				packets++;
+				chunk(AUDIO, false, encoded.timestamp, encoded, 0);
+			},
+			error: () => finish('failed', 'codec'),
+		});
+		audio.configure(config);
+		return true;
+	} catch (e) {
+		return false;
+	}
+};
+const connect = (url, ticket) => {
+	ws = new WebSocket(url);
+	ws.binaryType = 'arraybuffer';
+	ws.onopen = () => ws.send(ticket);
+	// The counters move with every chunk; the page reads them a few times a second.
+	timer = setInterval(() => {
+		refresh();
+		report();
+	}, 250);
+	ws.onmessage = (event) => {
+		if (!(event.data instanceof ArrayBuffer)) return;
+		const bytes = new Uint8Array(event.data);
+		if (bytes.length < 3 || bytes[0] !== WIRE) return;
+		if (bytes[1] === ACCEPTED && !accepted && state === 'connecting') {
+			accepted = true;
+			begin();
+		} else if (bytes[1] === VIEWERS && bytes.length >= 5) {
+			const count = bytes[3] | (bytes[4] << 8);
+			const wanting = bytes.length >= 7 ? bytes[5] | (bytes[6] << 8) : 0;
+			audience(count, wanting, peers, peersFull);
+		}
+		report();
+	};
+	ws.onclose = (event) => {
+		code = event.code;
+		if (accepted) finish(ENDING_CODES.includes(event.code) ? 'ended' : 'failed', 'closed');
+		else finish('failed', 'rejected');
+	};
+};
+onmessage = async (event) => {
+	const message = event.data;
+	if (message.type === 'start') {
+		videoSetup = message.video;
+		audioSetup = message.audio;
+		ladder = message.ladder && Array.isArray(message.ladder.rungs) ? message.ladder : null;
+		whole = !!(videoSetup && videoSetup.whole);
+		onDemand = !!message.onDemand;
+		epoch = typeof message.epoch === 'number' && isFinite(message.epoch)
+			? message.epoch : null;
+		if (videoSetup && !(await setupVideo(videoSetup.width, videoSetup.height))) {
+			videoSetup = null;
+		}
+		if (audioSetup && !(await setupAudio(audioSetup.sampleRate))) audioSetup = null;
+		if (state !== 'connecting') return;
+		if (!videoSetup && !audioSetup) return finish('failed', 'codec');
+		connect(message.url, message.ticket);
+		if (choice) choose(choice.rung);
+		report();
+	} else if (message.type === 'quality') {
+		// The rung the sharer chose and the source's size now: the full layer moves to it.
+		const source = message.source || {};
+		if (!(source.width > 0 && source.height > 0) || !Number.isInteger(message.rung)) return;
+		choice = {rung: message.rung, source: {width: source.width, height: source.height}};
+		choose(choice.rung);
+	} else if (message.type === 'video') {
+		takeVideo(message.bitmap, message.timestamp);
+	} else if (message.type === 'full') {
+		takeFull(message.bitmap, message.timestamp);
+	} else if (message.type === 'clock') {
+		clockOffset = typeof message.offset === 'number' && isFinite(message.offset)
+			? message.offset : null;
+	} else if (message.type === 'track') {
+		if (state === 'ended' || state === 'failed') message.readable.cancel().catch(() => {});
+		else pull(message.readable);
+	} else if (message.type === 'port') {
+		port = message.port;
+		port.onmessage = (block) => {
+			if (!live || !audioSetup || audio.state !== 'configured') return;
+			const left = block.data.left, right = block.data.right, rate = audioSetup.sampleRate;
+			const planes = new Float32Array(left.length * 2);
+			planes.set(left, 0);
+			planes.set(right, left.length);
+			const input = new AudioData({format: 'f32-planar', sampleRate: rate,
+				numberOfFrames: left.length, numberOfChannels: 2,
+				timestamp: Math.round(block.data.frame / rate * 1e6), data: planes});
+			audio.encode(input);
+			input.close();
+		};
+	} else if (message.type === 'keys') {
+		rekey(message.list, message.current);
+	} else if (message.type === 'direct') {
+		audience(viewers, relayFull, message.viewers | 0, message.full | 0);
+		report();
+	} else if (message.type === 'stop') {
+		finish('ended', '');
+		close();
+	}
+};

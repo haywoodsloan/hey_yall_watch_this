@@ -1,0 +1,63 @@
+// What every part of the streaming engine shares: the relay wire's constants, the playback
+// tuning, the table of links, and the clocks.
+// Ported from Untitled Friends Game (scripts/media/web_media_link.gd).
+
+import {audioContext} from './audio.js';
+
+const subtle = typeof crypto === 'object' && crypto.subtle
+	&& typeof crypto.subtle.encrypt === 'function';
+// Whether this browser can share and watch at all: WebCodecs, workers and Web Audio.
+export const supported = !!subtle && [
+	'VideoEncoder', 'VideoDecoder', 'AudioEncoder', 'AudioDecoder', 'EncodedVideoChunk',
+	'EncodedAudioChunk', 'VideoFrame', 'AudioData', 'Worker', 'WebSocket', 'createImageBitmap',
+	'AudioWorkletNode', 'MessageChannel',
+].every((name) => typeof globalThis[name] === 'function');
+export const WIRE = 2, ACCEPTED = 0, CONFIG = 1, VIDEO = 2, AUDIO = 3, LAYER = 5;
+export const KEY = 1, START = 2, END = 4, FULL = 8, LAYERS = 1;
+// Decoded frames wait out the sound's lead, or in step the room's delay of up to 0.5 s
+// (sync.js's SYNC_MAX_MS): 15 frames at 30 a second, 30 at 60, so the queues hold more.
+export const LEAD = 0.3, TRIM = 0.005, BAND = 0.08, QUEUE = 16, FULL_QUEUE = 32, ASK_MS = 300;
+// A lead past the latency budget is skipped back to LEAD + BAND.
+export const BUDGET = 0.5;
+// A watch's own lead (watch.js's `ownHeard`): OWN_START at first (VOICE_START for a voice), then
+// what the latest arrival of the last OWN_WINDOW seconds needs, measured from the soonest, plus
+// OWN_SPARE: raised at once, lowered by at most OWN_STEP once OWN_HOLD seconds passed, within
+// LEAD_MIN..LEAD. Its first OWN_WARMUP seconds (the cached burst a new watch gets) do not count.
+export const OWN_START = 0.2, LEAD_MIN = 0.08, OWN_SPARE = 0.04, OWN_STEP = 0.06, OWN_HOLD = 4;
+export const OWN_WINDOW = 8, OWN_WARMUP = 1, VOICE_START = 0.12;
+// Close codes that end a watch; a body past MAX_BODY is dropped.
+export const ENDING = [1000, 1001, 4106, 4107], MAX_BODY = 16 << 20;
+export const links = new Map();
+let next = 1;
+
+// The sound clock while it runs, else null.
+export const running = () => {
+	const ctx = audioContext();
+	return ctx && ctx.state === 'running' ? ctx : null;
+};
+// Seconds on the audible clock: the AudioContext's output time, or the wall clock.
+export const audible = (ctx, at) => {
+	if (!ctx) return at / 1000;
+	const stamp = typeof ctx.getOutputTimestamp === 'function' ? ctx.getOutputTimestamp() : null;
+	if (stamp && stamp.contextTime > 0) return stamp.contextTime + (at - stamp.performanceTime) / 1000;
+	return ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0);
+};
+export const fitted = (width, height, most, tall) => {
+	const scale = Math.min(1, most / width, tall / height);
+	return [Math.max(2, Math.round(width * scale / 2) * 2),
+		Math.max(2, Math.round(height * scale / 2) * 2)];
+};
+export const create = (role) => {
+	const id = next++;
+	const link = {id, role, state: 'connecting', error: '', code: 0, viewers: 0, frames: 0,
+		audio: 0, bytes: 0, codec: '', width: 0, height: 0, lead: 0, level: 0, accepted: false,
+		layer: 0, fullFrames: 0, latency: 0, unopened: 0};
+	links.set(id, link);
+	return link;
+};
+export const fail = (link, code) => {
+	if (link.state === 'connecting' || link.state === 'live') {
+		link.state = 'failed';
+		link.error = code;
+	}
+};

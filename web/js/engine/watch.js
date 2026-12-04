@@ -1,0 +1,471 @@
+// Watching: opening sealed bodies, decoding, and playing them on the sound's clock.
+// Ported from Untitled Friends Game (scripts/media/web_media_watch.gd).
+
+import {output} from './audio.js';
+import {replayed} from './direct.js';
+import {sealKit} from './seal.js';
+import {
+	ACCEPTED, ASK_MS, AUDIO, BAND, BUDGET, CONFIG, END, ENDING, FULL, FULL_QUEUE, KEY, LAYER,
+	LAYERS, LEAD, LEAD_MIN, MAX_BODY, OWN_HOLD, OWN_SPARE, OWN_START, OWN_STEP, OWN_WARMUP,
+	OWN_WINDOW, QUEUE, START, TRIM, VIDEO, VOICE_START, WIRE, audible, create, fail, links, running,
+	supported,
+} from './state.js';
+import {SYNC_TOL} from './sync.js';
+import {syncPicture, syncSlot} from './timing.js';
+
+// This watch's own lead: {ahead, slow, fast, second, from, changed}, the lead it
+// plays at when nothing sets its time, and each second's latest and soonest arrival.
+export const ownLead = (link) => link.own || (link.own = {ahead: link.voice ? VOICE_START : OWN_START, slow: [], fast: [],
+	second: null, from: null, changed: -Infinity});
+// The band a lead is trimmed back within, and past which a burst is skipped: LEAD's band and
+// budget, the band scaled with the lead.
+export const ownBand = (ahead) => BAND * ahead / LEAD;
+export const ownBudget = (ahead) => ahead + BUDGET - LEAD;
+// Counts something stamped `stamp` (s) arriving at `now` on the playing clock, and moves the
+// lead to what its latest arrival needs: a lead at the bottom of its band still covers it with
+// OWN_SPARE to go. More is taken at once; less, after OWN_HOLD and by at most OWN_STEP.
+export const ownHeard = (link, now, stamp) => {
+	const own = ownLead(link), offset = now - stamp, second = Math.floor(now);
+	if (own.from === null) own.from = now;
+	if (now - own.from < OWN_WARMUP) return;
+	if (own.second === null || second > own.second) {
+		const passed = own.second === null ? OWN_WINDOW : second - own.second;
+		for (let i = 0; i < Math.min(OWN_WINDOW, passed); i++) {
+			own.slow.unshift(null);
+			own.fast.unshift(null);
+		}
+		own.slow.length = own.fast.length = OWN_WINDOW;
+		own.second = second;
+	}
+	own.slow[0] = Math.max(own.slow[0] ?? -Infinity, offset);
+	own.fast[0] = Math.min(own.fast[0] ?? Infinity, offset);
+	const slow = own.slow.filter((value) => value !== null);
+	const fast = own.fast.filter((value) => value !== null);
+	const need = Math.max(...slow) - Math.min(...fast);
+	const want = Math.min(LEAD, Math.max(LEAD_MIN, (need + OWN_SPARE) * LEAD / (LEAD - BAND)));
+	if (want > own.ahead) {
+		own.ahead = want;
+		own.changed = now;
+	} else if (slow.length >= OWN_WINDOW / 2 && want < own.ahead - SYNC_TOL
+		&& now - own.changed >= OWN_HOLD) {
+		own.ahead = Math.max(want, own.ahead - OWN_STEP);
+		own.changed = now;
+	}
+};
+// A new anchor (a new clock, or decoders started over) measures afresh, keeping the lead.
+export const reanchor = (link, now, stamp) => {
+	if (link.anchor === null && link.own) {
+		Object.assign(link.own, {slow: [], fast: [], second: null, from: null});
+	}
+	link.anchor = now + ownLead(link).ahead - stamp;
+	link.next = null;
+};
+// Where sound at `stamp` (s) lasting `length` starts on the playing clock, reading `now`, on
+// this watch's own lead: {at, speed}, or null to skip it.
+export const leadSlot = (link, now, stamp, length) => {
+	const own = ownLead(link);
+	const ahead = own.ahead, budget = ownBudget(ahead), band = ownBand(ahead);
+	if (link.anchor === null) reanchor(link, now, stamp);
+	let at = link.anchor + stamp;
+	if (link.next !== null && Math.abs(at - link.next) < 0.03) at = link.next;
+	if (at - now < 0.02 || at - now > ahead + 1) {
+		reanchor(link, now, stamp);
+		at = link.anchor + stamp;
+	}
+	const lead = at - now;
+	link.lead = lead;
+	// A lead past the budget (a burst after a stall) skips sound without a gap, the picture
+	// following the anchor, until the lead is back within its band.
+	if (lead > budget) link.catchUp = true;
+	else if (lead <= ahead + band) link.catchUp = false;
+	if (link.catchUp) {
+		link.anchor -= length;
+		return null;
+	}
+	ownHeard(link, now, stamp);
+	const speed = lead > ahead + band ? 1 + TRIM : lead < ahead - band ? 1 - TRIM : 1;
+	link.anchor += length / speed - length;
+	return {at, speed};
+};
+// `sent` is the chunk's own stamp (us), which the decoder's output may not keep.
+export const play = (link, data, sent) => {
+	const ctx = running();
+	if (links.get(link.id) !== link || !ctx || link.clock !== 'audio') return data.close();
+	const frames = data.numberOfFrames, channels = Math.min(2, data.numberOfChannels);
+	const stamp = (sent === undefined ? data.timestamp : sent) / 1e6;
+	const length = frames / data.sampleRate;
+	// After a direct watch moves, sound its new source replays is not played twice.
+	if (link.replay && replayed(link, 'heard', stamp + length)) return data.close();
+	link.heard = stamp + length;
+	const now = ctx.currentTime;
+	// In step with the room, the sharer's time for the chunk plus the shared delay sets its slot.
+	let slot = syncSlot(link, ctx, now, stamp, length);
+	if (slot === undefined) slot = leadSlot(link, now, stamp, length);
+	else if (slot) {
+		// A slot the room's lower delay moved before sound already scheduled is skipped until
+		// that has played, rather than heard twice; one just before it joins it, the anchor
+		// following so the steering trims the difference.
+		if (link.next !== null && slot.at < link.next) {
+			if (link.next - slot.at > 0.03) slot = null;
+			else {
+				link.anchor += link.next - slot.at;
+				slot.at = link.next;
+			}
+		}
+		if (slot) link.lead = slot.at - now;
+	}
+	if (!link.videoDecoder && link.epoch !== null) {
+		link.latency = performance.timeOrigin + performance.now()
+			+ (link.lead + (ctx.outputLatency || 0)) * 1000 - (link.epoch + stamp * 1000);
+	}
+	if (!slot) return data.close();
+	const buffer = ctx.createBuffer(channels, frames, data.sampleRate);
+	try {
+		for (let c = 0; c < channels; c++) {
+			const plane = new Float32Array(frames);
+			data.copyTo(plane, {planeIndex: c, format: 'f32-planar'});
+			buffer.copyToChannel(plane, c);
+		}
+	} catch (e) {
+		const mixed = new Float32Array(frames * data.numberOfChannels);
+		data.copyTo(mixed, {planeIndex: 0, format: 'f32'});
+		for (let c = 0; c < channels; c++) {
+			const plane = new Float32Array(frames);
+			for (let i = 0; i < frames; i++) plane[i] = mixed[i * data.numberOfChannels + c];
+			buffer.copyToChannel(plane, c);
+		}
+	}
+	data.close();
+	if (!link.gain) {
+		link.gain = ctx.createGain();
+		link.gain.gain.value = link.level;
+		// Through the page's limiter, so a stream turned up past 100% does not clip.
+		link.gain.connect(output(ctx));
+	}
+	const speed = slot.speed;
+	const source = ctx.createBufferSource();
+	source.buffer = buffer;
+	source.playbackRate.value = speed;
+	source.connect(link.gain);
+	source.start(slot.at);
+	link.next = slot.at + length / speed;
+	link.audio++;
+};
+// Chromium stamps a sound decoder's output from its first chunk on by counting samples, so a
+// gap in what it is fed (a watch that moved kept its decoder) would shift every later chunk
+// by the gap. Each Opus packet decodes to one chunk, in order, so each chunk plays at the
+// stamp its packet was sent with.
+export const soundDecoder = (link, setup) => {
+	const stamps = [];
+	const decoder = new AudioDecoder({
+		output: (data) => {
+			const sent = stamps.shift();
+			return link.audioDecoder === decoder ? play(link, data, sent) : data.close();
+		},
+		error: () => fail(link, 'codec'),
+	});
+	decoder.configure(setup);
+	link.audioDecoder = decoder;
+	link.audioStamps = stamps;
+};
+export const soundIn = (link, stamp, data) => {
+	const decoder = link.audioDecoder;
+	if (!decoder || decoder.state !== 'configured') return;
+	decoder.decode(new EncodedAudioChunk({type: 'key', timestamp: stamp, data}));
+	link.audioStamps.push(stamp);
+};
+export const closeCoder = (coder) => {
+	if (coder && coder.state !== 'closed') {
+		try { coder.close(); } catch (e) { /* already closed */ }
+	}
+};
+export const closeVideo = (link) => {
+	closeCoder(link.videoDecoder);
+	link.videoDecoder = null;
+	for (const frame of link.queue) frame.close();
+	link.queue = [];
+	link.needKey = true;
+};
+export const decoders = (link) => {
+	closeVideo(link);
+	closeCoder(link.audioDecoder);
+	link.audioDecoder = null;
+	link.audioKey = '';
+	link.anchor = link.next = null;
+};
+// A configuration for `layer` (0 world, 1 full). Moving between layers keeps the sound, and
+// with it the clock the picture follows; a full layer without video has stopped until the
+// sharer restores it, and one this browser cannot decode (a 1440p60 rung on a weaker device)
+// is refused for good: the watch keeps its picture and asks for the world layer again.
+export const configure = (link, body, layer) => {
+	let config;
+	try {
+		config = JSON.parse(new TextDecoder().decode(body));
+	} catch (e) {
+		return fail(link, 'codec');
+	}
+	const video = config.video && typeof config.video.codec === 'string'
+		? {codec: config.video.codec, codedWidth: config.video.width,
+			codedHeight: config.video.height, optimizeForLatency: true} : null;
+	if (!layer || !video || typeof VideoDecoder.isConfigSupported !== 'function') {
+		return reconfigure(link, config, layer, video);
+	}
+	return VideoDecoder.isConfigSupported(video).then((result) => !!result.supported,
+		() => false).then((decodable) => {
+		if (links.get(link.id) !== link) return;
+		if (decodable) reconfigure(link, config, layer, video);
+		else link.fullRefused = true;
+	});
+};
+export const reconfigure = (link, config, layer, setup) => {
+	const audioKey = JSON.stringify(config.audio || null);
+	const kept = link.audioDecoder;
+	if (audioKey === link.audioKey && kept && kept.state === 'configured') closeVideo(link);
+	else decoders(link);
+	link.audioKey = audioKey;
+	link.layer = layer;
+	if (typeof config.epoch === 'number' && isFinite(config.epoch)) link.epoch = config.epoch;
+	if (layer) link.noFull = !setup;
+	link.state = 'live';
+	const rate = setup ? Number(config.video.framerate) : 0;
+	link.rate = rate > 0 && rate <= 240 ? Math.round(rate) : 0;
+	if (setup) {
+		link.codec = setup.codec.split('.')[0];
+		const decoder = new VideoDecoder({
+			output: (frame) => {
+				if (links.get(link.id) !== link || link.videoDecoder !== decoder) return frame.close();
+				link.queue.push(frame);
+				while (link.queue.length > (link.layer ? FULL_QUEUE : QUEUE)) {
+					link.queue.shift().close();
+				}
+			},
+			error: () => fail(link, 'codec'),
+		});
+		try {
+			decoder.configure(setup);
+			link.videoDecoder = decoder;
+		} catch (e) {
+			link.error = 'codec';
+		}
+	}
+	if (!link.audioDecoder && config.audio && config.audio.codec === 'opus') {
+		try {
+			soundDecoder(link, {codec: 'opus', sampleRate: config.audio.sampleRate,
+				numberOfChannels: config.audio.numberOfChannels});
+		} catch (e) {
+			link.error = 'codec';
+		}
+	}
+};
+// An opened body: a configuration, or a sound packet or video chunk after its f64 LE stamp.
+export const handle = (link, kind, flags, plain) => {
+	if (kind === CONFIG) return configure(link, plain, flags & FULL ? 1 : 0);
+	if (plain.length <= 8) return;
+	const stamp = new DataView(plain.buffer, plain.byteOffset, 8).getFloat64(0, true);
+	const data = plain.subarray(8);
+	if (kind === AUDIO) return soundIn(link, stamp, data);
+	// A picture the viewer turned off is not decoded; it counts as shown, so the watch is not
+	// taken for one that never started, and the next one shown starts at a keyframe.
+	if (link.videoOff) {
+		if (!(flags & FULL) === !link.layer) link.uploaded++;
+		link.needKey = true;
+		return;
+	}
+	const key = !!(flags & KEY), decoder = link.videoDecoder;
+	// A refused full layer's pictures, until the relay moves the watch back.
+	if (link.fullRefused && (flags & FULL)) return;
+	if (!decoder || decoder.state !== 'configured' || (link.needKey && !key)) return;
+	if (decoder.decodeQueueSize > 8) {
+		link.needKey = true;
+		return;
+	}
+	link.needKey = false;
+	decoder.decode(new EncodedVideoChunk({type: key ? 'key' : 'delta', timestamp: stamp, data}));
+};
+// Opens a sealed body in arrival order. One under a key the link lacks is dropped and counted,
+// except a configuration, which waits in its layer's stash for the key.
+export const opened = (link, kind, flags, body) => {
+	if (!link.kit.has(link.kit.idOf(body))) {
+		link.unopened++;
+		if (kind === CONFIG) link.stash[flags & FULL ? 1 : 0] = {body, flags};
+		else if (kind === VIDEO) link.needKey = true;
+		return;
+	}
+	if (kind === CONFIG) link.stash[flags & FULL ? 1 : 0] = null;
+	const aad = new Uint8Array([WIRE, kind, flags]);
+	link.opening = link.opening.then(() => link.kit.open(body, aad)).then((plain) => {
+		if (links.get(link.id) !== link || (link.state !== 'connecting' && link.state !== 'live')) {
+			return;
+		}
+		if (plain) return handle(link, kind, flags, plain);
+		link.unopened++;
+		if (kind === VIDEO) link.needKey = true;
+	}).catch(() => { /* the next body */ });
+};
+export const receive = (link, bytes) => {
+	link.bytes += bytes.length;
+	if (bytes.length < 3 || bytes[0] !== WIRE) return;
+	const kind = bytes[1], flags = bytes[2];
+	if (kind === ACCEPTED) {
+		link.accepted = true;
+		link.caps = bytes.length > 3 ? bytes[3] : 0;
+		return;
+	}
+	if (kind !== CONFIG && kind !== VIDEO && kind !== AUDIO) return;
+	if (flags & START) {
+		link.parts = [bytes.subarray(3)];
+		link.partBytes = bytes.length - 3;
+		link.partKind = kind;
+		link.partFlags = flags & (KEY | FULL);
+	} else if (link.parts && kind === link.partKind
+		&& link.partBytes + bytes.length - 3 <= MAX_BODY) {
+		link.parts.push(bytes.subarray(3));
+		link.partBytes += bytes.length - 3;
+	} else {
+		link.parts = null;
+		return;
+	}
+	if (!(flags & END)) return;
+	const parts = link.parts;
+	link.parts = null;
+	let body = parts[0];
+	if (parts.length > 1) {
+		body = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+		let at = 0;
+		for (const part of parts) {
+			body.set(part, at);
+			at += part.length;
+		}
+	}
+	opened(link, kind, link.partFlags, body);
+};
+export const watcher = (options) => {
+	const link = create('watch');
+	Object.assign(link, {ws: null, queue: [], parts: null, partKind: 0, partFlags: 0,
+		kit: sealKit(), stash: [null, null], opening: Promise.resolve(),
+		needKey: true, videoDecoder: null, audioDecoder: null, anchor: null, next: null,
+		gain: null, canvas: null, context: null, clock: '', uploaded: 0, caps: 0, asked: 0,
+		askedAt: -1e9, noFull: false, fullRefused: false, audioKey: '', epoch: null,
+		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false});
+	return link;
+};
+export const watch = (url, ticket, options) => {
+	const link = watcher(options);
+	if (!supported) {
+		fail(link, 'unsupported');
+		return link.id;
+	}
+	const ws = new WebSocket(url);
+	link.ws = ws;
+	ws.binaryType = 'arraybuffer';
+	ws.onopen = () => ws.send(ticket);
+	ws.onmessage = (event) => {
+		if (links.get(link.id) === link && event.data instanceof ArrayBuffer) {
+			receive(link, new Uint8Array(event.data));
+		}
+	};
+	ws.onclose = (event) => {
+		link.code = event.code;
+		if (link.state !== 'connecting' && link.state !== 'live') return;
+		if (!link.accepted) fail(link, 'rejected');
+		else if (ENDING.includes(event.code)) link.state = 'ended';
+		else fail(link, 'closed');
+		decoders(link);
+	};
+	return link.id;
+};
+// Asks the sharer for the layer the page wants, over the relay or a direct channel, at most
+// every ASK_MS, and only one that has layers. A full layer that stopped sending pictures is
+// left for the world layer, then asked for again: the relay moves the watch back only once
+// the sharer restores it (a new keyframe). One this browser refused stays refused.
+export const ask = (link, layer) => {
+	const want = layer && !link.fullRefused && !(link.noFull && link.layer) ? 1 : 0;
+	const now = performance.now();
+	const out = link.ws && link.ws.readyState === 1 ? link.ws
+		: link.dc && link.dc.readyState === 'open' ? link.dc : null;
+	if (want === link.asked || now - link.askedAt < ASK_MS || !link.accepted
+		|| !(link.caps & LAYERS) || !out) return;
+	link.asked = want;
+	link.askedAt = now;
+	try {
+		out.send(new Uint8Array([WIRE, LAYER, 0, want]));
+	} catch (e) { /* closing: the link settles */ }
+};
+// The clock a watch plays on: the page's sound clock while it runs, else the wall clock.
+export const reclock = (link) => {
+	const ctx = running();
+	const clock = ctx ? 'audio' : 'wall';
+	if (clock !== link.clock) {
+		link.clock = clock;
+		link.anchor = link.next = null;
+	}
+	return ctx;
+};
+// Turns a watch's picture off or on: off, its decoded pictures are dropped and no more decode.
+export const pictureOff = (link, off) => {
+	if (link.videoOff === !!off) return;
+	link.videoOff = !!off;
+	for (const frame of link.queue) frame.close();
+	link.queue = [];
+	link.needKey = true;
+};
+// Draws `frame` on the watch's canvas, sized to the picture.
+export const draw = (link, frame) => {
+	const canvas = link.canvas;
+	if (!canvas) return;
+	const width = frame.displayWidth, height = frame.displayHeight;
+	if (canvas.width !== width || canvas.height !== height) {
+		canvas.width = width;
+		canvas.height = height;
+	}
+	if (!link.context) link.context = canvas.getContext('2d', {alpha: false});
+	try {
+		link.context.drawImage(frame, 0, 0, width, height);
+	} catch (e) { /* a closed frame: the next one draws */ }
+};
+// Shows the decoded picture that is due now, once a display frame.
+export const present = (link) => {
+	const ctx = reclock(link);
+	if (!link.queue.length) return;
+	const now = audible(ctx, performance.now());
+	const first = link.queue[0].timestamp / 1e6;
+	const last = link.queue[link.queue.length - 1].timestamp / 1e6;
+	// In step, the sound or the sharer's time holds the anchor.
+	const inStep = syncPicture(link, ctx, now, last);
+	const ahead = ownLead(link).ahead;
+	// A first frame, or one more than a second past the lead: the sharer's clock moved.
+	if (!inStep && (link.anchor === null || link.anchor + first > now + ahead + 1)) {
+		reanchor(link, now, first);
+	}
+	// Without sound nothing trims the lead, so a newest frame past its band (a burst, or a
+	// sharer's clock running fast) brings the picture up to the lead, well inside the queue.
+	else if (!inStep && !link.audio && link.anchor + last > now + ahead + ownBand(ahead)) {
+		reanchor(link, now, last);
+	}
+	// Without sound, each newest frame's arrival sets the lead as a sound chunk's would.
+	if (!inStep && !link.audio && last !== link.own.frame) {
+		link.own.frame = last;
+		ownHeard(link, now, last);
+	}
+	let chosen = null;
+	while (link.queue.length && link.anchor + link.queue[0].timestamp / 1e6 <= now + 1 / 60) {
+		if (chosen) chosen.close();
+		chosen = link.queue.shift();
+	}
+	if (!chosen) return;
+	// After a direct watch moves, pictures its new source replays are not shown twice.
+	if (link.replay && replayed(link, 'shown', chosen.timestamp / 1e6)) return chosen.close();
+	link.shownStamp = chosen.timestamp / 1e6;
+	if (!link.audio && !inStep && now - (link.anchor + chosen.timestamp / 1e6) > 1) {
+		reanchor(link, now, chosen.timestamp / 1e6);
+	}
+	if (link.epoch !== null) {
+		link.latency = performance.timeOrigin + performance.now()
+			- (link.epoch + chosen.timestamp / 1000);
+	}
+	link.width = chosen.displayWidth;
+	link.height = chosen.displayHeight;
+	link.uploaded++;
+	draw(link, chosen);
+	chosen.close();
+};

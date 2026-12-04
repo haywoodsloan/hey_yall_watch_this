@@ -1,0 +1,146 @@
+// The streaming engine's face: links that share a capture or watch a stream, over the server's
+// relay or a direct WebRTC channel, sealed end to end with the room's keys.
+//
+// A link is named by the id `share`, `watch` or `direct` returns. Nothing here knows about
+// rooms: streams.js asks the server for tickets, carries the signals `signals` hands it to
+// the other member, hands in the ones that arrive (`inbound`), and calls `tick` a few times a
+// second and `show` every display frame.
+// Ported from Untitled Friends Game (scripts/media/web_media_link.gd).
+
+import {
+	balance, closeDirect, direct, inbound, reattach, report, serving, signals, upkeep, wantsFull,
+	watchDirect,
+} from './direct.js';
+import {qualityStatus, requalify} from './quality.js';
+import {clock, mute, regrab, share, stopShare} from './share.js';
+import {CONFIG, links, supported} from './state.js';
+import {syncKeys, syncStatus, syncTick} from './timing.js';
+import {ask, decoders, opened, pictureOff, present, reclock, watch} from './watch.js';
+
+const rtc = typeof RTCPeerConnection === 'function';
+
+// What a link is doing, for the page: `state` is connecting, live, ended or failed (then
+// `error` says why), `frames` the pictures sent or shown, `audio` the sound packets sent or
+// played, `viewers` everyone a share reaches and `direct` those it serves itself, `orphan`
+// why a direct watch lost its source, `sync` the shared delay or clock error in ms (-1 on its
+// own lead), `quality` the full layer's plan.
+const stats = (link) => {
+	const sharing = link.role === 'share';
+	const peers = sharing ? serving(link).length : link.direct && link.state === 'live' ? 1 : 0;
+	return {
+		state: link.state,
+		error: link.error,
+		code: link.code,
+		width: link.width,
+		height: link.height,
+		frames: sharing ? link.frames : link.uploaded,
+		audio: link.audio,
+		viewers: link.viewers + (sharing ? peers : serving(link).length),
+		direct: peers,
+		bytes: link.bytes + (sharing ? link.directBytes : 0),
+		lead: Math.round(link.lead * 1000),
+		latency: Math.round(link.latency),
+		codec: link.codec,
+		layer: link.layer,
+		fullFrames: link.fullFrames,
+		unopened: link.unopened,
+		orphan: link.orphan || '',
+		sync: syncStatus(link),
+		quality: qualityStatus(link),
+	};
+};
+
+export const engine = {
+	supported,
+	rtc,
+	share,
+	watch,
+	direct,
+	reattach,
+	inbound,
+	signals,
+	// Runs a link's upkeep and returns its stats, or null for a link that is gone. `level` is
+	// a watch's volume (0 to 5); `full` whether it wants the full layer; `videoOff` whether its
+	// picture is turned off; `tree` whether the room forwards (a voice's does not) and `leaf`
+	// whether this watch takes no viewers of its own; `quality` a share's rung.
+	tick(id, options) {
+		const link = links.get(id);
+		if (!link) return null;
+		const {level = 1, full = false, videoOff = false, tree = false, leaf = false,
+			quality} = options || {};
+		const sharing = link.role === 'share';
+		link.level = level;
+		if (link.gain) link.gain.gain.value = level;
+		link.tree = !!tree; // a share holds offers for a viewer yet to report only in a tree room
+		if (!sharing) {
+			link.leaf = !!leaf || link.voice;
+			link.fullScreen = !!full && !videoOff;
+			pictureOff(link, videoOff);
+			if (link.state === 'live') {
+				reclock(link);
+				ask(link, link.fullScreen || wantsFull(link));
+			}
+		}
+		if (sharing && Number.isInteger(quality) && quality !== link.quality) {
+			requalify(link, quality);
+		}
+		if (sharing && link.clone) clock(link, false);
+		if (sharing) regrab(link);
+		if (link.direct) watchDirect(link);
+		syncTick(link);
+		upkeep(link);
+		report(link);
+		if (sharing) balance(link);
+		return stats(link);
+	},
+	// Draws a watch's due picture; call once a display frame.
+	show(id) {
+		const link = links.get(id);
+		if (link && link.role === 'watch' && link.state === 'live') present(link);
+	},
+	// The canvas a watch draws on, or null for none. A watch keeps drawing where the last one
+	// left off, so a canvas handed from one link to the next never goes blank between them.
+	canvas(id, canvas) {
+		const link = links.get(id);
+		if (!link || link.role !== 'watch' || link.canvas === canvas) return;
+		link.canvas = canvas;
+		link.context = null;
+	},
+	// Silences a share's sound without stopping it.
+	mute(id, on) {
+		const link = links.get(id);
+		if (link && link.role === 'share') mute(link, on);
+	},
+	// The room's keys for this link, derived for its stream, as [[id, base64 key], ...]: a
+	// share seals with `current`, and a watch opens whatever it holds, a stashed configuration
+	// first.
+	keys(id, current, list) {
+		const link = links.get(id);
+		if (!link) return;
+		if (link.role === 'share') {
+			if (link.worker) link.worker.postMessage({type: 'keys', list, current});
+			syncKeys(link, list, current);
+			return;
+		}
+		link.kit.set(list);
+		for (const layer of [0, 1]) {
+			const stashed = link.stash[layer];
+			if (stashed && link.kit.has(link.kit.idOf(stashed.body))) {
+				link.stash[layer] = null;
+				opened(link, CONFIG, stashed.flags, stashed.body);
+			}
+		}
+	},
+	stop(id) {
+		const link = links.get(id);
+		if (!link) return;
+		links.delete(id);
+		closeDirect(link);
+		if (link.role === 'share') return stopShare(link);
+		if (link.ws && link.ws.readyState < 2) link.ws.close(1000);
+		decoders(link);
+		if (link.gain) {
+			try { link.gain.disconnect(); } catch (e) { /* already gone */ }
+		}
+	},
+};
