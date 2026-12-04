@@ -64,6 +64,13 @@ resource "azurerm_container_app_environment" "site" {
   resource_group_name        = azurerm_resource_group.site.name
   log_analytics_workspace_id = azurerm_log_analytics_workspace.site.id
   tags                       = local.tags
+
+  # Azure gives a new environment this profile whether or not it is asked for. Naming it
+  # here and on the app keeps Terraform from undoing and redoing it on every apply.
+  workload_profile {
+    name                  = "Consumption"
+    workload_profile_type = "Consumption"
+  }
 }
 
 resource "azurerm_container_app" "site" {
@@ -73,6 +80,7 @@ resource "azurerm_container_app" "site" {
   container_app_environment_id = azurerm_container_app_environment.site.id
   resource_group_name          = azurerm_resource_group.site.name
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
   tags                         = local.tags
 
   identity {

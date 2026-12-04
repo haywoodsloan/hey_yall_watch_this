@@ -32,7 +32,8 @@ python infra/azure/deploy.py
 It makes the registry, builds the image in Azure from `server/Dockerfile` (so Docker is not
 needed locally), then makes the app and prints its address. Terraform shows its plan and
 asks before each change; `--yes` skips the questions. Run the same command again to ship a
-new version: the image is tagged with the git commit and the app moves to it.
+new version: the image is tagged with the git commit and the running app moves to it, with
+no step that removes the app first.
 
 | Option | What it does |
 | --- | --- |
@@ -61,6 +62,20 @@ if more than one person deploys.
 macOS, so every deployment uses the same ones. To move to newer providers, run
 `terraform init -upgrade`, then `terraform providers lock -platform=windows_amd64
 -platform=linux_amd64 -platform=darwin_arm64 -platform=darwin_amd64`, and commit the file.
+
+## If the first deployment stops while making the app
+
+A registry's name can take several minutes to reach Container Apps. On the first deployment
+the app was asked for about four minutes after the registry was made and Azure answered
+`failed to resolve registry ... no such host`. The attempt also leaves an app in a `Failed`
+state that Terraform does not know about, so the next run stops on "already exists". The
+script prints the command that clears it:
+
+```sh
+az containerapp delete --name hywt --resource-group hywt-rg --yes
+```
+
+Wait a few minutes and run the script again. Later deployments are not affected.
 
 ## A custom domain
 
