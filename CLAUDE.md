@@ -28,5 +28,14 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   them. Change both sides together.
 - **Hidden tabs.** Room upkeep runs from `ticker.worker.js` because a hidden page's own
   timers are throttled, and the sharer is usually looking at another window.
+- **Logs.** A log line is a fixed sentence with only numbers filled in, from
+  `logging.getLogger("hywt")`: never an address, name, room code, password, message or an
+  error's text (`logs.py`; `test_privacy.py` reads the source and a real run for it). Do not
+  add a diagnostic setting in `infra/azure`: it would record every visitor's address.
+- **Limits.** Everything a visitor can make the server do is counted against that visitor's
+  allowance in `limits.py`. A new request, message or socket needs one too, and a new join
+  refusal needs its words in `ERROR_TEXT`. The visitor is the last `X-Forwarded-For` entry
+  (`HYWT_PROXY_HOPS=1` on Azure); the browser tests all come from one address, so a tighter
+  default can fail them.
 - **One replica.** Rooms are in memory; do not add scaling rules to `infra/azure`.
 - **Deploy only when asked.** `infra/azure/deploy.py` creates billable Azure resources.

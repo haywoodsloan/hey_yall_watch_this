@@ -8,12 +8,14 @@ import tempfile
 import unittest
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from hywt import media_relay, protocol
+from hywt import media_relay, protocol, rooms
 from hywt.app import Service
 from hywt.config import from_environment
+from hywt.limits import UNLIMITED, Allowance, Policy
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
@@ -39,36 +41,58 @@ async def receive(socket: ClientConnection, type_name: str) -> dict[str, Any]:
             return message
 
 
-class TransportTest(unittest.IsolatedAsyncioTestCase):
+class ListenerCase(unittest.IsolatedAsyncioTestCase):
+    """A site folder and the real server listening on a free port."""
+
+    service: Service | None = None
+
     async def asyncSetUp(self) -> None:
         self.folder = tempfile.TemporaryDirectory()
-        root = Path(self.folder.name)
-        (root / "index.html").write_text("<!doctype html><title>page</title>", "utf-8")
-        (root / "js").mkdir()
-        (root / "js" / "main.js").write_text("export const one = 1;\n", "utf-8")
-        (root / "notes.exe").write_bytes(b"MZ")
+        self.root = Path(self.folder.name)
         self.values = {
             "HYWT_PORT": "0",
             "HYWT_BIND_ADDRESS": "127.0.0.1",
-            "HYWT_WEB_ROOT": str(root),
+            "HYWT_WEB_ROOT": str(self.root),
         }
-        await self.start()
 
-    async def start(self, **extra: str) -> None:
+    async def start(self, policy: Policy | None = None, **extra: str) -> Service:
+        """Starts the server, in place of any this case already runs."""
+        if self.service is not None:
+            await self.service.stop()
         config = from_environment({**self.values, **extra})
         self.assertEqual(config.error, "")
-        self.service = Service(config)
+        self.service = Service(config, policy=policy)
         self.assertTrue(await self.service.start())
         self.port = self.service.transport.bound_port()
         self.http = f"http://127.0.0.1:{self.port}"
         self.ws = f"ws://127.0.0.1:{self.port}"
+        return self.service
 
     async def asyncTearDown(self) -> None:
-        await self.service.stop()
+        if self.service is not None:
+            await self.service.stop()
         self.folder.cleanup()
 
     async def get(self, path: str, headers: dict[str, str] | None = None) -> Any:
         return await asyncio.to_thread(fetch, self.http + path, headers)
+
+    async def eventually(self, settled: Any) -> None:
+        """Waits for something the server does a moment after a socket closes."""
+        for _ in range(200):
+            if settled():
+                return
+            await asyncio.sleep(0.01)
+        self.fail("the server did not settle")
+
+
+class TransportTest(ListenerCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        (self.root / "index.html").write_text("<!doctype html><title>page</title>", "utf-8")
+        (self.root / "js").mkdir()
+        (self.root / "js" / "main.js").write_text("export const one = 1;\n", "utf-8")
+        (self.root / "notes.exe").write_bytes(b"MZ")
+        await self.start()
 
     async def test_the_page_and_its_files_are_served_with_security_headers(self) -> None:
         status, headers, body = await self.get("/")
@@ -98,6 +122,19 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
         status, _headers, body = await self.get("/healthz")
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["rooms"], 0)
+
+    async def test_the_health_check_gives_counts_and_nothing_else(self) -> None:
+        async with connect(self.ws + protocol.SIGNAL_PATH) as ann:
+            await ann.send(
+                json.dumps({"type": "create", "v": protocol.VERSION, "name": "Ann", "pub": PUB})
+            )
+            await receive(ann, "welcome")
+            _status, _headers, body = await self.get("/healthz")
+        stats = json.loads(body)
+        self.assertEqual((stats["rooms"], stats["members"], stats["visitors"]), (1, 1, 1))
+        for name, value in stats.items():
+            self.assertRegex(name, r"^[a-z_]+$")
+            self.assertIs(type(value), int, name)
 
     async def test_two_members_meet_and_stream_through_the_relay(self) -> None:
         async with (
@@ -175,7 +212,6 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await receive(ann, "member_left"))["id"], 2)
 
     async def test_an_origin_list_refuses_other_sites(self) -> None:
-        await self.service.stop()
         await self.start(HYWT_ALLOWED_ORIGINS="https://watch.example/")
         with self.assertRaises(InvalidStatus):
             async with connect(self.ws + protocol.SIGNAL_PATH, origin="https://evil.example"):
@@ -183,6 +219,146 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
         async with connect(self.ws + protocol.SIGNAL_PATH, origin="https://watch.example") as ok:
             await ok.send(json.dumps({"type": "ping"}))
             self.assertEqual(json.loads(await asyncio.wait_for(ok.recv(), 5)), {"type": "pong"})
+
+
+class LimitedTransportTest(ListenerCase):
+    """One visitor is held to its allowances over real sockets, and the rest carry on."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        (self.root / "index.html").write_bytes(b"x" * 1000)
+        self.values["HYWT_PROXY_HOPS"] = "1"
+
+    def forwarded(self, address: str) -> dict[str, str]:
+        return {"X-Forwarded-For": address}
+
+    async def test_a_visitor_out_of_requests_gets_429_and_nothing_else(self) -> None:
+        service = await self.start(replace(UNLIMITED, requests=Allowance(3, 0)))
+        ann, bo = self.forwarded("198.51.100.1"), self.forwarded("198.51.100.2")
+        for _ in range(3):
+            self.assertEqual((await self.get("/", ann))[0], 200)
+        for path in ("/", "/healthz", "/missing"):
+            status, headers, body = await self.get(path, ann)
+            self.assertEqual((status, body), (429, b""), path)
+            self.assertEqual(headers["Retry-After"], "10")
+            self.assertNotIn("Content-Security-Policy", headers)
+        with self.assertRaises(InvalidStatus) as refused:
+            async with connect(self.ws + protocol.SIGNAL_PATH, additional_headers=ann):
+                pass
+        self.assertEqual(refused.exception.response.status_code, 429)
+        # Bo, at another address, is served, and nothing Ann writes into the header changes
+        # whose request the proxy says it is.
+        self.assertEqual((await self.get("/", bo))[0], 200)
+        self.assertEqual(
+            (await self.get("/", self.forwarded("198.51.100.2, 198.51.100.1")))[0], 429
+        )
+        self.assertEqual(
+            (await self.get("/", self.forwarded("198.51.100.1, 198.51.100.2")))[0], 200
+        )
+        self.assertEqual(service.limits.stats()["refused_requests"], 5)
+
+    async def test_the_sites_files_are_counted_by_their_bytes_and_a_304_is_free(self) -> None:
+        await self.start(replace(UNLIMITED, page_bytes=Allowance(2500, 0)))
+        ann = self.forwarded("198.51.100.1")
+        status, headers, body = await self.get("/", ann)
+        self.assertEqual((status, len(body)), (200, 1000))
+        for _ in range(20):
+            cached = await self.get("/", {**ann, "If-None-Match": headers["ETag"]})
+            self.assertEqual(cached[0], 304)
+        self.assertEqual((await self.get("/", ann))[0], 200)
+        self.assertEqual((await self.get("/", ann))[0], 429)
+        self.assertEqual((await self.get("/healthz", ann))[0], 200)
+        self.assertEqual((await self.get("/", self.forwarded("198.51.100.2")))[0], 200)
+
+    async def test_a_visitor_holds_only_so_many_signaling_sockets(self) -> None:
+        service = await self.start(replace(UNLIMITED, signal_sockets=2))
+        ann, bo = self.forwarded("198.51.100.1"), self.forwarded("198.51.100.2")
+        url = self.ws + protocol.SIGNAL_PATH
+        async with (
+            connect(url, additional_headers=ann) as one,
+            connect(url, additional_headers=ann),
+        ):
+            async with connect(url, additional_headers=ann) as third:
+                refusal = json.loads(await asyncio.wait_for(third.recv(), 5))
+                self.assertEqual(refusal, {"type": "error", "reason": "slow_down", "fatal": True})
+                with self.assertRaises(ConnectionClosed) as closed:
+                    await asyncio.wait_for(third.recv(), 5)
+                self.assertEqual(closed.exception.rcvd.code, rooms.CLOSE_REFUSED)
+            async with connect(url, additional_headers=bo) as other:
+                await other.send(json.dumps({"type": "ping"}))
+                self.assertEqual(
+                    json.loads(await asyncio.wait_for(other.recv(), 5))["type"], "pong"
+                )
+            await one.close()
+            async with connect(url, additional_headers=ann) as again:
+                await again.send(json.dumps({"type": "ping"}))
+                self.assertEqual(
+                    json.loads(await asyncio.wait_for(again.recv(), 5))["type"], "pong"
+                )
+        await self.eventually(lambda: service.limits.stats()["visitors"] == 0)
+
+    async def test_a_visitor_holds_only_so_many_relay_sockets(self) -> None:
+        await self.start(replace(UNLIMITED, media_sockets=1))
+        ann, bo = self.forwarded("198.51.100.1"), self.forwarded("198.51.100.2")
+        url = self.ws + protocol.MEDIA_PATH
+        async with connect(url, additional_headers=ann):
+            with self.assertRaises(InvalidStatus) as refused:
+                async with connect(url, additional_headers=ann):
+                    pass
+            self.assertEqual(refused.exception.response.status_code, 429)
+            async with connect(url, additional_headers=bo):
+                pass
+        async with connect(url, additional_headers=ann):
+            pass
+
+    async def test_relayed_bytes_are_counted_against_the_address_they_go_to(self) -> None:
+        await self.start(replace(UNLIMITED, relay=Allowance(5000, 0)))
+        ann, bo = self.forwarded("198.51.100.1"), self.forwarded("198.51.100.2")
+        signal, media = self.ws + protocol.SIGNAL_PATH, self.ws + protocol.MEDIA_PATH
+        hello = {"type": "create", "v": protocol.VERSION, "name": "Ann", "pub": PUB}
+        ticket = {"type": "media_ticket", "sharer": 1, "kind": "screen"}
+        async with (
+            connect(signal, additional_headers=ann) as ann_room,
+            connect(signal, additional_headers=bo) as bo_room,
+            connect(media, additional_headers=ann) as share,
+            connect(media, additional_headers=bo) as watch,
+        ):
+            await ann_room.send(json.dumps(hello))
+            room = (await receive(ann_room, "welcome"))["room"]
+            await bo_room.send(json.dumps({**hello, "type": "join", "room": room, "name": "Bo"}))
+            await receive(bo_room, "welcome")
+            await ann_room.send(json.dumps({**ticket, "role": "share"}))
+            await share.send((await receive(ann_room, "media_ticket"))["ticket"].encode("ascii"))
+            await asyncio.wait_for(share.recv(), 5)
+            await bo_room.send(json.dumps({**ticket, "role": "watch"}))
+            await watch.send((await receive(bo_room, "media_ticket"))["ticket"].encode("ascii"))
+            await asyncio.wait_for(watch.recv(), 5)
+            flags = media_relay.FLAG_WHOLE | media_relay.FLAG_KEY
+            frame = bytes((media_relay.WIRE_VERSION, media_relay.KIND_VIDEO, flags)) + bytes(3000)
+            await share.send(frame)
+            await share.send(frame)
+            with self.assertRaises(ConnectionClosed) as closed:
+                while True:
+                    await asyncio.wait_for(watch.recv(), 5)
+            self.assertEqual(closed.exception.rcvd.code, media_relay.CLOSE_CAPACITY)
+            # Bo is told there is no ticket; Ann, who only shares, keeps her socket.
+            await bo_room.send(json.dumps({**ticket, "role": "watch"}))
+            self.assertEqual((await receive(bo_room, "media_ticket"))["reason"], "capacity")
+            await share.send(frame)
+            await ann_room.send(json.dumps({"type": "ping"}))
+            await receive(ann_room, "pong")
+            self.assertEqual(share.close_code, None)
+
+    async def test_the_default_limits_let_a_page_load_and_a_room_run(self) -> None:
+        service = await self.start(Policy())
+        ann = self.forwarded("198.51.100.1")
+        for _ in range(40):
+            self.assertEqual((await self.get("/", ann))[0], 200)
+        async with connect(self.ws + protocol.SIGNAL_PATH, additional_headers=ann) as room:
+            hello = {"type": "create", "v": protocol.VERSION, "name": "Ann", "pub": PUB}
+            await room.send(json.dumps(hello))
+            await receive(room, "welcome")
+        self.assertIsNone(service.limits.report())
 
 
 class ConfigTest(unittest.TestCase):
@@ -200,11 +376,44 @@ class ConfigTest(unittest.TestCase):
             ({"HYWT_MAX_MEMBERS": "1"}, "HYWT_MAX_MEMBERS"),
             ({"HYWT_STUN_URLS": "turn:relay.example"}, "HYWT_STUN_URLS"),
             ({"HYWT_WEB_ROOT": "/nonexistent"}, "HYWT_WEB_ROOT"),
+            ({"HYWT_PROXY_HOPS": "9"}, "HYWT_PROXY_HOPS"),
+            ({"HYWT_RELAY_PERSON_MB_PER_DAY": "lots"}, "HYWT_RELAY_PERSON_MB_PER_DAY"),
+            ({"HYWT_RELAY_SERVER_MB_PER_DAY": "-1"}, "HYWT_RELAY_SERVER_MB_PER_DAY"),
         ):
             self.assertIn(word, from_environment(values).error)
 
     def test_no_stun_servers_is_allowed(self) -> None:
         self.assertEqual(from_environment({"HYWT_STUN_URLS": " "}).ice_servers, [])
+
+    def test_limits_are_on_with_a_relay_allowance_for_each_person_only(self) -> None:
+        config = from_environment({})
+        self.assertEqual((config.limits, config.proxy_hops), (True, 0))
+        self.assertEqual((config.relay_person_mb, config.relay_server_mb), (5000, 0))
+        policy = Service(config).limits.policy
+        self.assertEqual(policy, Policy())
+        assert policy.relay is not None
+        self.assertEqual(policy.relay.burst, 15e9)
+        self.assertIsNone(policy.relay_all)
+
+    def test_the_relay_allowances_and_the_proxy_are_settings(self) -> None:
+        config = from_environment(
+            {
+                "HYWT_PROXY_HOPS": "1",
+                "HYWT_RELAY_PERSON_MB_PER_DAY": "0",
+                "HYWT_RELAY_SERVER_MB_PER_DAY": "8000",
+            }
+        )
+        service = Service(config)
+        self.assertEqual(service.transport.visitors.proxy_hops, 1)
+        self.assertIsNone(service.limits.policy.relay)
+        assert service.limits.policy.relay_all is not None
+        self.assertEqual(service.limits.policy.relay_all.burst, 48e9)
+
+    def test_limits_can_be_turned_off(self) -> None:
+        for value in ("0", "off", "false", "OFF"):
+            config = from_environment({"HYWT_LIMITS": value})
+            self.assertFalse(config.limits)
+            self.assertEqual(Service(config).limits.policy, UNLIMITED)
 
 
 if __name__ == "__main__":

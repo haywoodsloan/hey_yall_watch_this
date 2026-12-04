@@ -1,0 +1,279 @@
+"""Limits that keep one visitor from costing the site more than its share.
+
+The site's bill grows with the bytes the server sends, and its rooms and sockets are few, so
+each visitor (``visitors.py``: everything from one network address) gets an allowance of each
+thing the server does for it. Someone using the site as meant never notices; a script that
+hammers it is held back while everyone else carries on.
+
+An allowance is a token bucket: up to ``burst`` saved up, coming back at ``per_second``. That
+shape lets a real person do a lot at once (load the page, join a busy room, watch a film through
+the relay) while bounding what any one address can draw over a day or a month.
+
+The sizes are `Policy`'s defaults. A visitor that spent every allowance around the clock for
+a month would draw about 225 GB, some $20 at $0.087 a GB, three quarters of it relayed video.
+
+| Allowance | Counts | Past it |
+| --- | --- | --- |
+| REQUESTS | HTTP requests and WebSocket handshakes | 429 |
+| PAGE_BYTES | The site's files sent (a 304 costs nothing) | 429 |
+| SIGNALING | A signaling message's bytes plus every byte sent on because of it | closed, `rate` |
+| FAILED_JOINS | Joins that named no room, a wrong password or a lost place | `slow_down` |
+| NEW_ROOMS | Rooms created | `slow_down` |
+| RELAY | Stream bytes the relay sends the visitor | not relayed until some comes back |
+| RELAY_ALL | Stream bytes the relay sends anyone (off unless configured) | nobody is relayed |
+
+A visitor also holds only so many signaling sockets, relay sockets and rooms at once.
+
+Transport-free and clock-injected like the rooms and the relay. Nothing here knows an address:
+a visitor is an opaque key, and only counts are ever reported.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+
+REQUESTS: str = "requests"
+PAGE_BYTES: str = "page_bytes"
+SIGNALING: str = "signaling"
+FAILED_JOINS: str = "failed_joins"
+NEW_ROOMS: str = "new_rooms"
+RELAY: str = "relay"
+RELAY_ALL: str = "relay_all"
+SIGNAL_SOCKETS: str = "signal_sockets"
+MEDIA_SOCKETS: str = "media_sockets"
+KINDS: tuple[str, ...] = (
+    REQUESTS,
+    PAGE_BYTES,
+    SIGNALING,
+    FAILED_JOINS,
+    NEW_ROOMS,
+    RELAY,
+    SIGNAL_SOCKETS,
+    MEDIA_SOCKETS,
+)
+
+# RELAY_ALL's one bucket.
+EVERYONE: bytes = b"everyone"
+# Whom a table that is full counts every newcomer as: a shared, and so stricter, allowance.
+_CROWD: bytes = b"crowd"
+# Visitors one allowance remembers at once. A bucket that has refilled is forgotten, so this
+# many are only ever held while that many addresses are all spending.
+MAX_VISITORS: int = 50_000
+SWEEP_MS: int = 10_000
+# A visitor whose relay allowance ran out is relayed again once this share of it is back, so
+# its streams do not start and stop every few seconds.
+RELAY_RESUME: float = 0.05
+# How many days of unused relay allowance a visitor, and the server as a whole, save up.
+RELAY_DAYS_SAVED: float = 3.0
+RELAY_ALL_DAYS_SAVED: float = 6.0
+_DAY_SECONDS: float = 86_400.0
+
+
+@dataclass(frozen=True)
+class Allowance:
+    """A token bucket's shape: at most `burst` saved up, `per_second` coming back."""
+
+    burst: float
+    per_second: float
+
+    @classmethod
+    def daily(cls, per_day: float, days_saved: float) -> Allowance:
+        return cls(per_day * days_saved, per_day / _DAY_SECONDS)
+
+
+# 5 GB a day, saved up to 15 GB: about five hours of relayed 1080p60 in one sitting.
+DEFAULT_RELAY_MB_PER_DAY: int = 5000
+_DEFAULT_RELAY = Allowance.daily(DEFAULT_RELAY_MB_PER_DAY * 1e6, RELAY_DAYS_SAVED)
+
+
+@dataclass(frozen=True)
+class Policy:
+    """Every limit. None, or 0 for a count, means that one is not limited."""
+
+    # A fresh page load is about 40 requests; a few people behind one address may load at once.
+    requests: Allowance | None = Allowance(400, 10)
+    # The site is about 0.3 MB, so 80 fresh loads at once and one more every 40 seconds. A
+    # reload costs nothing: the browser asks again and is told nothing changed.
+    page_bytes: Allowance | None = Allowance(24 << 20, 8 << 10)
+    # Joining a full room with every stream shared costs about 0.2 MB; after that a room is
+    # quiet but for pings.
+    signaling: Allowance | None = Allowance(2 << 20, 8 << 10)
+    failed_joins: Allowance | None = Allowance(20, 1 / 10)
+    # Loose, since a room is cheap to make: what one visitor may hold at once is `rooms`.
+    new_rooms: Allowance | None = Allowance(30, 1 / 20)
+    relay: Allowance | None = _DEFAULT_RELAY
+    relay_all: Allowance | None = None
+    signal_sockets: int = 32
+    # Watching 15 screens and 15 microphones through the relay is 30 sockets a person.
+    media_sockets: int = 128
+    # Of the server's 64 by default, so it takes many addresses to fill it.
+    rooms: int = 6
+
+
+UNLIMITED = Policy(None, None, None, None, None, None, None, 0, 0, 0)
+
+
+def relay_policy(mb_per_visitor_day: int, mb_per_day: int, base: Policy | None = None) -> Policy:
+    """`base` (the defaults) with the relay's two daily allowances, in megabytes; 0 is none."""
+    return replace(
+        base or Policy(),
+        relay=Allowance.daily(mb_per_visitor_day * 1e6, RELAY_DAYS_SAVED)
+        if mb_per_visitor_day
+        else None,
+        relay_all=Allowance.daily(mb_per_day * 1e6, RELAY_ALL_DAYS_SAVED) if mb_per_day else None,
+    )
+
+
+class Limits:
+    def __init__(self, clock: Callable[[], int], policy: Policy = UNLIMITED) -> None:
+        self.clock = clock
+        self.policy = policy
+        self._allowances: dict[str, Allowance] = {
+            kind: allowance
+            for kind in (*KINDS, RELAY_ALL)
+            if isinstance(allowance := getattr(policy, kind), Allowance)
+        }
+        # kind -> visitor -> [tokens, when they were last counted]. No entry means a full
+        # bucket.
+        self._buckets: dict[str, dict[bytes, list[float]]] = {kind: {} for kind in self._allowances}
+        self._held: dict[str, dict[bytes, int]] = {SIGNAL_SOCKETS: {}, MEDIA_SOCKETS: {}}
+        self._refused: dict[str, int] = dict.fromkeys(KINDS, 0)
+        self._reported: dict[str, int] = dict(self._refused)
+        self._refusers: set[bytes] = set()
+        self._swept_ms = clock()
+
+    # Allowances -------------------------------------------------------------------------------
+
+    def take(self, kind: str, visitor: bytes, amount: float = 1.0) -> bool:
+        """Spends `amount` of the visitor's allowance, or spends nothing and refuses."""
+        bucket = self._bucket(kind, visitor)
+        if bucket is None:
+            return True
+        if bucket[0] < amount:
+            self.refuse(kind, visitor)
+            return False
+        bucket[0] -= amount
+        return True
+
+    def use(self, kind: str, visitor: bytes, amount: float) -> bool:
+        """Counts `amount` already used against the visitor's allowance, down to nothing; False
+        once none is left."""
+        bucket = self._bucket(kind, visitor)
+        if bucket is None:
+            return True
+        bucket[0] = max(0.0, bucket[0] - amount)
+        return bucket[0] > 0.0
+
+    def has(self, kind: str, visitor: bytes, amount: float = 1.0) -> bool:
+        """Whether the visitor could take `amount`, without taking it or counting a refusal."""
+        bucket = self._bucket(kind, visitor)
+        return bucket is None or bucket[0] >= amount
+
+    def refuse(self, kind: str, visitor: bytes) -> None:
+        """Counts a refusal, here or one a caller decided (a visitor's rooms)."""
+        self._refused[RELAY if kind == RELAY_ALL else kind] += 1
+        if len(self._refusers) < MAX_VISITORS:
+            self._refusers.add(visitor)
+
+    def _bucket(self, kind: str, visitor: bytes) -> list[float] | None:
+        """The visitor's bucket for `kind`, brought up to now; None when `kind` is unlimited."""
+        allowance = self._allowances.get(kind)
+        if allowance is None:
+            return None
+        now_ms = self.clock()
+        table = self._buckets[kind]
+        bucket = table.get(visitor)
+        if bucket is None:
+            if len(table) >= MAX_VISITORS and visitor != _CROWD:
+                self._sweep(kind, now_ms)
+                if len(table) >= MAX_VISITORS:
+                    return self._bucket(kind, _CROWD)
+            bucket = table[visitor] = [allowance.burst, float(now_ms)]
+            return bucket
+        elapsed = max(0.0, now_ms - bucket[1]) / 1000.0
+        bucket[0] = min(allowance.burst, bucket[0] + elapsed * allowance.per_second)
+        bucket[1] = float(now_ms)
+        return bucket
+
+    # The relay --------------------------------------------------------------------------------
+
+    def relay_open(self, visitor: bytes) -> bool:
+        """Whether the relay may start sending to `visitor`: it, and the server as a whole,
+        have RELAY_RESUME of their allowance."""
+        for kind, who in ((RELAY, visitor), (RELAY_ALL, EVERYONE)):
+            allowance = self._allowances.get(kind)
+            if allowance and not self.has(kind, who, allowance.burst * RELAY_RESUME):
+                self.refuse(kind, visitor)
+                return False
+        return True
+
+    def relay_sent(self, visitor: bytes, size: int) -> bool:
+        """Counts `size` bytes the relay sent `visitor`; False, a refusal, once it must stop."""
+        mine = self.use(RELAY, visitor, size)
+        everyone = self.use(RELAY_ALL, EVERYONE, size)
+        if mine and everyone:
+            return True
+        self.refuse(RELAY, visitor)
+        return False
+
+    # Sockets ----------------------------------------------------------------------------------
+
+    def room_for(self, kind: str, visitor: bytes) -> bool:
+        """Whether the visitor may hold one more socket of `kind`."""
+        most = int(getattr(self.policy, kind))
+        return most <= 0 or self._held[kind].get(visitor, 0) < most
+
+    def hold(self, kind: str, visitor: bytes) -> bool:
+        """Counts a socket the visitor opened, or refuses it; pair with `release`."""
+        if not self.room_for(kind, visitor):
+            self.refuse(kind, visitor)
+            return False
+        held = self._held[kind]
+        held[visitor] = held.get(visitor, 0) + 1
+        return True
+
+    def release(self, kind: str, visitor: bytes) -> None:
+        held = self._held[kind]
+        count = held.get(visitor, 0) - 1
+        if count > 0:
+            held[visitor] = count
+        else:
+            held.pop(visitor, None)
+
+    # Upkeep -----------------------------------------------------------------------------------
+
+    def tick(self) -> None:
+        """Forgets every bucket that has refilled. Cheap to call often."""
+        now_ms = self.clock()
+        if now_ms - self._swept_ms < SWEEP_MS:
+            return
+        self._swept_ms = now_ms
+        for kind in self._buckets:
+            self._sweep(kind, now_ms)
+
+    def _sweep(self, kind: str, now_ms: int) -> None:
+        allowance = self._allowances[kind]
+        table = self._buckets[kind]
+        for visitor, (tokens, counted_ms) in list(table.items()):
+            elapsed = max(0.0, now_ms - counted_ms) / 1000.0
+            if tokens + elapsed * allowance.per_second >= allowance.burst:
+                del table[visitor]
+
+    def stats(self) -> dict[str, int]:
+        """Counts only: how many visitors are connected and what has been refused."""
+        relay_all = self._bucket(RELAY_ALL, EVERYONE)
+        return {
+            "visitors": len(self._held[SIGNAL_SOCKETS]),
+            **{f"refused_{kind}": count for kind, count in self._refused.items()},
+            **({"relay_left_mb": int(relay_all[0] // 1_000_000)} if relay_all else {}),
+        }
+
+    def report(self) -> tuple[dict[str, int], int] | None:
+        """What was refused since the last report, by kind, and from how many visitors; None
+        when nothing was."""
+        fresh = {kind: self._refused[kind] - self._reported[kind] for kind in KINDS}
+        visitors = len(self._refusers)
+        self._reported = dict(self._refused)
+        self._refusers.clear()
+        return (fresh, visitors) if any(fresh.values()) else None

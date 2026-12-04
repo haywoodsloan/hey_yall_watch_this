@@ -17,6 +17,11 @@ key exchange against the server itself (``web/js/room-keys.js``).
 A member whose socket drops without a goodbye is held for RESUME_GRACE_MS: it stays in the
 roster, marked away, and a join naming its resume token takes its place back with the same id.
 Its relayed media plays on for MEDIA_HOLD_MS of that, so a short network cut costs nothing.
+
+Each connection belongs to a visitor (``visitors.py``), and what it does is counted against
+that visitor's allowances (``limits.py``): a message costs its own bytes plus every byte the
+server sends on because of it, so nobody can use the room's broadcasts to multiply what they
+send; rooms created and joins that fail are counted too.
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from . import protocol
+from .limits import FAILED_JOINS, NEW_ROOMS, SIGNALING, Limits
 from .media_relay import MediaRelay
 from .media_signal import MediaSignals
 
@@ -46,6 +52,8 @@ CLOSE_STOPPING: int = 1001
 _GOODBYES = (protocol.LEAVE_CLOSE_CODE, 1001)
 # A socket has this long to join or create a room.
 JOIN_TIMEOUT_MS: int = 10_000
+# Signaling sockets held beyond one per place in every room: people joining and resuming.
+SPARE_SOCKETS: int = 64
 
 
 class SignalSocket(Protocol):
@@ -61,6 +69,8 @@ class _Connection:
     socket: SignalSocket
     opened_ms: int
     heard_ms: int
+    # Whose allowances this connection's messages are counted against.
+    visitor: bytes = b""
     room: str = ""
     member_id: int = 0
     window_ms: int = 0
@@ -91,6 +101,8 @@ class Member:
 @dataclass
 class Room:
     code: str
+    # The visitor that created it, which may hold only so many rooms at once.
+    creator: bytes = b""
     members: dict[int, Member] = field(default_factory=dict)
     next_id: int = 1
     # SHA-256 of the password's verifier, or None for an open room.
@@ -117,18 +129,23 @@ class Rooms:
         ice_servers: list[dict[str, Any]] | None = None,
         max_rooms: int = protocol.DEFAULT_MAX_ROOMS,
         max_members: int = protocol.DEFAULT_MAX_MEMBERS,
+        limits: Limits | None = None,
     ) -> None:
         self.clock = clock
         self.ice_servers = ice_servers or []
         self.max_rooms = max_rooms
         self.max_members = max_members
+        self.max_sockets = max_rooms * max_members + SPARE_SOCKETS
+        self.limits = limits or Limits(clock)
         self.resume_grace_ms = protocol.RESUME_GRACE_MS
         self.media_hold_ms = protocol.MEDIA_HOLD_MS
-        self.media = MediaRelay(clock, self._on_stream)
+        self.media = MediaRelay(clock, self._on_stream, self.limits)
         self.signals = MediaSignals()
         self._rooms: dict[str, Room] = {}
         self._connections: dict[int, _Connection] = {}
         self._next_connection_id = 1
+        # While a message is handled: the bytes sent because of it.
+        self._sent: int | None = None
         self.generate_code: Callable[[], str] = protocol.generate_room_code
 
     # Introspection ----------------------------------------------------------------------------
@@ -143,7 +160,12 @@ class Rooms:
             "signal_sockets": len(self._connections),
             "media_sockets": self.media.socket_count(),
             **self.media.stats(),
+            **self.limits.stats(),
         }
+
+    def full(self) -> bool:
+        """Whether every signaling socket the server holds at once is taken."""
+        return len(self._connections) >= self.max_sockets
 
     def needs_ticking(self) -> bool:
         return bool(self._connections or self._rooms or self.media.socket_count())
@@ -157,12 +179,16 @@ class Rooms:
 
     # Sockets ----------------------------------------------------------------------------------
 
-    def open(self, socket: SignalSocket) -> int:
+    def open(self, socket: SignalSocket, visitor: bytes = b"") -> int:
         connection_id = self._next_connection_id
         self._next_connection_id += 1
         now_ms = self.clock()
-        self._connections[connection_id] = _Connection(socket, now_ms, now_ms)
+        self._connections[connection_id] = _Connection(socket, now_ms, now_ms, visitor)
         return connection_id
+
+    def refuse(self, connection_id: int, reason: str) -> None:
+        """Turns away a socket the transport will not serve, saying why."""
+        self._refuse(connection_id, reason)
 
     def closed(self, connection_id: int, code: int | None = None) -> None:
         """The transport saw the socket end; `code` is the close code the client sent, if any."""
@@ -182,6 +208,17 @@ class Rooms:
         connection = self._connections.get(connection_id)
         if connection is None:
             return
+        if not self.limits.take(SIGNALING, connection.visitor, len(data)):
+            self._refuse(connection_id, "rate", CLOSE_INVALID)
+            return
+        self._sent = 0
+        try:
+            self._receive(connection_id, connection, data)
+        finally:
+            sent, self._sent = self._sent, None
+            self.limits.use(SIGNALING, connection.visitor, sent)
+
+    def _receive(self, connection_id: int, connection: _Connection, data: bytes | str) -> None:
         now_ms = self.clock()
         connection.heard_ms = now_ms
         if now_ms - connection.window_ms >= 1000:
@@ -220,6 +257,7 @@ class Rooms:
 
     def tick(self) -> None:
         """Runs the deadlines: silent sockets, held members and their media."""
+        self.limits.tick()
         now_ms = self.clock()
         for connection_id, connection in list(self._connections.items()):
             if now_ms - connection.heard_ms >= protocol.SOCKET_TIMEOUT_MS or (
@@ -256,13 +294,22 @@ class Rooms:
         if not self._valid_hello(message, [], []):
             self._refuse(connection_id, "invalid_join")
             return
+        visitor = self._connections[connection_id].visitor
+        most = self.limits.policy.rooms
+        if 0 < most <= sum(1 for room in self._rooms.values() if room.creator == visitor):
+            self.limits.refuse(NEW_ROOMS, visitor)
+            self._refuse(connection_id, "slow_down")
+            return
         if len(self._rooms) >= self.max_rooms:
             self._refuse(connection_id, "server_full")
+            return
+        if not self.limits.take(NEW_ROOMS, visitor):
+            self._refuse(connection_id, "slow_down")
             return
         code = self.generate_code()
         while code in self._rooms:
             code = self.generate_code()
-        room = Room(code)
+        room = Room(code, visitor)
         self._rooms[code] = room
         self._admit(connection_id, room, message)
 
@@ -287,8 +334,15 @@ class Rooms:
         ):
             self._refuse(connection_id, "invalid_join")
             return
+        # Guessing room codes or passwords is a string of failed joins.
+        visitor = self._connections[connection_id].visitor
+        if not self.limits.has(FAILED_JOINS, visitor):
+            self.limits.refuse(FAILED_JOINS, visitor)
+            self._refuse(connection_id, "slow_down")
+            return
         room = self._rooms.get(protocol.normalize_room(code))
         if room is None:
+            self.limits.use(FAILED_JOINS, visitor, 1)
             self._refuse(connection_id, "resume_expired" if resume else "room_not_found")
             return
         if resume:
@@ -296,6 +350,8 @@ class Rooms:
             return
         refusal = self._check_password(room, auth)
         if refusal:
+            if refusal == "wrong_password":
+                self.limits.use(FAILED_JOINS, visitor, 1)
             self._refuse(connection_id, refusal)
             return
         if len(room.members) >= self.max_members:
@@ -346,6 +402,7 @@ class Rooms:
             None,
         )
         if member is None or member.public_key != message["pub"]:
+            self.limits.use(FAILED_JOINS, self._connections[connection_id].visitor, 1)
             self._refuse(connection_id, "resume_expired")
             return
         owner_before = room.owner()
@@ -447,8 +504,13 @@ class Rooms:
             self._error(member.connection_id, "invalid_media_ticket")
             return
         reply: Message = {"type": "media_ticket", "sharer": sharer, "kind": kind, "role": role}
+        connection = self._connections.get(member.connection_id)
+        visitor = connection.visitor if connection is not None else b""
         if role == "watch" and not self.media.sharing(room.code, int(sharer), str(kind)):  # type: ignore[arg-type]
             reply["reason"] = "idle"
+        elif role == "watch" and not self.limits.relay_open(visitor):
+            # This visitor's relay allowance is used up; direct links still work.
+            reply["reason"] = "capacity"
         else:
             ticket = self.media.issue_ticket(
                 room.code, member.id, int(sharer), str(kind), str(role)
@@ -538,6 +600,8 @@ class Rooms:
             # A socket that cannot take a message is gone; its member is held like any drop.
             connection.socket.close(CLOSE_INVALID)
             self.closed(connection_id)
+        elif self._sent is not None:
+            self._sent += len(encoded)
 
     def _error(self, connection_id: int, reason: str) -> None:
         self._send(connection_id, {"type": "error", "reason": reason})

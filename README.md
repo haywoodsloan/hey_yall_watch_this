@@ -65,7 +65,15 @@ The server reads these from the environment (or `--set NAME=value`):
 | `HYWT_ALLOWED_ORIGINS` | any | Comma-separated origins whose pages may connect. |
 | `HYWT_STUN_URLS` | Google's and Cloudflare's | STUN servers browsers use to find each other. |
 | `HYWT_WEB_ROOT` | `web/` | Where the site's files are. |
+| `HYWT_PROXY_HOPS` | `0` | How many proxies in front append to `X-Forwarded-For`: `1` on Azure Container Apps. It decides whose address a connection counts as. |
+| `HYWT_RELAY_PERSON_MB_PER_DAY` | `5000` | The megabytes a day the relay sends one address, with three days saved up. `0` for no limit. |
+| `HYWT_RELAY_SERVER_MB_PER_DAY` | `0` (no limit) | The megabytes a day the relay sends everyone together, with six days saved up. |
+| `HYWT_LIMITS` | on | `0` turns every per-visitor limit off. |
 | `HYWT_DEV` | off | Read the site's files on every request. |
+
+The server holds each visitor to [allowances](docs/architecture.md#holding-one-visitor-back)
+so one address cannot run up the bill, and its logs
+[never hold](docs/architecture.md#privacy) an address, a name, a password or anything shared.
 
 ## Work on it
 

@@ -33,6 +33,12 @@ A viewer joining late gets the configuration and every message since the last ke
 (CACHE_BYTES at most, else it waits for the next keyframe). A viewer more than
 VIEWER_DROP_BYTES behind skips video chunks until a keyframe it can take; audio is never
 skipped, and a viewer that cannot take it is closed.
+
+Relayed bytes are the one cost of hosting that grows with use, so every byte sent to a viewer
+is counted against the relay allowance of the visitor its socket came from (``limits.py``). A
+viewer whose allowance is used up is closed with CLOSE_CAPACITY and gets no ticket until some
+of it is back; the direct route, which costs the server nothing, is untouched. A share is
+never counted: the server pays nothing to receive.
 """
 
 from __future__ import annotations
@@ -42,6 +48,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from . import protocol
+from .limits import Limits
 
 WIRE_VERSION: int = 2
 KIND_ACCEPTED: int = 0
@@ -91,7 +98,7 @@ CLOSE_INVALID: int = 4104  # A malformed message, or a viewer sending after its 
 CLOSE_REPLACED: int = 4105  # The member redeemed a newer ticket for the same role.
 CLOSE_ENDED: int = 4106  # The sharer stopped, or there was none to watch.
 CLOSE_GONE: int = 4107  # The member left, or the room stopped allowing media.
-CLOSE_CAPACITY: int = 4108  # Every relay socket is taken.
+CLOSE_CAPACITY: int = 4108  # Every relay socket is taken, or the viewer's allowance is.
 CLOSE_OVERFLOW: int = 4109  # A viewer too far behind to take even audio.
 CLOSE_STOPPING: int = 1001
 
@@ -143,6 +150,8 @@ class Ticket:
 class _Client:
     socket: RelaySocket
     started_ms: int
+    # Whose relay allowance the bytes sent to this socket are counted against.
+    visitor: bytes = b""
     ticket: Ticket | None = None
     # A viewer's forwarding state: whether it needs a keyframe, whether it is skipping the
     # current video chunk, how much of its backlog is the late-join burst, and the video layer
@@ -202,9 +211,15 @@ def _layer_of(flags: int) -> int:
 
 
 class MediaRelay:
-    def __init__(self, clock: Callable[[], int], on_sharer: Sharer | None = None) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], int],
+        on_sharer: Sharer | None = None,
+        limits: Limits | None = None,
+    ) -> None:
         self.clock = clock
         self.on_sharer: Sharer = on_sharer or (lambda _room, _sharer, _kind, _sharing: None)
+        self.limits = limits or Limits(clock)
         self._max_sockets = DEFAULT_MAX_SOCKETS
         self._max_tickets = DEFAULT_MAX_TICKETS
         self._clients: dict[int, _Client] = {}
@@ -285,13 +300,13 @@ class MediaRelay:
 
     # Sockets ----------------------------------------------------------------------------------
 
-    def accept(self, socket: RelaySocket) -> int:
-        """Admits a connection, or returns 0 when the caller must close it."""
+    def accept(self, socket: RelaySocket, visitor: bytes = b"") -> int:
+        """Admits a connection from `visitor`, or returns 0 when the caller must close it."""
         if len(self._clients) >= self._max_sockets:
             return 0
         client_id = self._next_client_id
         self._next_client_id += 1
-        self._clients[client_id] = _Client(socket, self.clock())
+        self._clients[client_id] = _Client(socket, self.clock(), visitor)
         return client_id
 
     def socket_count(self) -> int:
@@ -343,6 +358,9 @@ class MediaRelay:
         sharing = ticket.role == "share"
         if not sharing and channel is None:
             self._close(client_id, CLOSE_ENDED)
+            return
+        if not sharing and not self.limits.relay_open(client.visitor):
+            self._close(client_id, CLOSE_CAPACITY)
             return
         client.ticket = ticket
         client.refill_ms = client.window_ms = self.clock()
@@ -588,6 +606,11 @@ class MediaRelay:
             self._close(client_id, CLOSE_OVERFLOW)
             return False
         self._bytes_sent += len(data)
+        watching = client.ticket is not None and client.ticket.role != "share"
+        if watching and not self.limits.relay_sent(client.visitor, len(data)):
+            # The message went out, and it was the last this visitor's allowance covers.
+            self._close(client_id, CLOSE_CAPACITY)
+            return False
         return True
 
     def _close(self, client_id: int, code: int) -> None:

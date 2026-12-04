@@ -45,6 +45,7 @@ JOIN_ERRORS: tuple[str, ...] = (
     "wrong_password",
     "try_later",
     "resume_expired",
+    "slow_down",
 )
 
 DEFAULT_MAX_ROOMS: int = 64

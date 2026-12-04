@@ -28,18 +28,66 @@ Check the Azure pricing calculator for your region; these are the parts.
 - **Outbound data** is billed per GB (about $0.09 in East US 2 in late 2026) and is the part
   that grows with use. Streams between browsers never touch the server. A stream the server
   relays, for someone who cannot connect directly, is sent from it once per relayed viewer:
-  about 2.8 GB an hour at 1080p60. Nothing limits it.
+  about 2.8 GB an hour at 1080p60.
 - **Logs** are free up to 5 GB a month, and the workspace takes no more than that.
 
-Two settings in [variables.tf](variables.tf) watch the cost:
+These settings in [variables.tf](variables.tf) hold the cost down and watch it:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
+| `relay_gb_per_person_day` | `5` | The stream data the relay sends one address in a day. Three days' worth is saved up, so one sitting can run about five hours at 1080p60. Past it that address is not relayed until some is back; direct viewers are never limited. `0` removes the limit. |
+| `relay_gb_per_day` | `0` (off) | The same for everyone together, with six days saved up: a hard ceiling on what many addresses can draw. |
 | `budget` | `50` | A monthly amount for this resource group. Its owners get an email at 50, 80 and 100 percent, and when the month is forecast to pass it. `0` leaves it out. |
 | `budget_emails` | none | Other addresses for those emails. |
 | `log_daily_gb` | `0.15` | The most log data taken in a day, which keeps a month inside the free 5 GB. |
+| `blocked_addresses` | none | IPv4 ranges the ingress refuses outright ([shutting someone out](#shutting-someone-out)). |
 
-The budget only warns: Azure does not stop anything when it is passed.
+The server also holds every address to allowances of requests, page files, signaling, rooms
+and sockets, which are not settings
+([the list](../../docs/architecture.md#holding-one-visitor-back)). One address spending all
+of them around the clock for a month draws about 225 GB, some $20. Nothing but
+`relay_gb_per_day` bounds what many addresses together can cost, and the budget only warns:
+Azure does not stop anything when it is passed.
+
+The app is told it sits behind one proxy (`HYWT_PROXY_HOPS=1`): Container Apps' ingress
+appends each visitor's address to `X-Forwarded-For`, and that is how the server tells
+visitors apart. `/healthz` on the site's address shows `visitors` (addresses connected now)
+and a `refused_...` count for each limit.
+
+## What is logged
+
+The workspace gets what the server prints and Azure's own notices about the app. The server
+[logs no address, name, room code, password or stream](../../docs/architecture.md#privacy):
+its lines are fixed sentences with counts, and errors name only their type and place in the
+code.
+
+Container Apps can also record every request with its visitor's address, in a table named
+`ContainerAppHTTPLogs`. That happens only if the environment's logs are switched to Azure
+Monitor and a diagnostic setting asks for it. Nothing here does, and it should stay that way
+unless you decide to keep that record.
+
+## Shutting someone out
+
+The limits keep one address from running up the bill, not from being a nuisance. If one keeps
+hammering the site, the ingress can refuse it before it reaches the server. List it in
+`terraform.tfvars` (IPv4 only, a single address as `/32`; this one is a placeholder) and
+deploy:
+
+```hcl
+blocked_addresses = ["203.0.113.9/32"]
+```
+
+To do it at once, without the restart a deployment brings, set the same rule by hand. A
+later deployment keeps only what `blocked_addresses` lists:
+
+```sh
+az containerapp ingress access-restriction set --name hywt --resource-group hywt-rg \
+  --rule-name blocked-0 --action Deny --ip-address 203.0.113.9/32
+```
+
+The server cannot tell you which address that is, by design, and Azure's metrics do not
+split requests by visitor. Finding it means turning on the request record described above
+for a while.
 
 ## Deploy
 

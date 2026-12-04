@@ -98,6 +98,10 @@ resource "azurerm_role_assignment" "pull" {
   principal_id         = azurerm_user_assigned_identity.pull.principal_id
 }
 
+# The environment sends the workspace only what the server prints and the platform's own
+# notices. Container Apps can also log every request with its visitor's address
+# (ContainerAppHTTPLogs), but only through a diagnostic setting, and none is made here:
+# the site keeps no record of who visited. Do not add one.
 resource "azurerm_container_app_environment" "site" {
   name                       = "${var.name}-env"
   location                   = azurerm_resource_group.site.location
@@ -143,6 +147,16 @@ resource "azurerm_container_app" "site" {
       latest_revision = true
       percentage      = 100
     }
+
+    # Azure takes rules of one kind only, so these being Deny leaves everyone else let in.
+    dynamic "ip_security_restriction" {
+      for_each = var.blocked_addresses
+      content {
+        name             = "blocked-${ip_security_restriction.key}"
+        action           = "Deny"
+        ip_address_range = ip_security_restriction.value
+      }
+    }
   }
 
   template {
@@ -170,6 +184,22 @@ resource "azurerm_container_app" "site" {
       env {
         name  = "HYWT_MAX_MEMBERS"
         value = tostring(var.max_members)
+      }
+      # Container Apps' ingress is the one proxy in front of the server. It appends each
+      # visitor's address to X-Forwarded-For, which is how the server tells visitors apart
+      # for its limits. Without this every visitor would share one allowance.
+      env {
+        name  = "HYWT_PROXY_HOPS"
+        value = "1"
+      }
+      # Relayed data is the cost that grows with use, so each visitor has a daily allowance.
+      env {
+        name  = "HYWT_RELAY_PERSON_MB_PER_DAY"
+        value = tostring(floor(var.relay_gb_per_person_day * 1000))
+      }
+      env {
+        name  = "HYWT_RELAY_SERVER_MB_PER_DAY"
+        value = tostring(floor(var.relay_gb_per_day * 1000))
       }
 
       startup_probe {

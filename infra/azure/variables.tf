@@ -51,6 +51,28 @@ variable "max_members" {
   default     = 16
 }
 
+variable "relay_gb_per_person_day" {
+  description = "How much stream data, in GB a day, the server relays to one address that cannot connect directly. Up to three days' worth is saved up, so the default allows about five hours of 1080p60 in one sitting. Outbound data is billed per GB, so this bounds what one person can cost. 0 means no limit."
+  type        = number
+  default     = 5
+
+  validation {
+    condition     = var.relay_gb_per_person_day >= 0
+    error_message = "Use 0 for no limit, or a positive number of GB."
+  }
+}
+
+variable "relay_gb_per_day" {
+  description = "How much stream data, in GB a day, the server relays to everyone together, with up to six days' worth saved up. 0, the default, means no such limit: only each person's allowance applies. Set it to bound what many addresses acting together can cost."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.relay_gb_per_day >= 0
+    error_message = "Use 0 for no limit, or a positive number of GB."
+  }
+}
+
 variable "log_daily_gb" {
   description = "The most log data the workspace takes in a day, in GB. The default keeps a month inside the 5 GB that is free. -1 means no limit."
   type        = number
@@ -78,6 +100,17 @@ variable "extra_origins" {
   description = "Other origins whose pages may use this server, such as a custom domain (https://watch.example.com). The app's own address is always allowed."
   type        = list(string)
   default     = []
+}
+
+variable "blocked_addresses" {
+  description = "IPv4 address ranges the ingress refuses before they reach the server, in CIDR notation (one address is 203.0.113.9/32). For an address that keeps abusing the site."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for range in var.blocked_addresses : can(cidrhost(range, 0)) && !strcontains(range, ":")])
+    error_message = "Each entry must be an IPv4 range in CIDR notation, such as 203.0.113.9/32."
+  }
 }
 
 variable "tags" {

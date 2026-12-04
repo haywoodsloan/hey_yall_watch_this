@@ -46,6 +46,9 @@ Python on the `websockets` library, one process, one port.
 | `media_relay.py` | The relay: tickets, the two video layers, the keyframe cache, slow viewers. |
 | `protocol.py` | Constants, validators and JSON framing shared with the page. |
 | `static.py` | The site's files from memory, with a strict Content-Security-Policy. |
+| `visitors.py` | Whose connection is whose, as a keyed hash instead of an address. |
+| `limits.py` | What one visitor may have: requests, signaling, rooms, relayed data. |
+| `logs.py` | The one log handler, which cannot hold anyone's data. |
 | `config.py`, `app.py` | Settings and the process entry point. |
 
 ### Signaling (`/ws`, JSON)
@@ -88,7 +91,8 @@ A relay connection opens with a ticket from signaling, then carries messages tha
 configuration, video and sound messages to the viewers of that stream, keeps everything
 since the last keyframe so a late viewer starts at once, and lets a viewer that falls behind
 skip video (never sound) until the next keyframe. Bodies are sealed, so it could not read
-them if it tried.
+them if it tried. What it sends a viewer is counted against that viewer's
+[allowance](#holding-one-visitor-back).
 
 ## The page (`web/js`)
 
@@ -189,9 +193,93 @@ What that does and does not promise:
   that actively swapped public keys could put itself in the middle. Set a password, shared
   by some other channel, for rooms where that matters.
 - The server always knows who is in a room, their names, who shares and when, and, for
-  relayed streams, how much data flows.
+  relayed streams, how much data flows. [Privacy](#privacy) says what it keeps of that.
 - Anyone in the room can record what they can see. A member also holds the room's secrets,
   so the protection is against outsiders, not against the people invited.
+
+## Privacy
+
+The server is built to know as little as it can and to write down less.
+
+| | In memory | In the logs |
+| --- | --- | --- |
+| Pictures and sound | Never opened: they pass sealed, and direct streams do not pass at all | Never |
+| A room's password | Never. A SHA-256 of its verifier, while the room exists | Never |
+| Network addresses | Never kept. A keyed hash of each, for the limits below | Never |
+| Names, room codes, key boxes, WebRTC descriptions | While the room exists | Never |
+| How much is going on | Counts | Counts |
+
+- **Addresses.** `visitors.py` turns the address a connection came from into a keyed hash at
+  once (an IPv6 address by its /64), and only the hash is kept, to count that visitor's
+  [allowances](#holding-one-visitor-back). The key is random, lives only in the process's
+  memory and is new at every start, so a hash cannot be turned back into an address or
+  matched to one later. Behind Azure Container Apps the address is the last entry of
+  `X-Forwarded-For`, which the ingress appends; whatever a client wrote before it is
+  ignored (`HYWT_PROXY_HOPS`).
+- **Logs.** `logs.py` gives the process one log handler that cannot hold anyone's data. A
+  message from this package is a fixed sentence with only numbers filled in. An error is
+  its type and the lines of code it passed through, never its text, because an exception's
+  message routinely quotes the value that caused it. A message from any other library
+  (asyncio, websockets, a Python warning) is withheld and replaced by where it came from.
+  Errors nothing caught go the same way, and at most 30 lines are written a minute, so
+  nobody can fill the log by making the server complain. A line looks like
+  `ERROR: signaling message failed (KeyError at rooms.py:447 in _key < rooms.py:216 in receive)`.
+- **The health check** (`/healthz`) answers with counts and nothing else: rooms, people,
+  sockets, bytes relayed, visitors connected, and how often each limit refused someone.
+- **Azure.** The Container Apps environment sends its Log Analytics workspace what the
+  server prints and the platform's own notices. Azure can also log every request with its
+  visitor's address (`ContainerAppHTTPLogs`), but only when a diagnostic setting asks for
+  it; `infra/azure` makes none, and a test keeps it that way.
+
+`server/tests/test_privacy.py` runs the real server with every kind of failure at once (a
+handler, the relay, a socket's end, asyncio, a Python warning) while people's data is in
+flight, and fails if an address, a name, a room code, a verifier, a token, a key box, a
+description or a stream's bytes reach the log. It also reads the package's source: every
+log call must pass a literal sentence.
+
+## Holding one visitor back
+
+The site's bill grows with the bytes the server sends, so each visitor (everything from one
+address) has an allowance of each thing the server does for it (`limits.py`). Someone using
+the site as meant never meets one; a script hammering it is held back while everyone else
+carries on. An allowance saves up to a burst and comes back steadily:
+
+| What | Saved up | Comes back | Past it |
+| --- | --- | --- | --- |
+| Requests and WebSocket handshakes | 400 | 10 a second | `429` |
+| The site's files (a `304` is free) | 24 MB | 8 KB a second | `429` |
+| Signaling: a message's bytes plus every byte sent on because of it | 2 MB | 8 KB a second | Closed: "too many messages" |
+| Joins that fail (no such room, wrong password, lost place) | 20 | One in 10 seconds | Refused: `slow_down` |
+| Rooms created | 30 | One in 20 seconds | Refused: `slow_down` |
+| Relayed stream data received | 15 GB | 5 GB a day | Not relayed until 5% is back |
+
+A visitor also holds at most 6 rooms, 32 signaling sockets and 128 relay sockets at once,
+and the server holds a signaling socket for every place in every room plus 64.
+
+- **Signaling is charged to whoever caused it.** A message the server passes on, or tells
+  the whole room about, costs its sender every copy, so a room's broadcasts cannot be used
+  to multiply what someone sends.
+- **The relay is charged to whoever receives.** Each byte the relay sends a viewer is
+  counted against the address that viewer's socket came from. A viewer out of allowance is
+  closed and gets no ticket until some is back, while the page keeps trying the direct
+  route, which costs the server nothing. Sharing is never counted, because receiving is
+  free. A day's allowance is about 1.8 hours of relayed 1080p60 and three days' worth is
+  saved up, so one sitting can run about five hours
+  (`HYWT_RELAY_PERSON_MB_PER_DAY`).
+- **What one address can cost.** Spending every allowance around the clock for a month
+  draws about 225 GB, some $20, three quarters of it relayed video.
+- **No server-wide relay cap unless asked for.** `HYWT_RELAY_SERVER_MB_PER_DAY` adds one
+  (six days saved up) as a hard ceiling on what many addresses together can draw. Without
+  it, an attack from many addresses is bounded by the rooms, their places and each
+  address's own allowance, and the budget alert in `infra/azure` is what gives notice.
+- **What this does not do.** It bounds cost, not availability: a flood from many addresses
+  can still keep the one small container busy. Azure absorbs network-level floods before
+  they reach it; filtering requests by what they ask would take a web application firewall
+  in front, which costs more than the site does. Someone who keeps at it from one address
+  can be shut out at the ingress ([how](../infra/azure/README.md#shutting-someone-out)).
+
+Once a minute, if any limit refused anyone, the server logs how many visitors were held back
+and how many refusals of each kind: counts, never who.
 
 ## Where the code came from
 
@@ -208,12 +296,14 @@ code. None of the game's UI came across.
 | `web/js/crypto/keys.js`, `room-keys.js` | `media_keys.gd` | The game sent secrets over its own encrypted host links; here the owner hands them out in ECDH boxes, with epochs and hand-back. |
 | `server/hywt/media_relay.py`, `media_signal.py` | `server/coordinator/media_relay.py`, `media_signal.py` | Streams named by sharer and kind instead of venue. |
 | `server/hywt/rooms.py`, `transport.py` | New, in the coordinator's style | Rooms with passwords and an owner in place of the game's host selection; also serves the site. |
+| `server/hywt/visitors.py`, `limits.py`, `logs.py` | New | Per-visitor allowances and logs that hold nobody's data, written for this site. |
 
 ## Testing
 
-- `server/tests` drive rooms, the relay and the real listener (90 tests with
+- `server/tests` drive rooms, the relay, the limits and the real listener (153 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
-  constants or the media wire differs from the server's.
+  constants or the media wire differs from the server's. `test_privacy.py` holds the logs
+  to [what they may say](#privacy).
 - `tests/web/unit` cover the pure modules with `node --test`: the key exchange played
   between pages over a message hub, the cryptography, the grid, quality stepping, the
   playback timing maths and the relay badge's words.
@@ -232,7 +322,8 @@ exercises forwarding).
   the front page and start again. Spreading rooms over several replicas would need shared
   state and is not built.
 - **No TURN server.** Two browsers that cannot reach each other directly use the relay,
-  which costs the server bandwidth: a relayed 1080p60 viewer is about 6 Mbit/s.
+  which costs the server bandwidth: a relayed 1080p60 viewer is about 6 Mbit/s, within
+  [a daily allowance](#holding-one-visitor-back).
 - **Chrome and Edge first.** Sharing a tab's or screen's sound, and sharing from a hidden
   tab, rely on Chromium features. Other browsers have not been tested.
 - **Each stream is its own connection.** Watching five screens and five microphones opens

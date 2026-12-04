@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from . import protocol
+from .limits import DEFAULT_RELAY_MB_PER_DAY
+from .visitors import MAX_PROXY_HOPS
 
 DEFAULT_STUN_URLS: str = "stun:stun.l.google.com:19302,stun:stun.cloudflare.com:3478"
 # The repository's `web/` beside `server/`; the container image copies it to /app/web.
@@ -21,8 +23,14 @@ DEFAULTS: dict[str, str] = {
     "HYWT_MAX_ROOMS": str(protocol.DEFAULT_MAX_ROOMS),
     "HYWT_MAX_MEMBERS": str(protocol.DEFAULT_MAX_MEMBERS),
     "HYWT_ALLOWED_ORIGINS": "",
+    "HYWT_PROXY_HOPS": "0",
+    "HYWT_LIMITS": "1",
+    "HYWT_RELAY_PERSON_MB_PER_DAY": str(DEFAULT_RELAY_MB_PER_DAY),
+    "HYWT_RELAY_SERVER_MB_PER_DAY": "0",
     "HYWT_DEV": "",
 }
+# The most megabytes a day either relay allowance takes: 10 TB.
+MAX_RELAY_MB: int = 10_000_000
 
 
 @dataclass
@@ -36,6 +44,14 @@ class ServerConfig:
     # Origins a WebSocket may come from; empty allows any (the site keeps no cookie or account
     # for another origin to ride on).
     allowed_origins: tuple[str, ...] = ()
+    # How many proxies stand in front and append to X-Forwarded-For: 0 behind none, 1 on Azure
+    # Container Apps. It decides whose address a connection is counted under (visitors.py).
+    proxy_hops: int = 0
+    # The limits one visitor is held to (limits.py), and the megabytes a day the relay sends
+    # one visitor and everyone together; 0 for no such allowance.
+    limits: bool = True
+    relay_person_mb: int = DEFAULT_RELAY_MB_PER_DAY
+    relay_server_mb: int = 0
     # Reads the site's files on every request instead of once at startup.
     dev: bool = False
     error: str = ""
@@ -66,6 +82,9 @@ def from_environment(values: Mapping[str, str]) -> ServerConfig:
     max_members = _integer(values, "HYWT_MAX_MEMBERS", 2, protocol.MAX_MEMBERS_LIMIT)
     ice_servers = _stun_servers(values.get("HYWT_STUN_URLS", DEFAULTS["HYWT_STUN_URLS"]))
     web_root = Path(values.get("HYWT_WEB_ROOT", DEFAULTS["HYWT_WEB_ROOT"]).strip() or ".")
+    proxy_hops = _integer(values, "HYWT_PROXY_HOPS", 0, MAX_PROXY_HOPS)
+    relay_person_mb = _integer(values, "HYWT_RELAY_PERSON_MB_PER_DAY", 0, MAX_RELAY_MB)
+    relay_server_mb = _integer(values, "HYWT_RELAY_SERVER_MB_PER_DAY", 0, MAX_RELAY_MB)
     if port is None:
         config.error = "HYWT_PORT must be a port number."
     elif max_rooms is None:
@@ -74,12 +93,20 @@ def from_environment(values: Mapping[str, str]) -> ServerConfig:
         config.error = f"HYWT_MAX_MEMBERS must be between 2 and {protocol.MAX_MEMBERS_LIMIT}."
     elif ice_servers is None:
         config.error = "HYWT_STUN_URLS must be a comma-separated list of stun: URLs."
+    elif proxy_hops is None:
+        config.error = f"HYWT_PROXY_HOPS must be between 0 and {MAX_PROXY_HOPS}."
+    elif relay_person_mb is None or relay_server_mb is None:
+        config.error = (
+            "HYWT_RELAY_PERSON_MB_PER_DAY and HYWT_RELAY_SERVER_MB_PER_DAY must be whole numbers"
+            " of megabytes, 0 for no limit."
+        )
     elif not (web_root / "index.html").is_file():
         config.error = f"HYWT_WEB_ROOT has no index.html: {web_root}"
     if config.error:
         return config
     assert port is not None and max_rooms is not None and max_members is not None
-    assert ice_servers is not None
+    assert ice_servers is not None and proxy_hops is not None
+    assert relay_person_mb is not None and relay_server_mb is not None
     config.port = port
     config.bind_address = values.get("HYWT_BIND_ADDRESS", DEFAULTS["HYWT_BIND_ADDRESS"]).strip()
     config.web_root = web_root
@@ -91,5 +118,10 @@ def from_environment(values: Mapping[str, str]) -> ServerConfig:
         for origin in values.get("HYWT_ALLOWED_ORIGINS", "").split(",")
         if origin.strip()
     )
-    config.dev = values.get("HYWT_DEV", "").strip() not in ("", "0", "false")
+    off = ("", "0", "false", "off")
+    config.proxy_hops = proxy_hops
+    config.limits = values.get("HYWT_LIMITS", DEFAULTS["HYWT_LIMITS"]).strip().lower() not in off
+    config.relay_person_mb = relay_person_mb
+    config.relay_server_mb = relay_server_mb
+    config.dev = values.get("HYWT_DEV", "").strip().lower() not in off
     return config

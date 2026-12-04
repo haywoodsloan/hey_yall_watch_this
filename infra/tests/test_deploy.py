@@ -214,6 +214,44 @@ def test_the_app_is_given_only_settings_the_server_reads() -> None:
     assert names <= set(DEFAULTS)
 
 
+def test_the_server_is_told_about_the_proxy_so_each_visitor_has_its_own_limits() -> None:
+    # Behind Container Apps every connection comes from its ingress; the visitor's address is
+    # the last entry of X-Forwarded-For. Left at 0, everyone would share one allowance.
+    terraform = (deploy.HERE / "main.tf").read_text()
+    block = terraform.split('name  = "HYWT_PROXY_HOPS"')[1].split("}")[0]
+    assert re.search(r'value\s*=\s*"1"', block)
+    assert "HYWT_RELAY_PERSON_MB_PER_DAY" in terraform
+    variables = (deploy.HERE / "variables.tf").read_text()
+    person = variables.split('variable "relay_gb_per_person_day"')[1].split("\nvariable ")[0]
+    everyone = variables.split('variable "relay_gb_per_day"')[1].split("\nvariable ")[0]
+    assert float(re.search(r"default\s*=\s*(\S+)", person).group(1)) > 0
+    # Per-person limits only, by the owner's choice: the server-wide one is off unless set.
+    assert float(re.search(r"default\s*=\s*(\S+)", everyone).group(1)) == 0
+
+
+def test_the_ingress_shuts_out_only_the_addresses_listed_and_none_by_default() -> None:
+    # Azure takes rules of one kind: a single Allow rule would shut out everyone else.
+    terraform = (deploy.HERE / "main.tf").read_text()
+    rules = terraform.split('dynamic "ip_security_restriction"')[1].split("\n    }")[0]
+    assert "for_each = var.blocked_addresses" in rules
+    assert re.findall(r'action\s*=\s*"(\w+)"', terraform) == ["Deny"]
+    variables = (deploy.HERE / "variables.tf").read_text()
+    blocked = variables.split('variable "blocked_addresses"')[1].split("\nvariable ")[0]
+    assert re.search(r"default\s*=\s*\[\]", blocked)
+
+
+def test_nothing_in_azure_is_asked_to_log_visitors_requests() -> None:
+    # Container Apps logs each request with its visitor's address (ContainerAppHTTPLogs)
+    # only when a diagnostic setting asks for it. The site keeps no such record.
+    for path in deploy.HERE.glob("*.tf"):
+        code = "\n".join(
+            line for line in path.read_text().splitlines() if not line.lstrip().startswith("#")
+        )
+        assert "azurerm_monitor_diagnostic_setting" not in code, path.name
+        assert "ContainerAppHTTPLogs" not in code, path.name
+        assert "azure-monitor" not in code, path.name
+
+
 def test_the_site_warns_about_its_cost_and_keeps_logs_inside_the_free_allowance() -> None:
     terraform = (deploy.HERE / "main.tf").read_text()
     assert 'resource "azurerm_consumption_budget_resource_group" "site"' in terraform

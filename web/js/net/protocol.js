@@ -42,6 +42,7 @@ export const ERROR_TEXT = {
 	wrong_password: 'That password is not right.',
 	try_later: 'Too many wrong passwords for this room. Wait a minute and try again.',
 	resume_expired: 'You were away too long and lost your place in the room.',
+	slow_down: 'Too many tries from your network. Wait a few minutes and try again.',
 	rate: 'The server closed the connection: too many messages.',
 	unreachable: 'The server could not be reached.',
 };

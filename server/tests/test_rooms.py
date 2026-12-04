@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from typing import Any
 
 from hywt import media_relay, protocol, rooms
+from hywt.limits import FAILED_JOINS, SIGNALING, UNLIMITED, Allowance, Limits
 from hywt.media_signal import MAX_SIGNALS_PER_PAIR
 from hywt.rooms import Rooms
 
@@ -48,10 +50,10 @@ def forward(sharer: int, to: int, via: list[Any]) -> dict[str, Any]:
 class Member:
     """One browser's signaling socket, as the transport would drive it."""
 
-    def __init__(self, service: Rooms) -> None:
+    def __init__(self, service: Rooms, visitor: bytes = b"") -> None:
         self.service = service
         self.socket = FakeSocket()
-        self.connection = service.open(self.socket)
+        self.connection = service.open(self.socket, visitor)
 
     def send(self, message: dict[str, Any]) -> Member:
         self.service.receive(self.connection, protocol.encode(message))
@@ -495,6 +497,159 @@ class SignalingTest(RoomsTestCase):
         self.share(self.bo)
         self.ann.send(signal(2, 2))
         self.assertEqual(self.bo.last("media_signal"), {**signal(2, 2), "from": 1})
+
+
+class VisitorLimitsTest(unittest.TestCase):
+    """What one visitor (everything from one address) may have, whatever sockets it uses."""
+
+    def setUp(self) -> None:
+        self.clock = Clock(1000)
+
+    def serve(self, **policy: Any) -> Rooms:
+        self.limits = Limits(self.clock, replace(UNLIMITED, **policy))
+        self.rooms = Rooms(self.clock, [], 8, 8, self.limits)
+        codes = iter(f"HYWT{digit}{digit}" for digit in "23456789")
+        self.rooms.generate_code = lambda: next(codes)
+        return self.rooms
+
+    def create(self, visitor: bytes, name: str = "Ann") -> Member:
+        return Member(self.rooms, visitor).send(
+            {"type": "create", "v": protocol.VERSION, "name": name, "pub": PUB}
+        )
+
+    def join(self, visitor: bytes, room: str = "HYWT22", **extra: Any) -> Member:
+        return Member(self.rooms, visitor).send(
+            {"type": "join", "v": protocol.VERSION, "room": room, "name": "Bo", "pub": PUB, **extra}
+        )
+
+    def test_a_message_costs_its_bytes_and_every_byte_sent_on_because_of_it(self) -> None:
+        self.serve(signaling=Allowance(100_000, 0))
+        ann = self.create(b"ann")
+        left = 100_000 - len(ann.socket.sent[0])
+        left -= len(protocol.encode({"type": "create", "v": 1, "name": "Ann", "pub": PUB}))
+        self.assertTrue(self.limits.has(SIGNALING, b"ann", left))
+        self.assertFalse(self.limits.has(SIGNALING, b"ann", left + 1))
+        # What others' joins make the server tell Ann is theirs to pay for.
+        bo = self.join(b"bo")
+        cy = self.join(b"cy")
+        self.assertTrue(self.limits.has(SIGNALING, b"ann", left))
+        # A password change is told to all three: the owner pays for each copy.
+        for member in (ann, bo, cy):
+            member.clear()
+        change = {"type": "set_password", "auth": AUTH}
+        ann.send(change)
+        told = sum(len(member.socket.sent[0]) for member in (ann, bo, cy))
+        left -= len(protocol.encode(change)) + told
+        self.assertTrue(self.limits.has(SIGNALING, b"ann", left))
+        self.assertFalse(self.limits.has(SIGNALING, b"ann", left + 1))
+        # A key box passed to one member costs its sender both ways, and its reader nothing.
+        before = sum(len(data) for data in bo.socket.sent)
+        box = {"type": "key", "to": 2, "box": "b" * 1000}
+        ann.send(box)
+        left -= len(protocol.encode(box)) + sum(len(data) for data in bo.socket.sent) - before
+        self.assertTrue(self.limits.has(SIGNALING, b"ann", left))
+        self.assertFalse(self.limits.has(SIGNALING, b"ann", left + 1))
+
+    def test_a_visitor_that_floods_a_room_is_cut_off_on_every_socket_it_has(self) -> None:
+        self.serve(signaling=Allowance(20_000, 0))
+        ann = self.create(b"ann")
+        bo = self.join(b"bo")
+        twin = self.join(b"ann")
+        box = {"type": "key", "to": bo.id, "box": "b" * 4000}
+        for _ in range(10):
+            ann.send(box)
+        self.assertEqual(ann.socket.sent_close_code, rooms.CLOSE_INVALID)
+        self.assertEqual(ann.last("error"), {"type": "error", "reason": "rate", "fatal": True})
+        self.assertLess(bo.count("key"), 3)
+        # Its other socket draws on the same allowance, and so does a new one; Bo's does not.
+        twin.send(box)
+        self.assertEqual(twin.socket.sent_close_code, rooms.CLOSE_INVALID)
+        self.limits.use(SIGNALING, b"ann", 20_000)
+        self.assertEqual(self.join(b"ann").last("error")["reason"], "rate")
+        bo.send({"type": "key", "to": 1, "box": "b" * 4000})
+        self.assertEqual(bo.socket.closed, 0)
+        self.assertEqual(self.limits.stats()["refused_signaling"], 3)
+
+    def test_a_visitor_creates_only_so_many_rooms_in_a_while(self) -> None:
+        self.serve(new_rooms=Allowance(2, 1 / 60))
+        self.assertEqual(self.create(b"ann").last("welcome")["room"], "HYWT22")
+        self.assertEqual(self.create(b"ann").last("welcome")["room"], "HYWT33")
+        refused = self.create(b"ann")
+        self.assertEqual(
+            refused.last("error"), {"type": "error", "reason": "slow_down", "fatal": True}
+        )
+        self.assertEqual(refused.socket.sent_close_code, rooms.CLOSE_REFUSED)
+        self.assertEqual(self.create(b"bo").last("welcome")["room"], "HYWT44")
+        self.clock.now_ms += 60_000
+        self.assertEqual(self.create(b"ann").last("welcome")["room"], "HYWT55")
+
+    def test_a_visitor_holds_only_so_many_rooms_at_once(self) -> None:
+        self.serve(rooms=2)
+        first = self.create(b"ann")
+        self.create(b"ann")
+        self.assertEqual(self.create(b"ann").last("error")["reason"], "slow_down")
+        self.assertEqual(self.create(b"bo").last("welcome")["room"], "HYWT44")
+        # Someone else's visit does not make the room theirs, and a room that ended is free.
+        self.join(b"bo", "HYWT22")
+        self.assertEqual(self.create(b"ann").last("error")["reason"], "slow_down")
+        first.send({"type": "leave"})
+        self.assertEqual(self.create(b"ann").last("error")["reason"], "slow_down")
+        self.rooms.room("HYWT33").members.clear()  # type: ignore[union-attr]
+        self.rooms._rooms.pop("HYWT33")
+        self.assertEqual(self.create(b"ann").last("welcome")["room"], "HYWT55")
+        self.assertEqual(self.limits.stats()["refused_new_rooms"], 3)
+
+    def test_guessing_rooms_or_passwords_runs_out_of_failed_joins(self) -> None:
+        self.serve(failed_joins=Allowance(3, 1 / 10))
+        ann = self.create(b"ann")
+        ann.send({"type": "set_password", "auth": AUTH})
+        # Being asked for the password is not a failure, and nor is getting it right.
+        for _ in range(5):
+            self.assertEqual(self.join(b"bo").last("error")["reason"], "password_required")
+            self.assertIn("id", self.join(b"bo", auth=AUTH).last("welcome"))
+        self.assertTrue(self.limits.has(FAILED_JOINS, b"bo", 3))
+        self.assertEqual(self.join(b"bo", "HYWT99").last("error")["reason"], "room_not_found")
+        self.assertEqual(self.join(b"bo", auth=WRONG).last("error")["reason"], "wrong_password")
+        resume = "r" * protocol.RESUME_TOKEN_LENGTH
+        self.assertEqual(self.join(b"bo", resume=resume).last("error")["reason"], "resume_expired")
+        # Now nothing tells this visitor whether a room exists or a password is right.
+        for attempt in ({}, {"auth": AUTH}, {"room": "HYWT99"}):
+            self.assertEqual(self.join(b"bo", **attempt).last("error")["reason"], "slow_down")
+        self.assertIn("id", self.join(b"cy", auth=AUTH).last("welcome"))
+        self.clock.now_ms += 10_000
+        self.assertIn("id", self.join(b"bo", auth=AUTH).last("welcome"))
+
+    def test_a_visitor_out_of_relay_is_sent_no_ticket_to_watch_but_may_still_share(self) -> None:
+        self.serve(relay=Allowance(1000, 0))
+        ann = self.create(b"ann")
+        bo = self.join(b"bo")
+        ticket = {"type": "media_ticket", "sharer": ann.id, "kind": "screen"}
+        ann.send({**ticket, "role": "share"})
+        socket = FakeSocket()
+        self.rooms.media.accept(socket, b"ann")
+        socket.inbox.append(ann.last("media_ticket")["ticket"].encode("ascii"))
+        self.rooms.media.process()
+        self.limits.relay_sent(b"bo", 1000)
+        bo.send({**ticket, "role": "watch"})
+        self.assertEqual(bo.last("media_ticket")["reason"], "capacity")
+        self.assertNotIn("ticket", bo.last("media_ticket"))
+        bo.send({"type": "media_ticket", "sharer": bo.id, "kind": "mic", "role": "share"})
+        self.assertIn("ticket", bo.last("media_ticket"))
+        cy = self.join(b"cy")
+        cy.send({**ticket, "role": "watch"})
+        self.assertIn("ticket", cy.last("media_ticket"))
+
+    def test_the_server_holds_a_socket_for_every_place_and_a_few_more(self) -> None:
+        self.serve()
+        self.assertEqual(self.rooms.max_sockets, 8 * 8 + rooms.SPARE_SOCKETS)
+        self.rooms.max_sockets = 2
+        self.create(b"ann")
+        self.assertFalse(self.rooms.full())
+        waiting = Member(self.rooms, b"bo")
+        self.assertTrue(self.rooms.full())
+        self.rooms.refuse(waiting.connection, "server_full")
+        self.assertEqual(waiting.last("error")["reason"], "server_full")
+        self.assertFalse(self.rooms.full())
 
 
 if __name__ == "__main__":

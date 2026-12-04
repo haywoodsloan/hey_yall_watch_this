@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 from hywt import media_relay
+from hywt.limits import RELAY, UNLIMITED, Allowance, Limits
 from hywt.media_relay import (
     CACHE_BYTES,
+    CLOSE_CAPACITY,
     CLOSE_ENDED,
     CLOSE_GONE,
     CLOSE_INVALID,
@@ -91,12 +94,18 @@ class RelayCase(unittest.TestCase):
         self.relay = MediaRelay(self.clock, lambda *change: self.changes.append(change))
 
     def open(
-        self, member_id: int, role: str, sharer: int = 1, kind: str = "screen", room: str = ROOM
+        self,
+        member_id: int,
+        role: str,
+        sharer: int = 1,
+        kind: str = "screen",
+        room: str = ROOM,
+        visitor: bytes = b"",
     ) -> FakeSocket:
         """A relay socket that has redeemed a fresh ticket: `member_id` sharing its own `kind`
-        stream, or watching `sharer`'s."""
+        stream, or watching `sharer`'s, from `visitor`'s address."""
         sock = FakeSocket()
-        self.assertNotEqual(self.relay.accept(sock), 0)
+        self.assertNotEqual(self.relay.accept(sock, visitor), 0)
         source = member_id if role == "share" else sharer
         ticket = self.relay.issue_ticket(room, member_id, source, kind, role)
         sock.inbox.append(ticket.encode("ascii"))
@@ -515,3 +524,66 @@ class LifecycleTest(RelayCase):
         self.assertFalse(self.relay.has_room(ROOM))
         self.assertIsNone(other.sent_close_code)
         self.assertEqual(self.changes[-1], (ROOM, 1, "screen", False))
+
+
+class AllowanceTest(RelayCase):
+    """Relayed bytes are counted against the visitor they are sent to."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.limits = Limits(self.clock, replace(UNLIMITED, relay=Allowance(10_000, 100)))
+        self.relay = MediaRelay(
+            self.clock, lambda *change: self.changes.append(change), self.limits
+        )
+
+    def test_a_viewer_is_relayed_until_its_visitors_allowance_is_spent(self) -> None:
+        sharer = self.open(1, "share", visitor=b"ann")
+        bo = self.open(2, "watch", visitor=b"bo")
+        cy = self.open(3, "watch", visitor=b"cy")
+        self.share(config(), key(bytes(4000)), sock=sharer)
+        self.assertEqual(bo.closed, 0)
+        self.assertFalse(self.limits.has(RELAY, b"bo", 6000))
+        # A second socket from Bo's address draws on what the first left.
+        twin = self.open(4, "watch", visitor=b"bo")
+        self.assertEqual(twin.closed, 0)
+        self.assertEqual(twin.sent[-1], key(bytes(4000)))
+        self.share(delta(bytes(3000)), sock=sharer)
+        self.assertEqual((bo.sent_close_code, twin.sent_close_code), (CLOSE_CAPACITY,) * 2)
+        # The message that spends the last of it still goes out, to each of its sockets.
+        self.assertEqual((bo.sent[-1], twin.sent[-1]), (delta(bytes(3000)),) * 2)
+        self.share(delta(b"next"), sock=sharer)
+        self.assertNotIn(delta(b"next"), bo.sent + twin.sent)
+        # Cy, at another address, never notices, and the sharer hears its audience shrink.
+        self.assertEqual(cy.closed, 0)
+        self.assertEqual(cy.sent[-1], delta(b"next"))
+        self.assertEqual(sharer.sent[-1], viewers(1))
+        self.assertEqual(self.limits.stats()["refused_relay"], 2)
+
+    def test_a_visitor_out_of_allowance_cannot_watch_until_some_is_back(self) -> None:
+        sharer = self.open(1, "share", visitor=b"ann")
+        self.limits.relay_sent(b"bo", 10_000)
+        refused = self.open(2, "watch", visitor=b"bo")
+        self.assertEqual(refused.sent_close_code, CLOSE_CAPACITY)
+        self.assertEqual(refused.sent, [])
+        self.assertEqual(sharer.sent, [ACCEPTED])
+        # 5% of 10,000 comes back in five seconds.
+        self.clock.now_ms += 5000
+        self.assertEqual(self.open(2, "watch", visitor=b"bo").sent[0], ACCEPTED)
+
+    def test_sharing_is_never_counted(self) -> None:
+        self.limits.relay_sent(b"ann", 10_000)
+        sharer = self.open(1, "share", visitor=b"ann")
+        bo = self.open(2, "watch", visitor=b"bo")
+        self.share(config(), key(bytes(2000)), audio(), sock=sharer)
+        self.assertEqual(sharer.closed, 0)
+        self.assertEqual(bo.sent[-1], audio())
+        self.assertFalse(self.limits.has(RELAY, b"ann"))
+
+    def test_what_a_late_viewer_is_caught_up_with_is_counted_too(self) -> None:
+        sharer = self.open(1, "share", visitor=b"ann")
+        self.share(config(), key(bytes(6000)), sock=sharer)
+        bo = self.open(2, "watch", visitor=b"bo")
+        self.assertEqual(bo.sent[1:], [config(), key(bytes(6000))])
+        spent = sum(len(packet) for packet in bo.sent)
+        self.assertTrue(self.limits.has(RELAY, b"bo", 10_000 - spent))
+        self.assertFalse(self.limits.has(RELAY, b"bo", 10_000 - spent + 1))

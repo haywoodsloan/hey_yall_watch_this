@@ -8,6 +8,11 @@ The ``Peer`` adapter and the relay's stepping follow the game's coordinator
 (``server/coordinator/transport.py`` in Untitled Friends Game): sends go straight to the TCP
 transport without waiting, and a send fails once too much is still queued for the kernel, which
 is how the relay tells a viewer that fell behind from one keeping up.
+
+Every request is counted against its visitor's allowances before anything is served
+(``visitors.py`` says whose it is, ``limits.py`` what each visitor may have): requests and
+handshakes, the bytes of the site's files, and the sockets held at once. A visitor past one
+gets 429 and nothing else.
 """
 
 from __future__ import annotations
@@ -25,8 +30,19 @@ from websockets.http11 import Request, Response
 from websockets.protocol import State
 
 from . import media_relay, protocol
+from .limits import (
+    FAILED_JOINS,
+    MEDIA_SOCKETS,
+    NEW_ROOMS,
+    PAGE_BYTES,
+    RELAY,
+    REQUESTS,
+    SIGNAL_SOCKETS,
+    SIGNALING,
+)
 from .rooms import Rooms
 from .static import SECURITY_HEADERS, StaticSite
+from .visitors import FORWARDED_HEADER, Visitors
 
 _ERRORS = logging.getLogger("hywt")
 
@@ -44,6 +60,10 @@ MAX_INBOX_PACKETS: int = 64
 # A signaling socket's unsent bytes and messages; a send past either fails.
 SIGNAL_BUFFER_BYTES: int = 1 << 20
 MAX_QUEUED_SIGNALS: int = 256
+# How long a visitor past an allowance is asked to wait, and how often what the limits held
+# back is logged (as counts, and only when there was something).
+RETRY_AFTER_SECONDS: int = 10
+LIMIT_REPORT_SECONDS: float = 60.0
 
 
 def _frame_bytes(payload: int) -> int:
@@ -188,17 +208,21 @@ class Transport:
         rooms: Rooms,
         site: StaticSite,
         allowed_origins: tuple[str, ...] = (),
+        visitors: Visitors | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
         self.rooms = rooms
+        self.limits = rooms.limits
         self.site = site
         self.allowed_origins = allowed_origins
+        self.visitors = visitors or Visitors()
         self._logger = logger or logging.getLogger("hywt.websockets")
         self._server: Server | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._step_scheduled = False
         self._ticker: asyncio.Task[None] | None = None
         self._last_room_tick = float("-inf")
+        self._last_limit_report = float("-inf")
         self._closed = False
 
     async def start(self, host: str, port: int) -> None:
@@ -247,7 +271,14 @@ class Transport:
 
     # Requests ---------------------------------------------------------------------------------
 
+    def _visitor(self, connection: ServerConnection, request: Request | None) -> bytes:
+        forwarded = request.headers.get_all(FORWARDED_HEADER) if request is not None else []
+        return self.visitors.of(connection.remote_address, forwarded)
+
     def _process_request(self, connection: ServerConnection, request: Request) -> Response | None:
+        visitor = self._visitor(connection, request)
+        if not self.limits.take(REQUESTS, visitor):
+            return _too_many()
         path = request.path.split("?", 1)[0]
         if path in (protocol.SIGNAL_PATH, protocol.MEDIA_PATH):
             if "Sec-WebSocket-Protocol" in request.headers:
@@ -255,6 +286,10 @@ class Transport:
             origin = request.headers.get("Origin", "")
             if self.allowed_origins and origin.rstrip("/") not in self.allowed_origins:
                 return connection.respond(http.HTTPStatus.FORBIDDEN, "Origin not allowed.\n")
+            if path == protocol.MEDIA_PATH and not self.limits.room_for(MEDIA_SOCKETS, visitor):
+                # A signaling socket past its visitor's count is told why once it is open.
+                self.limits.refuse(MEDIA_SOCKETS, visitor)
+                return _too_many()
             return None
         if path == "/healthz":
             body = json.dumps(self.rooms.stats(), separators=(",", ":")).encode("ascii")
@@ -266,6 +301,8 @@ class Transport:
             )
         if request.headers.get("If-None-Match") == found.etag:
             return _response(http.HTTPStatus.NOT_MODIFIED, b"", found.content_type, found.etag)
+        if not self.limits.take(PAGE_BYTES, visitor, len(found.body)):
+            return _too_many()
         return _response(http.HTTPStatus.OK, found.body, found.content_type, found.etag)
 
     async def _handle(self, connection: ServerConnection) -> None:
@@ -273,14 +310,20 @@ class Transport:
         path = request.path.split("?", 1)[0] if request is not None else ""
         if self._closed:
             return
+        visitor = self._visitor(connection, request)
         if path == protocol.MEDIA_PATH:
-            await self._handle_media(connection)
+            await self._handle_media(connection, visitor)
         else:
-            await self._handle_signal(connection)
+            await self._handle_signal(connection, visitor)
 
-    async def _handle_signal(self, connection: ServerConnection) -> None:
+    async def _handle_signal(self, connection: ServerConnection, visitor: bytes) -> None:
         peer = Peer(connection)
-        connection_id = self.rooms.open(peer)
+        full = self.rooms.full()
+        connection_id = self.rooms.open(peer, visitor)
+        if full or not self.limits.hold(SIGNAL_SOCKETS, visitor):
+            self.rooms.refuse(connection_id, "server_full" if full else "slow_down")
+            await connection.wait_closed()
+            return
         try:
             async for message in connection:
                 if peer.closing:
@@ -292,6 +335,7 @@ class Transport:
         except ConnectionClosed:
             pass
         finally:
+            self.limits.release(SIGNAL_SOCKETS, visitor)
             try:
                 self.rooms.closed(connection_id, peer.close_code())
             except Exception:
@@ -300,10 +344,20 @@ class Transport:
             # Let the close handshake the rooms started finish instead of the default close.
             await connection.wait_closed()
 
-    async def _handle_media(self, connection: ServerConnection) -> None:
+    async def _handle_media(self, connection: ServerConnection, visitor: bytes) -> None:
         peer = Peer(connection)
         peer.use_media_limits()
-        if self.rooms.media.accept(peer) == 0:
+        if not self.limits.hold(MEDIA_SOCKETS, visitor):
+            peer.close(media_relay.CLOSE_CAPACITY)
+            await connection.wait_closed()
+            return
+        try:
+            await self._serve_media(connection, peer, visitor)
+        finally:
+            self.limits.release(MEDIA_SOCKETS, visitor)
+
+    async def _serve_media(self, connection: ServerConnection, peer: Peer, visitor: bytes) -> None:
+        if self.rooms.media.accept(peer, visitor) == 0:
             peer.close(media_relay.CLOSE_CAPACITY)
             await connection.wait_closed()
             return
@@ -354,12 +408,43 @@ class Transport:
                 return
             self._step()
             now = loop.time()
+            self.limits.tick()
+            if now - self._last_limit_report >= LIMIT_REPORT_SECONDS:
+                self._last_limit_report = now
+                self._report_limits()
             if now - self._last_room_tick >= ROOM_TICK_SECONDS and self.rooms.needs_ticking():
                 self._last_room_tick = now
                 try:
                     self.rooms.tick()
                 except Exception:
                     _ERRORS.exception("room tick failed")
+
+    def _report_limits(self) -> None:
+        report = self.limits.report()
+        if report is None:
+            return
+        refused, visitors = report
+        _ERRORS.warning(
+            "visitors held back by a limit in the last minute: %d (requests %d, page files %d,"
+            " signaling %d, joins %d, new rooms %d, relayed streams %d, sockets %d)",
+            visitors,
+            refused[REQUESTS],
+            refused[PAGE_BYTES],
+            refused[SIGNALING],
+            refused[FAILED_JOINS],
+            refused[NEW_ROOMS],
+            refused[RELAY],
+            refused[SIGNAL_SOCKETS] + refused[MEDIA_SOCKETS],
+        )
+
+
+def _too_many() -> Response:
+    """What a visitor past an allowance gets: as few bytes as an answer can be."""
+    headers = Headers()
+    headers["Retry-After"] = str(RETRY_AFTER_SECONDS)
+    headers["Content-Length"] = "0"
+    status = http.HTTPStatus.TOO_MANY_REQUESTS
+    return Response(status.value, status.phrase, headers, b"")
 
 
 def _response(

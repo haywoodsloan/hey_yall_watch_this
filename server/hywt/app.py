@@ -9,17 +9,19 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-import logging
 import os
 import signal
 import sys
 import time
 from collections.abc import Sequence
 
+from . import logs
 from .config import ServerConfig, from_environment
+from .limits import UNLIMITED, Limits, Policy, relay_policy
 from .rooms import Clock, Rooms
 from .static import StaticSite
 from .transport import Transport
+from .visitors import Visitors
 
 STARTUP_LINE: str = "Hey Y'all Watch This is listening on port {port}."
 STARTUP_FAILED: str = "The server could not start."
@@ -31,33 +33,30 @@ def monotonic_clock() -> Clock:
     return lambda: (time.monotonic_ns() - started_ns) // 1_000_000
 
 
-def _configure_logging(quiet: bool) -> None:
-    # websockets reports every malformed handshake at ERROR; those are a scanner's, not ours.
-    library = logging.getLogger("hywt.websockets")
-    library.addHandler(logging.NullHandler())
-    library.propagate = False
-    logger = logging.getLogger("hywt")
-    if not logger.handlers:
-        handler: logging.Handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
-        logger.addHandler(handler)
-    logger.setLevel(logging.ERROR if quiet else logging.WARNING)
-    logger.propagate = False
-
-
 class Service:
     """The rooms, their relay and the listener that serves them and the site."""
 
-    def __init__(self, config: ServerConfig, clock: Clock | None = None) -> None:
+    def __init__(
+        self, config: ServerConfig, clock: Clock | None = None, policy: Policy | None = None
+    ) -> None:
+        """`policy` replaces the limits the configuration asks for (tests use small ones)."""
         self.config = config
+        clock = clock or monotonic_clock()
+        if policy is None:
+            policy = (
+                relay_policy(config.relay_person_mb, config.relay_server_mb)
+                if config.limits
+                else UNLIMITED
+            )
+        self.limits = Limits(clock, policy)
         self.rooms = Rooms(
-            clock or monotonic_clock(),
-            config.ice_servers,
-            config.max_rooms,
-            config.max_members,
+            clock, config.ice_servers, config.max_rooms, config.max_members, self.limits
         )
         self.transport = Transport(
-            self.rooms, StaticSite(config.web_root, config.dev), config.allowed_origins
+            self.rooms,
+            StaticSite(config.web_root, config.dev),
+            config.allowed_origins,
+            Visitors(config.proxy_hops),
         )
 
     async def start(self) -> bool:
@@ -83,7 +82,7 @@ def _install_signal_handlers(loop: asyncio.AbstractEventLoop, stop: asyncio.Even
 
 
 async def serve(config: ServerConfig, quiet: bool = False) -> int:
-    _configure_logging(quiet)
+    logs.configure(quiet)
     service = Service(config)
     if not await service.start():
         print(STARTUP_FAILED, file=sys.stderr, flush=True)
@@ -113,7 +112,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for item in arguments.set:
         key, separator, value = item.partition("=")
         if not separator or not key:
-            print(f"hywt: --set expects KEY=VALUE, got {item!r}", file=sys.stderr)
+            print("hywt: --set expects KEY=VALUE", file=sys.stderr)
             return 2
         values[key] = value
     config = from_environment(values)
