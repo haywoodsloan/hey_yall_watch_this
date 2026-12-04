@@ -1,0 +1,17 @@
+{
+  "name": "hey-yall-watch-this",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Development tooling only. The site in web/ ships exactly as written: no bundler, no build step.",
+  "type": "module",
+  "scripts": {
+    "lint": "eslint web tests",
+    "test:unit": "node --test \"tests/web/unit/*.test.mjs\"",
+    "test:e2e": "node --test --test-concurrency=1 \"tests/web/e2e/*.test.cjs\"",
+    "test": "npm run test:unit && npm run test:e2e"
+  },
+  "devDependencies": {
+    "eslint": "^9.0.0",
+    "playwright": "^1.63.0"
+  }
+}

@@ -132,8 +132,55 @@ const pictured = (page, name) => page.evaluate((who) => {
 	return seen.size > 1;
 }, name);
 
+// The loudest sample this page played in the next second, 0 to 1: measured after the limiter
+// every stream plays through, where the speakers would be.
+const loudness = (page) => page.evaluate(async () => {
+	const {audioContext, output} = await import('/js/engine/audio.js');
+	const context = audioContext();
+	if (!window.__hywtMeter) {
+		window.__hywtMeter = context.createAnalyser();
+		window.__hywtMeter.fftSize = 2048;
+		output(context).connect(window.__hywtMeter);
+	}
+	const samples = new Float32Array(2048);
+	let peak = 0;
+	for (let look = 0; look < 20; look++) {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		window.__hywtMeter.getFloatTimeDomainData(samples);
+		for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+	}
+	return peak;
+});
+
+// Stands in for the browser's picker with a moving picture that has a steady tone for its
+// sound, as a shared tab playing something would.
+const fakeTabWithSound = () => {
+	navigator.mediaDevices.getDisplayMedia = async () => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 1280;
+		canvas.height = 720;
+		const pen = canvas.getContext('2d');
+		let step = 0;
+		setInterval(() => {
+			pen.fillStyle = `hsl(${step % 360} 70% 40%)`;
+			pen.fillRect(0, 0, canvas.width, canvas.height);
+			pen.fillStyle = '#fff';
+			pen.fillRect((step * 9) % 1200, 300, 80, 80);
+			step++;
+		}, 33);
+		const sound = new AudioContext();
+		const tone = sound.createOscillator(), level = sound.createGain();
+		const out = sound.createMediaStreamDestination();
+		level.gain.value = 0.25;
+		tone.connect(level).connect(out);
+		tone.start();
+		return new MediaStream([canvas.captureStream(30).getVideoTracks()[0],
+			out.stream.getAudioTracks()[0]]);
+	};
+};
+
 const room = (page, read) => page.evaluate(read);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-module.exports = {WAIT_MS, create, join, launch, person, pictured, room, sleep, startServer,
-	watches, watching};
+module.exports = {WAIT_MS, create, fakeTabWithSound, join, launch, loudness, person, pictured,
+	room, sleep, startServer, watches, watching};

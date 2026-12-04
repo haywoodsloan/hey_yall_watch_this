@@ -36,7 +36,8 @@ class Person {
 			node.append(eye);
 		}
 		node.append(volume.node);
-		this.root.insertBefore(node, this.note);
+		// A screen's row sits above a microphone's, whichever started first.
+		this.root.insertBefore(node, kind === 'screen' && this.mic ? this.mic.node : this.note);
 		return {node, volume, eye, watcher, who};
 	}
 

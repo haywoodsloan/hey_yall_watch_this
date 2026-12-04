@@ -13,6 +13,8 @@ import {ScreenTile, SelfTile} from './tiles.js';
 import {toast} from './toast.js';
 
 const GAP = 8;
+// The width below which the people panel lies over the stage (app.css's narrow layout).
+const NARROW = window.matchMedia('(max-width: 860px)');
 const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
 	+ 'turn on "Also share audio" in the browser\'s picker.';
 
@@ -40,6 +42,7 @@ export class RoomView {
 		this.order = '';
 		this.laidOut = '';
 		this.busy = new Set();
+		this.peopleOver = false;
 		this.people = new People($('people-list'), () => this.render());
 		this.bind();
 	}
@@ -49,9 +52,11 @@ export class RoomView {
 		$('room-lock').addEventListener('click', () => this.openPassword());
 		$('room-leave').addEventListener('click', () => this.room && this.room.leave());
 		$('room-people-toggle').addEventListener('click', () => {
-			settings.set('people', !settings.get('people'));
+			if (NARROW.matches) this.peopleOver = !this.peopleOver;
+			else settings.set('people', !settings.get('people'));
 			this.render();
 		});
+		NARROW.addEventListener('change', () => this.render());
 		$('tool-screen').addEventListener('click', () => this.toggleScreen());
 		$('tool-mic').addEventListener('click', () => this.toggleMic());
 		$('tool-audio').addEventListener('click', () => {
@@ -95,6 +100,7 @@ export class RoomView {
 
 	open(room) {
 		this.room = room;
+		this.peopleOver = false;
 		this.clearTiles();
 		this.people.open(room);
 		this.root.hidden = false;
@@ -150,7 +156,8 @@ export class RoomView {
 		set(lock, 'title', owner ? 'Only people who know the password can join'
 			: 'This room needs a password to join');
 		set($('room-connection'), 'hidden', room.connection !== 'reconnecting');
-		const open = settings.get('people');
+		// On a narrow screen the panel covers the stage, so it opens only when asked for.
+		const open = NARROW.matches ? this.peopleOver : settings.get('people');
 		set($('people'), 'hidden', !open);
 		$('room-people-toggle').setAttribute('aria-expanded', String(open));
 		const count = room.members.size;

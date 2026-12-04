@@ -1,4 +1,4 @@
-// Lint for the site's plain ES modules. Run with `npx eslint web tests` (dev tooling only).
+// Lint for the site's plain ES modules and their tests. Run with `npm run lint`.
 const browser = Object.fromEntries([
 	'window', 'document', 'navigator', 'location', 'history', 'localStorage', 'performance',
 	'crypto', 'console', 'fetch', 'URL', 'URLSearchParams', 'Blob', 'TextEncoder', 'TextDecoder',
@@ -46,5 +46,12 @@ export default [
 	{
 		files: ['tests/**/*.mjs'],
 		languageOptions: {globals: {process: 'readonly', Buffer: 'readonly'}},
+	},
+	{
+		// The browser tests: CommonJS in Node, with functions that run inside the page.
+		files: ['tests/**/*.cjs'],
+		languageOptions: {ecmaVersion: 2023, sourceType: 'commonjs', globals: {...browser,
+			require: 'readonly', module: 'writable', __dirname: 'readonly', process: 'readonly'}},
+		rules,
 	},
 ];

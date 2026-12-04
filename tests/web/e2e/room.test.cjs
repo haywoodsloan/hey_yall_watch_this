@@ -4,7 +4,8 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
-	create, join, launch, person, pictured, room, sleep, startServer, watches, watching,
+	create, fakeTabWithSound, join, launch, loudness, person, pictured, room, sleep, startServer,
+	watches, watching,
 } = require('./helpers.cjs');
 
 let server, browser;
@@ -124,6 +125,42 @@ scene('a password set by the owner is needed to join, and its streams open', asy
 	await watches(cy.page, 'Ana');
 });
 
+scene('a screen is shared with its sound, and Stream audio turns the sound off', async () => {
+	const ana = await visit({init: fakeTabWithSound});
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	await ana.page.click('#tool-screen');
+	await watches(ben.page, 'Ana');
+	await ben.page.waitForFunction(() =>
+		[...window.__hywtTest.room().streams.watchers.values()][0].stats.audio > 20);
+	assert.ok(await loudness(ben.page) > 0.02, 'the viewer hears the screen');
+	// The sharer never hears their own share played back.
+	assert.ok(await loudness(ana.page) < 0.001, 'the sharer hears nothing');
+	// The sharer stops sending the sound; the picture carries on.
+	await ana.page.click('#tool-audio');
+	assert.equal(await ana.page.getAttribute('#tool-audio', 'aria-pressed'), 'false');
+	await sleep(1000);
+	assert.ok(await loudness(ben.page) < 0.001, 'the sound stopped');
+	const then = await watching(ben.page, 'Ana');
+	await sleep(500);
+	assert.ok((await watching(ben.page, 'Ana')).frames > then.frames);
+	await ana.page.click('#tool-audio');
+	await sleep(1000);
+	assert.ok(await loudness(ben.page) > 0.02, 'the sound is back');
+	// The viewer's own controls on the tile: mute, then the slider.
+	await ben.page.hover('.tile-frame');
+	await ben.page.locator('.tile .volume .icon-button').click();
+	await sleep(500);
+	assert.ok(await loudness(ben.page) < 0.001, 'muted here');
+	await ben.page.locator('.tile .volume input').fill('100');
+	await sleep(500);
+	const normal = await loudness(ben.page);
+	await ben.page.locator('.tile .volume input').fill('300');
+	await sleep(500);
+	assert.ok(await loudness(ben.page) > normal * 1.5, 'louder past 100%');
+});
+
 scene('anyone can talk: a microphone is heard, muted and turned up to 500%', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
@@ -131,6 +168,7 @@ scene('anyone can talk: a microphone is heard, muted and turned up to 500%', asy
 	await join(ben.page, 'Ben');
 	await ben.page.click('#tool-mic');
 	await watches(ana.page, 'Ben', 'mic');
+	assert.ok(await loudness(ana.page) > 0.01, 'the voice is heard');
 	assert.equal(await ana.page.locator('.tile').count(), 0, 'a voice has no tile');
 	const row = ana.page.locator('.person', {hasText: 'Ben'}).locator('.person-row');
 	await row.locator('input[type=range]').fill('500');
