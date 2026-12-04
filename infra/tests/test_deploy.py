@@ -144,3 +144,14 @@ def test_the_dockerfile_the_script_names_exists_and_serves_the_site() -> None:
     # The app's port in Terraform is the port the image listens on.
     terraform = (deploy.HERE / "main.tf").read_text()
     assert "HYWT_PORT=8080" in text and "target_port                = 8080" in terraform
+
+
+def test_the_provider_lock_is_committed_for_every_platform_people_deploy_from() -> None:
+    # Without it `terraform init` writes one, the tree counts as changed, and the image tag
+    # gains a timestamp instead of naming the commit alone.
+    lock = (deploy.HERE / ".terraform.lock.hcl").read_text()
+    for provider in ("hashicorp/azurerm", "hashicorp/random"):
+        block = lock.split(f'provider "registry.terraform.io/{provider}"')[1].split("}")[0]
+        # One h1 checksum per platform: Windows, Linux, and macOS on both kinds of chip.
+        assert block.count('"h1:') == 4, provider
+        assert '"zh:' in block, provider
