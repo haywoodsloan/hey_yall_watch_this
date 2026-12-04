@@ -22,6 +22,9 @@ const done = async () => {
 	await Promise.all(open.splice(0).map((visitor) => visitor.close()));
 	assert.deepEqual(errors, [], 'no page threw');
 };
+// The red relay markers a page shows now, by their text.
+const relayFlags = (page, selector = '.relay-flag') =>
+	page.locator(`${selector}:not([hidden])`).allTextContents();
 const scene = (name, run) => test(name, async () => {
 	try {
 		await run();
@@ -74,6 +77,9 @@ scene('a shared screen reaches a viewer peer to peer, sealed, and is drawn', asy
 		const tile = document.querySelector('.tile.mine');
 		return tile && /1 person watching/.test(tile.textContent);
 	});
+	// Nothing goes through the server, so nobody is shown the relay marker.
+	assert.deepEqual(await relayFlags(ben.page), []);
+	assert.deepEqual(await relayFlags(ana.page), []);
 	// A large tile asks for the full-quality picture.
 	await ben.page.waitForFunction(() => {
 		const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
@@ -85,16 +91,35 @@ scene('a shared screen reaches a viewer peer to peer, sealed, and is drawn', asy
 	assert.ok(await ben.page.isVisible('#stage-empty'));
 });
 
-scene('a viewer without WebRTC watches through the server relay', async () => {
+scene('a viewer without WebRTC watches through the server relay, marked in red', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
 	await ana.page.click('#tool-screen');
+	await ana.page.click('#tool-mic');
 	const cy = await visit({hash: code, init: () => { delete window.RTCPeerConnection; }});
 	await join(cy.page, 'Cy');
 	await watches(cy.page, 'Ana', 'screen', 'relay');
+	await watches(cy.page, 'Ana', 'mic', 'relay');
 	assert.ok(await pictured(cy.page, 'Ana'));
-	await cy.page.waitForFunction(() => /via server/.test(
-		document.querySelector('.tile-name').textContent));
+	// The viewer is told on the tile, and under each relayed stream's controls.
+	await cy.page.waitForFunction(() =>
+		document.querySelectorAll('.relay-flag:not([hidden])').length === 3);
+	assert.deepEqual(await relayFlags(cy.page, '.tile-relay'), ['Relayed']);
+	assert.deepEqual(await relayFlags(cy.page, '.person-relay'),
+		['Relayed through the server', 'Relayed through the server']);
+	const [red, green, blue] = await cy.page.$eval('.tile-relay', (node) =>
+		getComputedStyle(node).backgroundColor.match(/\d+/g).map(Number));
+	assert.ok(red > 150 && green < 80 && blue < 80, 'the marker is red');
+	// The sharer is told too: on their own tile, and in their own entry for the mic as well.
+	await ana.page.waitForFunction(() =>
+		document.querySelectorAll('.relay-flag:not([hidden])').length === 2);
+	assert.deepEqual(await relayFlags(ana.page, '.tile-relay'), ['Relayed to 1']);
+	assert.deepEqual(await relayFlags(ana.page, '.person-relay'),
+		['The server relays your screen to 1 person and your mic to 1 person']);
+	// The marker goes when the relayed viewer does.
+	await cy.close();
+	await ana.page.waitForFunction(() =>
+		document.querySelectorAll('.relay-flag:not([hidden])').length === 0);
 });
 
 scene('a password set by the owner is needed to join, and its streams open', async () => {

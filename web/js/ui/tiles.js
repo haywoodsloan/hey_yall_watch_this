@@ -4,6 +4,7 @@
 import {WORLD_HEIGHT, WORLD_WIDTH} from '../engine/ladder.js';
 import {el, icon, iconButton, set} from './dom.js';
 import {DEFAULT_ASPECT, contain} from './grid.js';
+import {people, relayFlag, relayedToYou} from './relay.js';
 import {volumeControl} from './volume.js';
 
 const toggleFullscreen = (node) => {
@@ -15,12 +16,12 @@ const toggleFullscreen = (node) => {
 class Tile {
 	constructor(className) {
 		this.label = el('span');
-		this.badge = el('span', {className: 'tile-badge'});
+		this.relay = relayFlag('tile-relay');
 		this.wait = el('div', {className: 'tile-wait'});
 		this.bar = el('div', {className: 'tile-bar'});
 		this.expand = iconButton('expand', 'Full screen', () => toggleFullscreen(this.root));
 		this.frame = el('div', {className: 'tile-frame'}, this.wait,
-			el('div', {className: 'tile-name'}, this.label, this.badge), this.bar);
+			el('div', {className: 'tile-name'}, this.label), this.relay.node, this.bar);
 		this.root = el('div', {className}, this.frame);
 		this.root.addEventListener('dblclick', () => toggleFullscreen(this.root));
 		// Two quick clicks on a control are two clicks, not a request for full screen.
@@ -41,6 +42,12 @@ class Tile {
 		this.root.style.height = `${height}px`;
 		this.frame.style.width = `${Math.floor(drawn.width)}px`;
 		this.frame.style.height = `${Math.floor(drawn.height)}px`;
+	}
+
+	// The red marker in the tile's corner; an empty label takes it away.
+	relayed(label, title) {
+		this.relay.show(label, title);
+		this.frame.classList.toggle('relayed', !!label);
 	}
 
 	remove() {
@@ -80,7 +87,7 @@ export class ScreenTile extends Tile {
 	update(name) {
 		const watcher = this.watcher;
 		set(this.label, 'textContent', name);
-		set(this.badge, 'textContent', watcher.path === 'relay' && watcher.live ? 'via server' : '');
+		this.relayed(watcher.path === 'relay' ? 'Relayed' : '', relayedToYou(`${name}'s screen`));
 		// A stream that drops keeps its last picture up while it comes back.
 		if (watcher.live) this.seen = true;
 		set(this.wait, 'textContent', watcher.live ? '' : this.seen ? 'Reconnecting…' : 'Connecting…');
@@ -109,9 +116,12 @@ export class SelfTile extends Tile {
 
 	sized() { /* nothing to ask for: the picture is already here */ }
 
-	update(viewers, sound) {
+	// `viewers` is everyone watching; `relayed` of them get it through the server's relay.
+	update(viewers, sound, relayed) {
 		const watching = viewers === 1 ? '1 person watching' : `${viewers} people watching`;
 		set(this.note, 'textContent', `${watching}${sound ? '' : ' · no sound sent'}`);
+		this.relayed(relayed ? `Relayed to ${relayed}` : '', `The server is passing your screen `
+			+ `to ${people(relayed)} who could not connect to you directly.`);
 		// The preview stops playing when it is moved between the stage and the parking spot.
 		if (this.capture.el.paused && !this.capture.stopped) this.capture.el.play().catch(() => {});
 	}
