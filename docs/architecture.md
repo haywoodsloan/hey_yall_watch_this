@@ -147,13 +147,18 @@ both hidden and muted is not received.
 Volume runs from 0% to 500% per stream. Everything plays through a limiter so 500% is loud
 instead of clipped.
 
-A stream that goes through the relay is marked in red (`ui/relay.js`), because direct is
-better and the relay spends the server's bandwidth. A viewer sees "Relayed" on the screen's
-tile and under that stream's controls in the people panel, which is where a relayed
-microphone shows. The sharer sees how many people the relay serves for them, on their own
-tile and in their own entry: the relay tells a sharer its audience, and the engine reports it
-as `relayed`. Each page knows only its own links, so nobody is shown how other people's
-streams reach each other.
+A stream that reaches someone through the relay gets one red "Relayed" badge
+(`ui/relay.js`), because direct is better and the relay spends the server's bandwidth. Only
+the viewer on the relayed end sees it: on the screen's tile, and beside the sharer's name in
+the people panel, which is where a relayed microphone shows. The sharer is shown nothing.
+It is the viewer's connection to the sharer that could not be made, and each page knows
+only its own links.
+
+Resting the pointer on the badge, moving the keyboard's focus to it, or tapping it opens a
+note (`ui/tip.js`) that says what being relayed means, why it happens and what to try. The
+words come from `ui/relay-help.js`, and differ for a browser that has no WebRTC at all. The
+note is one floating element placed by script inside the window, and it moves into whatever
+is full screen so that it still shows there.
 
 ## Encryption
 
@@ -206,12 +211,12 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay and the real listener (84 tests with
+- `server/tests` drive rooms, the relay and the real listener (90 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's.
 - `tests/web/unit` cover the pure modules with `node --test`: the key exchange played
-  between pages over a message hub, the cryptography, the grid, quality stepping and the
-  playback timing maths.
+  between pages over a message hub, the cryptography, the grid, quality stepping, the
+  playback timing maths and the relay badge's words.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, passwords,
   sound on and off, volume, the grid, hiding, self view, key changes when someone leaves,

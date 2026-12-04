@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -202,6 +203,29 @@ def test_the_dockerfile_the_script_names_exists_and_serves_the_site() -> None:
     # The script looks for the app in Terraform's state under this address.
     kind, name = deploy.APP.split(".")
     assert f'resource "{kind}" "{name}"' in terraform
+
+
+def test_the_app_is_given_only_settings_the_server_reads() -> None:
+    from hywt.config import DEFAULTS
+
+    terraform = (deploy.HERE / "main.tf").read_text()
+    names = set(re.findall(r'name\s*=\s*"(HYWT_[A-Z_]+)"', terraform))
+    assert "HYWT_ALLOWED_ORIGINS" in names
+    assert names <= set(DEFAULTS)
+
+
+def test_the_site_warns_about_its_cost_and_keeps_logs_inside_the_free_allowance() -> None:
+    terraform = (deploy.HERE / "main.tf").read_text()
+    assert 'resource "azurerm_consumption_budget_resource_group" "site"' in terraform
+    variables = (deploy.HERE / "variables.tf").read_text()
+
+    def default(name: str) -> float:
+        block = variables.split(f'variable "{name}"')[1].split("\nvariable ")[0]
+        return float(re.search(r"default\s*=\s*(\S+)", block).group(1))
+
+    assert default("budget") > 0
+    # A month of logs at the daily cap stays inside the 5 GB that is free.
+    assert 0 < default("log_daily_gb") * 31 <= 5
 
 
 def test_the_provider_lock_is_committed_for_every_platform_people_deploy_from() -> None:

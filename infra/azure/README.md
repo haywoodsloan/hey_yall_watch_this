@@ -10,14 +10,36 @@ signaling WebSocket and the media relay. [Why Azure](../../docs/architecture.md#
 | Resource group `<name>-rg` | Holds the rest; deleting it removes the site. |
 | Container registry (Basic) | Stores the site's image. |
 | Managed identity with `AcrPull` | Lets the app pull that image without a password. |
-| Log Analytics workspace | The app's logs, kept 30 days. |
+| Log Analytics workspace | The app's logs, kept 30 days, at most 0.15 GB a day. |
+| Budget `<name>-monthly` | Emails the resource group's owners as its cost nears $50 a month. |
 | Container Apps environment | The consumption-plan environment the app runs in. |
 | Container app `<name>` | The site: 0.5 vCPU, 1 GiB, HTTPS ingress to port 8080. |
 
 The app runs **exactly one replica, always on**. Rooms live in the server's memory, so a
 second replica would split a room's people between two servers, and scaling to zero would
-end rooms whose only activity is WebSockets held open. That makes the cost a small always-on
-container plus the Basic registry; check the Azure pricing calculator for your region.
+end rooms whose only activity is WebSockets held open.
+
+## What it costs
+
+Check the Azure pricing calculator for your region; these are the parts.
+
+- **The container and the registry** cost about the same every month: one always-on
+  container (`cpu`, `memory`) and a Basic registry.
+- **Outbound data** is billed per GB (about $0.09 in East US 2 in late 2026) and is the part
+  that grows with use. Streams between browsers never touch the server. A stream the server
+  relays, for someone who cannot connect directly, is sent from it once per relayed viewer:
+  about 2.8 GB an hour at 1080p60. Nothing limits it.
+- **Logs** are free up to 5 GB a month, and the workspace takes no more than that.
+
+Two settings in [variables.tf](variables.tf) watch the cost:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `budget` | `50` | A monthly amount for this resource group. Its owners get an email at 50, 80 and 100 percent, and when the month is forecast to pass it. `0` leaves it out. |
+| `budget_emails` | none | Other addresses for those emails. |
+| `log_daily_gb` | `0.15` | The most log data taken in a day, which keeps a month inside the free 5 GB. |
+
+The budget only warns: Azure does not stop anything when it is passed.
 
 ## Deploy
 

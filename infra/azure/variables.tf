@@ -51,6 +51,29 @@ variable "max_members" {
   default     = 16
 }
 
+variable "log_daily_gb" {
+  description = "The most log data the workspace takes in a day, in GB. The default keeps a month inside the 5 GB that is free. -1 means no limit."
+  type        = number
+  default     = 0.15
+}
+
+variable "budget" {
+  description = "A monthly amount, in the subscription's currency, for this site's resource group. Its owners get an email at 50, 80 and 100 percent, and when the month is forecast to pass it. It only warns. 0 leaves the alert out."
+  type        = number
+  default     = 50
+
+  validation {
+    condition     = var.budget >= 0
+    error_message = "Use 0 for no alert, or a positive amount."
+  }
+}
+
+variable "budget_emails" {
+  description = "Other addresses to email with the budget's alerts, besides the resource group's owners. Set them in a terraform.tfvars file, which git ignores."
+  type        = list(string)
+  default     = []
+}
+
 variable "extra_origins" {
   description = "Other origins whose pages may use this server, such as a custom domain (https://watch.example.com). The app's own address is always allowed."
   type        = list(string)
