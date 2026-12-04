@@ -1,0 +1,57 @@
+// Lint for the site's plain ES modules and their tests. Run with `npm run lint`.
+const browser = Object.fromEntries([
+	'window', 'document', 'navigator', 'location', 'history', 'localStorage', 'performance',
+	'crypto', 'console', 'fetch', 'URL', 'URLSearchParams', 'Blob', 'TextEncoder', 'TextDecoder',
+	'WebSocket', 'Worker', 'MessageChannel', 'RTCPeerConnection', 'AudioContext',
+	'AudioWorkletNode', 'MediaStream', 'MediaStreamTrackProcessor', 'VideoEncoder',
+	'VideoDecoder', 'AudioEncoder', 'AudioDecoder', 'EncodedVideoChunk', 'EncodedAudioChunk',
+	'VideoFrame', 'AudioData', 'createImageBitmap', 'requestAnimationFrame',
+	'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+	'queueMicrotask', 'atob', 'btoa', 'globalThis', 'ResizeObserver', 'HTMLElement', 'Event',
+	'CustomEvent', 'EventTarget', 'AbortController', 'structuredClone', 'getComputedStyle',
+	'matchMedia',
+].map((name) => [name, 'readonly']));
+const worker = {postMessage: 'readonly', close: 'readonly', onmessage: 'writable', self: 'readonly'};
+const worklet = {
+	AudioWorkletProcessor: 'readonly', registerProcessor: 'readonly', currentFrame: 'readonly',
+	sampleRate: 'readonly',
+};
+const rules = {
+	'no-undef': 'error',
+	'no-unused-vars': ['error', {args: 'none', caughtErrors: 'none'}],
+	'no-import-assign': 'error',
+	'no-const-assign': 'error',
+	'no-dupe-keys': 'error',
+	'no-unreachable': 'error',
+	'no-redeclare': 'error',
+	'prefer-const': 'error',
+	eqeqeq: ['error', 'always'],
+};
+
+export default [
+	{ignores: ['node_modules/**', '.venv/**']},
+	{
+		files: ['web/**/*.js', 'tests/**/*.mjs', 'tests/**/*.js'],
+		languageOptions: {ecmaVersion: 2023, sourceType: 'module', globals: browser},
+		rules,
+	},
+	{
+		files: ['web/**/*.worker.js'],
+		languageOptions: {globals: {...browser, ...worker}},
+	},
+	{
+		files: ['web/**/*.worklet.js'],
+		languageOptions: {globals: worklet},
+	},
+	{
+		files: ['tests/**/*.mjs'],
+		languageOptions: {globals: {process: 'readonly', Buffer: 'readonly'}},
+	},
+	{
+		// The browser tests: CommonJS in Node, with functions that run inside the page.
+		files: ['tests/**/*.cjs'],
+		languageOptions: {ecmaVersion: 2023, sourceType: 'commonjs', globals: {...browser,
+			require: 'readonly', module: 'writable', __dirname: 'readonly', process: 'readonly'}},
+		rules,
+	},
+];

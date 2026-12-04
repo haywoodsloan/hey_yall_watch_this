@@ -1,0 +1,229 @@
+# How it works
+
+Hey Y'all Watch This is a static page and one small server. The page captures, encodes,
+encrypts and plays everything; the server introduces browsers to each other and, when two of
+them cannot connect directly, passes their sealed bytes along.
+
+```
+   sharer's browser                                  viewer's browser
+  ┌────────────────────┐   WebRTC data channel     ┌────────────────────┐
+  │ capture → encode   │ ════════════════════════▶ │ open → decode      │
+  │ (WebCodecs worker) │   (direct, or through a   │ → canvas + speakers│
+  │ → seal (AES-GCM)   │    viewer that forwards)  │                    │
+  └─────────┬──────────┘                           └─────────▲──────────┘
+            │  wss://…/media  (fallback: the relay)          │
+            └──────────────────▶ ┌────────┐ ─────────────────┘
+               wss://…/ws        │ server │    wss://…/ws
+            ◀──── signaling ───▶ │ (hywt) │ ◀──── signaling ───▶
+                                 └────────┘
+```
+
+## Hosting
+
+The site needs a server: something has to hold the room's roster, check passwords, carry
+the WebRTC handshakes, and relay streams for people whose networks block peer-to-peer
+connections. GitHub Pages only serves files, so by itself it cannot host this. Azure
+Container Apps runs the server as one container that also serves the page, which keeps
+everything on one HTTPS address: no cross-origin setup, one thing to deploy, and WebSockets
+work through its ingress as they are.
+
+The page itself has no build step and no server-side rendering, so it *could* be served
+from Pages with the server on Azure ([how](../infra/azure/README.md#hosting-the-page-somewhere-else)).
+Serving both from the container is simpler and is what `infra/azure` sets up.
+
+Rooms live in the server's memory. That keeps the server tiny and means there is no
+database, but it also means one replica (see [limits](#limits)).
+
+## The server (`server/hywt`)
+
+Python on the `websockets` library, one process, one port.
+
+| Module | What it does |
+| --- | --- |
+| `transport.py` | The listener: static files over HTTP, `/ws` and `/media` WebSockets, `/healthz`. |
+| `rooms.py` | Rooms, members, the owner, passwords, resume after a dropped socket. |
+| `media_signal.py` | Which WebRTC handshakes may pass between which members. |
+| `media_relay.py` | The relay: tickets, the two video layers, the keyframe cache, slow viewers. |
+| `protocol.py` | Constants, validators and JSON framing shared with the page. |
+| `static.py` | The site's files from memory, with a strict Content-Security-Policy. |
+| `config.py`, `app.py` | Settings and the process entry point. |
+
+### Signaling (`/ws`, JSON)
+
+| From the page | Meaning |
+| --- | --- |
+| `create {v, name, pub}` | Start a room. `pub` is the member's ECDH public key. |
+| `join {v, room, name, pub, auth?, resume?}` | Join one; `auth` proves the password, `resume` takes a held place back. |
+| `set_password {auth \| null}` | Owner only: set, change or remove the password. |
+| `key {to, box}` / `key_request` | A sealed key box for one member; a member asking the owner for one. |
+| `media_ticket {sharer, kind, role}` | Ask for a one-use relay ticket to share or watch a stream. |
+| `media_signal {sharer, kind, to, signal, …}` | A WebRTC offer, answer or candidate, or `relay`, `end`, `forward`. |
+| `ping`, `leave` | Keep-alive; leave for good. |
+
+The server answers with `welcome` (the roster, the streams being shared, STUN servers, a
+resume token), and broadcasts `member_joined`, `member_left`, `member_away`, `room` (owner
+and whether it is locked) and `stream` (someone started or stopped sharing).
+
+A stream is named by **who shares it and what kind it is**: `screen` or `mic`. Each member
+can share one of each.
+
+A socket that drops without a goodbye keeps its place for 30 seconds; the page reconnects
+with its resume token and carries on with the same id and streams.
+
+### Passwords
+
+The password never leaves the browser. The page stretches it with PBKDF2-SHA256 (200,000
+rounds, salted with the room code) and derives two independent values with HKDF:
+
+- `auth`, a verifier. The server stores only its SHA-256 and compares it on each join. After
+  ten wrong tries within a minute, further tries at that room are refused until the minute
+  has passed.
+- `kex`, which the server never sees. It salts the key exchange below, so a server (or
+  anyone who got past it) that does not know the password cannot read the room's keys.
+
+### The relay (`/media`, binary)
+
+A relay connection opens with a ticket from signaling, then carries messages that start
+`[version][kind][flags]`. The relay reads nothing past that header: it forwards a sharer's
+configuration, video and sound messages to the viewers of that stream, keeps everything
+since the last keyframe so a late viewer starts at once, and lets a viewer that falls behind
+skip video (never sound) until the next keyframe. Bodies are sealed, so it could not read
+them if it tried.
+
+## The page (`web/js`)
+
+Plain ES modules, loaded as they are. A strict CSP (`script-src 'self'`, no inline script or
+style) is why workers and the audio worklet are separate files.
+
+| Module | What it does |
+| --- | --- |
+| `main.js` | Lobby until in a room, then the room; the 50 ms upkeep tick and the draw loop. |
+| `room.js` | One membership: signaling, the roster, the keys, captures, streams. |
+| `net/signaling.js` | The signaling socket, with reconnect and resume. |
+| `room-keys.js`, `crypto/keys.js` | The room's secrets and the boxes that carry them. |
+| `streams.js` | A share link per capture and a watch link per stream others share. |
+| `return.js` | Trying the direct route again after falling back to the relay. |
+| `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
+| `capture.js` | The browser's screen picker and the microphone. |
+| `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality. |
+| `engine/` | The streaming engine (below). |
+| `ui/` | The lobby, the stage and its tiles, the people panel, the toolbar. |
+
+### The engine (`web/js/engine`)
+
+- **Sharing** (`share.js`, `encoder.worker.js`, `tap.worklet.js`). A worker encodes the
+  screen with WebCodecs (H.264, else VP8 or VP9) into two layers: a small one, at most
+  960x540 at 30 frames a second, and a full one at the sharer's chosen quality (up to
+  1440p60) that is only encoded while a viewer's tile is big enough to want it. Sound is
+  tapped by an AudioWorklet and encoded as Opus. Where the browser can hand a track's frames
+  to a worker, a hidden or minimised tab keeps sharing. Nothing is encoded while nobody
+  watches, and a still screen is re-sent twice a second so a newcomer gets a picture.
+- **Watching** (`watch.js`, `timing.js`, `sync.js`). Decodes with WebCodecs, plays sound
+  through one shared `AudioContext`, and draws each picture on the tile's canvas when the
+  sound clock says it is due, so picture and sound stay together. Viewers of one screen
+  play in step with each other: they measure their clock offset to the sharer and agree on
+  a shared delay between 150 and 500 ms.
+- **Direct links** (`direct.js`, `joins.js`, `capacity.js`). A viewer first connects to the
+  sharer with a WebRTC data channel (STUN only, no TURN). A sharer serves three viewers
+  itself; beyond that it names viewers that are keeping up, and newcomers connect to one of
+  those instead. A forwarder passes on the sealed messages it receives without decoding
+  them for its own viewers, so the audience grows as a tree up to five hops deep. The
+  sharer measures its upload and rebalances the tree; a viewer whose source leaves moves to
+  another and keeps its picture.
+- **Voices** are small, so a microphone skips the tree: its sharer sends it straight to
+  every listener, with a shorter playback delay.
+- **Fallback.** A viewer that cannot connect directly within eight seconds, or whose
+  browser has no WebRTC, watches through the server's relay, and tries the direct route
+  again later.
+
+### What the stage does
+
+Tiles share one cell size. For every possible number of columns the page works out how
+large each screen would be drawn, keeping its own shape, and picks the layout that draws
+them largest (`ui/grid.js`). A tile drawn larger than 960x540 device pixels asks for the
+full-quality layer; a hidden screen's picture is not decoded at all, and a stream that is
+both hidden and muted is not received.
+
+Volume runs from 0% to 500% per stream. Everything plays through a limiter so 500% is loud
+instead of clipped.
+
+## Encryption
+
+Every picture and sound message is sealed in the browser with AES-256-GCM before it leaves,
+and opened only in the viewers' browsers. Forwarders and the relay pass sealed bytes.
+
+- **Room secrets.** The room holds up to three 32-byte secrets, each with an id. The key
+  for one stream is derived from a secret with HKDF, bound to that stream's kind and
+  sharer, so bytes replayed onto another stream never open.
+- **Who hands them out.** The owner (the present member with the lowest id). It makes the
+  first secret and sends each joiner a **key box**: the secrets sealed under a key from an
+  ECDH exchange (P-256, a fresh key pair per visit) between owner and joiner, salted with
+  `kex` from the password.
+- **When they change.** Whenever someone leaves or the password changes, the owner makes a
+  new secret and sends it to everyone who remains, sealed under a secret they already hold.
+  Shares switch to it a moment later. Someone who left cannot open what is shared next.
+- **When the owner changes.** The next owner carries on with the secrets it holds. If the
+  owner's connection only dropped, whoever stood in hands back what changed when it
+  returns.
+- **Repair.** A viewer whose keys do not open a stream asks the owner again; an owner in
+  that spot starts everyone over with a new secret.
+
+What that does and does not promise:
+
+- With a password, the server cannot read the keys, even if it tampered with the public
+  keys it passes along, because it does not know `kex`.
+- Without a password, the exchange protects against a server that only watches. A server
+  that actively swapped public keys could put itself in the middle. Set a password, shared
+  by some other channel, for rooms where that matters.
+- The server always knows who is in a room, their names, who shares and when, and, for
+  relayed streams, how much data flows.
+- Anyone in the room can record what they can see. A member also holds the room's secrets,
+  so the protection is against outsiders, not against the people invited.
+
+## Where the code came from
+
+The streaming engine and the relay are ports of
+[Untitled Friends Game](https://github.com/haywoodsloan/untitled-friends-game)'s media
+code. None of the game's UI came across.
+
+| Here | From the game | What changed |
+| --- | --- | --- |
+| `web/js/engine/*` | `scripts/media/web_media_*.gd` (JavaScript embedded in GDScript) | Split into ES modules; pictures draw to a canvas instead of a game texture; a voice mode for microphones; the venue's song mode, drink effects and game hooks removed. |
+| `web/js/engine/ladder.js`, `auto-quality.js` | `media_quality.gd`, `media_auto_quality.gd` | Rewritten in JavaScript, same ladder and thresholds. |
+| `web/js/streams.js`, `return.js` | `media_relay_links.gd`, `media_return.gd` | One share and watch per (sharer, kind) instead of one per venue. |
+| `web/js/capture.js` | `web_local_media.gd` | Screen capture kept; file playback dropped; microphone added. |
+| `web/js/crypto/keys.js`, `room-keys.js` | `media_keys.gd` | The game sent secrets over its own encrypted host links; here the owner hands them out in ECDH boxes, with epochs and hand-back. |
+| `server/hywt/media_relay.py`, `media_signal.py` | `server/coordinator/media_relay.py`, `media_signal.py` | Streams named by sharer and kind instead of venue. |
+| `server/hywt/rooms.py`, `transport.py` | New, in the coordinator's style | Rooms with passwords and an owner in place of the game's host selection; also serves the site. |
+
+## Testing
+
+- `server/tests` drive rooms, the relay and the real listener (84 tests with
+  `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
+  constants or the media wire differs from the server's.
+- `tests/web/unit` cover the pure modules with `node --test`: the key exchange played
+  between pages over a message hub, the cryptography, the grid, quality stepping and the
+  playback timing maths.
+- `tests/web/e2e` open several Chromium pages in one room through the real server, with
+  Chromium's fake screen and microphone: direct, forwarded and relayed watching, passwords,
+  sound on and off, volume, the grid, hiding, self view, key changes when someone leaves,
+  an owner leaving, and a dropped connection resuming.
+
+Three globals exist only for those tests: `__hywtTest` (the page exposes its room),
+`__hywtMediaDirectLimit` and `__hywtMediaForwardLimit` (lower the fan-out so a small room
+exercises forwarding).
+
+## Limits
+
+- **One server, in memory.** A restart or a new deployment ends open rooms; people land on
+  the front page and start again. Spreading rooms over several replicas would need shared
+  state and is not built.
+- **No TURN server.** Two browsers that cannot reach each other directly use the relay,
+  which costs the server bandwidth: a relayed 1080p60 viewer is about 6 Mbit/s.
+- **Chrome and Edge first.** Sharing a tab's or screen's sound, and sharing from a hidden
+  tab, rely on Chromium features. Other browsers have not been tested.
+- **Each stream is its own connection.** Watching five screens and five microphones opens
+  ten peer connections. Fine for a room of friends, not for a conference.
+- **An owner trusts a newer key set from any member**, which is how a stand-in hands the
+  room back. A misbehaving member could use that to disrupt streams (not to read anything
+  they could not already).

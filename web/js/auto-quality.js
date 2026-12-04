@@ -1,0 +1,120 @@
+// Steps a share's full layer down the quality ladder while the sharer's upload or encoder
+// cannot keep up with its large-tile viewers, and back toward the sharer's choice once it can.
+// `tick` takes each update's choice and the share's stats and returns the rung for the link:
+// never above the choice, never below the small layer's 540p30.
+//
+// The share's link counts the full-layer pictures it lost (`quality.lost`): pictures its
+// encoding worker had no room for, with the encoder's queue full or the relay socket backed
+// up, and pictures every direct large-tile viewer fell behind for. Each LOOK_SECONDS look is
+// strained when at least MIN_PICTURES were made or lost and more than LOST_SHARE of them were
+// lost. STRAIN_LOOKS strained looks in a row drop a rung (one bad second spans at most two
+// looks, so it never drops one), and `onLowered` tells the sharer. A new rung is left alone
+// for SETTLE_SECONDS while its encoder starts. CALM_SECONDS of looks unstrained climb a rung
+// back; a drop before a climb has stayed calm that long doubles the wait, up to
+// CALM_MOST_SECONDS. A look with fewer pictures (a still screen, nobody watching large) says
+// nothing, and a full layer already no larger than the small layer's never drops.
+// Ported from Untitled Friends Game (scripts/media/media_auto_quality.gd).
+
+import {RUNGS, WORLD} from './engine/ladder.js';
+
+export const LOOK_SECONDS = 1, MIN_PICTURES = 10, LOST_SHARE = 0.1, STRAIN_LOOKS = 3;
+export const SETTLE_SECONDS = 2, CALM_SECONDS = 10, CALM_MOST_SECONDS = 80;
+
+// Whether the share's full layer is already no larger and no faster than the small layer's,
+// which a smaller rung cannot shrink.
+export const atFloor = (rung, stats) => {
+	if (rung >= WORLD) return true;
+	const quality = stats.quality || {}, world = RUNGS[WORLD];
+	if (!(quality.width > 0)) return false;
+	return quality.width <= world.width && quality.height <= world.height
+		&& quality.rate <= world.framerate;
+};
+
+export class AutoQuality {
+	constructor() {
+		// The rung below the choice this share stepped down to, or -1 at the choice.
+		this.cap = -1;
+		this.choice = -1;
+		this.onLowered = () => {};
+		this.reset();
+	}
+
+	reset() {
+		this.cap = -1;
+		this.settle = SETTLE_SECONDS;
+		this.look = 0;
+		this.from = {lost: 0, frames: 0};
+		this.streak = 0;
+		this.quiet = 0;
+		this.calm = CALM_SECONDS;
+		this.climbed = false;
+	}
+
+	// The rung for the share's link after `delta` seconds: `choice`, or below it while the
+	// share steps down. `stats` is the share link's stats, or null while nothing is shared.
+	tick(delta, choice, stats) {
+		if (!stats || choice !== this.choice) {
+			this.reset();
+			this.choice = choice;
+		}
+		if (!stats) return choice;
+		const rung = Math.max(choice, this.cap);
+		this.settle -= delta;
+		if (this.settle > 0) {
+			this.startLook(stats);
+			return rung;
+		}
+		this.look += delta;
+		if (this.look < LOOK_SECONDS) return rung;
+		return this.judge(rung, stats);
+	}
+
+	// Ends a look at `rung`: STRAIN_LOOKS strained looks in a row drop a rung, and a calm wait
+	// climbs one back toward the choice.
+	judge(rung, stats) {
+		const lost = Math.max(stats.quality.lost - this.from.lost, 0);
+		const made = Math.max(stats.fullFrames - this.from.frames, 0);
+		const looked = this.look;
+		this.startLook(stats);
+		if (made + lost < MIN_PICTURES) {
+			this.streak = 0;
+			return rung;
+		}
+		if (lost > (made + lost) * LOST_SHARE) {
+			this.quiet = 0;
+			this.streak++;
+			if (this.streak < STRAIN_LOOKS) return rung;
+			this.streak = 0;
+			return this.drop(rung, stats);
+		}
+		this.streak = 0;
+		this.quiet += looked;
+		if (this.quiet < this.calm) return rung;
+		if (this.cap <= this.choice) {
+			this.climbed = false;
+			return rung;
+		}
+		this.quiet = 0;
+		this.climbed = true;
+		this.cap = this.cap - 1 > this.choice ? this.cap - 1 : -1;
+		this.settle = SETTLE_SECONDS;
+		return Math.max(this.choice, this.cap);
+	}
+
+	drop(rung, stats) {
+		if (this.climbed) {
+			this.climbed = false;
+			this.calm = Math.min(this.calm * 2, CALM_MOST_SECONDS);
+		}
+		if (atFloor(rung, stats)) return rung;
+		this.cap = rung + 1;
+		this.settle = SETTLE_SECONDS;
+		this.onLowered(this.cap);
+		return this.cap;
+	}
+
+	startLook(stats) {
+		this.look = 0;
+		this.from = {lost: stats.quality.lost, frames: stats.fullFrames};
+	}
+}

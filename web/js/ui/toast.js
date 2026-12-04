@@ -1,0 +1,20 @@
+// Short messages along the bottom of the page: what just happened, or what went wrong.
+
+import {$, el} from './dom.js';
+
+const SHOWN_MS = 5000, MOST = 4;
+
+export const toast = (text, bad = false) => {
+	const host = $('toasts');
+	if (!host || !text) return;
+	// The same message twice in a row is said once.
+	const last = host.lastElementChild;
+	if (last && last.textContent === text && !last.classList.contains('leaving')) return;
+	const node = el('div', {className: bad ? 'toast bad' : 'toast', text});
+	host.append(node);
+	while (host.children.length > MOST) host.firstElementChild.remove();
+	setTimeout(() => {
+		node.classList.add('leaving');
+		setTimeout(() => node.remove(), 300);
+	}, SHOWN_MS);
+};

@@ -1,0 +1,338 @@
+// The room page: the stage of tiled screens, the people panel, the bar of things this person
+// can share, and the room's code, invite link and password along the top.
+
+import {canShareMic, canShareScreen} from '../capture.js';
+import {audioContext, resumeAudio} from '../engine/audio.js';
+import {RUNGS} from '../engine/ladder.js';
+import {settings} from '../settings.js';
+import {streamKey} from '../streams.js';
+import {$, el, set, swap} from './dom.js';
+import {bestGrid} from './grid.js';
+import {People} from './people.js';
+import {ScreenTile, SelfTile} from './tiles.js';
+import {toast} from './toast.js';
+
+const GAP = 8;
+// The width below which the people panel lies over the stage (app.css's narrow layout).
+const NARROW = window.matchMedia('(max-width: 860px)');
+const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
+	+ 'turn on "Also share audio" in the browser\'s picker.';
+
+// Why a capture could not start, or '' when the person just closed the picker.
+const captureTrouble = (error, what) => {
+	const name = error && error.name;
+	if (name === 'NotAllowedError' || name === 'AbortError') {
+		return what === 'mic' ? 'The microphone is blocked for this site. Allow it in the '
+			+ 'browser\'s address bar and try again.' : '';
+	}
+	if (name === 'NotFoundError') {
+		return what === 'mic' ? 'No microphone was found.' : 'Nothing to share was found.';
+	}
+	return what === 'mic' ? 'The microphone could not be opened.'
+		: 'That could not be shared. Try another window or tab.';
+};
+
+export class RoomView {
+	constructor() {
+		this.room = null;
+		this.root = $('room');
+		this.grid = $('grid');
+		this.park = $('park');
+		this.tiles = new Map();
+		this.order = '';
+		this.laidOut = '';
+		this.busy = new Set();
+		this.peopleOver = false;
+		this.people = new People($('people-list'), () => this.render());
+		this.bind();
+	}
+
+	bind() {
+		$('room-copy').addEventListener('click', () => this.copyLink());
+		$('room-lock').addEventListener('click', () => this.openPassword());
+		$('room-leave').addEventListener('click', () => this.room && this.room.leave());
+		$('room-people-toggle').addEventListener('click', () => {
+			if (NARROW.matches) this.peopleOver = !this.peopleOver;
+			else settings.set('people', !settings.get('people'));
+			this.render();
+		});
+		NARROW.addEventListener('change', () => this.render());
+		$('tool-screen').addEventListener('click', () => this.toggleScreen());
+		$('tool-mic').addEventListener('click', () => this.toggleMic());
+		$('tool-audio').addEventListener('click', () => {
+			if (!this.room) return;
+			this.room.setStreamAudio(!settings.get('streamAudio'));
+			const capture = this.room.captures.get('screen');
+			if (settings.get('streamAudio') && capture && !capture.hasSound) toast(NO_SOUND);
+		});
+		$('tool-self').addEventListener('click', () => {
+			settings.set('selfView', !settings.get('selfView'));
+			this.render();
+		});
+		const quality = $('tool-quality');
+		RUNGS.forEach((rung, index) => {
+			const [size, rate] = rung.id.split('p');
+			quality.append(el('option', {value: String(index), text: `${size}p · ${rate} fps`}));
+		});
+		quality.addEventListener('change', () => {
+			if (this.room) this.room.setQuality(Number(quality.value));
+		});
+		$('stage-hidden').addEventListener('click', () => {
+			if (!this.room) return;
+			for (const watcher of this.room.streams.remote('screen')) watcher.videoOff = false;
+			this.render();
+		});
+		$('stage-sound').addEventListener('click', () => resumeAudio().then(() => this.render()));
+		$('password-form').addEventListener('submit', (event) => {
+			event.preventDefault();
+			this.savePassword($('password-input').value);
+		});
+		$('password-remove').addEventListener('click', () => this.savePassword(''));
+		$('password-cancel').addEventListener('click', () => $('password-dialog').close());
+		new ResizeObserver(() => this.layout(true)).observe($('stage'));
+		document.addEventListener('fullscreenchange', () => this.layout(true));
+		// Any click in the room starts the sound, where the browser held it back.
+		this.root.addEventListener('pointerdown', () => {
+			const ctx = audioContext();
+			if (ctx && ctx.state !== 'running') resumeAudio().then(() => this.render());
+		});
+	}
+
+	open(room) {
+		this.room = room;
+		this.peopleOver = false;
+		this.clearTiles();
+		this.people.open(room);
+		this.root.hidden = false;
+		$('room-code').textContent = room.code;
+		$('tool-quality').value = String(settings.get('quality'));
+		$('tool-screen').disabled = !canShareScreen();
+		$('tool-mic').disabled = !canShareMic();
+		if (!canShareScreen()) $('tool-screen').title = 'This browser cannot share a screen.';
+		this.render();
+	}
+
+	close() {
+		this.room = null;
+		this.clearTiles();
+		this.busy.clear();
+		if ($('password-dialog').open) $('password-dialog').close();
+		if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+		this.root.hidden = true;
+	}
+
+	clearTiles() {
+		for (const tile of this.tiles.values()) tile.remove();
+		this.tiles.clear();
+		this.park.replaceChildren();
+		this.order = '';
+		this.laidOut = '';
+	}
+
+	// Brings the whole page in line with the room; cheap when nothing changed.
+	render() {
+		const room = this.room;
+		if (!room) return;
+		this.renderTop(room);
+		this.renderTools(room);
+		this.renderStage(room);
+		this.people.render();
+	}
+
+	// A few times a second: what changes without the room saying so (a stream going live, a
+	// picture's shape, the viewer count).
+	refresh() {
+		this.render();
+	}
+
+	renderTop(room) {
+		const lock = $('room-lock'), owner = room.isOwner;
+		set(lock, 'hidden', !owner && !room.locked);
+		set(lock, 'disabled', !owner);
+		lock.classList.toggle('locked', room.locked);
+		swap($('room-lock-icon'), room.locked ? 'lock' : 'unlock');
+		set($('room-lock-text'), 'textContent', room.locked
+			? (owner ? 'Password on' : 'Password protected') : 'Set a password');
+		set(lock, 'title', owner ? 'Only people who know the password can join'
+			: 'This room needs a password to join');
+		set($('room-connection'), 'hidden', room.connection !== 'reconnecting');
+		// On a narrow screen the panel covers the stage, so it opens only when asked for.
+		const open = NARROW.matches ? this.peopleOver : settings.get('people');
+		set($('people'), 'hidden', !open);
+		$('room-people-toggle').setAttribute('aria-expanded', String(open));
+		const count = room.members.size;
+		set($('room-people-count'), 'textContent', count > 1 ? `People · ${count}` : 'Just you');
+	}
+
+	renderTools(room) {
+		const screen = $('tool-screen'), sharing = room.captures.has('screen');
+		screen.classList.toggle('sharing', sharing);
+		swap($('tool-screen-icon'), sharing ? 'screen-off' : 'screen');
+		set($('tool-screen-text'), 'textContent', sharing ? 'Stop sharing' : 'Share screen');
+		const audio = settings.get('streamAudio');
+		$('tool-audio').setAttribute('aria-pressed', String(audio));
+		swap($('tool-audio-icon'), audio ? 'sound' : 'sound-off');
+		const mic = room.captures.has('mic');
+		$('tool-mic').setAttribute('aria-pressed', String(mic));
+		swap($('tool-mic-icon'), mic ? 'mic' : 'mic-off');
+		const self = settings.get('selfView');
+		$('tool-self').setAttribute('aria-pressed', String(self));
+		swap($('tool-self-icon'), self ? 'eye' : 'eye-off');
+		const ctx = audioContext();
+		set($('stage-sound'), 'hidden', !ctx || ctx.state === 'running');
+	}
+
+	renderStage(room) {
+		const wanted = new Map();
+		let hidden = 0;
+		for (const watcher of room.streams.remote('screen')) {
+			if (watcher.videoOff) hidden++;
+			else wanted.set(streamKey(watcher.sharer, 'screen'), watcher);
+		}
+		const capture = room.captures.get('screen');
+		const mine = capture && settings.get('selfView') ? capture : null;
+		for (const [key, tile] of [...this.tiles]) {
+			const keep = key === 'me' ? tile.capture === mine : wanted.has(key);
+			if (keep) continue;
+			if (key === 'me' && !tile.capture.stopped) this.park.append(tile.capture.el);
+			tile.remove();
+			this.tiles.delete(key);
+		}
+		for (const [key, watcher] of wanted) {
+			const name = room.nameOf(watcher.sharer);
+			const tile = this.tiles.get(key);
+			if (tile) tile.update(name);
+			else this.tiles.set(key, new ScreenTile(watcher, name, () => this.render()));
+		}
+		if (mine && !this.tiles.has('me')) {
+			this.tiles.set('me', new SelfTile(mine, () => {
+				settings.set('selfView', false);
+				this.render();
+			}));
+		} else if (capture && !mine && capture.el.parentNode !== this.park) {
+			// Shared but not shown here: the preview keeps playing out of sight for the encoder.
+			this.park.append(capture.el);
+		}
+		if (capture && capture.el.paused && !capture.stopped) capture.el.play().catch(() => {});
+		const me = this.tiles.get('me'), share = room.streams.shares.get('screen');
+		if (me) {
+			me.update(share && share.stats ? share.stats.viewers : 0,
+				capture.hasSound && settings.get('streamAudio'));
+		}
+		// Other people's screens in the order they joined, this person's own last.
+		const keys = [...this.tiles.keys()].sort((a, b) => (a === 'me' ? 1 : b === 'me' ? -1
+			: this.tiles.get(a).watcher.sharer - this.tiles.get(b).watcher.sharer));
+		const order = keys.join(',');
+		if (order !== this.order) {
+			this.order = order;
+			for (const key of keys) this.grid.append(this.tiles.get(key).root);
+		}
+		set($('stage-empty'), 'hidden', keys.length > 0);
+		const chip = $('stage-hidden');
+		set(chip, 'hidden', !hidden);
+		if (hidden) {
+			set(chip, 'textContent', hidden === 1 ? '1 screen hidden · Show'
+				: `${hidden} screens hidden · Show all`);
+		}
+		this.layout(false);
+	}
+
+	// Sizes the tiles so every screen is as large as the stage allows, and tells each stream
+	// whether its tile is large enough for the full-quality picture.
+	layout(force) {
+		if (!this.room) return;
+		const tiles = [...this.tiles.values()];
+		const width = this.grid.clientWidth, height = this.grid.clientHeight;
+		const aspects = tiles.map((tile) => tile.aspect);
+		const stamp = `${width}x${height}|${this.order}|${aspects.map((a) => a.toFixed(3)).join(',')}`;
+		if (!force && stamp === this.laidOut) return;
+		this.laidOut = stamp;
+		const cell = bestGrid(aspects, width, height, GAP);
+		const cellWidth = Math.floor(cell.width), cellHeight = Math.floor(cell.height);
+		for (const tile of tiles) {
+			tile.place(cellWidth, cellHeight);
+			tile.sized(cellWidth, cellHeight);
+		}
+	}
+
+	async toggleScreen() {
+		const room = this.room;
+		if (!room || this.busy.has('screen')) return;
+		if (room.captures.has('screen')) return room.stopCapture('screen');
+		this.busy.add('screen');
+		try {
+			const capture = await room.startScreen();
+			if (this.room !== room) return;
+			if (settings.get('streamAudio') && !capture.hasSound) toast(NO_SOUND);
+		} catch (error) {
+			const trouble = captureTrouble(error, 'screen');
+			if (trouble) toast(trouble, true);
+		} finally {
+			this.busy.delete('screen');
+		}
+	}
+
+	async toggleMic() {
+		const room = this.room;
+		if (!room || this.busy.has('mic')) return;
+		if (room.captures.has('mic')) return room.stopCapture('mic');
+		this.busy.add('mic');
+		try {
+			await room.startMic();
+		} catch (error) {
+			toast(captureTrouble(error, 'mic'), true);
+		} finally {
+			this.busy.delete('mic');
+		}
+	}
+
+	async copyLink() {
+		if (!this.room) return;
+		const link = this.room.link;
+		try {
+			await navigator.clipboard.writeText(link);
+			toast(this.room.locked ? 'Invite link copied. Send the password separately.'
+				: 'Invite link copied.');
+		} catch (e) {
+			// No clipboard here (an insecure page, or the browser said no): show it to copy.
+			window.prompt('Copy this invite link:', link);
+		}
+	}
+
+	openPassword() {
+		const room = this.room;
+		if (!room || !room.isOwner) return;
+		const dialog = $('password-dialog');
+		$('password-input').value = '';
+		$('password-error').hidden = true;
+		$('password-remove').hidden = !room.locked;
+		$('password-hint').textContent = room.locked
+			? 'This room has a password. Enter a new one to change it, or remove it so the link '
+				+ 'alone lets people in.'
+			: 'Right now anyone with the link can join. Set a password and only people who know '
+				+ 'it can get in. Everyone already here stays.';
+		dialog.showModal();
+		$('password-input').focus();
+	}
+
+	// Sets the room's password, or with '' removes it.
+	async savePassword(password) {
+		const room = this.room, error = $('password-error');
+		if (!room) return;
+		if (!password && !room.locked) {
+			error.textContent = 'Enter a password.';
+			error.hidden = false;
+			return;
+		}
+		const done = await room.setPassword(password || null);
+		if (this.room !== room) return;
+		if (!done) {
+			error.textContent = 'The server could not be reached. Try again in a moment.';
+			error.hidden = false;
+			return;
+		}
+		$('password-dialog').close();
+		toast(password ? 'Password set. Share it separately from the invite link.'
+			: 'Password removed. The link alone lets people in.');
+	}
+}

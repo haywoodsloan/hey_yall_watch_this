@@ -1,0 +1,101 @@
+# Hey Y'all Watch This
+
+Share your screen with friends in a private room, straight from the browser. No accounts
+and nothing to install: create a room, send the link, and everyone who opens it can watch,
+talk, and share a screen of their own.
+
+- **Rooms.** Create one or join by code or invite link. Whoever started the room can set a
+  password at any time; after that the link alone no longer gets anyone in.
+- **Many screens at once.** Several people can share, and the stage tiles every screen as
+  large as the window allows. Hide any screen you do not want to look at.
+- **Sound, separately.** A sharer chooses whether the sound of what they share goes out with
+  the picture, and separately whether their microphone is on. Viewers can talk too.
+- **Your own mix.** Mute anyone, or set each screen's and each microphone's volume from 0% to
+  500%.
+- **See your own screen, or don't.** A sharer chooses whether their own screen shows as a
+  tile; the choice is remembered between rooms and visits.
+- **Private.** Pictures and sound are encrypted in the browser. The server passes sealed
+  bytes along and cannot watch or listen.
+
+The streaming engine is taken from [Untitled Friends Game](https://github.com/haywoodsloan/untitled-friends-game),
+which shares screens between players the same way. [How it works](docs/architecture.md)
+covers the design, what came from the game and what changed.
+
+## Run it on your computer
+
+You need Python 3.12 or newer.
+
+```sh
+python -m venv .venv
+.venv/bin/pip install -r server/requirements.txt     # Windows: .venv\Scripts\pip
+cd server
+../.venv/bin/python -m hywt --set HYWT_DEV=1         # Windows: ..\.venv\Scripts\python
+```
+
+Open <http://localhost:8080>. Open it in a second window to be your own audience.
+`HYWT_DEV=1` reads the site's files on every request, so an edit shows on reload; the site
+has no build step.
+
+Browsers only allow screen and microphone capture on `localhost` or over HTTPS, so to try it
+with someone on another computer, deploy it.
+
+## Deploy it
+
+The site, the signaling WebSocket and the media relay are one small container, hosted on
+Azure Container Apps. [infra/azure](infra/azure/README.md) has the Terraform and a
+one-command deploy:
+
+```sh
+python infra/azure/deploy.py
+```
+
+GitHub Pages cannot host it by itself, because Pages only serves files and rooms need a
+server; [the architecture notes](docs/architecture.md#hosting) explain the choice.
+
+## Settings
+
+The server reads these from the environment (or `--set NAME=value`):
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `HYWT_PORT` | `8080` | The port to listen on. |
+| `HYWT_BIND_ADDRESS` | `0.0.0.0` | The address to listen on. |
+| `HYWT_MAX_ROOMS` | `64` | How many rooms exist at once. |
+| `HYWT_MAX_MEMBERS` | `16` | How many people one room holds (at most 64). |
+| `HYWT_ALLOWED_ORIGINS` | any | Comma-separated origins whose pages may connect. |
+| `HYWT_STUN_URLS` | Google's and Cloudflare's | STUN servers browsers use to find each other. |
+| `HYWT_WEB_ROOT` | `web/` | Where the site's files are. |
+| `HYWT_DEV` | off | Read the site's files on every request. |
+
+## Work on it
+
+```sh
+.venv/bin/pip install -r server/requirements-dev.txt
+.venv/bin/python -m pytest          # the server, the protocol mirror and the deploy script
+.venv/bin/ruff check server infra && .venv/bin/ruff format --check server infra
+
+npm install                         # dev tooling only: ESLint and Playwright
+npx playwright install chromium
+npm run lint
+npm run test:unit                   # key exchange, layout, quality and timing maths
+npm run test:e2e                    # several browsers in one room, through the real server
+```
+
+The browser tests start the server themselves and drive Chromium with fake capture devices,
+so they need no screen, camera or microphone.
+
+| Folder | What is in it |
+| --- | --- |
+| `web/` | The site, exactly as served: `index.html`, `css/`, and ES modules under `js/`. |
+| `web/js/engine/` | The streaming engine: encoding, playback, direct links, forwarding. |
+| `server/hywt/` | The Python server: rooms, passwords, signaling, the media relay. |
+| `tests/web/` | Unit tests (`unit/`) and browser tests (`e2e/`) for the site. |
+| `infra/azure/` | Terraform and the deploy script for Azure Container Apps. |
+| `docs/` | [How it works](docs/architecture.md). |
+
+## Browsers
+
+Built for and tested in Chrome and Edge on a computer, which do everything, including
+sharing the sound of a tab or a screen. Firefox and Safari need their WebCodecs support and
+have not been tested; neither can capture a shared screen's sound. Phones can watch and
+talk, but mobile browsers cannot share a screen.

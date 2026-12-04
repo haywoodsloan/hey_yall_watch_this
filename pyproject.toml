@@ -1,0 +1,12 @@
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["SIM117"]
+
+[tool.pytest.ini_options]
+testpaths = ["server/tests", "infra/tests"]
+pythonpath = ["server"]

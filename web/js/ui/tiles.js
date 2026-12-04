@@ -1,0 +1,118 @@
+// The tiles on the stage: one for each screen someone else shares, and one for this person's
+// own screen while they choose to see it.
+
+import {WORLD_HEIGHT, WORLD_WIDTH} from '../engine/ladder.js';
+import {el, icon, iconButton, set} from './dom.js';
+import {DEFAULT_ASPECT, contain} from './grid.js';
+import {volumeControl} from './volume.js';
+
+const toggleFullscreen = (node) => {
+	if (document.fullscreenElement === node) document.exitFullscreen().catch(() => {});
+	else if (node.requestFullscreen) node.requestFullscreen().catch(() => {});
+};
+
+// A tile is a cell of the grid; its frame is the picture's own shape, centred in the cell.
+class Tile {
+	constructor(className) {
+		this.label = el('span');
+		this.badge = el('span', {className: 'tile-badge'});
+		this.wait = el('div', {className: 'tile-wait'});
+		this.bar = el('div', {className: 'tile-bar'});
+		this.expand = iconButton('expand', 'Full screen', () => toggleFullscreen(this.root));
+		this.frame = el('div', {className: 'tile-frame'}, this.wait,
+			el('div', {className: 'tile-name'}, this.label, this.badge), this.bar);
+		this.root = el('div', {className}, this.frame);
+		this.root.addEventListener('dblclick', () => toggleFullscreen(this.root));
+		// Two quick clicks on a control are two clicks, not a request for full screen.
+		this.bar.addEventListener('dblclick', (event) => event.stopPropagation());
+	}
+
+	// The size the picture is drawn at, in CSS pixels, inside a `width` by `height` cell.
+	drawn(width, height) {
+		if (document.fullscreenElement === this.root) {
+			return contain(this.aspect, window.innerWidth, window.innerHeight);
+		}
+		return contain(this.aspect, width, height);
+	}
+
+	place(width, height) {
+		const drawn = contain(this.aspect, width, height);
+		this.root.style.width = `${width}px`;
+		this.root.style.height = `${height}px`;
+		this.frame.style.width = `${Math.floor(drawn.width)}px`;
+		this.frame.style.height = `${Math.floor(drawn.height)}px`;
+	}
+
+	remove() {
+		if (document.fullscreenElement === this.root) document.exitFullscreen().catch(() => {});
+		this.root.remove();
+	}
+}
+
+// A screen another member shares.
+export class ScreenTile extends Tile {
+	constructor(watcher, name, changed) {
+		super('tile');
+		this.watcher = watcher;
+		this.seen = false;
+		this.volume = volumeControl(watcher, `${name}'s screen`, changed);
+		this.hide = iconButton('eye-off', `Hide ${name}'s screen`, () => {
+			watcher.videoOff = true;
+			changed();
+		});
+		this.frame.prepend(watcher.canvas);
+		this.bar.append(this.volume.node, el('span', {className: 'spacer'}), this.hide, this.expand);
+		this.update(name);
+	}
+
+	get aspect() {
+		const canvas = this.watcher.canvas;
+		return canvas.height > 0 ? canvas.width / canvas.height : DEFAULT_ASPECT;
+	}
+
+	// Whether the tile is large enough to ask the sharer for the full-quality picture.
+	sized(width, height) {
+		const drawn = this.drawn(width, height), ratio = window.devicePixelRatio || 1;
+		this.watcher.full = drawn.width * ratio > WORLD_WIDTH + 1
+			|| drawn.height * ratio > WORLD_HEIGHT + 1;
+	}
+
+	update(name) {
+		const watcher = this.watcher;
+		set(this.label, 'textContent', name);
+		set(this.badge, 'textContent', watcher.path === 'relay' && watcher.live ? 'via server' : '');
+		// A stream that drops keeps its last picture up while it comes back.
+		if (watcher.live) this.seen = true;
+		set(this.wait, 'textContent', watcher.live ? '' : this.seen ? 'Reconnecting…' : 'Connecting…');
+		set(this.wait, 'hidden', watcher.live);
+		set(watcher.canvas, 'hidden', !this.seen);
+		this.volume.update();
+	}
+}
+
+// This person's own screen: the capture's muted preview.
+export class SelfTile extends Tile {
+	constructor(capture, hide) {
+		super('tile mine');
+		this.capture = capture;
+		this.frame.prepend(capture.el);
+		set(this.label, 'textContent', 'Your screen');
+		this.note = el('span', {className: 'tile-badge'});
+		this.bar.append(icon('screen'), this.note, el('span', {className: 'spacer'}),
+			iconButton('eye-off', 'Stop showing my own screen here', hide), this.expand);
+	}
+
+	get aspect() {
+		const video = this.capture.el;
+		return video.videoHeight > 0 ? video.videoWidth / video.videoHeight : DEFAULT_ASPECT;
+	}
+
+	sized() { /* nothing to ask for: the picture is already here */ }
+
+	update(viewers, sound) {
+		const watching = viewers === 1 ? '1 person watching' : `${viewers} people watching`;
+		set(this.note, 'textContent', `${watching}${sound ? '' : ' · no sound sent'}`);
+		// The preview stops playing when it is moved between the stage and the parking spot.
+		if (this.capture.el.paused && !this.capture.stopped) this.capture.el.play().catch(() => {});
+	}
+}

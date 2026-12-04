@@ -1,0 +1,7 @@
+# The image takes server/hywt, server/requirements.txt and web/; nothing else is sent.
+*
+!server/requirements.txt
+!server/hywt/**
+!web/**
+**/__pycache__
+**/*.py[cod]
