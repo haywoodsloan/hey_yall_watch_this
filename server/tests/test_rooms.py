@@ -1,0 +1,501 @@
+"""White-box tests of rooms: joining, passwords, the roster, keys, tickets and signaling."""
+
+from __future__ import annotations
+
+import unittest
+from typing import Any
+
+from hywt import media_relay, protocol, rooms
+from hywt.media_signal import MAX_SIGNALS_PER_PAIR
+from hywt.rooms import Rooms
+
+from .support import Clock, FakeSocket
+
+PUB = "A" * protocol.PUBLIC_KEY_LENGTH
+AUTH = "p" * protocol.AUTH_LENGTH
+WRONG = "w" * protocol.AUTH_LENGTH
+SDP = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\n"
+CANDIDATE = {
+    "media": "0",
+    "index": 0,
+    "candidate": "candidate:1 1 udp 2113937151 abc-1.local 50000 typ host",
+}
+
+
+def pub(letter: str) -> str:
+    return letter * protocol.PUBLIC_KEY_LENGTH
+
+
+def signal(sharer: int, to: int, name: str = "offer", kind: str = "screen") -> dict[str, Any]:
+    message: dict[str, Any] = {
+        "type": "media_signal",
+        "sharer": sharer,
+        "kind": kind,
+        "to": to,
+        "signal": name,
+    }
+    if name in ("offer", "answer"):
+        message["description"] = {"type": name, "sdp": SDP}
+    elif name == "candidate":
+        message["candidate"] = dict(CANDIDATE)
+    return message
+
+
+def forward(sharer: int, to: int, via: list[Any]) -> dict[str, Any]:
+    return {**signal(sharer, to, "forward"), "via": via}
+
+
+class Member:
+    """One browser's signaling socket, as the transport would drive it."""
+
+    def __init__(self, service: Rooms) -> None:
+        self.service = service
+        self.socket = FakeSocket()
+        self.connection = service.open(self.socket)
+
+    def send(self, message: dict[str, Any]) -> Member:
+        self.service.receive(self.connection, protocol.encode(message))
+        return self
+
+    def last(self, type_name: str) -> dict[str, Any]:
+        return self.socket.last(type_name)
+
+    def count(self, type_name: str) -> int:
+        return len(self.socket.messages_of(type_name))
+
+    def clear(self) -> None:
+        self.socket.sent.clear()
+
+    @property
+    def id(self) -> int:
+        return int(self.last("welcome")["id"])
+
+    def drop(self, code: int | None = None) -> None:
+        self.service.closed(self.connection, code)
+
+
+class RoomsTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = Clock(1000)
+        self.rooms = Rooms(self.clock, [{"urls": ["stun:stun.example:3478"]}], 4, 4)
+        codes = iter(["HYWT22", "HYWT33", "HYWT44", "HYWT55", "HYWT66"])
+        self.rooms.generate_code = lambda: next(codes)
+
+    def create(self, name: str = "Ann", key: str = PUB) -> Member:
+        return Member(self.rooms).send(
+            {"type": "create", "v": protocol.VERSION, "name": name, "pub": key}
+        )
+
+    def join(self, room: str = "HYWT22", name: str = "Bo", key: str = PUB, **extra: Any) -> Member:
+        return Member(self.rooms).send(
+            {"type": "join", "v": protocol.VERSION, "room": room, "name": name, "pub": key, **extra}
+        )
+
+    def share(self, member: Member, kind: str = "screen") -> FakeSocket:
+        """Opens `member`'s share at the relay, as its browser would."""
+        member.send({"type": "media_ticket", "sharer": member.id, "kind": kind, "role": "share"})
+        ticket = member.last("media_ticket")["ticket"]
+        socket = FakeSocket()
+        self.rooms.media.accept(socket)
+        socket.inbox.append(ticket.encode("ascii"))
+        self.rooms.media.process()
+        return socket
+
+
+class JoiningTest(RoomsTestCase):
+    def test_creating_a_room_welcomes_its_first_member_as_the_owner(self) -> None:
+        ann = self.create()
+        welcome = ann.last("welcome")
+        self.assertEqual(welcome["room"], "HYWT22")
+        self.assertEqual((welcome["id"], welcome["owner"]), (1, 1))
+        self.assertFalse(welcome["locked"])
+        self.assertFalse(welcome["resumed"])
+        self.assertEqual(welcome["members"], [{"id": 1, "name": "Ann", "pub": PUB}])
+        self.assertEqual(welcome["streams"], [])
+        self.assertEqual(welcome["ice"], [{"urls": ["stun:stun.example:3478"]}])
+        self.assertEqual(len(welcome["resume"]), protocol.RESUME_TOKEN_LENGTH)
+
+    def test_a_join_names_the_room_in_any_case_and_everyone_learns_the_roster(self) -> None:
+        ann = self.create()
+        bo = self.join("hywt22", key=pub("B"))
+        self.assertEqual(bo.last("welcome")["id"], 2)
+        self.assertEqual([entry["name"] for entry in bo.last("welcome")["members"]], ["Ann", "Bo"])
+        self.assertEqual(
+            ann.last("member_joined")["member"], {"id": 2, "name": "Bo", "pub": pub("B")}
+        )
+        self.assertEqual(bo.count("member_joined"), 0)
+
+    def test_a_join_is_refused_with_its_reason_and_the_socket_closes(self) -> None:
+        self.create()
+        cases = [
+            (self.join("ZZZZ99"), "room_not_found"),
+            (
+                Member(self.rooms).send({"type": "join", "v": 99, "room": "HYWT22"}),
+                "protocol_version",
+            ),
+            (self.join(name=""), "invalid_join"),
+            (self.join(key="short"), "invalid_join"),
+            (self.join(extra_field=1), "invalid_join"),
+            (Member(self.rooms).send({"type": "leave"}), "invalid_message"),
+            (Member(self.rooms).send({"nonsense": True}), "invalid_message"),
+        ]
+        for member, reason in cases:
+            error = member.last("error")
+            self.assertEqual((error["reason"], error["fatal"]), (reason, True), reason)
+            self.assertEqual(member.socket.closed, 1, reason)
+        self.assertEqual(len(self.rooms.room("HYWT22").members), 1)
+
+    def test_a_room_and_the_server_have_a_size(self) -> None:
+        self.create()
+        for _ in range(3):
+            self.assertTrue(self.join().last("welcome"))
+        self.assertEqual(self.join().last("error")["reason"], "room_full")
+        for _ in range(3):
+            self.assertTrue(self.create().last("welcome"))
+        self.assertEqual(self.create().last("error")["reason"], "server_full")
+
+    def test_a_socket_must_join_soon_and_keep_talking(self) -> None:
+        idle = Member(self.rooms)
+        ann = self.create()
+        self.clock.now_ms += rooms.JOIN_TIMEOUT_MS - 1
+        ann.send({"type": "ping"})
+        self.rooms.tick()
+        self.assertEqual(idle.socket.closed, 0)
+        self.clock.now_ms += 1
+        self.rooms.tick()
+        self.assertEqual(idle.socket.sent_close_code, rooms.CLOSE_TIMEOUT)
+        self.assertEqual(ann.last("pong"), {"type": "pong"})
+        self.clock.now_ms += protocol.SOCKET_TIMEOUT_MS
+        self.rooms.tick()
+        self.assertEqual(ann.socket.sent_close_code, rooms.CLOSE_TIMEOUT)
+        self.assertTrue(self.rooms.room("HYWT22").members[1].away)
+
+    def test_a_flood_of_messages_closes_the_socket(self) -> None:
+        ann = self.create()
+        for _ in range(protocol.MAX_MESSAGES_PER_SECOND_PER_SOCKET):
+            ann.send({"type": "ping"})
+        self.assertEqual(ann.last("error")["reason"], "rate")
+        self.assertEqual(ann.socket.sent_close_code, rooms.CLOSE_INVALID)
+
+    def test_an_unknown_message_from_a_member_is_an_error_it_survives(self) -> None:
+        ann = self.create()
+        ann.send({"type": "dance"})
+        self.assertEqual(ann.last("error"), {"type": "error", "reason": "invalid_message"})
+        self.assertEqual(ann.socket.closed, 0)
+
+
+class PasswordTest(RoomsTestCase):
+    def test_the_owner_locks_the_room_and_a_join_must_prove_the_password(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        ann.send({"type": "set_password", "auth": AUTH})
+        self.assertEqual(bo.last("room"), {"type": "room", "owner": 1, "locked": True})
+        self.assertEqual(ann.last("room")["locked"], True)
+        self.assertEqual(self.join().last("error")["reason"], "password_required")
+        self.assertEqual(self.join(auth=WRONG).last("error")["reason"], "wrong_password")
+        cy = self.join(auth=AUTH)
+        self.assertTrue(cy.last("welcome")["locked"])
+        self.assertEqual(self.join(auth="short").last("error")["reason"], "invalid_join")
+
+    def test_the_server_keeps_only_a_digest_of_the_verifier(self) -> None:
+        ann = self.create()
+        ann.send({"type": "set_password", "auth": AUTH})
+        digest = self.rooms.room("HYWT22").auth_digest
+        self.assertEqual(len(digest or b""), 32)
+        self.assertNotIn(AUTH.encode(), digest or b"")
+
+    def test_only_the_owner_sets_or_clears_the_password(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        bo.send({"type": "set_password", "auth": AUTH})
+        self.assertEqual(bo.last("error")["reason"], "not_owner")
+        self.assertFalse(self.rooms.room("HYWT22").locked())
+        ann.send({"type": "set_password", "auth": AUTH})
+        ann.send({"type": "set_password", "auth": 7})
+        self.assertEqual(ann.last("error")["reason"], "invalid_message")
+        ann.send({"type": "set_password", "auth": None})
+        self.assertEqual(bo.last("room")["locked"], False)
+        self.assertTrue(self.join().last("welcome"))
+
+    def test_wrong_guesses_are_limited_per_room_for_a_while(self) -> None:
+        ann = self.create()
+        ann.send({"type": "set_password", "auth": AUTH})
+        for _ in range(protocol.MAX_WRONG_PASSWORDS):
+            self.assertEqual(self.join(auth=WRONG).last("error")["reason"], "wrong_password")
+        self.assertEqual(self.join(auth=AUTH).last("error")["reason"], "try_later")
+        self.clock.now_ms += protocol.WRONG_PASSWORD_WINDOW_MS
+        self.assertTrue(self.join(auth=AUTH).last("welcome"))
+
+
+class RosterTest(RoomsTestCase):
+    def test_a_goodbye_removes_the_member_at_once(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        cy = self.join()
+        bo.send({"type": "leave"})
+        self.assertEqual(bo.socket.sent_close_code, 1000)
+        self.assertEqual(ann.last("member_left"), {"type": "member_left", "id": 2})
+        cy.drop(protocol.LEAVE_CLOSE_CODE)
+        self.assertEqual(ann.last("member_left")["id"], 3)
+        self.assertEqual(list(self.rooms.room("HYWT22").members), [1])
+
+    def test_the_room_ends_with_its_last_member(self) -> None:
+        ann = self.create()
+        ann.send({"type": "leave"})
+        self.assertIsNone(self.rooms.room("HYWT22"))
+        self.assertEqual(self.rooms.stats()["rooms"], 0)
+
+    def test_a_dropped_member_is_held_then_resumes_with_its_id(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        token = bo.last("welcome")["resume"]
+        bo.drop()
+        self.assertEqual(ann.last("member_away"), {"type": "member_away", "id": 2, "away": True})
+        self.clock.now_ms += protocol.RESUME_GRACE_MS - 1
+        ann.send({"type": "ping"})
+        self.rooms.tick()
+        back = self.join(key=pub("B"), resume=token)
+        welcome = back.last("welcome")
+        self.assertEqual((welcome["id"], welcome["resumed"]), (2, True))
+        self.assertNotEqual(welcome["resume"], token)
+        self.assertEqual(ann.last("member_away")["away"], False)
+        self.assertEqual(
+            self.join(key=pub("B"), resume=token).last("error")["reason"], "resume_expired"
+        )
+
+    def test_a_resume_needs_the_same_key_and_ignores_the_password(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        ann.send({"type": "set_password", "auth": AUTH})
+        token = bo.last("welcome")["resume"]
+        bo.drop()
+        thief = self.join(key=pub("C"), resume=token)
+        self.assertEqual(thief.last("error")["reason"], "resume_expired")
+        self.assertEqual(self.join(key=pub("B"), resume=token).last("welcome")["id"], 2)
+
+    def test_a_resume_replaces_a_socket_still_open(self) -> None:
+        self.create()
+        bo = self.join(key=pub("B"))
+        back = self.join(key=pub("B"), resume=bo.last("welcome")["resume"])
+        self.assertEqual(bo.socket.sent_close_code, rooms.CLOSE_REPLACED)
+        self.assertEqual(back.last("welcome")["id"], 2)
+        bo.drop()
+        self.assertFalse(self.rooms.room("HYWT22").members[2].away)
+
+    def test_a_held_member_is_removed_after_the_grace(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        bo.drop()
+        self.clock.now_ms += protocol.RESUME_GRACE_MS
+        ann.send({"type": "ping"})
+        self.rooms.tick()
+        self.assertEqual(ann.last("member_left")["id"], 2)
+        self.assertEqual(
+            self.join(resume=bo.last("welcome")["resume"]).last("error")["reason"], "resume_expired"
+        )
+
+    def test_the_lowest_present_member_owns_the_room(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        cy = self.join()
+        token = ann.last("welcome")["resume"]
+        ann.drop()
+        self.assertEqual(bo.last("room"), {"type": "room", "owner": 2, "locked": False})
+        self.assertEqual(cy.last("room")["owner"], 2)
+        back = self.join(name="Ann", resume=token)
+        self.assertEqual(back.last("welcome")["owner"], 1)
+        self.assertEqual(bo.last("room")["owner"], 1)
+        self.assertEqual(back.count("room"), 0)
+        back.send({"type": "leave"})
+        self.assertEqual(cy.last("room")["owner"], 2)
+
+    def test_a_socket_that_cannot_take_a_message_is_held(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        bo.socket.accept_sends = False
+        self.join()
+        self.assertTrue(self.rooms.room("HYWT22").members[2].away)
+        self.assertEqual(ann.last("member_away")["id"], 2)
+
+
+class KeysTest(RoomsTestCase):
+    def test_a_key_box_reaches_only_its_member_with_its_sender(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        cy = self.join()
+        ann.send({"type": "key", "to": 2, "box": "c2VhbGVk"})
+        self.assertEqual(bo.last("key"), {"type": "key", "from": 1, "box": "c2VhbGVk"})
+        self.assertEqual(cy.count("key"), 0)
+        ann.send({"type": "key", "to": 9, "box": "c2VhbGVk"})
+        ann.send({"type": "key", "to": 1, "box": "c2VhbGVk"})
+        self.assertEqual(ann.count("key") + ann.count("error"), 0)
+        ann.send({"type": "key", "to": 2, "box": "x" * (protocol.MAX_KEY_BOX_LENGTH + 1)})
+        self.assertEqual(ann.last("error")["reason"], "invalid_message")
+
+    def test_a_key_request_goes_to_the_owner(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        bo.send({"type": "key_request"})
+        self.assertEqual(ann.last("key_request"), {"type": "key_request", "from": 2})
+        ann.send({"type": "key_request"})
+        self.assertEqual(bo.count("key_request") + ann.count("error"), 0)
+
+
+class StreamsTest(RoomsTestCase):
+    def test_a_member_gets_a_ticket_to_share_only_its_own_streams(self) -> None:
+        ann = self.create()
+        ann.send({"type": "media_ticket", "sharer": 1, "kind": "screen", "role": "share"})
+        reply = ann.last("media_ticket")
+        self.assertEqual((reply["sharer"], reply["kind"], reply["role"]), (1, "screen", "share"))
+        self.assertTrue(reply["ticket"])
+        for bad in (
+            {"sharer": 2, "kind": "screen", "role": "share"},
+            {"sharer": 1, "kind": "screen", "role": "watch"},
+            {"sharer": 1, "kind": "movie", "role": "share"},
+            {"sharer": 1, "kind": "screen", "role": "admin"},
+        ):
+            ann.clear()
+            ann.send({"type": "media_ticket", **bad})
+            self.assertEqual(ann.last("error")["reason"], "invalid_media_ticket", bad)
+
+    def test_a_share_is_announced_and_listed_for_a_later_join(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        bo.send({"type": "media_ticket", "sharer": 1, "kind": "screen", "role": "watch"})
+        self.assertEqual(bo.last("media_ticket")["reason"], "idle")
+        self.share(ann)
+        self.share(ann, "mic")
+        on = {"type": "stream", "sharer": 1, "kind": "screen", "on": True}
+        self.assertIn(on, bo.socket.messages_of("stream"))
+        self.assertIn(on, ann.socket.messages_of("stream"))
+        cy = self.join()
+        self.assertEqual(
+            sorted(cy.last("welcome")["streams"], key=lambda stream: stream["kind"]),
+            [{"sharer": 1, "kind": "mic"}, {"sharer": 1, "kind": "screen"}],
+        )
+        bo.send({"type": "media_ticket", "sharer": 1, "kind": "screen", "role": "watch"})
+        self.assertTrue(bo.last("media_ticket")["ticket"])
+
+    def test_a_sharer_that_leaves_ends_its_streams(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        socket = self.share(bo)
+        bo.send({"type": "leave"})
+        self.assertEqual(
+            ann.last("stream"), {"type": "stream", "sharer": 2, "kind": "screen", "on": False}
+        )
+        self.assertEqual(socket.sent_close_code, media_relay.CLOSE_GONE)
+
+    def test_a_dropped_sharers_relay_plays_on_for_the_media_hold(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        socket = self.share(bo)
+        bo.drop()
+        self.clock.now_ms += protocol.MEDIA_HOLD_MS - 1
+        ann.send({"type": "ping"})
+        self.rooms.tick()
+        self.assertEqual(socket.closed, 0)
+        self.assertTrue(self.rooms.media.sharing("HYWT22", 2, "screen"))
+        self.clock.now_ms += 1
+        self.rooms.tick()
+        self.assertEqual(socket.sent_close_code, media_relay.CLOSE_GONE)
+        self.assertEqual(ann.last("stream")["on"], False)
+        self.assertIn(2, self.rooms.room("HYWT22").members)
+
+
+class SignalingTest(RoomsTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ann = self.create()
+        self.bo = self.join()
+        self.cy = self.join()
+        self.di = self.join()
+
+    def test_signals_pass_between_a_sharer_and_a_viewer_with_their_sender(self) -> None:
+        self.share(self.ann)
+        self.bo.send(signal(1, 1))
+        self.assertEqual(self.ann.last("media_signal"), {**signal(1, 1), "from": 2})
+        self.ann.send(signal(1, 2, "answer"))
+        self.assertEqual(self.bo.last("media_signal")["from"], 1)
+        self.bo.send(signal(1, 1, "candidate"))
+        self.assertEqual(self.ann.last("media_signal")["candidate"], CANDIDATE)
+        self.assertEqual(self.cy.count("media_signal"), 0)
+
+    def test_signals_need_that_stream_shared_and_its_sharer_on_one_end(self) -> None:
+        self.bo.send(signal(1, 1))
+        self.share(self.ann)
+        self.bo.send(signal(1, 1, kind="mic"))
+        self.bo.send(signal(1, 3))
+        self.bo.send(signal(1, 9))
+        self.bo.send(signal(1, 2))
+        self.assertEqual(self.ann.count("media_signal") + self.cy.count("media_signal"), 0)
+        self.assertEqual(self.bo.count("error"), 0)
+
+    def test_a_malformed_signal_is_an_error(self) -> None:
+        self.share(self.ann)
+        self.bo.send({**signal(1, 1), "description": {"type": "answer", "sdp": SDP}})
+        self.assertEqual(self.bo.last("error")["reason"], "invalid_media_signal")
+        self.bo.clear()
+        self.bo.send({**signal(1, 1, "end"), "extra": 1})
+        self.assertEqual(self.bo.last("error")["reason"], "invalid_media_signal")
+
+    def test_each_pair_has_a_budget_that_a_new_share_restores(self) -> None:
+        socket = self.share(self.ann)
+        for _ in range(MAX_SIGNALS_PER_PAIR + 5):
+            self.clock.now_ms += 20
+            self.bo.send(signal(1, 1, "candidate"))
+        self.assertEqual(self.ann.count("media_signal"), MAX_SIGNALS_PER_PAIR)
+        self.cy.send(signal(1, 1))
+        self.assertEqual(self.ann.last("media_signal")["from"], 3)
+        socket.state = 3
+        self.rooms.media.process()
+        self.share(self.ann)
+        self.bo.send(signal(1, 1))
+        self.assertEqual(self.ann.last("media_signal")["from"], 2)
+
+    def test_a_forward_names_members_a_viewer_may_then_signal(self) -> None:
+        self.share(self.ann)
+        self.cy.send(signal(1, 2))
+        self.assertEqual(self.bo.count("media_signal"), 0)
+        self.ann.send(forward(1, 3, [2, 1, 3, 9]))
+        self.assertEqual(self.cy.last("media_signal"), {**forward(1, 3, [2]), "from": 1})
+        self.cy.send(signal(1, 2))
+        self.assertEqual(self.bo.last("media_signal")["from"], 3)
+        self.bo.send(signal(1, 3, "answer"))
+        self.assertEqual(self.cy.last("media_signal")["from"], 2)
+        self.di.send(signal(1, 2))
+        self.assertEqual(self.bo.last("media_signal")["from"], 3)
+
+    def test_only_the_sharer_forwards_and_nobody_usable_means_relay(self) -> None:
+        self.share(self.ann)
+        self.bo.send(forward(1, 1, [3]))
+        self.bo.send(forward(1, 3, [4]))
+        self.assertEqual(self.ann.count("media_signal") + self.cy.count("media_signal"), 0)
+        self.ann.send(forward(1, 3, [1, 3]))
+        self.assertEqual(self.cy.last("media_signal"), {**signal(1, 3, "relay"), "from": 1})
+        self.ann.send(forward(1, 3, [2, 2]))
+        self.assertEqual(self.ann.last("error")["reason"], "invalid_media_signal")
+
+    def test_a_departure_forgets_the_forwarders(self) -> None:
+        self.share(self.ann)
+        self.ann.send(forward(1, 3, [2]))
+        self.assertEqual(self.rooms.signals.forwarded_viewers(), 1)
+        self.bo.send({"type": "leave"})
+        self.assertEqual(self.rooms.signals.forwarded_viewers(), 0)
+        self.ann.send(forward(1, 3, [4]))
+        self.ann.send({"type": "leave"})
+        self.assertEqual(self.rooms.signals.forwarded_viewers(), 0)
+        self.assertEqual(self.rooms.signals.pair_count(), 0)
+
+    def test_each_of_a_members_streams_signals_apart(self) -> None:
+        self.share(self.ann)
+        self.share(self.ann, "mic")
+        self.bo.send(signal(1, 1, kind="mic"))
+        self.assertEqual(self.ann.last("media_signal")["kind"], "mic")
+        self.share(self.bo)
+        self.ann.send(signal(2, 2))
+        self.assertEqual(self.bo.last("media_signal"), {**signal(2, 2), "from": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

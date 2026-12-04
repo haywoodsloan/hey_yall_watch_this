@@ -1,0 +1,251 @@
+"""Wire constants, validators and JSON framing the server shares with the web client.
+
+``web/js/net/protocol.js`` mirrors the values the client needs; ``test_protocol_drift`` compares
+the two.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import math
+import re
+import secrets
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+# Signaling protocol version. A client offering another version is told to reload.
+VERSION: int = 1
+
+SIGNAL_PATH: str = "/ws"
+MEDIA_PATH: str = "/media"
+
+# What a member can share. A screen carries a picture and, optionally, its program's sound; a
+# mic carries sound only.
+STREAM_KINDS: tuple[str, ...] = ("screen", "mic")
+MEDIA_ROLES: tuple[str, ...] = ("share", "watch")
+# Why the server answered a media ticket request without a ticket.
+MEDIA_TICKET_REASONS: tuple[str, ...] = ("idle", "capacity")
+# What a direct media signal carries: a description, a candidate, forwarders (`via`), or
+# nothing.
+MEDIA_SIGNALS: tuple[str, ...] = ("offer", "answer", "candidate", "relay", "end", "forward")
+# The most forwarders one `forward` signal names.
+MAX_MEDIA_FORWARDERS: int = 4
+MEDIA_TICKET_LENGTH: int = 22
+RESUME_TOKEN_LENGTH: int = 22
+
+# Why a join or create was refused.
+JOIN_ERRORS: tuple[str, ...] = (
+    "protocol_version",
+    "invalid_join",
+    "room_not_found",
+    "room_full",
+    "server_full",
+    "password_required",
+    "wrong_password",
+    "try_later",
+    "resume_expired",
+)
+
+DEFAULT_MAX_ROOMS: int = 64
+DEFAULT_MAX_MEMBERS: int = 16
+MAX_MEMBERS_LIMIT: int = 64
+MIN_ROOM_CODE_LENGTH: int = 5
+MAX_ROOM_CODE_LENGTH: int = 12
+GENERATED_ROOM_CODE_LENGTH: int = 6
+# No 0/O or 1/I/L: a code is read aloud and typed by hand.
+ROOM_CODE_ALPHABET: str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+MAX_NAME_LENGTH: int = 32
+# A member's ECDH P-256 public key, raw (65 bytes), base64url without padding.
+PUBLIC_KEY_LENGTH: int = 87
+# A password's verifier: 32 bytes the browser derives from it, base64url without padding.
+AUTH_LENGTH: int = 43
+# A sealed room-key box: a few kept secrets and their envelope, base64url.
+MAX_KEY_BOX_LENGTH: int = 4096
+
+SIGNAL_BYTES: int = 65536
+SDP_BYTES: int = 49152
+ICE_BYTES: int = 4096
+MAX_MEMBER_ID: int = 2147483647
+MAX_MESSAGES_PER_SECOND_PER_SOCKET: int = 128
+# A socket that says nothing for this long is gone; the client pings every PING_INTERVAL_MS.
+PING_INTERVAL_MS: int = 2000
+SOCKET_TIMEOUT_MS: int = 10_000
+# How long a dropped member's place is held for it to resume, and how long its relayed media
+# plays on meanwhile.
+RESUME_GRACE_MS: int = 30_000
+MEDIA_HOLD_MS: int = 15_000
+# A member who chose to leave closes with this code and is held for nothing.
+LEAVE_CLOSE_CODE: int = 4001
+# Wrong passwords a room takes in WRONG_PASSWORD_WINDOW_MS before it answers `try_later`.
+MAX_WRONG_PASSWORDS: int = 10
+WRONG_PASSWORD_WINDOW_MS: int = 60_000
+
+_SDP_LINE = re.compile(r"[a-zA-Z]=[\x20-\x7e]*")
+_ICE_CANDIDATE = re.compile(
+    r"candidate:[a-zA-Z0-9+/]{1,32} [0-9]{1,5} (udp|tcp|UDP|TCP) [0-9]{1,10} "
+    r"[0-9A-Za-z.:_-]{1,256} [0-9]{1,5} typ (host|srflx|prflx|relay)"
+    r"( [\x20-\x7e]{0,4096})?"
+)
+
+JsonDict = dict[str, Any]
+
+
+def valid_integer(value: object, minimum: int = 0, maximum: int = MAX_MEMBER_ID) -> bool:
+    """A JSON number that is an integer in range. JavaScript may send 3 as 3.0."""
+    if minimum > maximum or isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return minimum <= value <= maximum
+    return (
+        isinstance(value, float)
+        and math.isfinite(value)
+        and float(minimum) <= value <= float(maximum)
+        and value == math.floor(value)
+    )
+
+
+def valid_room(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and MIN_ROOM_CODE_LENGTH <= len(value) <= MAX_ROOM_CODE_LENGTH
+        and all(char in ROOM_CODE_ALPHABET for char in value)
+    )
+
+
+def normalize_room(value: str) -> str:
+    """Folds ASCII letters only: Unicode uppercasing can produce valid ASCII codes."""
+    return "".join(chr(ord(char) - 32) if "a" <= char <= "z" else char for char in value)
+
+
+def generate_room_code() -> str:
+    # Bytes past the largest multiple of the alphabet size are rejected to avoid modulo bias.
+    symbols = len(ROOM_CODE_ALPHABET)
+    limit = 256 - 256 % symbols
+    code = ""
+    while len(code) < GENERATED_ROOM_CODE_LENGTH:
+        for byte in secrets.token_bytes(GENERATED_ROOM_CODE_LENGTH * 2):
+            if byte < limit and len(code) < GENERATED_ROOM_CODE_LENGTH:
+                code += ROOM_CODE_ALPHABET[byte % symbols]
+    return code
+
+
+def valid_name(value: object) -> bool:
+    """A display name: 1 to MAX_NAME_LENGTH printable characters, no edge whitespace."""
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= MAX_NAME_LENGTH
+        and value == value.strip()
+        and all(char.isprintable() for char in value)
+    )
+
+
+def only_keys(message: Mapping[Any, Any], keys: Iterable[str]) -> bool:
+    wanted = list(keys)
+    if len(message) != len(wanted):
+        return False
+    return all(isinstance(key, str) and key in wanted for key in message)
+
+
+def has_keys(message: Mapping[Any, Any], required: Iterable[str], optional: Iterable[str]) -> bool:
+    """Every `required` key, any of `optional`, and nothing else."""
+    wanted = set(required)
+    allowed = wanted | set(optional)
+    return wanted <= set(message) and all(key in allowed for key in message)
+
+
+def ascii_text(text: str, minimum: int, maximum: int) -> bool:
+    if len(text) < minimum or len(text) > maximum:
+        return False
+    return all(0 < ord(char) <= 127 for char in text)
+
+
+def _ascii_alnum(char: str) -> bool:
+    return ("A" <= char <= "Z") or ("a" <= char <= "z") or ("0" <= char <= "9")
+
+
+def safe_token(text: object, minimum: int, maximum: int) -> bool:
+    """URL-safe base64 text of a length in range."""
+    if not isinstance(text, str) or not ascii_text(text, minimum, maximum):
+        return False
+    return all(_ascii_alnum(char) or char in "-_" for char in text)
+
+
+def valid_stream_kind(value: object) -> bool:
+    return isinstance(value, str) and value in STREAM_KINDS
+
+
+def safe_sdp(sdp: str) -> bool:
+    if not ascii_text(sdp, 1, SDP_BYTES):
+        return False
+    lines = [line for line in sdp.split("\n") if line]
+    if not lines:
+        return False
+    for line in lines:
+        trimmed = line.removesuffix("\r")
+        if "\r" in trimmed or len(trimmed) > 1024 or _SDP_LINE.fullmatch(trimmed) is None:
+            return False
+    return True
+
+
+def safe_ice_candidate(candidate: str) -> bool:
+    return (
+        ascii_text(candidate, 1, ICE_BYTES)
+        and "\r" not in candidate
+        and "\n" not in candidate
+        and _ICE_CANDIDATE.fullmatch(candidate) is not None
+    )
+
+
+def valid_sdp(value: object) -> bool:
+    if not isinstance(value, dict) or not only_keys(value, ["type", "sdp"]):
+        return False
+    type_value = value.get("type")
+    sdp_value = value.get("sdp")
+    return (
+        isinstance(type_value, str)
+        and type_value in ("offer", "answer")
+        and isinstance(sdp_value, str)
+        and safe_sdp(sdp_value)
+    )
+
+
+def valid_candidate(value: object) -> bool:
+    if not isinstance(value, dict) or not only_keys(value, ["media", "index", "candidate"]):
+        return False
+    media = value.get("media")
+    candidate_text = value.get("candidate")
+    return (
+        safe_token(media, 1, 128)
+        and valid_integer(value.get("index"))
+        and isinstance(candidate_text, str)
+        and safe_ice_candidate(candidate_text)
+    )
+
+
+# JSON framing ---------------------------------------------------------------------------------
+
+
+def decode(data: bytes | str, maximum: int = SIGNAL_BYTES) -> JsonDict:
+    """Parses one signaling message, or returns {} for anything that is not a JSON object."""
+    if maximum < 1 or not data or len(data) > maximum:
+        return {}
+    try:
+        text = data.decode("utf-8") if isinstance(data, bytes) else data
+        parsed = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def encode(message: Mapping[str, Any]) -> bytes:
+    """Compact JSON, or b"" when it cannot be sent."""
+    try:
+        encoded = json.dumps(message, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, RecursionError):
+        return b""
+    return encoded if 0 < len(encoded) <= SIGNAL_BYTES else b""
+
+
+def url_safe_nonce(byte_count: int = 16) -> str:
+    return base64.urlsafe_b64encode(secrets.token_bytes(byte_count)).decode("ascii").rstrip("=")

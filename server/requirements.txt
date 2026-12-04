@@ -1,0 +1,3 @@
+# The server's only runtime dependency, pinned to the version the transport's Peer adapter is
+# written against (it reaches into the connection's protocol to send without awaiting).
+websockets==17.2
