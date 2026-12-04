@@ -1,49 +1,13 @@
-// A share's full-layer quality: its ladder, its rung and what it lost.
+// A share's full-layer quality: its ladder, what it sends and what it lost. Moving it to
+// another rung is share.js's `requalify`, beside the capture it holds.
 // Ported from Untitled Friends Game (scripts/media/web_media_quality.gd).
 
 import {fanout, serving} from './direct.js';
-import {FULL, START, VIDEO, WIRE, links} from './state.js';
+import {FULL, START, VIDEO, WIRE} from './state.js';
 
 // The ladder (ladder.js) as the worker reads it, or null for a share without a full layer.
 export const readLadder = (ladder) =>
 	(ladder && Array.isArray(ladder.rungs) && ladder.rungs.length ? ladder : null);
-// The box a captured window's picker took (capture.js's `capture`), as `requalify` compares.
-export const pickedBox = (item) => (item && item.box
-	? {width: item.box.width, height: item.box.height, framerate: item.box.fps} : null);
-// Moves a share's full layer to rung `index`. A captured window's tracks, the one on the local
-// screen and the worker's clone, are first held to the rung's box and frame rate (every rung
-// covers the world layer's 540p30), only when that box differs from theirs: the picker took them
-// at the pick's box (ladder.js's pickBox, 1080p60 by default), and a capture only scales down
-// from there, so a lower rung captures no more than it sends and a higher one at most the pick.
-// The worker then gets the rung and the source's size: the capture's, or the file's.
-export const requalify = (link, index) => {
-	link.quality = index;
-	const ladder = link.ladder, el = link.item && link.item.el;
-	if (!ladder || !link.picture || !link.worker || !el) return;
-	const rung = ladder.rungs[Math.max(0, Math.min(index, ladder.rungs.length - 1))];
-	const token = ++link.qualityToken, box = link.box || pickedBox(link.item);
-	const stream = link.clone && link.item.stream;
-	const tracks = [stream ? stream.getVideoTracks()[0] : null, link.clone]
-		.filter((track) => track && track.readyState === 'live');
-	const same = !!box && box.width === rung.width && box.height === rung.height
-		&& box.framerate === rung.framerate;
-	const wanted = {width: {ideal: rung.width, max: rung.width},
-		height: {ideal: rung.height, max: rung.height},
-		frameRate: {ideal: rung.framerate, max: rung.framerate}};
-	const held = same ? [] : tracks.map((track) => track.applyConstraints(wanted).catch(() => {}));
-	Promise.all(held).then(() => {
-		if (links.get(link.id) !== link || token !== link.qualityToken) return;
-		link.box = {width: rung.width, height: rung.height, framerate: rung.framerate};
-		const settings = link.clone && typeof link.clone.getSettings === 'function'
-			? link.clone.getSettings() : {};
-		const source = settings.width > 0 && settings.height > 0
-			? {width: settings.width, height: settings.height}
-			: {width: el.videoWidth, height: el.videoHeight};
-		if (source.width > 0 && source.height > 0) {
-			link.worker.postMessage({type: 'quality', rung: index, source});
-		}
-	});
-};
 // A share's full layer as its worker last reported it (rung -1 without one) or a watch's shown
 // layer's frame rate, then the full-layer pictures a share lost (auto-quality.js's strain): its
 // worker's and the direct viewers' (`fanned`).

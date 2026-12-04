@@ -11,8 +11,8 @@ import {
 	balance, closeDirect, direct, inbound, reattach, report, serving, signals, upkeep, wantsFull,
 	watchDirect,
 } from './direct.js';
-import {qualityStatus, requalify} from './quality.js';
-import {clock, mute, regrab, share, stopShare} from './share.js';
+import {qualityStatus} from './quality.js';
+import {clock, mute, regrab, requalify, share, stopShare} from './share.js';
 import {CONFIG, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
 import {ask, decoders, opened, pictureOff, present, reclock, watch} from './watch.js';
@@ -66,12 +66,15 @@ export const engine = {
 	// Runs a link's upkeep and returns its stats, or null for a link that is gone. `level` is
 	// a watch's volume (0 to 5); `full` whether it wants the full layer; `videoOff` whether its
 	// picture is turned off; `tree` whether the room forwards (a voice's does not) and `leaf`
-	// whether this watch takes no viewers of its own; `quality` a share's rung.
+	// whether this watch takes no viewers of its own; `quality` the rung a share sends, and
+	// `choice` the rung its sharer picked, which its capture is held to (`quality` itself when
+	// not given).
 	tick(id, options) {
 		const link = links.get(id);
 		if (!link) return null;
 		const {level = 1, full = false, videoOff = false, tree = false, leaf = false,
 			quality} = options || {};
+		const choice = options && Number.isInteger(options.choice) ? options.choice : quality;
 		const sharing = link.role === 'share';
 		link.level = level;
 		if (link.gain) link.gain.gain.value = level;
@@ -85,8 +88,9 @@ export const engine = {
 				ask(link, link.fullScreen || wantsFull(link));
 			}
 		}
-		if (sharing && Number.isInteger(quality) && quality !== link.quality) {
-			requalify(link, quality);
+		if (sharing && Number.isInteger(quality)
+			&& (quality !== link.quality || choice !== link.choice)) {
+			requalify(link, quality, choice);
 		}
 		if (sharing && link.clone) clock(link, false);
 		if (sharing) regrab(link);

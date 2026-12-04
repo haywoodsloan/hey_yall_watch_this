@@ -44,6 +44,60 @@ const offload = (link, item) => {
 	clock(link, true);
 	return true;
 };
+// The box a rung's pictures fit in, as a capture's `box` (capture.js) says it.
+const boxOf = (rung) => ({width: rung.width, height: rung.height, fps: rung.framerate});
+const sameBox = (a, b) => !!a && !!b && a.width === b.width && a.height === b.height
+	&& a.fps === b.fps;
+// Holds a share's capture to `box`, larger or smaller than the one it has. The browser starts
+// a capture again at a new size and rate only for a track that is alone on its source, and
+// otherwise just scales and thins what it already captures, which never grows. So the worker's
+// clone is ended first and a new one handed over once the capture has moved; the picture on
+// the local screen is the same track throughout. A capture the browser leaves as it was keeps
+// sharing at what it gives.
+const recapture = async (link, box) => {
+	const item = link.item, track = item.stream ? item.stream.getVideoTracks()[0] : null;
+	if (!track || track.readyState !== 'live' || !item.box || sameBox(item.box, box)) return;
+	const offloaded = !!link.clone;
+	if (offloaded) link.clone.stop();
+	link.clone = null;
+	try {
+		await track.applyConstraints({width: {ideal: box.width, max: box.width},
+			height: {ideal: box.height, max: box.height},
+			frameRate: {ideal: box.fps, max: box.fps}});
+		item.box = box;
+	} catch (e) { /* refused: the capture stays as it was */ }
+	// A share that can no longer read its capture starts again (streams.js).
+	if (offloaded && links.get(link.id) === link && !offload(link, item)) fail(link, 'capture');
+};
+// Moves a share's full layer to rung `index` of its ladder, with its capture held to the box of
+// rung `choice`, the sharer's own pick: `index` is below it while the share steps down by itself
+// (auto-quality.js), which the worker does alone by scaling and pacing what is captured. A new
+// choice moves the capture (`recapture`), so the sharer can go up as well as down while
+// sharing, and a lower choice captures no more than it sends. Moves run one at a time, and one
+// that a newer move overtook is skipped. The worker then gets the rung and the capture's box;
+// it reads the pictures' size from its track, and is told it by a page that grabs them itself.
+export const requalify = (link, index, choice) => {
+	link.quality = index;
+	link.choice = choice;
+	const ladder = link.ladder, el = link.item && link.item.el;
+	if (!ladder || !link.picture || !link.worker || !el) return;
+	const token = ++link.qualityToken;
+	const current = () => links.get(link.id) === link && token === link.qualityToken;
+	const top = ladder.rungs[Math.max(0, Math.min(choice, ladder.rungs.length - 1))];
+	link.requalified = link.requalified.then(async () => {
+		if (!current()) return;
+		await recapture(link, boxOf(top));
+		if (!current()) return;
+		const box = link.item.box;
+		const message = {type: 'quality', rung: index,
+			box: box ? {width: box.width, height: box.height} : null};
+		if (!link.clone) {
+			if (!(el.videoWidth > 0 && el.videoHeight > 0)) return;
+			message.source = {width: el.videoWidth, height: el.videoHeight};
+		}
+		link.worker.postMessage(message);
+	}).catch(() => { /* the next move still runs */ });
+};
 // Silences a share's sound, or lets it through again, without a gap in what is encoded.
 export const mute = (link, on) => {
 	if (link.muted === !!on) return;
@@ -79,7 +133,8 @@ export const share = (item, url, ticket, options) => {
 	Object.assign(link, {worker, item, tap: null, frameHandle: 0, shown: -1, flight: 0,
 		fullShown: -1, fullFlight: 0, outbox: [], peers: new Map(), refused: new Set(),
 		layers: [layerState(), layerState()], told: [0, 0], directBytes: 0,
-		ladder: readLadder(settings.ladder), quality: -1, qualityToken: 0, box: null, plan: null,
+		ladder: readLadder(settings.ladder), quality: -1, choice: -1, qualityToken: 0,
+		requalified: Promise.resolve(), plan: null,
 		picture: false, voice: !!settings.voice, muted: !!settings.muted, grab: null,
 		grabbedAt: 0});
 	worker.onmessage = (event) => {
@@ -122,8 +177,7 @@ export const share = (item, url, ticket, options) => {
 		link.width = width;
 		link.height = height;
 		link.picture = true;
-		// A picture no larger than the world layer's is the full layer too, at any rung.
-		video = {width, height, whole: el.videoWidth <= 960 && el.videoHeight <= 540};
+		video = {width, height};
 		const grab = (size, type, flight, stamp) => {
 			link[flight]++;
 			createImageBitmap(el, {resizeWidth: size.width, resizeHeight: size.height,

@@ -574,7 +574,7 @@ export class Share {
 		if (this.link) {
 			const quality = this.voice ? undefined
 				: this.auto.tick(delta, this.choice, this.stats);
-			this.stats = engine.tick(this.link, {tree: !this.voice, quality});
+			this.stats = engine.tick(this.link, {tree: !this.voice, quality, choice: this.choice});
 			engine.mute(this.link, this.muted);
 		}
 		if (this.phase === NONE) {

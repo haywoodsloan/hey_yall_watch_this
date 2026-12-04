@@ -43,9 +43,10 @@ let fullFrames = 0, fullSinceKey = 0, fullWantKey = true, fullAsked = 0, fullGen
 // Full-layer pictures dropped while a viewer watched because the encoder's queue was full or
 // the relay socket backed up: auto-quality.js's strain.
 let fullLost = 0;
-// The ladder, the rung and source size the page asked for, the newest `choose` running, and
-// whether the source is no larger than the world layer, which then stands in for any rung.
-let ladder = null, choice = null, choosing = 0, whole = false;
+// The ladder, the rung the page asked for (-1 before it names one), the box the capture is
+// held to, and the newest `choose` running. `source` is the size the pictures come at: a
+// track's own frames say it (null from a new track until its first), else the page does.
+let ladder = null, asked = -1, box = null, source = null, choosing = 0;
 // A captured track's frames, read here rather than on the page: its reader, the page's
 // audible clock minus the wall clock in seconds, and each layer's pictures being made.
 let trackReader = null, clockOffset = null;
@@ -251,23 +252,34 @@ const breakFull = () => {
 	if (live) sendConfig('', null, FULL);
 	report();
 };
+const sized = (size) => (size && size.width > 0 && size.height > 0
+	? {width: size.width, height: size.height} : null);
 const fit = (width, height, most, tall) => {
 	const scale = Math.min(1, most / width, tall / height);
 	return [Math.max(2, Math.round(width * scale / 2) * 2),
 		Math.max(2, Math.round(height * scale / 2) * 2)];
 };
+// Whether what is shared is itself no larger than the world layer's picture, which then stands
+// in for any rung: pictures of `size` fit that layer and reach neither side of the box the
+// capture is held to. A capture that fills its box may be of something larger, held down to
+// it, as every screen is at a 540p rung.
+const FILLS = 0.98;
+const whole = (size) => !!box
+	&& size.width <= videoSetup.width && size.height <= videoSetup.height
+	&& size.width < box.width * FILLS && size.height < box.height * FILLS;
 // The full layer's plan: the first rung from `from` down the browser can encode, fitted to
-// `source` and never scaled up, with its codecs from the first supported one; null when none
-// can run. A rung no larger and no faster than the world layer, or any rung for a source no
-// larger than it (`whole`), repeats the world layer rather than encoding it twice.
-const resolve = async (from, source) => {
+// pictures of `size` and never scaled up, with its codecs from the first supported one; null
+// when none can run. A rung no larger and no faster than the world layer, or any rung for a
+// source no larger than it (`whole`), repeats the world layer rather than encoding it twice.
+const resolve = async (from, size) => {
+	const small = whole(size);
 	for (let index = Math.max(0, from); index < ladder.rungs.length; index++) {
 		const rung = ladder.rungs[index];
-		const [width, height] = fit(source.width, source.height, rung.width, rung.height);
+		const [width, height] = fit(size.width, size.height, rung.width, rung.height);
 		const setup = {rung: index, alias: false, width, height, framerate: rung.framerate,
 			bitrate: rung.bitrate, codecs: []};
 		if (width <= videoSetup.width && height <= videoSetup.height
-			&& (rung.framerate <= WORLD_RATE || whole)) {
+			&& (rung.framerate <= WORLD_RATE || small)) {
 			return Object.assign(setup, {alias: true, width: videoSetup.width,
 				height: videoSetup.height, framerate: WORLD_RATE, codecs: [videoName]});
 		}
@@ -281,11 +293,12 @@ const resolve = async (from, source) => {
 	}
 	return null;
 };
-// Moves the full layer to the page's choice, from rung `from` down.
+// Moves the full layer to the rung the page asked for, from rung `from` down, once the
+// pictures' size is known.
 const choose = async (from) => {
-	if (!choice || !ladder || !video || !videoSetup) return;
+	if (asked < 0 || !source || !ladder || !video || !videoSetup) return;
 	const token = ++choosing;
-	const next = await resolve(from, choice.source);
+	const next = await resolve(from, source);
 	if (token === choosing && state !== 'ended' && state !== 'failed') requality(next);
 };
 // A rung whose encoder cannot start, or fails, gives way to the next one down.
@@ -428,10 +441,14 @@ const refresh = () => {
 // Reads a captured track's frames, as the page's frame callbacks would have: the world
 // layer at up to 30 a second, the full layer at up to its rung's rate while wanted. Each is
 // stamped on the page's audible clock when it arrives.
-// Every frame closes once its pictures are made.
+// Every frame closes once its pictures are made. The newest track's frames say what size the
+// pictures come at: its first plans the full layer for that size, as after the page moved the
+// capture to another box, and a size that changes later (a window resized) is kept for the
+// next plan.
 const pull = async (readable) => {
 	const reader = trackReader = readable.getReader();
 	nextAt[0] = nextAt[1] = -Infinity;
+	source = null;
 	for (;;) {
 		let read;
 		try {
@@ -442,6 +459,11 @@ const pull = async (readable) => {
 		if (read.done) break;
 		const frame = read.value;
 		keep(frame);
+		if (trackReader === reader && frame.displayWidth > 0 && frame.displayHeight > 0) {
+			const first = !source;
+			source = {width: frame.displayWidth, height: frame.displayHeight};
+			if (first) choose(asked);
+		}
 		if (!live || !videoSetup || clockOffset === null || unwatched()) {
 			frame.close();
 			continue;
@@ -515,7 +537,6 @@ onmessage = async (event) => {
 		videoSetup = message.video;
 		audioSetup = message.audio;
 		ladder = message.ladder && Array.isArray(message.ladder.rungs) ? message.ladder : null;
-		whole = !!(videoSetup && videoSetup.whole);
 		onDemand = !!message.onDemand;
 		epoch = typeof message.epoch === 'number' && isFinite(message.epoch)
 			? message.epoch : null;
@@ -526,14 +547,16 @@ onmessage = async (event) => {
 		if (state !== 'connecting') return;
 		if (!videoSetup && !audioSetup) return finish('failed', 'codec');
 		connect(message.url, message.ticket);
-		if (choice) choose(choice.rung);
+		choose(asked);
 		report();
 	} else if (message.type === 'quality') {
-		// The rung the sharer chose and the source's size now: the full layer moves to it.
-		const source = message.source || {};
-		if (!(source.width > 0 && source.height > 0) || !Number.isInteger(message.rung)) return;
-		choice = {rung: message.rung, source: {width: source.width, height: source.height}};
-		choose(choice.rung);
+		// The rung to send and the box the capture is held to: the full layer moves to it. A
+		// page that grabs the pictures itself says their size too.
+		if (!Number.isInteger(message.rung)) return;
+		asked = message.rung;
+		box = sized(message.box);
+		source = sized(message.source) || source;
+		choose(asked);
 	} else if (message.type === 'video') {
 		takeVideo(message.bitmap, message.timestamp);
 	} else if (message.type === 'full') {

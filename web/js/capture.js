@@ -40,12 +40,14 @@ const ended = (capture) => () => {
 };
 
 // Opens the browser's picker and resolves with the capture once its first picture is in, at
-// most `quality`'s size and rate. Rejects when the person cancels or the browser refuses.
+// most `quality`'s size and rate: its `box`, which says what the capture is held to from then
+// on. Rejects when the person cancels or the browser refuses.
 // Call it from a click: the picker needs the gesture.
 export const captureScreen = async (quality) => {
 	const box = pickBox(quality);
 	const stream = await navigator.mediaDevices.getDisplayMedia({
-		// A display capture only scales down from what the picker took, never above it.
+		// The box the capture is held to: `box` below. The share moves it when the sharer
+		// picks another quality (engine/share.js's `recapture`).
 		video: {width: {ideal: box.width, max: box.width}, height: {ideal: box.height, max: box.height},
 			frameRate: {ideal: box.fps, max: box.fps}},
 		audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false,

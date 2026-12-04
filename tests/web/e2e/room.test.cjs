@@ -391,6 +391,107 @@ scene('whether a sharer sees their own screen is a remembered choice', async () 
 	await again.page.waitForSelector('.tile.mine');
 });
 
+scene('a sharer changes the resolution and frame rate while sharing', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	// What the full layer goes out at, as the share's encoder reports it.
+	const sent = () => room(ana.page, () => {
+		const share = window.__hywtTest.room().streams.shares.get('screen');
+		const quality = share.stats ? share.stats.quality : {};
+		return [quality.rung, quality.width, quality.height, quality.rate];
+	});
+	const shown = (width) => ben.page.waitForFunction((wide) => {
+		const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+		return watcher.live && watcher.stats.layer === 1 && watcher.canvas.width === wide;
+	}, width);
+	// The smallest quality, chosen before sharing, is what the share starts at.
+	await ana.page.selectOption('#tool-quality', {label: '540p · 30 fps'});
+	await ana.page.click('#tool-screen');
+	// A window large enough that the one tile asks for the full layer.
+	const ben = await visit({hash: code, viewport: {width: 1920, height: 1200}});
+	await join(ben.page, 'Ben');
+	await watches(ben.page, 'Ana');
+	await shown(960);
+	// Up, past the size the share started at: the capture grows, with nothing shared again.
+	await ana.page.selectOption('#tool-quality', {label: '1080p · 60 fps'});
+	await shown(1920);
+	assert.deepEqual(await sent(), [2, 1920, 1080, 60]);
+	assert.equal(await ana.page.textContent('#tool-screen-text'), 'Stop sharing');
+	assert.equal(await ana.page.evaluate(() =>
+		window.__hywtTest.room().captures.get('screen').el.videoWidth), 1920, 'the preview grew too');
+	// Down, to another frame rate as well.
+	await ana.page.selectOption('#tool-quality', {label: '720p · 30 fps'});
+	await shown(1280);
+	assert.deepEqual(await sent(), [5, 1280, 720, 30]);
+	// Several choices in a hurry settle on the last one.
+	for (const label of ['540p · 60 fps', '1080p · 30 fps', '720p · 60 fps']) {
+		await ana.page.selectOption('#tool-quality', {label});
+	}
+	await ana.page.waitForFunction(() => {
+		const share = window.__hywtTest.room().streams.shares.get('screen');
+		return share.stats && share.stats.quality.rung === 4 && share.stats.quality.rate === 60;
+	});
+	await shown(1280);
+	const then = await watching(ben.page, 'Ana');
+	await ben.page.waitForFunction((frames) =>
+		[...window.__hywtTest.room().streams.watchers.values()][0].stats.frames > frames + 10,
+	then.frames);
+	// Nothing told the sharer to stop and share again, and the choice is remembered.
+	assert.ok(!(await ana.page.locator('.toast').allTextContents()).some((text) =>
+		/share again/i.test(text)));
+	assert.equal(await ana.page.evaluate(() =>
+		JSON.parse(localStorage.getItem('hywt.settings.v1')).quality), 4);
+});
+
+scene('a share\'s sound and preview controls wait for a share, beside its button', async () => {
+	const ana = await visit();
+	await create(ana.page, 'Ana');
+	const {page} = ana;
+	// One group holds what belongs to the screen share; the microphone stands apart.
+	assert.deepEqual(await page.evaluate(() =>
+		[...document.querySelectorAll('.tool-group :is(button, select)')].map((tool) => tool.id)),
+	['tool-screen', 'tool-audio', 'tool-self', 'tool-quality']);
+	assert.equal(await page.evaluate(() =>
+		document.getElementById('tool-mic').closest('.tool-group')), null);
+	// Nothing is shared, so there is no sound to send and no preview to show: neither takes a
+	// click, and each still shows what the next share starts with.
+	const waiting = async (off) => {
+		for (const tool of ['#tool-audio', '#tool-self']) {
+			assert.equal(await page.isDisabled(tool), off, tool);
+			assert.equal(await page.getAttribute(tool, 'aria-pressed'), 'true');
+		}
+	};
+	await waiting(true);
+	assert.match(await page.getAttribute('#tool-audio', 'title'), /while you share/);
+	// The quality can be chosen ahead, and the microphone is its own thing.
+	assert.ok(await page.isEnabled('#tool-quality'));
+	assert.ok(await page.isEnabled('#tool-mic'));
+	await page.click('#tool-screen');
+	await page.waitForSelector('.tile.mine');
+	await waiting(false);
+	assert.match(await page.getAttribute('#tool-audio', 'title'), /sound/);
+	await page.click('#tool-self');
+	await page.waitForFunction(() => !document.querySelector('.tile.mine'));
+	await page.click('#tool-self');
+	await page.waitForSelector('.tile.mine');
+	// The share ends from outside the page, as with the browser's own "Stop sharing", while
+	// the keyboard is on one of them: they wait again, and focus goes to what starts a share.
+	await page.focus('#tool-audio');
+	await room(page, () => window.__hywtTest.room().stopCapture('screen'));
+	await page.waitForFunction(() => document.getElementById('tool-audio').disabled);
+	await waiting(true);
+	assert.equal(await page.evaluate(() => document.activeElement.id), 'tool-screen');
+	// The floating toolbar in full screen is the same one.
+	await page.click('#tool-full');
+	await page.mouse.move(640, 790);
+	await page.waitForFunction(() =>
+		document.getElementById('room').classList.contains('show-tools'));
+	await waiting(true);
+	await page.click('#tool-screen');
+	await page.waitForFunction(() => !document.getElementById('tool-audio').disabled);
+	await waiting(false);
+});
+
 scene('when someone leaves, the keys change and the stream carries on', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');

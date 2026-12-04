@@ -8,7 +8,7 @@ import {MEDIA_URL, SIGNAL_URL} from './config.js';
 import {newIdentity, passwordKeys} from './crypto/keys.js';
 import {resumeAudio} from './engine/audio.js';
 import {engine} from './engine/index.js';
-import {RUNGS, pickBox} from './engine/ladder.js';
+import {RUNGS} from './engine/ladder.js';
 import {ERROR_TEXT} from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
 import {RoomKeys} from './room-keys.js';
@@ -283,18 +283,12 @@ export class Room {
 		this.onChange();
 	}
 
-	// The quality screens are shared at; remembered. A capture cannot grow past the size its
-	// picker took, so a higher choice waits for the next share.
+	// The quality screens are shared at; remembered. A screen shared now moves to it: its
+	// capture is held to the new size and rate (engine/share.js's `requalify`).
 	setQuality(rung) {
 		settings.set('quality', rung);
 		const share = this.streams && this.streams.shares.get('screen');
-		const capture = this.captures.get('screen');
-		if (!share || !capture) return;
-		share.choice = settings.get('quality');
-		const box = pickBox(settings.get('quality'));
-		if (box.width > capture.box.width || box.fps > capture.box.fps) {
-			this.onNotice('Stop and share again to send more than the size this share started at.');
-		}
+		if (share) share.choice = settings.get('quality');
 	}
 
 	// Each tick: the keys ask for what is missing, every link runs its upkeep, and a share in

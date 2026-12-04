@@ -132,6 +132,19 @@ style) is why workers and the audio worklet are separate files.
   tapped by an AudioWorklet and encoded as Opus. Where the browser can hand a track's frames
   to a worker, a hidden or minimised tab keeps sharing. Nothing is encoded while nobody
   watches, and a still screen is re-sent twice a second so a newcomer gets a picture.
+- **Quality** (`ladder.js`, `requalify` in `share.js`, `auto-quality.js`). The sharer picks
+  one of eight rungs, 540p30 to 1440p60, before a share or during one. The capture is held
+  to the chosen rung's size and frame rate, so a lower choice also captures less. Chromium
+  starts a running capture again at a new size or rate only for a track that is alone on
+  its source; with a second track it just scales down and thins what it already captures,
+  which can never grow. So to move a share the page ends the worker's copy of the track,
+  applies the new size to the one that is left, and hands the worker a new copy. The
+  browser's picker does not open again and the stream stays up. The worker reads the
+  pictures' real size from the new track's first frame, and never scales a picture up: a
+  tab smaller than the rung goes out at its own size. A share whose upload or encoder
+  cannot keep up steps down by itself and back (`auto-quality.js`); that is the worker's
+  alone, scaling and pacing what is captured, and leaves the capture where the sharer put
+  it.
 - **Watching** (`watch.js`, `timing.js`, `sync.js`). Decodes with WebCodecs, plays sound
   through one shared `AudioContext`, and draws each picture on the tile's canvas when the
   sound clock says it is due, so picture and sound stay together. Viewers of one screen
@@ -173,6 +186,16 @@ note (`ui/tip.js`) that says what being relayed means, why it happens and what t
 words come from `ui/relay-help.js`, and differ for a browser that has no WebRTC at all. The
 note is one floating element placed by script inside the window, and it moves into a tile
 that is full screen so that it still shows there.
+
+### The toolbar
+
+The toolbar keeps what belongs to one thing together. The first group is the screen share:
+**Share screen**, **Stream audio**, **See my screen** and **Quality**. Stream audio and
+See my screen act on a running share, so they are disabled until this person shares a
+screen, and while they wait each still shows the remembered choice the next share starts
+with. Quality stays usable: chosen ahead it is what a share starts at, and changed during a
+share it takes effect at once ([above](#the-engine-webjsengine)). The microphone and full
+screen stand apart from the group.
 
 ### Full screen
 
@@ -344,7 +367,7 @@ code. None of the game's UI came across.
 | Here | From the game | What changed |
 | --- | --- | --- |
 | `web/js/engine/*` | `scripts/media/web_media_*.gd` (JavaScript embedded in GDScript) | Split into ES modules; pictures draw to a canvas instead of a game texture; a voice mode for microphones; the venue's song mode, drink effects and game hooks removed. |
-| `web/js/engine/ladder.js`, `auto-quality.js` | `media_quality.gd`, `media_auto_quality.gd` | Rewritten in JavaScript, same ladder and thresholds. |
+| `web/js/engine/ladder.js`, `auto-quality.js` | `media_quality.gd`, `media_auto_quality.gd` | Rewritten in JavaScript, same ladder and thresholds. A sharer can raise the quality during a share, which the game's capture could only lower: the capture is started again at the new size. |
 | `web/js/streams.js`, `return.js` | `media_relay_links.gd`, `media_return.gd` | One share and watch per (sharer, kind) instead of one per venue. |
 | `web/js/capture.js` | `web_local_media.gd` | Screen capture kept; file playback dropped; microphone added. |
 | `web/js/crypto/keys.js`, `room-keys.js` | `media_keys.gd` | The game sent secrets over its own encrypted host links; here the owner hands them out in ECDH boxes, with epochs and hand-back. |
@@ -365,7 +388,8 @@ code. None of the game's UI came across.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, passwords
   (typed and generated, in fields a browser does not offer to save), sound on and off,
-  volume, the grid, hiding, self view, key changes when someone leaves, an owner leaving, a
+  volume, the grid, hiding, self view, the quality changed up and down during a share, the
+  share's controls waiting for a share, key changes when someone leaves, an owner leaving, a
   dropped connection resuming, full screen with its floating panels (by pointer, touch and
   keyboard), and a page that gives Firefox's name being held to watching. That page is still
   Chromium underneath, so the tests show what the site decides, not that Firefox itself can

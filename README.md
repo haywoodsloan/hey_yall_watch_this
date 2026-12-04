@@ -18,6 +18,8 @@ talk, and share a screen of their own.
   500%.
 - **See your own screen, or don't.** A sharer chooses whether their own screen shows as a
   tile; the choice is remembered between rooms and visits.
+- **Quality you can change.** Pick the resolution and frame rate, from 540p at 30 frames a
+  second to 1440p at 60, before sharing or while a share is running.
 - **Private.** Pictures and sound are encrypted in the browser. The server passes sealed
   bytes along and cannot watch or listen.
 
