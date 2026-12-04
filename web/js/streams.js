@@ -1,0 +1,772 @@
+// This page's media links, kept in step a few times a second with what the room shares and
+// what the person wants:
+// - a share link for each thing this member shares (a screen, a microphone), for as long as it
+//   is captured;
+// - a watch link for each stream another member shares that this member has not turned off.
+//
+// A watch goes peer to peer first: a direct link offers the sharer a WebRTC connection,
+// signaled through the server. The server's relay is the fallback: for a sharer that sends the
+// viewer there (its direct viewers are full or its upload to the viewer fell behind), a route
+// that did not form within DIRECT_TIMEOUT_MS or failed, and a browser without WebRTC. A share
+// holds its relay socket throughout, as its claim on the stream; it uploads there only while
+// the relay has viewers for it.
+//
+// A sharer whose direct viewers are full names up to four of them that keep up (`forward`),
+// and the watch connects to each in turn, within FORWARD_TIMEOUT_MS apiece, before the relay.
+// A direct viewer passes on what reaches it, without re-encoding, to at most two viewers so
+// named, and forwarded viewers forward too (the relay tree). A voice never forwards: its
+// sharer sends it to every listener.
+//
+// A forwarded watch that loses its source (the forwarder let it go, went silent or stayed
+// held) keeps its picture, sound and own viewers and moves (`reparent`): to the sharer, which
+// takes it or names forwarders with room, then to each of those, within REATTACH_TIMEOUT_MS
+// apiece, never back to one it left. With none left the relay takes over; the canvas keeps
+// its last picture until the relay shows its own.
+//
+// The sharer also moves a live forwarded watch to balance its tree (`onMove`): a `forward`
+// naming the new source and then the current one, or the current one alone to mean the sharer
+// itself. The watch moves the same way, telling its old source to let go, and a move that
+// fails returns to that source before anything else.
+//
+// A watch that fell back to the relay tries the direct route again once return.js says it is
+// due: a muted direct watch, the probe, beside the relay watch, which becomes the watch once
+// it shows a frame, so the picture never drops (`promote`).
+//
+// Tickets come from the server over signaling and are redeemed at once. A watch that ends or
+// fails retries while its sharer shares, and so does one that shows no picture or sound within
+// its start wait (START_MS), however late the viewer joined. A share the relay drops is
+// started again while its capture lasts.
+// Ported from Untitled Friends Game (scripts/media/media_relay_links.gd), which kept one share
+// and one watch for a player standing at a venue.
+
+import {AutoQuality} from './auto-quality.js';
+import {engine} from './engine/index.js';
+import {DEFAULT, ladder, validRung} from './engine/ladder.js';
+import {Return} from './return.js';
+
+const NONE = 0, REQUESTED = 1, LINKED = 2, REFUSED = 3;
+// How long a ticket request may go unanswered before it is asked again.
+export const TICKET_TIMEOUT_MS = 5000;
+// Waits before asking again after a link ended, or after a failure or a refused ticket.
+export const RETRY_MS = 2000, FAILED_RETRY_MS = 5000;
+// How long a direct watch may stay connecting before the relay serves it instead, and a
+// forwarded one before the next forwarder does.
+export const DIRECT_TIMEOUT_MS = 8000, FORWARD_TIMEOUT_MS = 4000;
+// How long a moving direct watch may wait for its new source's first message before it tries
+// the next.
+export const REATTACH_TIMEOUT_MS = 3000;
+// How long a watch may stay open without showing a picture or playing a sound before it starts
+// again (a direct watch gets its connect timeout on top): a configuration it never opened, a
+// decoder that failed, a keyframe that never came. Each start of the same share that showed
+// nothing doubles the wait, up to MAX_START_MS.
+export const START_MS = 4000, MAX_START_MS = 16000;
+// A watch whose stream arrives but does not open for this long asks for the room's keys again.
+export const UNOPENED_MS = 3000;
+// Why the engine says a direct watch lost its source.
+const ORPHANED = ['left', 'stall', 'hold', 'relay', 'unreachable'];
+// Share failures that end the share for good; anything else starts it again.
+const FATAL = ['unsupported', 'codec'];
+const open = (stats) => !!stats && (stats.state === 'connecting' || stats.state === 'live');
+
+export const streamKey = (sharer, kind) => `${sharer}:${kind}`;
+
+// One stream another member shares, and this page's watch of it.
+export class Watcher {
+	constructor(env, sharer, kind) {
+		this.env = env;
+		this.sharer = sharer;
+		this.kind = kind;
+		this.voice = kind === 'mic';
+		// The person's choices: volume (0 to 5), mute, the picture off, and whether its tile
+		// is large enough for the full layer.
+		this.level = 1;
+		this.muted = false;
+		this.videoOff = false;
+		this.full = false;
+		// The picture: one canvas for the stream, whichever link draws on it.
+		this.canvas = this.voice ? null : document.createElement('canvas');
+		if (this.canvas) {
+			// The usual screen's shape, until the first picture sizes it.
+			this.canvas.width = 16;
+			this.canvas.height = 9;
+		}
+		this.link = 0;
+		this.stats = null;
+		this.direct = false;
+		this.phase = NONE;
+		this.since = 0;
+		this.retryAt = 0;
+		// Whether this share is watched through the relay only, after its direct route failed;
+		// the member a direct watch connects to, its sharer or a forwarder; whether it is a
+		// forwarder; and the forwarders the sharer named still to try.
+		this.relayOnly = false;
+		this.peer = 0;
+		this.forwarded = false;
+		this.forwardVia = [];
+		// A direct watch that lost its source is `moving`: the members it left or gave up on
+		// during this move, and whether it asked the sharer yet. A planned move remembers the
+		// source it left, to return to if the move fails.
+		this.moving = false;
+		this.avoid = [];
+		this.askedSharer = false;
+		this.movedFrom = 0;
+		this.moves = 0;
+		// Whether the current link has shown a picture or played a sound, and how many starts
+		// of this share's watch in a row showed nothing.
+		this.started = false;
+		this.startMisses = 0;
+		this.liveSince = -1;
+		this.keysFor = '';
+		this.progress = 0;
+		this.progressAt = 0;
+		this.ret = this.newReturn();
+	}
+
+	newReturn() {
+		return new Return(this, {direct: DIRECT_TIMEOUT_MS, forward: FORWARD_TIMEOUT_MS});
+	}
+
+	// Whether the person wants this stream at all: a muted voice, or a screen with its picture
+	// off and its sound muted, is not received.
+	get wanted() {
+		return this.voice ? !this.muted : !(this.videoOff && this.muted);
+	}
+
+	get live() {
+		return open(this.stats) && this.started;
+	}
+
+	// 'direct', 'forwarded' or 'relay' while a watch is under way, else ''.
+	get path() {
+		if (this.link && this.direct) return this.forwarded ? 'forwarded' : 'direct';
+		return this.phase !== NONE ? 'relay' : '';
+	}
+
+	signal(to, kind, payload) {
+		this.env.signal(this.sharer, this.kind, to, kind, payload);
+	}
+
+	options(probe) {
+		return {level: probe || this.muted ? 0 : this.level, full: this.full && !this.voice,
+			videoOff: this.videoOff, tree: !this.voice, leaf: !!probe};
+	}
+
+	// Keeps the watch in step; call a few times a second.
+	update(now) {
+		this.stats = this.link ? engine.tick(this.link, this.options(false)) : null;
+		this.ret.stats = this.ret.link ? engine.tick(this.ret.link, this.options(true)) : null;
+		if (!this.wanted || !this.env.sharing(this.sharer, this.kind)) {
+			if (this.phase !== NONE || this.link) this.forget();
+			return;
+		}
+		if (this.phase === NONE) {
+			if (now >= this.retryAt && !this.watchDirect(now)
+				&& this.env.requestTicket(this.sharer, this.kind, 'watch')) {
+				this.phase = REQUESTED;
+				this.since = now;
+			}
+		} else if (this.phase === REQUESTED) {
+			if (now - this.since > TICKET_TIMEOUT_MS) this.phase = NONE;
+		} else if (this.stats) {
+			if (this.liveSince < 0 && this.stats.state === 'live') this.liveSince = now;
+			if (this.startStalled(now)) this.restart(now);
+			else if (this.direct) this.checkDirect(now);
+			else if (!open(this.stats)) {
+				// A stream that had shown (a decoder that failed) is asked for again sooner.
+				const soon = this.stats.state === 'ended' || this.started;
+				this.endWatch();
+				this.retryAt = now + (soon ? RETRY_MS : FAILED_RETRY_MS);
+			} else {
+				this.ret.check(now);
+			}
+		}
+		this.updateKeys(now);
+		this.flush();
+	}
+
+	// Draws the due picture; call once a display frame.
+	show() {
+		if (this.link) engine.show(this.link);
+	}
+
+	// Forgets the share watched until now: its links, its route and its returns.
+	forget() {
+		this.endWatch();
+		this.ret = this.newReturn();
+		this.retryAt = 0;
+		this.relayOnly = false;
+		this.forwardVia = [];
+		this.moves = 0;
+		this.startMisses = 0;
+	}
+
+	// The room's keys for this stream, handed to each link whenever the keys or the link
+	// change, and asked for again when the stream does not open with them.
+	updateKeys(now) {
+		const keys = this.env.keysFor(this.kind, this.sharer);
+		if (this.link && keys) {
+			const stamp = `${this.link}|${keys.version}`, handed = this.keysFor;
+			if (stamp !== handed) {
+				engine.keys(this.link, keys.current, keys.list);
+				this.keysFor = stamp;
+				if (handed.startsWith(`${this.link}|`) && !this.started && !this.direct
+					&& this.stats && this.stats.unopened > 0) {
+					// The key landed after the watch asked and its burst was dropped unopened:
+					// a new socket is sent the keyed cache at once, where the next keyframe
+					// could be 2 s off. No miss of the start: the stream was there, unreadable.
+					const misses = this.startMisses;
+					this.restart(now);
+					this.startMisses = misses;
+				}
+			}
+		}
+		if (this.ret.link && keys) {
+			const stamp = `${this.ret.link}|${keys.version}`;
+			if (stamp !== this.ret.keysFor) {
+				engine.keys(this.ret.link, keys.current, keys.list);
+				this.ret.keysFor = stamp;
+			}
+		}
+		const stats = this.stats;
+		if (!stats) return;
+		const progress = stats.frames + stats.audio;
+		if (progress !== this.progress || !stats.unopened) {
+			this.progress = progress;
+			this.progressAt = now;
+		} else if (keys && now - this.progressAt > UNOPENED_MS) {
+			this.progressAt = now;
+			this.env.repairKeys(now);
+		}
+	}
+
+	// Starts a direct watch of the sharer, unless this share is watched through the relay.
+	watchDirect(now) {
+		if (this.relayOnly || !engine.rtc) return false;
+		if (this.linkDirect(this.sharer, now, false)) return true;
+		this.toRelay(now);
+		return false;
+	}
+
+	// Connects the watch directly to `peer`, a forwarder when `forwarded`.
+	linkDirect(peer, now, forwarded) {
+		if (!engine.supported) return false;
+		this.adopt(engine.direct(peer, this.env.ice, forwarded, {voice: this.voice}), true, now);
+		this.peer = peer;
+		this.forwarded = forwarded;
+		return true;
+	}
+
+	adopt(link, direct, now) {
+		this.link = link;
+		this.direct = direct;
+		this.stats = null;
+		this.phase = LINKED;
+		this.since = now;
+		this.started = false;
+		this.liveSince = -1;
+		this.keysFor = '';
+		this.progress = 0;
+		this.progressAt = now;
+		engine.canvas(link, this.canvas);
+	}
+
+	// Whether the link has gone its start wait without showing a picture or playing a sound:
+	// START_MS, doubled for each start of this share that showed nothing up to MAX_START_MS,
+	// plus a direct watch's own connect timeout. A watch that showed anything, or one moving
+	// to another source, is never restarted here.
+	startStalled(now) {
+		if (this.started || this.moving || !open(this.stats)) return false;
+		if (this.stats.frames > 0 || this.stats.audio > 0) {
+			this.started = true;
+			this.startMisses = 0;
+			return false;
+		}
+		const wait = Math.min(START_MS << Math.min(this.startMisses, 4), MAX_START_MS);
+		// A direct watch's connect wait is checkDirect's; its start wait counts from when it
+		// went live.
+		if (this.direct) return this.liveSince >= 0 && now - this.liveSince > wait;
+		return now - this.since > wait;
+	}
+
+	// Starts a watch that showed nothing again: a relay watch asks for a new ticket at once,
+	// and a direct one goes on as after its connect timeout.
+	restart(now) {
+		const direct = this.direct, forwarded = this.forwarded;
+		this.startMisses++;
+		this.endWatch();
+		if (direct) this.afterDirect(forwarded, now);
+		else this.retryAt = now;
+	}
+
+	// Watches through the next forwarder the sharer named, or the relay once none is left.
+	tryForwarder(now) {
+		while (this.forwardVia.length) {
+			if (this.linkDirect(this.forwardVia.shift(), now, true)) return;
+		}
+		this.toRelay(now);
+	}
+
+	// The sharer's direct viewers are full, and it named `payload.via` to forward its stream.
+	// A watch that is moving keeps its picture and moves to one of them.
+	onForward(payload) {
+		this.forwardVia = [];
+		for (const id of Array.isArray(payload.via) ? payload.via : []) {
+			const peer = Number(id);
+			if (peer !== this.env.me && peer !== this.peer && !this.forwardVia.includes(peer)
+				&& !this.avoid.includes(peer)) this.forwardVia.push(peer);
+		}
+		const now = performance.now();
+		if (this.moving) return this.reattachForwarder(now);
+		// The sharer let go of this viewer when it answered.
+		this.endWatch(false);
+		this.tryForwarder(now);
+	}
+
+	// A source that closed the channel ended its stream: connect to the sharer again shortly.
+	// A forwarded route that fails, or is slower than FORWARD_TIMEOUT_MS to form, goes to the
+	// next forwarder; any other failure, or a route slower than DIRECT_TIMEOUT_MS, to the relay
+	// now. A live watch that lost its source moves (`reparent`), as does one whose new source
+	// stays silent past REATTACH_TIMEOUT_MS; its source's first message ends the move.
+	checkDirect(now) {
+		const forwarded = this.forwarded, stats = this.stats;
+		if (open(stats)) {
+			const stuck = stats.orphan === 'moving' && now - this.since > REATTACH_TIMEOUT_MS;
+			if (ORPHANED.includes(stats.orphan) || stuck) return this.reparent(now);
+			if (stats.orphan === '' && this.moving) {
+				this.moving = false;
+				this.avoid = [];
+				this.askedSharer = false;
+				this.movedFrom = 0;
+				this.moves++;
+			}
+			const limit = forwarded ? FORWARD_TIMEOUT_MS : DIRECT_TIMEOUT_MS;
+			if (stats.state === 'connecting' && now - this.since > limit) {
+				this.endWatch();
+				this.afterDirect(forwarded, now);
+			}
+			return;
+		}
+		const ended = stats.state === 'ended';
+		this.endWatch();
+		if (ended) {
+			this.forwardVia = [];
+			this.retryAt = now + RETRY_MS;
+		} else {
+			this.afterDirect(forwarded, now);
+		}
+	}
+
+	afterDirect(forwarded, now) {
+		if (forwarded) this.tryForwarder(now);
+		else this.toRelay(now);
+	}
+
+	// Moves the watch off the source it lost, telling that source to let go: back to the source
+	// a planned move left, then to the sharer, which takes it or names forwarders with room
+	// (`onForward`), else to the next forwarder not yet left during this move, else the relay.
+	reparent(now) {
+		if (!this.moving) {
+			this.moving = true;
+			this.askedSharer = false;
+		}
+		if (this.peer && !this.avoid.includes(this.peer)) {
+			this.avoid.push(this.peer);
+			this.signal(this.peer, 'end', {});
+		}
+		const back = this.movedFrom, home = back === this.sharer;
+		this.movedFrom = 0;
+		if (back && !this.avoid.includes(back) && this.reattach(back, !home)) {
+			this.askedSharer = this.askedSharer || home;
+			return this.movedTo(back, !home, now);
+		}
+		if (!this.askedSharer && !this.avoid.includes(this.sharer)) {
+			this.askedSharer = true;
+			if (this.reattach(this.sharer, false)) return this.movedTo(this.sharer, false, now);
+		}
+		this.reattachForwarder(now);
+	}
+
+	reattach(peer, forwarded) {
+		return engine.reattach(this.link, peer, this.env.ice, forwarded);
+	}
+
+	reattachForwarder(now) {
+		while (this.forwardVia.length) {
+			const peer = this.forwardVia.shift();
+			if (peer !== this.env.me && !this.avoid.includes(peer) && this.reattach(peer, true)) {
+				return this.movedTo(peer, true, now);
+			}
+		}
+		// No source is left for a watch that lost its own: the relay takes over. Every source
+		// tried was told to let go, or let go itself.
+		this.endWatch(false);
+		this.toRelay(now);
+	}
+
+	movedTo(peer, forwarded, now) {
+		this.peer = peer;
+		this.forwarded = forwarded;
+		this.since = now;
+	}
+
+	// The watch falls back to the relay for this share, until a return.
+	toRelay(now) {
+		this.relayOnly = true;
+		this.ret.fellBack(now);
+	}
+
+	// The probe becomes the watch and the relay watch closes, once return.js sees it show the
+	// stream: the relay's picture stayed up until the probe's first frame, and the sound moves
+	// over now.
+	promote(now) {
+		const ret = this.ret;
+		engine.stop(this.link);
+		this.link = ret.link;
+		this.stats = ret.stats;
+		this.direct = true;
+		this.keysFor = ret.keysFor;
+		this.peer = ret.peer;
+		this.forwarded = ret.forwarded;
+		this.since = now;
+		this.liveSince = now;
+		this.started = true;
+		this.relayOnly = false;
+		this.forwardVia = [];
+		this.progressAt = now;
+		engine.canvas(this.link, this.canvas);
+		ret.returned(now);
+	}
+
+	onTicket(ticket, reason) {
+		if (this.phase !== REQUESTED) return;
+		const now = performance.now();
+		if (!ticket || !engine.supported) {
+			// `idle`: the share ended before the ticket; the room's stream list catches up.
+			this.phase = NONE;
+			this.retryAt = now + (reason === 'idle' ? RETRY_MS : FAILED_RETRY_MS);
+			return;
+		}
+		this.adopt(engine.watch(this.env.mediaUrl, ticket, {voice: this.voice}), false, now);
+	}
+
+	// Routes a direct link's signal: from the watch's source (its sharer, or the forwarder) to
+	// the direct watch, and from a viewer the sharer named this page for to the direct watch it
+	// forwards. An offer this page cannot answer is sent to the relay. The sharer's `forward`
+	// to a watch it does not serve, or to a settled live one it does, is a planned move. A
+	// return probe's source speaks to the probe.
+	onSignal(from, kind, payload) {
+		if (this.ret.link && from === this.ret.peer) return this.ret.receive(from, kind, payload);
+		const watching = !!this.link && this.direct;
+		const inbound = () => engine.inbound(this.link, from, kind, payload, this.env.ice);
+		if (from === this.sharer) {
+			if (!watching) return;
+			if (from !== this.peer) {
+				if (kind === 'forward') this.onMove(payload);
+			} else if (kind === 'forward' && !this.forwarded && this.settled()) {
+				this.onMove(payload);
+			} else if (kind === 'forward') {
+				this.onForward(payload);
+			} else {
+				inbound();
+			}
+		} else if (watching && this.forwarded && from === this.peer) {
+			inbound();
+		} else if (watching && !this.voice && open(this.stats)) {
+			inbound();
+		} else if (kind === 'offer') {
+			this.signal(from, 'relay', {});
+		}
+	}
+
+	// The sharer moves this live watch to balance its tree: `via` names the new source and then
+	// the current one, or the current one alone for the sharer itself; for a watch the sharer
+	// serves, the new source alone. The watch moves as `reparent` does, keeping its picture,
+	// sound and viewers, and tells its old source to let go; `movedFrom` brings it back there
+	// if the move fails. A watch that is not settled on its source, or cannot move, stays.
+	onMove(payload) {
+		const via = payload.via;
+		if (!Array.isArray(via) || !via.length || !this.settled()) return;
+		let peer = Number(via[0]);
+		const toSharer = this.forwarded && peer === this.peer;
+		if (toSharer) peer = this.sharer;
+		else if ([0, this.sharer, this.env.me, this.peer].includes(peer)) return;
+		const old = this.peer;
+		if (!this.reattach(peer, !toSharer)) return;
+		this.moving = true;
+		this.askedSharer = toSharer;
+		this.movedFrom = old;
+		this.signal(old, 'end', {});
+		this.movedTo(peer, !toSharer, performance.now());
+	}
+
+	settled() {
+		return !this.moving && !!this.stats && this.stats.state === 'live'
+			&& this.stats.orphan === '';
+	}
+
+	// Sends what the links' WebRTC connections have to say, through the server.
+	flush() {
+		for (const link of [this.direct ? this.link : 0, this.ret.link]) {
+			if (!link) continue;
+			for (const entry of engine.signals(link)) {
+				this.signal(entry.to, entry.signal, entry.payload);
+			}
+		}
+	}
+
+	// Closes the watch; `tell` lets a direct watch's source go at once rather than when its
+	// channel times out.
+	endWatch(tell = true) {
+		this.ret.drop();
+		if (this.link) {
+			if (tell && this.direct && open(this.stats)) this.signal(this.peer, 'end', {});
+			engine.stop(this.link);
+			this.link = 0;
+		}
+		this.stats = null;
+		this.direct = false;
+		this.phase = NONE;
+		this.forwarded = false;
+		this.started = false;
+		this.liveSince = -1;
+		this.moving = false;
+		this.avoid = [];
+		this.askedSharer = false;
+		this.movedFrom = 0;
+	}
+}
+
+// One thing this member shares: `item` is its capture (capture.js).
+export class Share {
+	constructor(env, kind, item, options) {
+		this.env = env;
+		this.kind = kind;
+		this.item = item;
+		this.voice = kind === 'mic';
+		// The sharer's chosen rung, and whether the sound is held back.
+		this.choice = validRung(options && options.quality);
+		this.muted = !!(options && options.muted);
+		this.auto = new AutoQuality();
+		this.link = 0;
+		this.stats = null;
+		this.phase = NONE;
+		this.since = 0;
+		this.retryAt = 0;
+		this.keysFor = '';
+		this.tickedAt = 0;
+		// Why the share ended for good ('' while it runs or retries), and the last failure.
+		this.error = '';
+		this.trouble = '';
+	}
+
+	get live() {
+		return !!this.stats && this.stats.state === 'live';
+	}
+
+	// The rung sent now: the choice, or below it while the share steps down.
+	get rung() {
+		return Math.max(this.choice, this.auto.cap);
+	}
+
+	update(now) {
+		const delta = this.tickedAt ? (now - this.tickedAt) / 1000 : 0;
+		this.tickedAt = now;
+		if (this.link) {
+			const quality = this.voice ? undefined
+				: this.auto.tick(delta, this.choice, this.stats);
+			this.stats = engine.tick(this.link, {tree: !this.voice, quality});
+			engine.mute(this.link, this.muted);
+		}
+		if (this.phase === NONE) {
+			if (now < this.retryAt) return;
+			if (!engine.supported) return this.refuse('unsupported');
+			if (this.env.requestTicket(this.env.me, this.kind, 'share')) {
+				this.phase = REQUESTED;
+				this.since = now;
+			}
+		} else if (this.phase === REQUESTED) {
+			if (now - this.since > TICKET_TIMEOUT_MS) this.phase = NONE;
+		} else if (this.phase === LINKED && this.stats) {
+			if (this.stats.state === 'failed') {
+				if (FATAL.includes(this.stats.error)) return this.refuse(this.stats.error);
+				this.again(now, this.stats.error, FAILED_RETRY_MS);
+			} else if (this.stats.state === 'ended') {
+				// The relay let go (a server restart, a rejoin): share again shortly.
+				this.again(now, '', RETRY_MS);
+			} else if (this.stats.state === 'live') {
+				this.trouble = '';
+			}
+		}
+		if (!this.link) return;
+		const keys = this.env.keysFor(this.kind, this.env.me);
+		if (keys) {
+			const stamp = `${this.link}|${keys.version}`;
+			if (stamp !== this.keysFor) {
+				engine.keys(this.link, keys.current, keys.list);
+				this.keysFor = stamp;
+			}
+		}
+		for (const entry of engine.signals(this.link)) {
+			this.env.signal(this.env.me, this.kind, entry.to, entry.signal, entry.payload);
+		}
+	}
+
+	again(now, trouble, wait) {
+		this.drop();
+		this.trouble = trouble;
+		this.phase = NONE;
+		this.retryAt = now + wait;
+	}
+
+	onTicket(ticket, reason) {
+		if (this.phase !== REQUESTED) return;
+		if (!ticket) return this.again(performance.now(), reason || 'capacity', FAILED_RETRY_MS);
+		this.link = engine.share(this.item, this.env.mediaUrl, ticket,
+			{voice: this.voice, muted: this.muted, ladder: this.voice ? null : ladder()});
+		this.stats = null;
+		this.keysFor = '';
+		this.phase = LINKED;
+	}
+
+	// A viewer's signal to this share. An offer it cannot answer is sent to the relay.
+	onSignal(from, kind, payload) {
+		if (this.link && (!this.stats || open(this.stats))) {
+			engine.inbound(this.link, from, kind, payload, this.env.ice);
+		} else if (kind === 'offer') {
+			this.env.signal(this.env.me, this.kind, from, 'relay', {});
+		}
+	}
+
+	refuse(reason) {
+		this.drop();
+		this.phase = REFUSED;
+		this.error = reason;
+	}
+
+	drop() {
+		if (this.link) engine.stop(this.link);
+		this.link = 0;
+		this.stats = null;
+	}
+
+	stop() {
+		this.drop();
+		this.phase = REFUSED;
+	}
+}
+
+// Every stream of the room on this page. `env` is the room (room.js): {me, ice, mediaUrl,
+// requestTicket, signal, keysFor, repairKeys}.
+export class Streams {
+	constructor(env) {
+		this.env = {...env, sharing: (sharer, kind) => this.on.has(streamKey(sharer, kind))};
+		Object.defineProperties(this.env, {
+			me: {get: () => env.me},
+			ice: {get: () => env.ice},
+			mediaUrl: {get: () => env.mediaUrl},
+		});
+		// The streams the server says are shared now, and a watcher for each one seen.
+		this.on = new Set();
+		this.watchers = new Map();
+		this.shares = new Map();
+	}
+
+	// The watcher for `sharer`'s `kind` stream, made on first use so the person's choices for
+	// a stream outlive its links.
+	watcher(sharer, kind) {
+		const key = streamKey(sharer, kind);
+		let watcher = this.watchers.get(key);
+		if (!watcher) {
+			watcher = new Watcher(this.env, sharer, kind);
+			this.watchers.set(key, watcher);
+		}
+		return watcher;
+	}
+
+	// The server's list of shared streams, from a welcome.
+	reset(list) {
+		this.on = new Set();
+		for (const {sharer, kind} of list) this.announce(sharer, kind, true);
+	}
+
+	announce(sharer, kind, on) {
+		const key = streamKey(sharer, kind);
+		if (on) this.on.add(key);
+		else this.on.delete(key);
+		if (on && sharer !== this.env.me) this.watcher(sharer, kind);
+	}
+
+	// A member left for good: its streams and the choices made for them go.
+	memberLeft(id) {
+		for (const [key, watcher] of [...this.watchers]) {
+			if (watcher.sharer !== id) continue;
+			watcher.forget();
+			this.watchers.delete(key);
+			this.on.delete(key);
+		}
+	}
+
+	// Every stream others share now, in the order they joined and started.
+	remote(kind) {
+		return [...this.watchers.values()].filter((watcher) => watcher.kind === kind
+			&& this.on.has(streamKey(watcher.sharer, watcher.kind)));
+	}
+
+	share(kind, item, options) {
+		this.unshare(kind);
+		const share = new Share(this.env, kind, item, options || {quality: DEFAULT});
+		this.shares.set(kind, share);
+		return share;
+	}
+
+	unshare(kind) {
+		const share = this.shares.get(kind);
+		if (share) share.stop();
+		this.shares.delete(kind);
+	}
+
+	onTicket(message) {
+		const {sharer, kind, role, ticket, reason} = message;
+		if (role === 'share') {
+			const share = this.shares.get(kind);
+			if (share && sharer === this.env.me) share.onTicket(ticket || '', reason || '');
+			return;
+		}
+		const watcher = this.watchers.get(streamKey(sharer, kind));
+		if (watcher) watcher.onTicket(ticket || '', reason || '');
+	}
+
+	// A `media_signal` from the server, as the engine's {signal, payload}.
+	onSignal(message) {
+		const {sharer, kind, from, signal} = message;
+		const payload = message.description || message.candidate
+			|| (message.via ? {via: message.via} : {});
+		if (sharer === this.env.me) {
+			const share = this.shares.get(kind);
+			if (share) share.onSignal(from, signal, payload);
+			else if (signal === 'offer') this.env.signal(sharer, kind, from, 'relay', {});
+			return;
+		}
+		const watcher = this.watchers.get(streamKey(sharer, kind));
+		if (watcher) watcher.onSignal(from, signal, payload);
+		else if (signal === 'offer') this.env.signal(sharer, kind, from, 'relay', {});
+	}
+
+	tick(now) {
+		for (const share of this.shares.values()) share.update(now);
+		for (const watcher of this.watchers.values()) watcher.update(now);
+	}
+
+	// Draws every watch's due picture; call once a display frame.
+	show() {
+		for (const watcher of this.watchers.values()) watcher.show();
+	}
+
+	// Ends everything, as when the member leaves or joins again as someone new.
+	stop() {
+		for (const kind of [...this.shares.keys()]) this.unshare(kind);
+		for (const watcher of this.watchers.values()) watcher.forget();
+		this.watchers.clear();
+		this.on.clear();
+	}
+}

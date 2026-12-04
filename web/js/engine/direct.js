@@ -26,8 +26,8 @@ export const SHARER_FAN_OUT = Math.min(FAN_OUT + 1, MAX_DIRECT);
 // A voice share (a microphone) is small enough that its sharer sends it to every listener
 // itself: no forwarders, no tree, no moves.
 export const VOICE_DIRECT = 64;
-export const maxDirect = (link) => (link.voice ? VOICE_DIRECT : maxDirect(link));
-export const sharerFanOut = (link) => (link.voice ? VOICE_DIRECT : sharerFanOut(link));
+export const maxDirect = (link) => (link.voice ? VOICE_DIRECT : MAX_DIRECT);
+export const sharerFanOut = (link) => (link.voice ? VOICE_DIRECT : SHARER_FAN_OUT);
 // A tree room's subtree report: `[WIRE, TREE, 0, n]` and n TREE_ENTRY-byte entries.
 export const TREE = 6, TREE_ENTRY = 10, TREE_MAX = 32, TREE_MS = 1000, TREE_GAP = 250, TREE_RATE = 8;
 // An entry's flags: bit 0 (TAKES) takes more; with BALANCE, bit 1 (OWN_FULL) watches full

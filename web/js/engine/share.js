@@ -46,6 +46,7 @@ const offload = (link, item) => {
 };
 // Silences a share's sound, or lets it through again, without a gap in what is encoded.
 export const mute = (link, on) => {
+	if (link.muted === !!on) return;
 	link.muted = !!on;
 	if (link.tap) link.tap.port.postMessage({mute: link.muted});
 };

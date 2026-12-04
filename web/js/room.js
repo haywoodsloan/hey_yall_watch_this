@@ -1,0 +1,344 @@
+// One membership of one room: the signaling socket, the roster, the room's keys, and the
+// streams shared and watched. The pages in ui/ read it and call it; it calls `onChange` when
+// what they show may have changed, `onNotice` with something to tell the person, and
+// `onClosed` when the membership is over.
+
+import {captureMic, captureScreen} from './capture.js';
+import {MEDIA_URL, SIGNAL_URL} from './config.js';
+import {newIdentity, passwordKeys} from './crypto/keys.js';
+import {resumeAudio} from './engine/audio.js';
+import {engine} from './engine/index.js';
+import {RUNGS, pickBox} from './engine/ladder.js';
+import {ERROR_TEXT} from './net/protocol.js';
+import {Signaling} from './net/signaling.js';
+import {RoomKeys} from './room-keys.js';
+import {settings} from './settings.js';
+import {Streams, streamKey} from './streams.js';
+
+// A returning owner waits this long for whoever stood in to hand the secrets back.
+const HANDOVER_MS = 1000;
+const SHARE_TROUBLE = {
+	unsupported: 'This browser cannot share here. Chrome or Edge on a computer works best.',
+	codec: 'This browser could not encode the stream.',
+	capacity: 'The server has no room for another stream right now. Trying again.',
+};
+
+export class Room {
+	constructor() {
+		this.net = new Signaling(SIGNAL_URL);
+		this.keys = null;
+		this.streams = null;
+		this.identity = null;
+		this.code = '';
+		this.me = 0;
+		this.owner = 0;
+		this.locked = false;
+		this.ice = [];
+		this.mediaUrl = MEDIA_URL;
+		this.maxMembers = 0;
+		// id -> {id, name, pub, away}
+		this.members = new Map();
+		this.connection = 'idle';
+		// kind -> the capture being shared.
+		this.captures = new Map();
+		this.leftPending = false;
+		this.joinedPending = [];
+		this.rosterAt = 0;
+		this.told = new Map();
+		this.onChange = () => {};
+		this.onNotice = () => {};
+		this.onClosed = () => {};
+	}
+
+	// Creates a room (no `room`) or joins one. Resolves once in; rejects with an Error whose
+	// message is a reason from protocol.ERROR_TEXT.
+	async join({name, room, password}) {
+		this.identity = await newIdentity();
+		const secret = room && password ? await passwordKeys(password, room) : null;
+		const hello = {name, pub: this.identity.pub};
+		if (room) hello.room = room;
+		if (secret) hello.auth = secret.auth;
+		this.keys = new RoomKeys(this.identity, (message) => this.net.send(message));
+		const self = this;
+		this.streams = new Streams({
+			get me() { return self.me; },
+			get ice() { return self.ice; },
+			get mediaUrl() { return self.mediaUrl; },
+			requestTicket: (sharer, kind, role) =>
+				this.net.send({type: 'media_ticket', sharer, kind, role}),
+			signal: (sharer, kind, to, signal, payload) =>
+				this.signal(sharer, kind, to, signal, payload),
+			keysFor: (kind, sharer) => this.keys.keysFor(kind, sharer),
+			repairKeys: (now) => this.keys.repair(now, this.others()),
+		});
+		this.net.onMessage = (message) => this.receive(message);
+		this.net.onState = (state, why) => this.netState(state, why);
+		this.connection = 'joining';
+		const welcome = await this.net.open(hello);
+		this.welcomed(welcome, secret ? secret.kex : null);
+		if (!room && password) await this.setPassword(password);
+		return welcome;
+	}
+
+	get isOwner() {
+		return this.me !== 0 && this.owner === this.me;
+	}
+
+	others() {
+		return [...this.members.values()].filter((member) => member.id !== this.me);
+	}
+
+	nameOf(id) {
+		const member = this.members.get(id);
+		return member ? member.name : 'Someone';
+	}
+
+	// Whether member `id` shares `kind` now: what this page captures, or what the server says
+	// of the others.
+	sharing(id, kind) {
+		if (id === this.me) return this.captures.has(kind);
+		return !!this.streams && this.streams.on.has(streamKey(id, kind));
+	}
+
+	// The link that invites someone to this room.
+	get link() {
+		return `${location.origin}${location.pathname}#${this.code}`;
+	}
+
+	netState(state, why) {
+		if (state === 'closed') {
+			this.connection = 'closed';
+			this.shutdown();
+			this.onClosed(why);
+			return;
+		}
+		this.connection = state;
+		this.onChange();
+	}
+
+	// A welcome: the first, a resume of this member's place, or a fresh start as a new member
+	// after the place was lost.
+	welcomed(welcome, kex) {
+		const resumed = !!welcome.resumed && welcome.id === this.me && this.code === welcome.room;
+		const before = new Set(this.members.keys());
+		this.code = welcome.room;
+		this.me = welcome.id;
+		this.owner = welcome.owner;
+		this.locked = !!welcome.locked;
+		this.ice = Array.isArray(welcome.ice) ? welcome.ice : [];
+		this.maxMembers = welcome.max_members || 0;
+		this.members = new Map(welcome.members.map((member) => [member.id, {...member}]));
+		this.connection = 'open';
+		if (!resumed) {
+			// A new member: nothing shared or watched under the old id carries over, but what
+			// this page captures is shared again.
+			this.streams.stop();
+			this.keys.begin(this.code, this.me, this.owner, kex || (before.size ? this.keys.kex : null));
+			this.streams.reset(welcome.streams || []);
+			for (const [kind, capture] of this.captures) this.shareCapture(kind, capture);
+			this.leftPending = false;
+			this.joinedPending = [];
+			this.syncKeys(this.others(), false);
+		} else {
+			const gone = [...before].filter((id) => !this.members.has(id));
+			for (const id of gone) this.streams.memberLeft(id);
+			this.streams.reset(welcome.streams || []);
+			this.joinedPending.push(...this.others().filter((member) => !before.has(member.id)));
+			if (gone.length) this.leftPending = true;
+			// Whoever stood in as owner hands the secrets back first.
+			this.rosterAt = performance.now() + HANDOVER_MS;
+		}
+		this.onChange();
+	}
+
+	// Tells the keys who is in the room now, once the server has named a present owner.
+	syncKeys(joined, left) {
+		this.joinedPending.push(...joined);
+		if (left) this.leftPending = true;
+		if (!this.members.has(this.owner) || this.rosterAt) return;
+		const fresh = this.joinedPending.filter((member) => this.members.has(member.id));
+		const anyLeft = this.leftPending;
+		this.joinedPending = [];
+		this.leftPending = false;
+		this.keys.roster(this.owner, this.others(), fresh, anyLeft);
+	}
+
+	receive(message) {
+		const type = message.type;
+		if (type === 'welcome') {
+			this.welcomed(message, null);
+		} else if (type === 'member_joined' && message.member) {
+			this.members.set(message.member.id, {...message.member});
+			this.syncKeys([message.member], false);
+			this.onNotice(`${message.member.name} joined.`);
+			this.onChange();
+		} else if (type === 'member_left') {
+			const member = this.members.get(message.id);
+			this.members.delete(message.id);
+			this.streams.memberLeft(message.id);
+			this.syncKeys([], true);
+			if (member) this.onNotice(`${member.name} left.`);
+			this.onChange();
+		} else if (type === 'member_away') {
+			const member = this.members.get(message.id);
+			if (member) member.away = !!message.away;
+			this.onChange();
+		} else if (type === 'room') {
+			this.owner = message.owner;
+			this.locked = !!message.locked;
+			this.syncKeys([], false);
+			this.onChange();
+		} else if (type === 'stream') {
+			this.streams.announce(message.sharer, message.kind, !!message.on);
+			this.onChange();
+		} else if (type === 'key') {
+			this.keys.received(this.members.get(message.from), message.box);
+		} else if (type === 'key_request') {
+			this.keys.requested(this.members.get(message.from));
+		} else if (type === 'media_ticket') {
+			this.streams.onTicket(message);
+		} else if (type === 'media_signal') {
+			this.streams.onSignal(message);
+		}
+	}
+
+	// One of the engine's signals, as the server takes it.
+	signal(sharer, kind, to, signal, payload) {
+		const message = {type: 'media_signal', sharer, kind, to, signal};
+		if (signal === 'offer' || signal === 'answer') {
+			message.description = {type: signal, sdp: String(payload.sdp || '')};
+		} else if (signal === 'candidate') {
+			message.candidate = {media: String(payload.media), index: payload.index | 0,
+				candidate: String(payload.candidate || '')};
+		} else if (signal === 'forward') {
+			message.via = payload.via;
+		}
+		this.net.send(message);
+	}
+
+	// Sets the room's password, or with null or '' removes it. The owner's to do.
+	async setPassword(password) {
+		if (!this.isOwner) return false;
+		const secret = password ? await passwordKeys(password, this.code) : null;
+		if (!this.net.send({type: 'set_password', auth: secret ? secret.auth : null})) return false;
+		this.net.hello.auth = secret ? secret.auth : undefined;
+		this.keys.repassword(secret ? secret.kex : null, this.others());
+		return true;
+	}
+
+	// Shares a screen, window or tab: opens the browser's picker. Call it from a click.
+	async startScreen() {
+		await resumeAudio();
+		const capture = await captureScreen(settings.get('quality'));
+		this.stopCapture('screen');
+		this.captures.set('screen', capture);
+		capture.onEnded = () => {
+			if (this.captures.get('screen') !== capture) return;
+			this.stopCapture('screen');
+			this.onChange();
+		};
+		this.shareCapture('screen', capture);
+		this.onChange();
+		return capture;
+	}
+
+	async startMic() {
+		await resumeAudio();
+		const capture = await captureMic();
+		this.stopCapture('mic');
+		this.captures.set('mic', capture);
+		capture.onEnded = () => {
+			if (this.captures.get('mic') !== capture) return;
+			this.stopCapture('mic');
+			this.onNotice('Your microphone stopped.');
+			this.onChange();
+		};
+		this.shareCapture('mic', capture);
+		this.onChange();
+		return capture;
+	}
+
+	shareCapture(kind, capture) {
+		const share = this.streams.share(kind, capture, {quality: settings.get('quality'),
+			muted: kind === 'screen' && !settings.get('streamAudio')});
+		share.auto.onLowered = (rung) => this.onNotice(
+			`Your connection could not keep up, so your screen is going out at ${RUNGS[rung].id}.`);
+	}
+
+	stopCapture(kind) {
+		const capture = this.captures.get(kind);
+		if (!capture) return;
+		this.captures.delete(kind);
+		this.told.delete(kind);
+		if (this.streams) this.streams.unshare(kind);
+		capture.stop();
+		this.onChange();
+	}
+
+	// Whether a shared screen's sound is sent with it; remembered.
+	setStreamAudio(on) {
+		settings.set('streamAudio', !!on);
+		const share = this.streams && this.streams.shares.get('screen');
+		if (share) share.muted = !on;
+		this.onChange();
+	}
+
+	// The quality screens are shared at; remembered. A capture cannot grow past the size its
+	// picker took, so a higher choice waits for the next share.
+	setQuality(rung) {
+		settings.set('quality', rung);
+		const share = this.streams && this.streams.shares.get('screen');
+		const capture = this.captures.get('screen');
+		if (!share || !capture) return;
+		share.choice = settings.get('quality');
+		const box = pickBox(settings.get('quality'));
+		if (box.width > capture.box.width || box.fps > capture.box.fps) {
+			this.onNotice('Stop and share again to send more than the size this share started at.');
+		}
+	}
+
+	// Each tick: the keys ask for what is missing, every link runs its upkeep, and a share in
+	// trouble says so once.
+	tick(now) {
+		if (this.connection !== 'open' && this.connection !== 'reconnecting') return;
+		if (this.rosterAt && now >= this.rosterAt && this.net.connected) {
+			this.rosterAt = 0;
+			this.syncKeys([], false);
+		}
+		if (this.net.connected) this.keys.tick(now);
+		this.streams.tick(now);
+		for (const [kind, share] of this.streams.shares) {
+			const trouble = share.error || share.trouble;
+			if (trouble === (this.told.get(kind) || '')) continue;
+			this.told.set(kind, trouble);
+			if (share.error) {
+				this.onNotice(SHARE_TROUBLE[share.error] || 'Sharing stopped.');
+				this.stopCapture(kind);
+				break;
+			}
+			if (SHARE_TROUBLE[trouble]) this.onNotice(SHARE_TROUBLE[trouble]);
+		}
+	}
+
+	// Draws every picture that is due; call once a display frame.
+	show() {
+		if (this.streams) this.streams.show();
+	}
+
+	// Leaves the room for good.
+	leave() {
+		this.net.leave();
+	}
+
+	shutdown() {
+		for (const kind of [...this.captures.keys()]) {
+			const capture = this.captures.get(kind);
+			this.captures.delete(kind);
+			capture.stop();
+		}
+		if (this.streams) this.streams.stop();
+	}
+}
+
+export const supported = engine.supported;
+export const errorText = (reason) => ERROR_TEXT[reason] || ERROR_TEXT.unreachable;
