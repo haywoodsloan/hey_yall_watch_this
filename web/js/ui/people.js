@@ -2,6 +2,7 @@
 // over it: a screen's picture on or off, and each sound's mute and volume.
 
 import {el, icon, iconButton, relabel, set} from './dom.js';
+import {people, relayFlag, relayedToYou} from './relay.js';
 import {volumeControl} from './volume.js';
 
 class Person {
@@ -13,8 +14,11 @@ class Person {
 		this.name = el('span', {className: 'person-name'});
 		this.tags = el('div', {className: 'person-tags'});
 		this.note = el('p', {className: 'person-note'});
+		// This person's own streams that the server relays to someone.
+		this.relay = relayFlag('person-relay mine');
 		this.root = el('li', {className: 'person'},
-			el('div', {className: 'person-head'}, this.avatar, this.name, this.tags), this.note);
+			el('div', {className: 'person-head'}, this.avatar, this.name, this.tags), this.note,
+			this.relay.node);
 		this.screen = null;
 		this.mic = null;
 		this.tagged = '';
@@ -38,13 +42,17 @@ class Person {
 		node.append(volume.node);
 		// A screen's row sits above a microphone's, whichever started first.
 		this.root.insertBefore(node, kind === 'screen' && this.mic ? this.mic.node : this.note);
-		return {node, volume, eye, watcher, who};
+		// Under the row, while the stream reaches this person through the relay.
+		const flag = relayFlag('person-relay');
+		node.after(flag.node);
+		return {node, volume, eye, watcher, who, flag, what: `${who}'s ${kind}`};
 	}
 
 	sync(name, kind, label, on) {
 		let row = this[name];
 		if (row && !on) {
 			row.node.remove();
+			row.flag.node.remove();
 			row = null;
 		} else if (!row && on) {
 			row = this.row(kind, label, this.room.streams.watcher(this.id, kind));
@@ -52,6 +60,8 @@ class Person {
 		this[name] = row;
 		if (!row) return;
 		row.volume.update();
+		row.flag.show(row.watcher.path === 'relay' ? 'Relayed through the server' : '',
+			relayedToYou(row.what));
 		if (row.eye) {
 			const off = row.watcher.videoOff;
 			relabel(row.eye, off ? 'eye-off' : 'eye',
@@ -81,6 +91,15 @@ class Person {
 		if (!me) {
 			this.sync('screen', 'screen', 'Screen', screen);
 			this.sync('mic', 'mic', 'Mic', mic);
+		} else {
+			const sent = ['screen', 'mic'].map((kind) => {
+				const share = room.streams.shares.get(kind);
+				const count = share && share.stats ? share.stats.relayed : 0;
+				return count ? `your ${kind} to ${people(count)}` : '';
+			}).filter(Boolean);
+			this.relay.show(sent.length ? `The server relays ${sent.join(' and ')}` : '',
+				'These people could not connect to you directly, so your stream reaches them '
+				+ 'through the server. It can be slower for them.');
 		}
 		const notes = [];
 		if (member.away) notes.push('Reconnecting…');

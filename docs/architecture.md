@@ -147,6 +147,14 @@ both hidden and muted is not received.
 Volume runs from 0% to 500% per stream. Everything plays through a limiter so 500% is loud
 instead of clipped.
 
+A stream that goes through the relay is marked in red (`ui/relay.js`), because direct is
+better and the relay spends the server's bandwidth. A viewer sees "Relayed" on the screen's
+tile and under that stream's controls in the people panel, which is where a relayed
+microphone shows. The sharer sees how many people the relay serves for them, on their own
+tile and in their own entry: the relay tells a sharer its audience, and the engine reports it
+as `relayed`. Each page knows only its own links, so nobody is shown how other people's
+streams reach each other.
+
 ## Encryption
 
 Every picture and sound message is sealed in the browser with AES-256-GCM before it leaves,

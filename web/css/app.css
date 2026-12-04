@@ -15,6 +15,7 @@
 	--on: #3ddc84;
 	--danger: #ff6b6b;
 	--danger-bg: #3a1c20;
+	--relay: #c62828;
 	--radius: 10px;
 	--gap: 8px;
 	--font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -317,6 +318,22 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 }
 .tile-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile-badge { color: var(--muted); font-weight: 500; }
+
+/* A stream that goes through the server's relay: red, because direct is better. */
+.relay-flag { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
+.relay-flag .icon { width: 14px; height: 14px; stroke-width: 2; }
+.tile-relay {
+	position: absolute;
+	right: 8px;
+	top: 8px;
+	padding: 3px 9px;
+	border-radius: 999px;
+	background: var(--relay);
+	color: #fff;
+	font-size: 12px;
+	white-space: nowrap;
+}
+.tile-frame.relayed .tile-name { max-width: calc(100% - 150px); }
 .tile.mine .tile-frame { box-shadow: 0 0 0 1px #6b5520; }
 
 .icon-button {
@@ -465,6 +482,9 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	margin: 4px 0 0 34px;
 }
 .person-row-label { width: 46px; flex: none; color: var(--muted); font-size: 12px; }
+.person-relay { display: flex; align-items: flex-start; margin: 0 0 2px 84px; color: var(--danger); font-size: 12px; }
+.person-relay.mine { margin: 4px 0 0 40px; }
+.person-relay .icon { margin-top: 1px; }
 
 /* Toolbar */
 

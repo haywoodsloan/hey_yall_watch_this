@@ -21,7 +21,8 @@ const rtc = typeof RTCPeerConnection === 'function';
 
 // What a link is doing, for the page: `state` is connecting, live, ended or failed (then
 // `error` says why), `frames` the pictures sent or shown, `audio` the sound packets sent or
-// played, `viewers` everyone a share reaches and `direct` those it serves itself, `orphan`
+// played, `viewers` everyone a share reaches, `direct` those it serves itself and `relayed`
+// those the server's relay serves for it, `orphan`
 // why a direct watch lost its source, `sync` the shared delay or clock error in ms (-1 on its
 // own lead), `quality` the full layer's plan.
 // Everyone a share reaches peer to peer: its direct viewers, and the viewers each one reports
@@ -41,6 +42,7 @@ const stats = (link) => {
 		audio: link.audio,
 		viewers: link.viewers + (sharing ? reach(link) : serving(link).length),
 		direct: peers,
+		relayed: sharing ? link.viewers : 0,
 		bytes: link.bytes + (sharing ? link.directBytes : 0),
 		lead: Math.round(link.lead * 1000),
 		latency: Math.round(link.latency),

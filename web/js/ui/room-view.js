@@ -216,8 +216,9 @@ export class RoomView {
 		if (capture && capture.el.paused && !capture.stopped) capture.el.play().catch(() => {});
 		const me = this.tiles.get('me'), share = room.streams.shares.get('screen');
 		if (me) {
-			me.update(share && share.stats ? share.stats.viewers : 0,
-				capture.hasSound && settings.get('streamAudio'));
+			const stats = share && share.stats;
+			me.update(stats ? stats.viewers : 0, capture.hasSound && settings.get('streamAudio'),
+				stats ? stats.relayed : 0);
 		}
 		// Other people's screens in the order they joined, this person's own last.
 		const keys = [...this.tiles.keys()].sort((a, b) => (a === 'me' ? 1 : b === 'me' ? -1
