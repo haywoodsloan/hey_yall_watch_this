@@ -25,7 +25,7 @@ MEDIA_PATH: str = "/media"
 STREAM_KINDS: tuple[str, ...] = ("screen", "mic")
 MEDIA_ROLES: tuple[str, ...] = ("share", "watch")
 # Why the server answered a media ticket request without a ticket.
-MEDIA_TICKET_REASONS: tuple[str, ...] = ("idle", "capacity")
+MEDIA_TICKET_REASONS: tuple[str, ...] = ("idle", "capacity", "spent")
 # What a direct media signal carries: a description, a candidate, forwarders (`via`), or
 # nothing.
 MEDIA_SIGNALS: tuple[str, ...] = ("offer", "answer", "candidate", "relay", "end", "forward")

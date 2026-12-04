@@ -4,7 +4,7 @@
 import {WORLD_HEIGHT, WORLD_WIDTH} from '../engine/ladder.js';
 import {el, icon, iconButton, set} from './dom.js';
 import {DEFAULT_ASPECT, contain} from './grid.js';
-import {people, relayFlag, relayedToYou} from './relay.js';
+import {people, relayFlag, watchFlag} from './relay.js';
 import {volumeControl} from './volume.js';
 
 const toggleFullscreen = (node) => {
@@ -87,10 +87,12 @@ export class ScreenTile extends Tile {
 	update(name) {
 		const watcher = this.watcher;
 		set(this.label, 'textContent', name);
-		this.relayed(watcher.path === 'relay' ? 'Relayed' : '', relayedToYou(`${name}'s screen`));
+		this.relayed(...watchFlag(watcher, `${name}'s screen`));
 		// A stream that drops keeps its last picture up while it comes back.
 		if (watcher.live) this.seen = true;
-		set(this.wait, 'textContent', watcher.live ? '' : this.seen ? 'Reconnecting…' : 'Connecting…');
+		const waiting = watcher.spent ? 'The server has relayed all it allows for today'
+			: this.seen ? 'Reconnecting…' : 'Connecting…';
+		set(this.wait, 'textContent', watcher.live ? '' : waiting);
 		set(this.wait, 'hidden', watcher.live);
 		set(watcher.canvas, 'hidden', !this.seen);
 		this.volume.update();

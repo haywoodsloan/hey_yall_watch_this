@@ -25,7 +25,47 @@ resource "azurerm_log_analytics_workspace" "site" {
   resource_group_name = azurerm_resource_group.site.name
   sku                 = "PerGB2018"
   retention_in_days   = 30
-  tags                = local.tags
+  # Past this the day's later logs are dropped, which keeps logging inside the free 5 GB.
+  daily_quota_gb = var.log_daily_gb
+  tags           = local.tags
+}
+
+# Emails the owners when this resource group's own cost passes part of `budget` in a
+# calendar month. It only warns: nothing here stops spending.
+resource "azurerm_consumption_budget_resource_group" "site" {
+  count = var.budget > 0 ? 1 : 0
+
+  name              = "${var.name}-monthly"
+  resource_group_id = azurerm_resource_group.site.id
+  amount            = var.budget
+  time_grain        = "Monthly"
+
+  # Azure wants the first day of the month a budget is made in and never lets it change, so
+  # later applies leave the period as it was made.
+  time_period {
+    start_date = formatdate("YYYY-MM-01'T'00:00:00Z", plantimestamp())
+  }
+  lifecycle {
+    ignore_changes = [time_period]
+  }
+
+  dynamic "notification" {
+    for_each = [50, 80, 100]
+    content {
+      threshold      = notification.value
+      operator       = "GreaterThanOrEqualTo"
+      threshold_type = "Actual"
+      contact_roles  = ["Owner"]
+      contact_emails = var.budget_emails
+    }
+  }
+  notification {
+    threshold      = 100
+    operator       = "GreaterThanOrEqualTo"
+    threshold_type = "Forecasted"
+    contact_roles  = ["Owner"]
+    contact_emails = var.budget_emails
+  }
 }
 
 # Registry names are global and take no dashes, so a random suffix keeps this one unique.
@@ -130,6 +170,15 @@ resource "azurerm_container_app" "site" {
       env {
         name  = "HYWT_MAX_MEMBERS"
         value = tostring(var.max_members)
+      }
+      # Relayed data is the cost that grows with use, so the relay is held back.
+      env {
+        name  = "HYWT_RELAY_FULL_QUALITY"
+        value = var.relay_full_quality ? "1" : "0"
+      }
+      env {
+        name  = "HYWT_RELAY_DAILY_MB"
+        value = tostring(floor(var.relay_daily_gb * 1000))
       }
 
       startup_probe {

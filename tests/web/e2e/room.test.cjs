@@ -10,10 +10,11 @@ const {
 
 let server, browser;
 const open = [];
-// Opens a page for one more person; every page is closed when its test ends.
+// Opens a page for one more person, on `options.server` if the scene runs its own; every
+// page is closed when its test ends.
 const visit = async (options = {}) => {
-	const visitor = await person(browser, (options.hash ? `${server.url}#${options.hash}`
-		: server.url), options);
+	const {url} = options.server || server;
+	const visitor = await person(browser, options.hash ? `${url}#${options.hash}` : url, options);
 	open.push(visitor);
 	return visitor;
 };
@@ -120,6 +121,62 @@ scene('a viewer without WebRTC watches through the server relay, marked in red',
 	await cy.close();
 	await ana.page.waitForFunction(() =>
 		document.querySelectorAll('.relay-flag:not([hidden])').length === 0);
+});
+
+scene('a relay held back sends the small picture, then turns viewers away for the day', async () => {
+	// What the hosted site sets: no full-quality relay, and a day's allowance (1 MB here).
+	const held = await startServer({HYWT_RELAY_FULL_QUALITY: '0', HYWT_RELAY_DAILY_MB: '1'});
+	try {
+		const health = async () => (await fetch(`${held.url}healthz`)).json();
+		const ana = await visit({server: held});
+		const code = await create(ana.page, 'Ana');
+		await ana.page.click('#tool-screen');
+		await ana.page.click('#tool-mic');
+		const cy = await visit({server: held, hash: code,
+			init: () => { delete window.RTCPeerConnection; }});
+		await join(cy.page, 'Cy');
+		// The only tile is a large one, which asks for full quality; this relay has none.
+		await watches(cy.page, 'Ana', 'screen', 'relay');
+		await sleep(1500);
+		const watch = await watching(cy.page, 'Ana');
+		assert.deepEqual([watch.full, watch.layer], [true, 0]);
+		assert.match(await cy.page.getAttribute('.tile-relay', 'title'), /smaller picture/);
+		assert.equal((await health()).media_spent, 0);
+		// A screen and a mic pass 1 MB in about twelve seconds. Then the viewer is told why
+		// the picture stopped, on the tile and under each stream.
+		await cy.page.waitForFunction(() =>
+			document.querySelectorAll('.relay-flag:not([hidden])').length === 3
+			&& [...document.querySelectorAll('.relay-flag:not([hidden])')].every((flag) =>
+				flag.textContent === 'Relay limit reached'), null, {timeout: 60000});
+		assert.equal(await cy.page.textContent('.tile-wait'),
+			'The server has relayed all it allows for today');
+		const spent = await health();
+		assert.equal(spent.media_spent, 1);
+		assert.ok(spent.media_bytes_sent_today >= spent.media_daily_bytes);
+		// The sharer keeps sharing, with nobody on the relay any more.
+		await ana.page.waitForFunction(() =>
+			document.querySelectorAll('.relay-flag:not([hidden])').length === 0);
+		assert.equal((await watching(cy.page, 'Ana')).live, false);
+		// Someone who arrives now and cannot connect directly is refused a ticket and told
+		// the same, with no picture to show.
+		const di = await visit({server: held, hash: code,
+			init: () => { delete window.RTCPeerConnection; }});
+		await join(di.page, 'Di');
+		await di.page.waitForFunction(() => {
+			const flag = document.querySelector('.tile-relay:not([hidden])');
+			return !!flag && flag.textContent === 'Relay limit reached';
+		});
+		assert.equal(await di.page.textContent('.tile-wait'),
+			'The server has relayed all it allows for today');
+		// Someone who can connect directly still watches: only the relay is used up.
+		const ben = await visit({server: held, hash: code});
+		await join(ben.page, 'Ben');
+		await watches(ben.page, 'Ana', 'screen', 'direct');
+		assert.deepEqual(await relayFlags(ben.page), []);
+	} finally {
+		// The pages go first, so that none of them sees its server vanish.
+		await done().finally(() => held.stop());
+	}
 });
 
 scene('a password set by the owner is needed to join, and its streams open', async () => {

@@ -2,7 +2,7 @@
 // over it: a screen's picture on or off, and each sound's mute and volume.
 
 import {el, icon, iconButton, relabel, set} from './dom.js';
-import {people, relayFlag, relayedToYou} from './relay.js';
+import {people, relayFlag, watchFlag} from './relay.js';
 import {volumeControl} from './volume.js';
 
 class Person {
@@ -60,8 +60,8 @@ class Person {
 		this[name] = row;
 		if (!row) return;
 		row.volume.update();
-		row.flag.show(row.watcher.path === 'relay' ? 'Relayed through the server' : '',
-			relayedToYou(row.what));
+		const [flag, title] = watchFlag(row.watcher, row.what);
+		row.flag.show(flag === 'Relayed' ? 'Relayed through the server' : flag, title);
 		if (row.eye) {
 			const off = row.watcher.videoOff;
 			relabel(row.eye, off ? 'eye-off' : 'eye',

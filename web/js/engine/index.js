@@ -13,7 +13,7 @@ import {
 } from './direct.js';
 import {qualityStatus, requalify} from './quality.js';
 import {clock, mute, regrab, share, stopShare} from './share.js';
-import {CONFIG, links, supported} from './state.js';
+import {CONFIG, LAYERS, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
 import {ask, decoders, opened, pictureOff, present, reclock, watch} from './watch.js';
 
@@ -22,7 +22,8 @@ const rtc = typeof RTCPeerConnection === 'function';
 // What a link is doing, for the page: `state` is connecting, live, ended or failed (then
 // `error` says why), `frames` the pictures sent or shown, `audio` the sound packets sent or
 // played, `viewers` everyone a share reaches, `direct` those it serves itself and `relayed`
-// those the server's relay serves for it, `orphan`
+// those the server's relay serves for it, `small` a relayed watch held to the small layer,
+// `orphan`
 // why a direct watch lost its source, `sync` the shared delay or clock error in ms (-1 on its
 // own lead), `quality` the full layer's plan.
 // Everyone a share reaches peer to peer: its direct viewers, and the viewers each one reports
@@ -43,6 +44,8 @@ const stats = (link) => {
 		viewers: link.viewers + (sharing ? reach(link) : serving(link).length),
 		direct: peers,
 		relayed: sharing ? link.viewers : 0,
+		// A relay that keeps to the small layer says so by leaving LAYERS out of its welcome.
+		small: !sharing && !link.direct && !!link.accepted && !(link.caps & LAYERS),
 		bytes: link.bytes + (sharing ? link.directBytes : 0),
 		lead: Math.round(link.lead * 1000),
 		latency: Math.round(link.latency),

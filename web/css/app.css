@@ -333,7 +333,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 	font-size: 12px;
 	white-space: nowrap;
 }
-.tile-frame.relayed .tile-name { max-width: calc(100% - 150px); }
+.tile-frame.relayed .tile-name { max-width: calc(100% - 176px); }
 .tile.mine .tile-frame { box-shadow: 0 0 0 1px #6b5520; }
 
 .icon-button {

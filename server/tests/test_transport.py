@@ -200,8 +200,19 @@ class ConfigTest(unittest.TestCase):
             ({"HYWT_MAX_MEMBERS": "1"}, "HYWT_MAX_MEMBERS"),
             ({"HYWT_STUN_URLS": "turn:relay.example"}, "HYWT_STUN_URLS"),
             ({"HYWT_WEB_ROOT": "/nonexistent"}, "HYWT_WEB_ROOT"),
+            ({"HYWT_RELAY_DAILY_MB": "lots"}, "HYWT_RELAY_DAILY_MB"),
+            ({"HYWT_RELAY_DAILY_MB": "-1"}, "HYWT_RELAY_DAILY_MB"),
         ):
             self.assertIn(word, from_environment(values).error)
+
+    def test_the_relay_is_not_held_back_unless_asked(self) -> None:
+        config = from_environment({})
+        self.assertEqual((config.relay_full_quality, config.relay_daily_mb), (True, 0))
+        held = from_environment({"HYWT_RELAY_FULL_QUALITY": "0", "HYWT_RELAY_DAILY_MB": "5000"})
+        self.assertEqual(held.error, "")
+        self.assertEqual((held.relay_full_quality, held.relay_daily_mb), (False, 5000))
+        stats = Service(held).rooms.stats()
+        self.assertEqual((stats["media_daily_bytes"], stats["media_spent"]), (5_000_000_000, 0))
 
     def test_no_stun_servers_is_allowed(self) -> None:
         self.assertEqual(from_environment({"HYWT_STUN_URLS": " "}).ice_servers, [])

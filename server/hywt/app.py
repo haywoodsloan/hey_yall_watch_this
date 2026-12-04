@@ -56,6 +56,7 @@ class Service:
             config.max_rooms,
             config.max_members,
         )
+        self.rooms.media.limit(config.relay_full_quality, config.relay_daily_mb * 1_000_000)
         self.transport = Transport(
             self.rooms, StaticSite(config.web_root, config.dev), config.allowed_origins
         )

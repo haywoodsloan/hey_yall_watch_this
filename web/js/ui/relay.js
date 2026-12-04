@@ -21,7 +21,18 @@ export const relayFlag = (className) => {
 	};
 };
 
-// What to tell a viewer whose watch of `what` (say "Ana's screen") is relayed.
-export const relayedToYou = (what) => `${what} is reaching you through the server, because `
-	+ 'a direct connection could not be made. It can be slower. The page keeps trying to '
-	+ 'connect directly.';
+// The marker for this page's watch of `what` (say "Ana's screen"): relayed, turned away by a
+// relay that has sent its allowance for the day, or neither (an empty label).
+export const watchFlag = (watcher, what) => {
+	if (watcher.spent && !watcher.live) {
+		return ['Relay limit reached', `${what} could not connect to you directly, and the `
+			+ 'server has relayed as much as it allows for today. The page keeps trying to '
+			+ 'connect directly.'];
+	}
+	if (watcher.path !== 'relay') return ['', ''];
+	const small = watcher.stats && watcher.stats.small && !watcher.voice
+		? ' The server relays a smaller picture to limit its data use.' : '';
+	return ['Relayed', `${what} is reaching you through the server, because a direct `
+		+ `connection could not be made. It can be slower.${small} The page keeps trying to `
+		+ 'connect directly.'];
+};

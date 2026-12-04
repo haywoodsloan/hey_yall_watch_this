@@ -42,6 +42,7 @@
 import {AutoQuality} from './auto-quality.js';
 import {engine} from './engine/index.js';
 import {DEFAULT, ladder, validRung} from './engine/ladder.js';
+import {SPENT} from './engine/state.js';
 import {Return} from './return.js';
 
 const NONE = 0, REQUESTED = 1, LINKED = 2, REFUSED = 3;
@@ -49,6 +50,9 @@ const NONE = 0, REQUESTED = 1, LINKED = 2, REFUSED = 3;
 export const TICKET_TIMEOUT_MS = 5000;
 // Waits before asking again after a link ended, or after a failure or a refused ticket.
 export const RETRY_MS = 2000, FAILED_RETRY_MS = 5000;
+// The wait after the relay said it has sent its allowance for the day. Each retry tries the
+// direct route first, which costs the server nothing.
+export const SPENT_RETRY_MS = 30000;
 // How long a direct watch may stay connecting before the relay serves it instead, and a
 // forwarded one before the next forwarder does.
 export const DIRECT_TIMEOUT_MS = 8000, FORWARD_TIMEOUT_MS = 4000;
@@ -100,6 +104,8 @@ export class Watcher {
 		// the member a direct watch connects to, its sharer or a forwarder; whether it is a
 		// forwarder; and the forwarders the sharer named still to try.
 		this.relayOnly = false;
+		// Whether the relay turned this watch away because it has sent its day's allowance.
+		this.spent = false;
 		this.peer = 0;
 		this.forwarded = false;
 		this.forwardVia = [];
@@ -169,13 +175,16 @@ export class Watcher {
 			if (now - this.since > TICKET_TIMEOUT_MS) this.phase = NONE;
 		} else if (this.stats) {
 			if (this.liveSince < 0 && this.stats.state === 'live') this.liveSince = now;
+			if (this.live) this.spent = false;
 			if (this.startStalled(now)) this.restart(now);
 			else if (this.direct) this.checkDirect(now);
 			else if (!open(this.stats)) {
 				// A stream that had shown (a decoder that failed) is asked for again sooner.
 				const soon = this.stats.state === 'ended' || this.started;
+				const spent = this.stats.code === SPENT;
 				this.endWatch();
-				this.retryAt = now + (soon ? RETRY_MS : FAILED_RETRY_MS);
+				if (spent) this.turnedAway(now);
+				else this.retryAt = now + (soon ? RETRY_MS : FAILED_RETRY_MS);
 			} else {
 				this.ret.check(now);
 			}
@@ -195,9 +204,19 @@ export class Watcher {
 		this.ret = this.newReturn();
 		this.retryAt = 0;
 		this.relayOnly = false;
+		this.spent = false;
 		this.forwardVia = [];
 		this.moves = 0;
 		this.startMisses = 0;
+	}
+
+	// The relay has sent its allowance for the day. The watch waits, then starts over from the
+	// direct route, which may work by then.
+	turnedAway(now) {
+		this.spent = true;
+		this.relayOnly = false;
+		this.phase = NONE;
+		this.retryAt = now + SPENT_RETRY_MS;
 	}
 
 	// The room's keys for this stream, handed to each link whenever the keys or the link
@@ -440,6 +459,7 @@ export class Watcher {
 	onTicket(ticket, reason) {
 		if (this.phase !== REQUESTED) return;
 		const now = performance.now();
+		if (reason === 'spent') return this.turnedAway(now);
 		if (!ticket || !engine.supported) {
 			// `idle`: the share ended before the ticket; the room's stream list catches up.
 			this.phase = NONE;

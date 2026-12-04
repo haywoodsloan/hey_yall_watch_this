@@ -90,6 +90,16 @@ since the last keyframe so a late viewer starts at once, and lets a viewer that 
 skip video (never sound) until the next keyframe. Bodies are sealed, so it could not read
 them if it tried.
 
+Relayed data is the one hosting cost that grows with use, so the relay can be held back
+(`MediaRelay.limit`, from `HYWT_RELAY_FULL_QUALITY` and `HYWT_RELAY_DAILY_MB`). Without full
+quality its welcome leaves out the layers flag, so pages never ask for the full layer and
+the sharer never uploads it to the relay. With a daily allowance it counts every byte it
+sends in a UTC day; once past it, viewers are closed with 4110, watch tickets are refused
+with the reason `spent`, and sharers stay connected with nobody watching. The count is in
+memory, so a restart starts it again, and `/healthz` reports it (`media_bytes_sent_today`,
+`media_daily_bytes`, `media_spent`). Direct links are untouched. `infra/azure` turns both
+limits on.
+
 ## The page (`web/js`)
 
 Plain ES modules, loaded as they are. A strict CSP (`script-src 'self'`, no inline script or
@@ -155,6 +165,12 @@ tile and in their own entry: the relay tells a sharer its audience, and the engi
 as `relayed`. Each page knows only its own links, so nobody is shown how other people's
 streams reach each other.
 
+A viewer the relay turns away because it has sent its day's allowance sees "Relay limit
+reached" in the same places, and the tile says so over the last picture. That watch waits
+30 seconds (`SPENT_RETRY_MS`) and starts over from the direct route each time, so it comes
+back by itself when a direct link works or the day turns. When the relay keeps to the small
+picture, the marker's hover text says so.
+
 ## Encryption
 
 Every picture and sound message is sealed in the browser with AES-256-GCM before it leaves,
@@ -206,14 +222,15 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay and the real listener (84 tests with
+- `server/tests` drive rooms, the relay and the real listener (94 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's.
 - `tests/web/unit` cover the pure modules with `node --test`: the key exchange played
   between pages over a message hub, the cryptography, the grid, quality stepping and the
   playback timing maths.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
-  Chromium's fake screen and microphone: direct, forwarded and relayed watching, passwords,
+  Chromium's fake screen and microphone: direct, forwarded and relayed watching, a relay
+  held to the small picture and a daily allowance (on a server of its own), passwords,
   sound on and off, volume, the grid, hiding, self view, key changes when someone leaves,
   an owner leaving, and a dropped connection resuming.
 
@@ -227,7 +244,9 @@ exercises forwarding).
   the front page and start again. Spreading rooms over several replicas would need shared
   state and is not built.
 - **No TURN server.** Two browsers that cannot reach each other directly use the relay,
-  which costs the server bandwidth: a relayed 1080p60 viewer is about 6 Mbit/s.
+  which costs the server bandwidth: a relayed 1080p60 viewer is about 6 Mbit/s, and one
+  kept to the small picture about 1.4 Mbit/s. A hosted relay with a daily allowance stops
+  serving those viewers for the rest of the day once it is used up.
 - **Chrome and Edge first.** Sharing a tab's or screen's sound, and sharing from a hidden
   tab, rely on Chromium features. Other browsers have not been tested.
 - **Each stream is its own connection.** Watching five screens and five microphones opens

@@ -21,6 +21,8 @@ DEFAULTS: dict[str, str] = {
     "HYWT_MAX_ROOMS": str(protocol.DEFAULT_MAX_ROOMS),
     "HYWT_MAX_MEMBERS": str(protocol.DEFAULT_MAX_MEMBERS),
     "HYWT_ALLOWED_ORIGINS": "",
+    "HYWT_RELAY_FULL_QUALITY": "1",
+    "HYWT_RELAY_DAILY_MB": "0",
     "HYWT_DEV": "",
 }
 
@@ -36,6 +38,10 @@ class ServerConfig:
     # Origins a WebSocket may come from; empty allows any (the site keeps no cookie or account
     # for another origin to ride on).
     allowed_origins: tuple[str, ...] = ()
+    # What holds the relay's data back: whether it forwards full-quality video or only the
+    # 540p layer, and the megabytes it may send in one UTC day (0 for no limit).
+    relay_full_quality: bool = True
+    relay_daily_mb: int = 0
     # Reads the site's files on every request instead of once at startup.
     dev: bool = False
     error: str = ""
@@ -66,6 +72,7 @@ def from_environment(values: Mapping[str, str]) -> ServerConfig:
     max_members = _integer(values, "HYWT_MAX_MEMBERS", 2, protocol.MAX_MEMBERS_LIMIT)
     ice_servers = _stun_servers(values.get("HYWT_STUN_URLS", DEFAULTS["HYWT_STUN_URLS"]))
     web_root = Path(values.get("HYWT_WEB_ROOT", DEFAULTS["HYWT_WEB_ROOT"]).strip() or ".")
+    relay_daily_mb = _integer(values, "HYWT_RELAY_DAILY_MB", 0, 10_000_000)
     if port is None:
         config.error = "HYWT_PORT must be a port number."
     elif max_rooms is None:
@@ -74,12 +81,14 @@ def from_environment(values: Mapping[str, str]) -> ServerConfig:
         config.error = f"HYWT_MAX_MEMBERS must be between 2 and {protocol.MAX_MEMBERS_LIMIT}."
     elif ice_servers is None:
         config.error = "HYWT_STUN_URLS must be a comma-separated list of stun: URLs."
+    elif relay_daily_mb is None:
+        config.error = "HYWT_RELAY_DAILY_MB must be a whole number of megabytes, 0 for no limit."
     elif not (web_root / "index.html").is_file():
         config.error = f"HYWT_WEB_ROOT has no index.html: {web_root}"
     if config.error:
         return config
     assert port is not None and max_rooms is not None and max_members is not None
-    assert ice_servers is not None
+    assert ice_servers is not None and relay_daily_mb is not None
     config.port = port
     config.bind_address = values.get("HYWT_BIND_ADDRESS", DEFAULTS["HYWT_BIND_ADDRESS"]).strip()
     config.web_root = web_root
@@ -91,5 +100,9 @@ def from_environment(values: Mapping[str, str]) -> ServerConfig:
         for origin in values.get("HYWT_ALLOWED_ORIGINS", "").split(",")
         if origin.strip()
     )
-    config.dev = values.get("HYWT_DEV", "").strip() not in ("", "0", "false")
+    off = ("", "0", "false")
+    full_quality = values.get("HYWT_RELAY_FULL_QUALITY", DEFAULTS["HYWT_RELAY_FULL_QUALITY"])
+    config.relay_full_quality = full_quality.strip() not in off
+    config.relay_daily_mb = relay_daily_mb
+    config.dev = values.get("HYWT_DEV", "").strip() not in off
     return config

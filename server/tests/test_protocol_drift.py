@@ -79,6 +79,8 @@ def test_the_page_and_the_relay_speak_the_same_media_wire() -> None:
         "END": media_relay.FLAG_END,
         "FULL": media_relay.FLAG_FULL,
     }
+    # The close that says the relay has sent its allowance for the day.
+    assert int(re.search(r"\bSPENT = (\d+)", state).group(1)) == media_relay.CLOSE_SPENT
     # The closes that end a watch for good rather than ask it to try again.
     ending = re.search(r"\bENDING = \[([^\]]+)\]", state).group(1)
     assert {int(code) for code in ending.split(",")} == {
