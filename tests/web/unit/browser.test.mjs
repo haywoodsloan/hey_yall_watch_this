@@ -1,9 +1,9 @@
-// Which browsers the site lets stream: Chromium's, told by brand or by user agent.
+// Which browsers the site lets share a screen: Chromium's, told by brand or by user agent.
 
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {STREAMING_ONLY, isChromium} from '../../../web/js/browser.js';
+import {SCREEN_SHARING_ONLY, isChromium} from '../../../web/js/browser.js';
 
 const UA = {
 	chrome: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
@@ -22,7 +22,7 @@ const UA = {
 };
 const brands = (...names) => ({brands: names.map((brand) => ({brand, version: '142'}))});
 
-test('a browser that lists the Chromium brand may stream, whatever it calls itself', () => {
+test('a browser that lists the Chromium brand is Chromium, whatever it calls itself', () => {
 	assert.equal(isChromium({userAgent: UA.chrome,
 		userAgentData: brands('Chromium', 'Google Chrome', 'Not_A Brand')}), true);
 	assert.equal(isChromium({userAgent: UA.edge,
@@ -56,7 +56,7 @@ test('no navigator at all is not Chromium', () => {
 	assert.equal(isChromium({}), false);
 });
 
-test('the reason names the browsers that can stream', () => {
-	assert.equal(STREAMING_ONLY,
-		'Streaming is only available on Chrome, Edge, or other Chromium based browsers.');
+test('the reason names what is held back, and the browsers that have it', () => {
+	assert.equal(SCREEN_SHARING_ONLY,
+		'Screen sharing is only available on Chrome, Edge, or other Chromium based browsers.');
 });

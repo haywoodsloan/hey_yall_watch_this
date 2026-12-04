@@ -118,7 +118,7 @@ style) is why workers and the audio worklet are separate files.
 | `return.js` | Trying the direct route again after falling back to the relay. |
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
 | `capture.js` | The browser's screen picker and the microphone. |
-| `browser.js` | Which browsers may stream: Chromium's. The rest can only watch. |
+| `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen and talk. |
 | `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality. |
 | `engine/` | The streaming engine (below). |
 | `ui/` | The lobby, the stage and its tiles, the people panel, the toolbar, full screen. |
@@ -224,18 +224,25 @@ bar of controls in this mode, because the people panel has each stream's volume 
 controls. Esc, the browser's own way out, **Exit full screen** in the toolbar or two clicks
 on a picture all leave. A tile's own full-screen button still shows that one screen alone.
 
-### Browsers that cannot stream
+### Browsers that cannot share a screen
 
-Sharing is built on and tested in Chromium, so `browser.js` lets only Chromium browsers
-share: it reads the browser's own list of brands (`navigator.userAgentData`) and falls back
-to the user agent, where Chrome and Edge on an iPhone correctly read as Safari. Any other
-browser that passes the engine's check (`engine.supported`: WebCodecs, workers, Web Audio)
-may join to watch and listen. The front page tells it so before it joins, and in the room
-every sharing control (screen, stream audio, microphone, self view and quality) looks
-switched off, does nothing when clicked, and opens a note that says "Streaming is only
-available on Chrome, Edge, or other Chromium based browsers." The controls stay focusable
-buttons marked `aria-disabled`, because a truly disabled button gets no pointer events for
-a note to open on. A browser that fails the engine's check cannot join at all, as before.
+Screen sharing is built on and tested in Chromium (a tab's or a screen's sound, and sharing
+from a hidden tab, rely on it), so `browser.js` lets only Chromium browsers share a screen:
+it reads the browser's own list of brands (`navigator.userAgentData`) and falls back to the
+user agent, where Chrome and Edge on an iPhone correctly read as Safari. Any other browser
+that passes the engine's check (`engine.supported`: WebCodecs, workers, Web Audio) may join
+to watch, listen and talk: the microphone uses only what every such browser has
+(`getUserMedia`, a worklet tap and `AudioEncoder`), so it is on for all of them. The front
+page tells such a browser so before it joins, and in the room every control for sharing a
+screen (screen, stream audio, self view and quality) looks switched off, does nothing when
+clicked, and opens a note that says "Screen sharing is only available on Chrome, Edge, or
+other Chromium based browsers." The controls stay focusable buttons marked `aria-disabled`,
+because a truly disabled button gets no pointer events for a note to open on. A browser that
+fails the engine's check cannot join at all, as before.
+
+The page's sound runs at 48 kHz, Opus's own rate. Firefox before 148 cannot connect a
+microphone to a page whose rate differs from the computer's, so there the microphone opens
+and `captureMic` gives it back; the room says the browser could not use it.
 
 ## Encryption
 
@@ -391,9 +398,9 @@ code. None of the game's UI came across.
   volume, the grid, hiding, self view, the quality changed up and down during a share, the
   share's controls waiting for a share, key changes when someone leaves, an owner leaving, a
   dropped connection resuming, full screen with its floating panels (by pointer, touch and
-  keyboard), and a page that gives Firefox's name being held to watching. That page is still
-  Chromium underneath, so the tests show what the site decides, not that Firefox itself can
-  decode a stream.
+  keyboard), and a page that gives Firefox's name being kept from sharing a screen while it
+  still watches and talks. That page is still Chromium underneath, so the tests show what
+  the site decides, not that Firefox itself can decode a stream or send a microphone.
 
 Three globals exist only for those tests: `__hywtTest` (the page exposes its room),
 `__hywtMediaDirectLimit` and `__hywtMediaForwardLimit` (lower the fan-out so a small room
@@ -407,10 +414,10 @@ exercises forwarding).
 - **No TURN server.** Two browsers that cannot reach each other directly use the relay,
   which costs the server bandwidth: a relayed 1080p60 viewer is about 6 Mbit/s, within
   [a daily allowance](#holding-one-visitor-back).
-- **Chromium only for sharing.** Sharing a tab's or screen's sound, and sharing from a
-  hidden tab, rely on Chromium features, so only Chromium browsers are allowed to share
-  ([above](#browsers-that-cannot-stream)). Watching in Firefox and Safari is allowed but has
-  not been tested in the real browsers.
+- **Chromium only for sharing a screen.** Sharing a tab's or screen's sound, and sharing
+  from a hidden tab, rely on Chromium features, so only Chromium browsers are allowed to
+  share a screen ([above](#browsers-that-cannot-share-a-screen)). Watching and talking in
+  Firefox and Safari are allowed but have not been tested in the real browsers.
 - **Each stream is its own connection.** Watching five screens and five microphones opens
   ten peer connections. Fine for a room of friends, not for a conference.
 - **An owner trusts a newer key set from any member**, which is how a stand-in hands the

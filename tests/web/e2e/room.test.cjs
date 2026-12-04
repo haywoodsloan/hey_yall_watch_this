@@ -720,27 +720,29 @@ scene('with no full screen to give, the same view fills the window and a tap bri
 	assert.ok(await page.isVisible('.topbar'));
 });
 
-scene('a browser that is not Chromium is told it cannot stream, and still watches', async () => {
-	const tools = ['#tool-screen', '#tool-audio', '#tool-mic', '#tool-self'];
-	const reason = 'Streaming is only available on Chrome, Edge, or other Chromium based browsers.';
+scene('a browser that is not Chromium cannot share a screen, and still watches and talks', async () => {
+	const tools = ['#tool-screen', '#tool-audio', '#tool-self'];
+	const reason = 'Screen sharing is only available on Chrome, Edge, or other Chromium based '
+		+ 'browsers.';
 	const ana = await visit();
 	// Chromium is told nothing, and its controls are its own.
-	assert.ok(!(await ana.page.isVisible('#lobby-watch-only')));
+	assert.ok(!(await ana.page.isVisible('#lobby-no-screen')));
 	const code = await create(ana.page, 'Ana');
 	for (const tool of tools) assert.equal(await ana.page.getAttribute(tool, 'aria-disabled'), null);
-	await ana.page.hover('#tool-mic');
+	await ana.page.hover('#tool-screen');
 	assert.equal(await tipText(ana.page), '');
 	await ana.page.click('#tool-screen');
 	const fox = await visit({hash: code, init: asFirefox});
 	const page = fox.page;
 	// The front page says so before joining, and joining still works.
-	assert.ok(await page.isVisible('#lobby-watch-only'));
-	assert.ok((await page.textContent('#lobby-watch-only')).startsWith(reason));
+	assert.ok(await page.isVisible('#lobby-no-screen'));
+	assert.equal((await page.textContent('#lobby-no-screen')).trim(),
+		`${reason} You can still join a room here to watch, listen and talk.`);
 	assert.ok(!(await page.isVisible('#lobby-unsupported')));
 	assert.equal(await join(page, 'Fox'), '');
 	await watches(page, 'Ana');
 	assert.ok(await pictured(page, 'Ana'));
-	// Every sharing control looks switched off, and says why when pointed at.
+	// Every control for sharing a screen looks switched off, and says why when pointed at.
 	for (const tool of tools) {
 		assert.equal(await page.getAttribute(tool, 'aria-disabled'), 'true');
 		assert.ok(Number(await page.$eval(tool, (node) => getComputedStyle(node).opacity)) < 0.6);
@@ -759,18 +761,45 @@ scene('a browser that is not Chromium is told it cannot stream, and still watche
 		assert.equal(await tipText(page), '');
 	}
 	// The keyboard gets the same note.
-	await page.focus('#tool-mic');
+	await page.focus('#tool-screen');
 	assert.equal(await tipText(page), reason);
 	// Clicking one shares nothing; the note stays to say why, as it does after a tap.
 	await page.click('#tool-screen', {force: true});
-	await page.click('#tool-mic', {force: true});
+	await page.click('#tool-audio', {force: true});
 	await page.click('#tool-self', {force: true});
 	assert.equal(await tipText(page), reason);
 	await sleep(300);
 	assert.equal(await room(page, () => window.__hywtTest.room().captures.size), 0);
 	assert.equal((await page.textContent('#tool-screen-text')).trim(), 'Share screen');
 	assert.equal(await page.getAttribute('#tool-self', 'aria-pressed'), 'true');
-	// Watching in full screen is not streaming, so that control is theirs to use.
+	// The microphone is theirs like anyone's: no note, and the room hears them.
+	assert.equal(await page.getAttribute('#tool-mic', 'aria-disabled'), null);
+	assert.ok(await page.isEnabled('#tool-mic'));
+	assert.equal(await page.getAttribute('#tool-mic', 'title'), 'Talk to the room');
+	await page.mouse.click(640, 300);
+	await page.hover('#tool-mic');
+	assert.equal(await tipText(page), '');
+	await page.click('#tool-mic');
+	await page.waitForSelector('#tool-mic[aria-pressed="true"]');
+	await watches(ana.page, 'Fox', 'mic');
+	assert.ok(await loudness(ana.page) > 0.01, 'the voice is heard');
+	await page.click('#tool-mic');
+	await page.waitForSelector('#tool-mic[aria-pressed="false"]');
+	await ana.page.waitForFunction(() => !document.querySelector('.person-row'));
+	// A browser that opens the microphone and cannot take its sound (Firefox before 148, on a
+	// computer whose sound runs at another rate) says so, and shares nothing.
+	await page.evaluate(() => {
+		AudioContext.prototype.createMediaStreamSource = () => {
+			throw new Error('different sample-rate');
+		};
+	});
+	await page.click('#tool-mic');
+	await page.waitForSelector('.toast.bad');
+	assert.equal((await page.textContent('.toast.bad')).trim(),
+		'This browser could not use the microphone. Updating the browser may fix it.');
+	assert.equal(await page.getAttribute('#tool-mic', 'aria-pressed'), 'false');
+	assert.equal(await room(page, () => window.__hywtTest.room().captures.size), 0);
+	// Watching in full screen is not sharing, so that control is theirs to use too.
 	assert.equal(await page.getAttribute('#tool-full', 'aria-disabled'), null);
 	await page.click('#tool-full');
 	await page.waitForSelector('.room.immersive');

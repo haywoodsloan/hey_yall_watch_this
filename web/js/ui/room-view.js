@@ -1,7 +1,7 @@
 // The room page: the stage of tiled screens, the people panel, the bar of things this person
 // can share, and the room's code, invite link and password along the top.
 
-import {STREAMING_ONLY, canStream} from '../browser.js';
+import {SCREEN_SHARING_ONLY, mayShareScreen} from '../browser.js';
 import {canShareMic, canShareScreen} from '../capture.js';
 import {generatePassword} from '../crypto/password.js';
 import {audioContext, resumeAudio} from '../engine/audio.js';
@@ -22,8 +22,9 @@ const GAP = 8, IMMERSIVE_GAP = 4;
 const NARROW = window.matchMedia('(max-width: 860px)');
 // Whether there is a pointer that can rest somewhere without pressing: a mouse, not a finger.
 const HOVERS = window.matchMedia('(hover: hover)');
-// The controls for sharing, which a browser that cannot stream shows switched off.
-const STREAM_TOOLS = ['tool-screen', 'tool-audio', 'tool-mic', 'tool-self'];
+// The controls for sharing a screen (with its quality), which a browser that may not share
+// one shows switched off. The microphone is every browser's to use.
+const SCREEN_TOOLS = ['tool-screen', 'tool-audio', 'tool-self'];
 // What belongs to a shared screen, with what each does: they wait, switched off, until this
 // person shares one.
 const SHARE_TOOLS = [
@@ -43,6 +44,11 @@ const captureTrouble = (error, what) => {
 	}
 	if (name === 'NotFoundError') {
 		return what === 'mic' ? 'No microphone was found.' : 'Nothing to share was found.';
+	}
+	// The microphone opened and the page could not take its sound (capture.js). Firefox before
+	// 148 does that when the computer's sound runs at another rate than the page's.
+	if (what === 'mic' && error && error.message === 'no sound') {
+		return 'This browser could not use the microphone. Updating the browser may fix it.';
 	}
 	return what === 'mic' ? 'The microphone could not be opened.'
 		: 'That could not be shared. Try another window or tab.';
@@ -83,13 +89,13 @@ export class RoomView {
 		$('tool-screen').addEventListener('click', () => this.toggleScreen());
 		$('tool-mic').addEventListener('click', () => this.toggleMic());
 		$('tool-audio').addEventListener('click', () => {
-			if (!this.room || !canStream) return;
+			if (!this.room || !mayShareScreen) return;
 			this.room.setStreamAudio(!settings.get('streamAudio'));
 			const capture = this.room.captures.get('screen');
 			if (settings.get('streamAudio') && capture && !capture.hasSound) toast(NO_SOUND);
 		});
 		$('tool-self').addEventListener('click', () => {
-			if (!canStream) return;
+			if (!mayShareScreen) return;
 			settings.set('selfView', !settings.get('selfView'));
 			this.render();
 		});
@@ -136,10 +142,10 @@ export class RoomView {
 		this.root.hidden = false;
 		$('room-code').textContent = room.code;
 		$('tool-quality').value = String(settings.get('quality'));
-		if (!canStream) this.streamingOff();
+		$('tool-mic').disabled = !canShareMic();
+		if (!mayShareScreen) this.screenSharingOff();
 		else {
 			$('tool-screen').disabled = !canShareScreen();
-			$('tool-mic').disabled = !canShareMic();
 			if (!canShareScreen()) $('tool-screen').title = 'This browser cannot share a screen.';
 		}
 		this.render();
@@ -205,9 +211,9 @@ export class RoomView {
 		swap($('tool-screen-icon'), sharing ? 'screen-off' : 'screen');
 		set($('tool-screen-text'), 'textContent', sharing ? 'Stop sharing' : 'Share screen');
 		// A share's sound and its preview here are set on the share: without one they keep
-		// showing what the next share starts with, and take no clicks. (A browser that cannot
-		// stream has its own way of switching them off: streamingOff.)
-		for (const [id, title] of canStream ? SHARE_TOOLS : []) {
+		// showing what the next share starts with, and take no clicks. (A browser that may not
+		// share a screen has its own way of switching them off: screenSharingOff.)
+		for (const [id, title] of mayShareScreen ? SHARE_TOOLS : []) {
 			const tool = $(id);
 			// Focus on a control that is going away moves to the one that brings it back.
 			if (!sharing && !tool.disabled && document.activeElement === tool) screen.focus();
@@ -305,18 +311,18 @@ export class RoomView {
 		}
 	}
 
-	// Shows the sharing controls switched off in a browser that cannot stream, each with a
-	// note that says why (on hover, focus or a tap). They stay real controls that can be
-	// pointed at, or the note would have nothing to open on; their clicks do nothing.
-	streamingOff() {
-		const quality = $('tool-quality'), tools = STREAM_TOOLS.map($);
+	// Shows the screen sharing controls switched off in a browser that may not share one,
+	// each with a note that says why (on hover, focus or a tap). They stay real controls that
+	// can be pointed at, or the note would have nothing to open on; their clicks do nothing.
+	screenSharingOff() {
+		const quality = $('tool-quality'), tools = SCREEN_TOOLS.map($);
 		if (quality.disabled) return;
 		quality.disabled = true;
 		for (const tool of tools) tool.setAttribute('aria-disabled', 'true');
 		for (const tool of [...tools, quality.closest('.tool')]) {
 			tool.classList.add('unavailable');
 			tool.removeAttribute('title');
-			tip(tool, () => [el('p', {text: STREAMING_ONLY})]);
+			tip(tool, () => [el('p', {text: SCREEN_SHARING_ONLY})]);
 		}
 	}
 
@@ -333,7 +339,7 @@ export class RoomView {
 
 	async toggleScreen() {
 		const room = this.room;
-		if (!room || !canStream || this.busy.has('screen')) return;
+		if (!room || !mayShareScreen || this.busy.has('screen')) return;
 		if (room.captures.has('screen')) return room.stopCapture('screen');
 		this.busy.add('screen');
 		try {
@@ -350,7 +356,7 @@ export class RoomView {
 
 	async toggleMic() {
 		const room = this.room;
-		if (!room || !canStream || this.busy.has('mic')) return;
+		if (!room || this.busy.has('mic')) return;
 		if (room.captures.has('mic')) return room.stopCapture('mic');
 		this.busy.add('mic');
 		try {

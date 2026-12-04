@@ -110,10 +110,11 @@ so they need no screen, camera or microphone.
 ## Browsers
 
 Built for and tested in Chrome and Edge on a computer, which do everything, including
-sharing the sound of a tab or a screen. Streaming (a screen or a microphone) is only
-available on Chrome, Edge and other Chromium based browsers. Any other browser with
-WebCodecs, such as a current Firefox or Safari, gets a notice on the front page and can
-join a room to watch and listen, with its sharing controls switched off; that has not been
-tested in the real browsers. An Android phone with Chrome can watch and talk. Every iPhone
-browser is Safari underneath, so an iPhone is held to watching. No mobile browser can share
-a screen.
+sharing the sound of a tab or a screen. Sharing a screen is only available on Chrome, Edge
+and other Chromium based browsers. Any other browser with WebCodecs, such as a current
+Firefox or Safari, gets a notice on the front page and can join a room to watch, listen and
+talk through its microphone, with its screen sharing controls switched off; that has not
+been tested in the real browsers. Firefox before 148 cannot use the microphone on a computer
+whose sound does not run at 48 kHz, and says so. An Android phone with Chrome can watch and
+talk. Every iPhone browser is Safari underneath, so an iPhone is treated as Safari is. No
+mobile browser can share a screen.

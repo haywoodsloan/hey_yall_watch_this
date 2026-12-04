@@ -1,7 +1,7 @@
 // The front page: a name, then create a room or join one by its code or invite link. A room
 // that has a password asks for it once the server says so.
 
-import {canStream, canWatch} from '../browser.js';
+import {canWatch, mayShareScreen} from '../browser.js';
 import {cleanName, cleanRoomCode, validRoomCode} from '../net/protocol.js';
 import {errorText} from '../room.js';
 import {settings} from '../settings.js';
@@ -38,14 +38,14 @@ export class Lobby {
 		window.addEventListener('hashchange', () => {
 			if (!this.root.hidden) this.invite(cleanRoomCode(location.hash));
 		});
-		// A browser that cannot even watch is turned away; one that can watch but not share is
-		// told so before it joins.
+		// A browser that cannot even watch is turned away; one that can do everything but share
+		// a screen is told so before it joins.
 		if (!canWatch) {
 			$('lobby-unsupported').hidden = false;
 			this.join.disabled = true;
 			this.create.disabled = true;
-		} else if (!canStream) {
-			$('lobby-watch-only').hidden = false;
+		} else if (!mayShareScreen) {
+			$('lobby-no-screen').hidden = false;
 		}
 	}
 
