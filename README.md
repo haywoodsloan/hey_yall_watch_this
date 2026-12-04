@@ -8,6 +8,9 @@ talk, and share a screen of their own.
   password at any time; after that the link alone no longer gets anyone in.
 - **Many screens at once.** Several people can share, and the stage tiles every screen as
   large as the window allows. Hide any screen you do not want to look at.
+- **Full screen.** One button leaves only the screens, edge to edge, so a single share
+  looks like the sharer's own monitor. Move the pointer to the bottom edge for the controls
+  or to the right edge for the people; on a touch screen, tap.
 - **Sound, separately.** A sharer chooses whether the sound of what they share goes out with
   the picture, and separately whether their microphone is on. Viewers can talk too.
 - **Your own mix.** Mute anyone, or set each screen's and each microphone's volume from 0% to
@@ -96,6 +99,10 @@ so they need no screen, camera or microphone.
 ## Browsers
 
 Built for and tested in Chrome and Edge on a computer, which do everything, including
-sharing the sound of a tab or a screen. Firefox and Safari need their WebCodecs support and
-have not been tested; neither can capture a shared screen's sound. Phones can watch and
-talk, but mobile browsers cannot share a screen.
+sharing the sound of a tab or a screen. Streaming (a screen or a microphone) is only
+available on Chrome, Edge and other Chromium based browsers. Any other browser with
+WebCodecs, such as a current Firefox or Safari, gets a notice on the front page and can
+join a room to watch and listen, with its sharing controls switched off; that has not been
+tested in the real browsers. An Android phone with Chrome can watch and talk. Every iPhone
+browser is Safari underneath, so an iPhone is held to watching. No mobile browser can share
+a screen.

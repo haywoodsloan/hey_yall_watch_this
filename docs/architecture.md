@@ -105,9 +105,10 @@ style) is why workers and the audio worklet are separate files.
 | `return.js` | Trying the direct route again after falling back to the relay. |
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
 | `capture.js` | The browser's screen picker and the microphone. |
+| `browser.js` | Which browsers may stream: Chromium's. The rest can only watch. |
 | `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality. |
 | `engine/` | The streaming engine (below). |
-| `ui/` | The lobby, the stage and its tiles, the people panel, the toolbar. |
+| `ui/` | The lobby, the stage and its tiles, the people panel, the toolbar, full screen. |
 
 ### The engine (`web/js/engine`)
 
@@ -157,8 +158,48 @@ only its own links.
 Resting the pointer on the badge, moving the keyboard's focus to it, or tapping it opens a
 note (`ui/tip.js`) that says what being relayed means, why it happens and what to try. The
 words come from `ui/relay-help.js`, and differ for a browser that has no WebRTC at all. The
-note is one floating element placed by script inside the window, and it moves into whatever
-is full screen so that it still shows there.
+note is one floating element placed by script inside the window, and it moves into a tile
+that is full screen so that it still shows there.
+
+### Full screen
+
+**Full screen** in the toolbar (`ui/immersive.js`) leaves only the grid, edge to edge on
+black: no top bar, no borders, no controls on the pictures. One shared screen then fills
+the display the way the sharer's own monitor would. The whole page goes full screen rather
+than the stage, so toasts, dialogs and notes still show; where the browser has no full
+screen to give (an iPhone), the same layout fills the window.
+
+The toolbar and the people panel become floating panels that stay out of sight until asked
+for:
+
+- The pointer within 96 pixels of the bottom edge brings the toolbar, and within 64 of the
+  right edge the people panel, each after a 100 ms pause so that passing by brings nothing.
+  A panel stays while the pointer is anywhere along its side of the screen and goes 350 ms
+  after it leaves.
+- The pointer on a badge or a chip that lies over the pictures brings no panel, or the
+  people panel would slide in over the "Relayed" badge being reached for.
+- A tap on a touch screen brings both panels and the next tap sends them away.
+- Focus the keyboard moved into a panel holds it out. Focus a click left there does not, or
+  a panel would never go once something in it was clicked.
+
+After 2.5 seconds without the pointer moving, the names and badges on the tiles fade and
+the pointer hides, unless a panel is out or the pointer is on a badge. The pictures carry no
+bar of controls in this mode, because the people panel has each stream's volume and hide
+controls. Esc, the browser's own way out, **Exit full screen** in the toolbar or two clicks
+on a picture all leave. A tile's own full-screen button still shows that one screen alone.
+
+### Browsers that cannot stream
+
+Sharing is built on and tested in Chromium, so `browser.js` lets only Chromium browsers
+share: it reads the browser's own list of brands (`navigator.userAgentData`) and falls back
+to the user agent, where Chrome and Edge on an iPhone correctly read as Safari. Any other
+browser that passes the engine's check (`engine.supported`: WebCodecs, workers, Web Audio)
+may join to watch and listen. The front page tells it so before it joins, and in the room
+every sharing control (screen, stream audio, microphone, self view and quality) looks
+switched off, does nothing when clicked, and opens a note that says "Streaming is only
+available on Chrome, Edge, or other Chromium based browsers." The controls stay focusable
+buttons marked `aria-disabled`, because a truly disabled button gets no pointer events for
+a note to open on. A browser that fails the engine's check cannot join at all, as before.
 
 ## Encryption
 
@@ -216,11 +257,14 @@ code. None of the game's UI came across.
   constants or the media wire differs from the server's.
 - `tests/web/unit` cover the pure modules with `node --test`: the key exchange played
   between pages over a message hub, the cryptography, the grid, quality stepping, the
-  playback timing maths and the relay badge's words.
+  playback timing maths, the relay badge's words and which browsers count as Chromium.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, passwords,
   sound on and off, volume, the grid, hiding, self view, key changes when someone leaves,
-  an owner leaving, and a dropped connection resuming.
+  an owner leaving, a dropped connection resuming, full screen with its floating panels
+  (by pointer, touch and keyboard), and a page that gives Firefox's name being held to
+  watching. That page is still Chromium underneath, so the tests show what the site
+  decides, not that Firefox itself can decode a stream.
 
 Three globals exist only for those tests: `__hywtTest` (the page exposes its room),
 `__hywtMediaDirectLimit` and `__hywtMediaForwardLimit` (lower the fan-out so a small room
@@ -233,8 +277,10 @@ exercises forwarding).
   state and is not built.
 - **No TURN server.** Two browsers that cannot reach each other directly use the relay,
   which costs the server bandwidth: a relayed 1080p60 viewer is about 6 Mbit/s.
-- **Chrome and Edge first.** Sharing a tab's or screen's sound, and sharing from a hidden
-  tab, rely on Chromium features. Other browsers have not been tested.
+- **Chromium only for sharing.** Sharing a tab's or screen's sound, and sharing from a
+  hidden tab, rely on Chromium features, so only Chromium browsers are allowed to share
+  ([above](#browsers-that-cannot-stream)). Watching in Firefox and Safari is allowed but has
+  not been tested in the real browsers.
 - **Each stream is its own connection.** Watching five screens and five microphones opens
   ten peer connections. Fine for a room of friends, not for a conference.
 - **An owner trusts a newer key set from any member**, which is how a stand-in hands the

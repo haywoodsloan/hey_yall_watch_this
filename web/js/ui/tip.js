@@ -4,6 +4,7 @@
 //
 // The note is placed with `element.style` (the page's CSP allows no style attributes), and
 // it lives inside whatever is full screen, or nothing outside that element would be drawn.
+// With the whole page full screen (ui/immersive.js) that is the page's body as usual.
 
 import {el} from './dom.js';
 
@@ -40,7 +41,8 @@ const open = (node, content) => {
 	if (anchor !== node) closeTip();
 	anchor = node;
 	note.replaceChildren(...content());
-	const home = document.fullscreenElement || document.body;
+	const full = document.fullscreenElement;
+	const home = full && full !== document.documentElement ? full : document.body;
 	if (note.parentNode !== home) home.append(note);
 	note.hidden = false;
 	node.setAttribute('aria-describedby', note.id);
