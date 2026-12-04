@@ -171,15 +171,6 @@ resource "azurerm_container_app" "site" {
         name  = "HYWT_MAX_MEMBERS"
         value = tostring(var.max_members)
       }
-      # Relayed data is the cost that grows with use, so the relay is held back.
-      env {
-        name  = "HYWT_RELAY_FULL_QUALITY"
-        value = var.relay_full_quality ? "1" : "0"
-      }
-      env {
-        name  = "HYWT_RELAY_DAILY_MB"
-        value = tostring(floor(var.relay_daily_gb * 1000))
-      }
 
       startup_probe {
         transport               = "HTTP"

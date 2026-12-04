@@ -27,8 +27,6 @@ export const OWN_START = 0.2, LEAD_MIN = 0.08, OWN_SPARE = 0.04, OWN_STEP = 0.06
 export const OWN_WINDOW = 8, OWN_WARMUP = 1, VOICE_START = 0.12;
 // Close codes that end a watch; a body past MAX_BODY is dropped.
 export const ENDING = [1000, 1001, 4106, 4107], MAX_BODY = 16 << 20;
-// The relay's close once it has sent its allowance for the day.
-export const SPENT = 4110;
 export const links = new Map();
 let next = 1;
 

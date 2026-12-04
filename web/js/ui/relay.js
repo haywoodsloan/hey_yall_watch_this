@@ -1,38 +1,43 @@
-// The red marker for a stream that goes through the server's relay instead of straight
-// between browsers. A relayed stream works, but it can be slower and it spends the server's
-// bandwidth, so the page says so wherever one is in use.
+// The red "Relayed" badge: shown to a person whose own watch of someone's stream goes
+// through the server's relay instead of straight between the two browsers. A relayed stream
+// works, but direct is better, so the badge says so and its note (hover, focus or tap) says
+// what that means, why it happens and what to try.
+//
+// Only the viewer on the relayed end is told. It is their connection to the sharer that
+// could not be made, and they are the one who can do something about it.
 
+import {engine} from '../engine/index.js';
 import {el, icon, set} from './dom.js';
+import {relayHelp} from './relay-help.js';
+import {closeTip, tip} from './tip.js';
 
-export const people = (count) => (count === 1 ? '1 person' : `${count} people`);
-
-// A marker that stays hidden until `show` is given a label; `title` says more on hover.
-export const relayFlag = (className) => {
-	const text = el('span');
-	const node = el('span', {className: `relay-flag ${className}`, hidden: true},
-		icon('relay'), text);
-	return {
-		node,
-		show(label, title) {
-			set(text, 'textContent', label);
-			set(node, 'title', label ? title : '');
-			set(node, 'hidden', !label);
-		},
-	};
+const note = (who, kinds) => {
+	const help = relayHelp(who, kinds, engine.rtc);
+	return [
+		el('strong', {text: help.title}),
+		el('p', {text: help.means}),
+		el('p', {text: help.why}),
+		el('p', {className: 'tip-lead', text: 'What to try'}),
+		el('ul', null, ...help.tips.map((text) => el('li', {text}))),
+		el('p', {text: help.after}),
+	];
 };
 
-// The marker for this page's watch of `what` (say "Ana's screen"): relayed, turned away by a
-// relay that has sent its allowance for the day, or neither (an empty label).
-export const watchFlag = (watcher, what) => {
-	if (watcher.spent && !watcher.live) {
-		return ['Relay limit reached', `${what} could not connect to you directly, and the `
-			+ 'server has relayed as much as it allows for today. The page keeps trying to '
-			+ 'connect directly.'];
-	}
-	if (watcher.path !== 'relay') return ['', ''];
-	const small = watcher.stats && watcher.stats.small && !watcher.voice
-		? ' The server relays a smaller picture to limit its data use.' : '';
-	return ['Relayed', `${what} is reaching you through the server, because a direct `
-		+ `connection could not be made. It can be slower.${small} The page keeps trying to `
-		+ 'connect directly.'];
+// A badge that stays hidden until `show` names relayed streams.
+export const relayBadge = (className) => {
+	let who = '', kinds = [];
+	const node = el('span', {className: `relay-badge ${className}`, hidden: true},
+		icon('relay'), el('span', {text: 'Relayed'}));
+	tip(node, () => note(who, kinds));
+	return {
+		node,
+		// `name`'s streams of `relayed` kinds ('screen', 'mic') reach this person through the
+		// relay; none takes the badge away.
+		show(name, relayed) {
+			who = name;
+			kinds = relayed;
+			if (!relayed.length) closeTip(node);
+			set(node, 'hidden', !relayed.length);
+		},
+	};
 };

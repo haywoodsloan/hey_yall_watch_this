@@ -449,9 +449,6 @@ class Rooms:
         reply: Message = {"type": "media_ticket", "sharer": sharer, "kind": kind, "role": role}
         if role == "watch" and not self.media.sharing(room.code, int(sharer), str(kind)):  # type: ignore[arg-type]
             reply["reason"] = "idle"
-        elif role == "watch" and self.media.spent():
-            # The relay has sent its allowance for the day; direct links still work.
-            reply["reason"] = "spent"
         else:
             ticket = self.media.issue_ticket(
                 room.code, member.id, int(sharer), str(kind), str(role)

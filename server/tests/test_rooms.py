@@ -358,20 +358,6 @@ class StreamsTest(RoomsTestCase):
             ann.send({"type": "media_ticket", **bad})
             self.assertEqual(ann.last("error")["reason"], "invalid_media_ticket", bad)
 
-    def test_a_relay_that_spent_its_days_allowance_gives_no_watch_tickets(self) -> None:
-        ann = self.create()
-        bo = self.join()
-        self.share(ann)
-        self.rooms.media.limit(full_layer=True, daily_bytes=1)
-        self.assertTrue(self.rooms.media.spent())
-        bo.send({"type": "media_ticket", "sharer": 1, "kind": "screen", "role": "watch"})
-        reply = bo.last("media_ticket")
-        self.assertEqual(reply["reason"], "spent")
-        self.assertNotIn("ticket", reply)
-        # Sharing is not held back: direct viewers still need the stream claimed.
-        ann.send({"type": "media_ticket", "sharer": 1, "kind": "mic", "role": "share"})
-        self.assertTrue(ann.last("media_ticket")["ticket"])
-
     def test_a_share_is_announced_and_listed_for_a_later_join(self) -> None:
         ann = self.create()
         bo = self.join()

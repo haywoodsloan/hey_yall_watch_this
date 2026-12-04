@@ -13,7 +13,6 @@ from hywt.media_relay import (
     CLOSE_OVERFLOW,
     CLOSE_RATE,
     CLOSE_REPLACED,
-    CLOSE_SPENT,
     CLOSE_TICKET,
     FLAG_END,
     FLAG_FULL,
@@ -516,66 +515,3 @@ class LifecycleTest(RelayCase):
         self.assertFalse(self.relay.has_room(ROOM))
         self.assertIsNone(other.sent_close_code)
         self.assertEqual(self.changes[-1], (ROOM, 1, "screen", False))
-
-
-class LimitTest(RelayCase):
-    """What holds the relay's data back: relayed bytes are the hosting cost that grows."""
-
-    def test_a_relay_kept_to_the_world_layer_offers_and_sends_no_full_layer(self) -> None:
-        self.relay.limit(full_layer=False, daily_bytes=0)
-        sharer = self.open(1, "share")
-        viewer = self.open(2, "watch")
-        plain = bytes((WIRE_VERSION, KIND_ACCEPTED, 0, 0))
-        self.assertEqual((sharer.sent[0], viewer.sent[0]), (plain, plain))
-        self.share(config(), key(b"k1"), sock=sharer)
-        # A page that asks anyway is left on the world layer, and the sharer is never asked
-        # to upload the full one.
-        self.share(layer(1), sock=viewer)
-        self.assertIsNone(viewer.sent_close_code)
-        self.assertNotIn(viewers(1, 1), sharer.sent)
-        mark = len(viewer.sent)
-        self.share(full_config(), full_key(), delta(b"d1"), sock=sharer)
-        self.assertEqual(viewer.sent[mark:], [delta(b"d1")])
-
-    def test_viewers_go_once_the_days_allowance_is_sent_and_return_the_next_day(self) -> None:
-        day = [100]
-        self.relay = MediaRelay(
-            self.clock, lambda *change: self.changes.append(change), lambda: day[0]
-        )
-        self.relay.limit(full_layer=True, daily_bytes=4000)
-        sharer = self.open(1, "share")
-        viewer = self.open(2, "watch")
-        self.share(config(), key(b"k" * 1500), sock=sharer)
-        self.assertFalse(self.relay.spent())
-        self.assertIsNone(viewer.sent_close_code)
-        self.share(delta(b"d" * 3000), sock=sharer)
-        self.assertTrue(self.relay.spent())
-        self.assertEqual(self.relay.stats()["media_spent"], 1)
-        # The viewer is let go at the next step; the sharer stays, told nobody watches, so it
-        # stops uploading.
-        self.relay.process()
-        self.assertEqual(viewer.sent_close_code, CLOSE_SPENT)
-        self.assertIsNone(sharer.sent_close_code)
-        self.assertEqual(sharer.sent[-1], viewers(0))
-        # A viewer that got a ticket anyway is turned away the same way.
-        late = self.open(3, "watch")
-        self.relay.process()
-        self.assertEqual(late.sent_close_code, CLOSE_SPENT)
-        # The count starts again with the day. (A new keyframe first, so that what a late
-        # viewer is caught up with is small.)
-        day[0] += 1
-        self.assertFalse(self.relay.spent())
-        self.assertEqual(self.relay.stats()["media_bytes_sent_today"], 0)
-        self.share(key(b"k2"), sock=sharer)
-        again = self.open(2, "watch")
-        self.relay.process()
-        self.assertIsNone(again.sent_close_code)
-        self.assertIn(key(b"k2"), again.sent)
-
-    def test_no_allowance_set_means_no_limit(self) -> None:
-        sharer = self.open(1, "share")
-        viewer = self.open(2, "watch")
-        self.share(config(), key(b"k" * 60000), delta(b"d" * 60000), sock=sharer)
-        self.relay.process()
-        self.assertFalse(self.relay.spent())
-        self.assertIsNone(viewer.sent_close_code)

@@ -10,11 +10,10 @@ const {
 
 let server, browser;
 const open = [];
-// Opens a page for one more person, on `options.server` if the scene runs its own; every
-// page is closed when its test ends.
+// Opens a page for one more person; every page is closed when its test ends.
 const visit = async (options = {}) => {
-	const {url} = options.server || server;
-	const visitor = await person(browser, options.hash ? `${url}#${options.hash}` : url, options);
+	const visitor = await person(browser, (options.hash ? `${server.url}#${options.hash}`
+		: server.url), options);
 	open.push(visitor);
 	return visitor;
 };
@@ -23,9 +22,14 @@ const done = async () => {
 	await Promise.all(open.splice(0).map((visitor) => visitor.close()));
 	assert.deepEqual(errors, [], 'no page threw');
 };
-// The red relay markers a page shows now, by their text.
-const relayFlags = (page, selector = '.relay-flag') =>
+// The red "Relayed" badges a page shows now, by their text.
+const relayBadges = (page, selector = '.relay-badge') =>
 	page.locator(`${selector}:not([hidden])`).allTextContents();
+// The note a badge opens, once it shows; '' when none is open.
+const tipText = (page) => page.evaluate(() => {
+	const tip = document.getElementById('tip');
+	return tip && !tip.hidden ? tip.textContent : '';
+});
 const scene = (name, run) => test(name, async () => {
 	try {
 		await run();
@@ -78,9 +82,9 @@ scene('a shared screen reaches a viewer peer to peer, sealed, and is drawn', asy
 		const tile = document.querySelector('.tile.mine');
 		return tile && /1 person watching/.test(tile.textContent);
 	});
-	// Nothing goes through the server, so nobody is shown the relay marker.
-	assert.deepEqual(await relayFlags(ben.page), []);
-	assert.deepEqual(await relayFlags(ana.page), []);
+	// Nothing goes through the server, so nobody is shown the relay badge.
+	assert.deepEqual(await relayBadges(ben.page), []);
+	assert.deepEqual(await relayBadges(ana.page), []);
 	// A large tile asks for the full-quality picture.
 	await ben.page.waitForFunction(() => {
 		const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
@@ -92,7 +96,7 @@ scene('a shared screen reaches a viewer peer to peer, sealed, and is drawn', asy
 	assert.ok(await ben.page.isVisible('#stage-empty'));
 });
 
-scene('a viewer without WebRTC watches through the server relay, marked in red', async () => {
+scene('a viewer without WebRTC watches through the server relay, and is told so', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
 	await ana.page.click('#tool-screen');
@@ -102,81 +106,63 @@ scene('a viewer without WebRTC watches through the server relay, marked in red',
 	await watches(cy.page, 'Ana', 'screen', 'relay');
 	await watches(cy.page, 'Ana', 'mic', 'relay');
 	assert.ok(await pictured(cy.page, 'Ana'));
-	// The viewer is told on the tile, and under each relayed stream's controls.
+	// One kind of badge: on the screen's tile, and by the sharer's name in the people panel,
+	// which is where a relayed microphone shows.
 	await cy.page.waitForFunction(() =>
-		document.querySelectorAll('.relay-flag:not([hidden])').length === 3);
-	assert.deepEqual(await relayFlags(cy.page, '.tile-relay'), ['Relayed']);
-	assert.deepEqual(await relayFlags(cy.page, '.person-relay'),
-		['Relayed through the server', 'Relayed through the server']);
+		document.querySelectorAll('.relay-badge:not([hidden])').length === 2);
+	assert.deepEqual(await relayBadges(cy.page, '.tile-relay'), ['Relayed']);
+	assert.deepEqual(await relayBadges(cy.page, '.person-relay'), ['Relayed']);
 	const [red, green, blue] = await cy.page.$eval('.tile-relay', (node) =>
 		getComputedStyle(node).backgroundColor.match(/\d+/g).map(Number));
-	assert.ok(red > 150 && green < 80 && blue < 80, 'the marker is red');
-	// The sharer is told too: on their own tile, and in their own entry for the mic as well.
-	await ana.page.waitForFunction(() =>
-		document.querySelectorAll('.relay-flag:not([hidden])').length === 2);
-	assert.deepEqual(await relayFlags(ana.page, '.tile-relay'), ['Relayed to 1']);
-	assert.deepEqual(await relayFlags(ana.page, '.person-relay'),
-		['The server relays your screen to 1 person and your mic to 1 person']);
-	// The marker goes when the relayed viewer does.
-	await cy.close();
-	await ana.page.waitForFunction(() =>
-		document.querySelectorAll('.relay-flag:not([hidden])').length === 0);
-});
-
-scene('a relay held back sends the small picture, then turns viewers away for the day', async () => {
-	// What the hosted site sets: no full-quality relay, and a day's allowance (1 MB here).
-	const held = await startServer({HYWT_RELAY_FULL_QUALITY: '0', HYWT_RELAY_DAILY_MB: '1'});
-	try {
-		const health = async () => (await fetch(`${held.url}healthz`)).json();
-		const ana = await visit({server: held});
-		const code = await create(ana.page, 'Ana');
-		await ana.page.click('#tool-screen');
-		await ana.page.click('#tool-mic');
-		const cy = await visit({server: held, hash: code,
-			init: () => { delete window.RTCPeerConnection; }});
-		await join(cy.page, 'Cy');
-		// The only tile is a large one, which asks for full quality; this relay has none.
-		await watches(cy.page, 'Ana', 'screen', 'relay');
-		await sleep(1500);
-		const watch = await watching(cy.page, 'Ana');
-		assert.deepEqual([watch.full, watch.layer], [true, 0]);
-		assert.match(await cy.page.getAttribute('.tile-relay', 'title'), /smaller picture/);
-		assert.equal((await health()).media_spent, 0);
-		// A screen and a mic pass 1 MB in about twelve seconds. Then the viewer is told why
-		// the picture stopped, on the tile and under each stream.
-		await cy.page.waitForFunction(() =>
-			document.querySelectorAll('.relay-flag:not([hidden])').length === 3
-			&& [...document.querySelectorAll('.relay-flag:not([hidden])')].every((flag) =>
-				flag.textContent === 'Relay limit reached'), null, {timeout: 60000});
-		assert.equal(await cy.page.textContent('.tile-wait'),
-			'The server has relayed all it allows for today');
-		const spent = await health();
-		assert.equal(spent.media_spent, 1);
-		assert.ok(spent.media_bytes_sent_today >= spent.media_daily_bytes);
-		// The sharer keeps sharing, with nobody on the relay any more.
-		await ana.page.waitForFunction(() =>
-			document.querySelectorAll('.relay-flag:not([hidden])').length === 0);
-		assert.equal((await watching(cy.page, 'Ana')).live, false);
-		// Someone who arrives now and cannot connect directly is refused a ticket and told
-		// the same, with no picture to show.
-		const di = await visit({server: held, hash: code,
-			init: () => { delete window.RTCPeerConnection; }});
-		await join(di.page, 'Di');
-		await di.page.waitForFunction(() => {
-			const flag = document.querySelector('.tile-relay:not([hidden])');
-			return !!flag && flag.textContent === 'Relay limit reached';
-		});
-		assert.equal(await di.page.textContent('.tile-wait'),
-			'The server has relayed all it allows for today');
-		// Someone who can connect directly still watches: only the relay is used up.
-		const ben = await visit({server: held, hash: code});
-		await join(ben.page, 'Ben');
-		await watches(ben.page, 'Ana', 'screen', 'direct');
-		assert.deepEqual(await relayFlags(ben.page), []);
-	} finally {
-		// The pages go first, so that none of them sees its server vanish.
-		await done().finally(() => held.stop());
-	}
+	assert.ok(red > 150 && green < 80 && blue < 80, 'the badge is red');
+	// Resting the pointer on a badge says what it means, why, and what to try. This browser
+	// has no WebRTC, so the note says that.
+	assert.equal(await tipText(cy.page), '');
+	await cy.page.hover('.tile-relay');
+	const onTile = await tipText(cy.page);
+	assert.match(onTile, /^Relayed through the server/);
+	assert.match(onTile, /Ana's screen is reaching you by way of this site's server/);
+	assert.match(onTile, /WebRTC is turned off or missing/);
+	assert.match(onTile, /What to try.*Chrome or Edge/);
+	const fits = await cy.page.evaluate(() => {
+		const box = document.getElementById('tip').getBoundingClientRect();
+		return box.left >= 0 && box.top >= 0 && box.right <= window.innerWidth
+			&& box.bottom <= window.innerHeight && box.width > 200;
+	});
+	assert.ok(fits, 'the note is inside the window');
+	await cy.page.hover('.person-relay:not([hidden])');
+	assert.match(await tipText(cy.page), /Ana's screen and mic are reaching you/);
+	await cy.page.mouse.move(5, 300);
+	assert.equal(await tipText(cy.page), '');
+	// The keyboard opens it too, and Escape closes it.
+	await cy.page.focus('.tile-relay');
+	assert.match(await tipText(cy.page), /^Relayed through the server/);
+	await cy.page.keyboard.press('Escape');
+	assert.equal(await tipText(cy.page), '');
+	// A tile that fills the screen draws nothing outside itself, so the note moves into it.
+	await cy.page.click('.tile .icon-button[title="Full screen"]');
+	await cy.page.waitForFunction(() => !!document.fullscreenElement);
+	await cy.page.hover('.tile-relay');
+	assert.match(await tipText(cy.page), /^Relayed through the server/);
+	assert.ok(await cy.page.evaluate(() =>
+		document.fullscreenElement.contains(document.getElementById('tip'))));
+	await cy.page.click('.tile .icon-button[title="Full screen"]');
+	await cy.page.waitForFunction(() => !document.fullscreenElement);
+	await cy.page.mouse.move(5, 300);
+	// The sharer is shown nothing: the badge is for whoever is on the relayed end.
+	await sleep(1500);
+	assert.deepEqual(await relayBadges(ana.page), []);
+	// A stream that is muted is not received, so it is not relayed either.
+	await cy.page.click('.people button[title="Mute Ana\'s mic"]');
+	await cy.page.waitForFunction(() => {
+		const room = window.__hywtTest.room();
+		return [...room.streams.watchers.values()].some((watcher) =>
+			watcher.kind === 'mic' && watcher.path === '');
+	});
+	await sleep(500);
+	await cy.page.mouse.move(5, 300);
+	await cy.page.hover('.person-relay:not([hidden])');
+	assert.match(await tipText(cy.page), /Ana's screen is reaching you/);
 });
 
 scene('a password set by the owner is needed to join, and its streams open', async () => {

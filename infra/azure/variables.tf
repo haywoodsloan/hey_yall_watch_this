@@ -51,23 +51,6 @@ variable "max_members" {
   default     = 16
 }
 
-variable "relay_full_quality" {
-  description = "Whether the server relays a screen at its full quality to people who cannot connect directly. False relays only the small picture (up to 960x540 at 30 frames a second), which uses about a fifth of the data."
-  type        = bool
-  default     = false
-}
-
-variable "relay_daily_gb" {
-  description = "The most data the server relays in one UTC day, in GB. Past it, people who cannot connect directly wait until the next day. Outbound data is billed per GB, so this bounds what a busy day can cost. 0 means no limit."
-  type        = number
-  default     = 5
-
-  validation {
-    condition     = var.relay_daily_gb >= 0
-    error_message = "Use 0 for no limit, or a positive number of GB."
-  }
-}
-
 variable "log_daily_gb" {
   description = "The most log data the workspace takes in a day, in GB. The default keeps a month inside the 5 GB that is free. -1 means no limit."
   type        = number

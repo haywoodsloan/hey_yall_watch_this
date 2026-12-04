@@ -205,25 +205,27 @@ def test_the_dockerfile_the_script_names_exists_and_serves_the_site() -> None:
     assert f'resource "{kind}" "{name}"' in terraform
 
 
-def test_the_app_is_given_only_settings_the_server_reads_and_a_relay_held_back() -> None:
+def test_the_app_is_given_only_settings_the_server_reads() -> None:
     from hywt.config import DEFAULTS
 
     terraform = (deploy.HERE / "main.tf").read_text()
     names = set(re.findall(r'name\s*=\s*"(HYWT_[A-Z_]+)"', terraform))
-    assert {"HYWT_RELAY_FULL_QUALITY", "HYWT_RELAY_DAILY_MB"} <= names
+    assert "HYWT_ALLOWED_ORIGINS" in names
     assert names <= set(DEFAULTS)
-    # Relayed data is billed per GB, so the hosted site holds it back unless told otherwise.
+
+
+def test_the_site_warns_about_its_cost_and_keeps_logs_inside_the_free_allowance() -> None:
+    terraform = (deploy.HERE / "main.tf").read_text()
+    assert 'resource "azurerm_consumption_budget_resource_group" "site"' in terraform
     variables = (deploy.HERE / "variables.tf").read_text()
 
-    def default(name: str) -> str:
+    def default(name: str) -> float:
         block = variables.split(f'variable "{name}"')[1].split("\nvariable ")[0]
-        return re.search(r"default\s*=\s*(\S+)", block).group(1)
+        return float(re.search(r"default\s*=\s*(\S+)", block).group(1))
 
-    assert default("relay_full_quality") == "false"
-    assert float(default("relay_daily_gb")) > 0
-    assert float(default("budget")) > 0
-    # Thirty days of logs at the daily cap stay inside the 5 GB a month that is free.
-    assert 0 < float(default("log_daily_gb")) * 31 <= 5
+    assert default("budget") > 0
+    # A month of logs at the daily cap stays inside the 5 GB that is free.
+    assert 0 < default("log_daily_gb") * 31 <= 5
 
 
 def test_the_provider_lock_is_committed_for_every_platform_people_deploy_from() -> None:

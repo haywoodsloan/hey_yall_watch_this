@@ -65,8 +65,6 @@ The server reads these from the environment (or `--set NAME=value`):
 | `HYWT_ALLOWED_ORIGINS` | any | Comma-separated origins whose pages may connect. |
 | `HYWT_STUN_URLS` | Google's and Cloudflare's | STUN servers browsers use to find each other. |
 | `HYWT_WEB_ROOT` | `web/` | Where the site's files are. |
-| `HYWT_RELAY_FULL_QUALITY` | on | `0` relays only the small picture (up to 960x540 at 30 frames a second) to people who cannot connect directly. |
-| `HYWT_RELAY_DAILY_MB` | `0` (no limit) | The megabytes the relay sends in one UTC day before it turns viewers away until the next. |
 | `HYWT_DEV` | off | Read the site's files on every request. |
 
 ## Work on it

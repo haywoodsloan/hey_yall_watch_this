@@ -33,16 +33,10 @@ A viewer joining late gets the configuration and every message since the last ke
 (CACHE_BYTES at most, else it waits for the next keyframe). A viewer more than
 VIEWER_DROP_BYTES behind skips video chunks until a keyframe it can take; audio is never
 skipped, and a viewer that cannot take it is closed.
-
-Relayed data is the one cost of hosting that grows with use, so the relay can be held back:
-without `full_layer` it offers no CAP_LAYERS and every viewer stays on the world layer, and
-with `daily_bytes` it stops serving viewers (CLOSE_SPENT, and no watch tickets) once it has
-sent that much in one UTC day. The count lives in memory, so a restart starts it again.
 """
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -99,16 +93,11 @@ CLOSE_ENDED: int = 4106  # The sharer stopped, or there was none to watch.
 CLOSE_GONE: int = 4107  # The member left, or the room stopped allowing media.
 CLOSE_CAPACITY: int = 4108  # Every relay socket is taken.
 CLOSE_OVERFLOW: int = 4109  # A viewer too far behind to take even audio.
-CLOSE_SPENT: int = 4110  # The relay has sent its allowance for the day.
 CLOSE_STOPPING: int = 1001
 
 STATE_OPEN: int = 1
 
-
-def _today() -> int:
-    """The UTC day, counted from 1970."""
-    return int(time.time() // 86_400)
-
+_ACCEPTED = bytes((WIRE_VERSION, KIND_ACCEPTED, 0, CAP_LAYERS))
 
 # Called with (room, sharer member id, kind, sharing) when a stream starts or ends.
 Sharer = Callable[[str, int, str, bool], None]
@@ -213,23 +202,11 @@ def _layer_of(flags: int) -> int:
 
 
 class MediaRelay:
-    def __init__(
-        self,
-        clock: Callable[[], int],
-        on_sharer: Sharer | None = None,
-        today: Callable[[], int] = _today,
-    ) -> None:
+    def __init__(self, clock: Callable[[], int], on_sharer: Sharer | None = None) -> None:
         self.clock = clock
         self.on_sharer: Sharer = on_sharer or (lambda _room, _sharer, _kind, _sharing: None)
-        self.today = today
         self._max_sockets = DEFAULT_MAX_SOCKETS
         self._max_tickets = DEFAULT_MAX_TICKETS
-        # What holds the relay's data back: whether it forwards the full layer, the bytes it
-        # may send in one day (0 for no limit), and the day being counted with its bytes.
-        self._full_layer = True
-        self._daily_bytes = 0
-        self._day = today()
-        self._day_bytes = 0
         self._clients: dict[int, _Client] = {}
         self._next_client_id = 1
         self._tickets: dict[str, Ticket] = {}
@@ -241,19 +218,6 @@ class MediaRelay:
         self._max_sockets = max_sockets
         self._max_tickets = max_tickets
 
-    def limit(self, full_layer: bool, daily_bytes: int) -> None:
-        """Holds the relay's data back: no full layer, and at most `daily_bytes` sent in a UTC
-        day (0 for no limit)."""
-        self._full_layer = full_layer
-        self._daily_bytes = max(0, daily_bytes)
-
-    def spent(self) -> bool:
-        """Whether the relay has sent its allowance for today."""
-        day = self.today()
-        if day != self._day:
-            self._day, self._day_bytes = day, 0
-        return 0 < self._daily_bytes <= self._day_bytes
-
     def stop(self) -> None:
         for client in self._clients.values():
             client.socket.close(CLOSE_STOPPING)
@@ -262,14 +226,7 @@ class MediaRelay:
         self._channels.clear()
 
     def stats(self) -> dict[str, int]:
-        spent = self.spent()
-        return {
-            "media_bytes_received": self._bytes_received,
-            "media_bytes_sent": self._bytes_sent,
-            "media_bytes_sent_today": self._day_bytes,
-            "media_daily_bytes": self._daily_bytes,
-            "media_spent": int(spent),
-        }
+        return {"media_bytes_received": self._bytes_received, "media_bytes_sent": self._bytes_sent}
 
     # Tickets and streams -----------------------------------------------------------------------
 
@@ -345,11 +302,6 @@ class MediaRelay:
 
     def process(self) -> None:
         self._expire_tickets()
-        if self.spent():
-            # The day's allowance is gone: viewers go, and their sharers stop uploading.
-            for client_id, client in list(self._clients.items()):
-                if client.ticket is not None and client.ticket.role != "share":
-                    self._close(client_id, CLOSE_SPENT)
         now_ms = self.clock()
         for client_id in list(self._clients):
             client = self._clients.get(client_id)
@@ -402,8 +354,7 @@ class MediaRelay:
                 # new stream's configuration and keyframe.
                 self._restart(channel, client_id)
         self._replace_older(client_id, ticket)
-        caps = CAP_LAYERS if self._full_layer else 0
-        if not self._send(client_id, bytes((WIRE_VERSION, KIND_ACCEPTED, 0, caps))):
+        if not self._send(client_id, _ACCEPTED):
             return
         if sharing:
             if channel is None:
@@ -489,8 +440,7 @@ class MediaRelay:
         if not self._count_message(client, MAX_LAYER_REQUESTS_PER_SECOND):
             self._close(client_id, CLOSE_RATE)
             return
-        # A relay that keeps to the world layer leaves a request for the full one unmet.
-        want = packet[HEADER_BYTES] if self._full_layer else LAYER_WORLD
+        want = packet[HEADER_BYTES]
         if want == client.want:
             return
         client.want = want
@@ -638,7 +588,6 @@ class MediaRelay:
             self._close(client_id, CLOSE_OVERFLOW)
             return False
         self._bytes_sent += len(data)
-        self._day_bytes += len(data)
         return True
 
     def _close(self, client_id: int, code: int) -> None:

@@ -319,21 +319,53 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 .tile-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile-badge { color: var(--muted); font-weight: 500; }
 
-/* A stream that goes through the server's relay: red, because direct is better. */
-.relay-flag { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
-.relay-flag .icon { width: 14px; height: 14px; stroke-width: 2; }
-.tile-relay {
-	position: absolute;
-	right: 8px;
-	top: 8px;
+/* A stream that reaches this person through the server's relay: one red badge, because
+   direct is better. Its note says what that means (ui/relay.js). */
+.relay-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	flex: none;
 	padding: 3px 9px;
 	border-radius: 999px;
 	background: var(--relay);
 	color: #fff;
 	font-size: 12px;
+	font-weight: 700;
+	line-height: 1.45;
 	white-space: nowrap;
+	cursor: help;
+	user-select: none;
 }
-.tile-frame.relayed .tile-name { max-width: calc(100% - 176px); }
+.relay-badge .icon { width: 14px; height: 14px; stroke-width: 2; }
+.tile-relay { position: absolute; right: 8px; top: 8px; }
+.tile-frame.relayed .tile-name { max-width: calc(100% - 124px); }
+
+/* The note a badge opens (ui/tip.js): a floating panel, placed by the script. */
+.tip {
+	position: fixed;
+	z-index: 20;
+	width: max-content;
+	max-width: min(360px, calc(100vw - 16px));
+	padding: 12px 14px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--raised);
+	box-shadow: 0 10px 34px rgba(0, 0, 0, .55);
+	color: var(--text);
+	font-size: 13px;
+	font-weight: 400;
+	line-height: 1.45;
+	text-align: left;
+	white-space: normal;
+	pointer-events: none;
+}
+.tip strong { display: block; margin-bottom: 4px; font-size: 14px; }
+.tip p { margin: 0 0 8px; color: #c9cedb; }
+.tip .tip-lead { margin-bottom: 2px; color: var(--text); font-weight: 600; }
+.tip ul { margin: 0 0 8px; padding-left: 18px; color: #c9cedb; }
+.tip li { margin: 2px 0; }
+.tip > :last-child { margin-bottom: 0; }
 .tile.mine .tile-frame { box-shadow: 0 0 0 1px #6b5520; }
 
 .icon-button {
@@ -482,9 +514,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	margin: 4px 0 0 34px;
 }
 .person-row-label { width: 46px; flex: none; color: var(--muted); font-size: 12px; }
-.person-relay { display: flex; align-items: flex-start; margin: 0 0 2px 84px; color: var(--danger); font-size: 12px; }
-.person-relay.mine { margin: 4px 0 0 40px; }
-.person-relay .icon { margin-top: 1px; }
+.person-relay { padding: 1px 8px; font-size: 11px; }
 
 /* Toolbar */
 
