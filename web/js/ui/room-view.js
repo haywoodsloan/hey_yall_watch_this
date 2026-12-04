@@ -1,6 +1,7 @@
 // The room page: the stage of tiled screens, the people panel, the bar of things this person
 // can share, and the room's code, invite link and password along the top.
 
+import {STREAMING_ONLY, canStream} from '../browser.js';
 import {canShareMic, canShareScreen} from '../capture.js';
 import {audioContext, resumeAudio} from '../engine/audio.js';
 import {RUNGS} from '../engine/ladder.js';
@@ -8,13 +9,20 @@ import {settings} from '../settings.js';
 import {streamKey} from '../streams.js';
 import {$, el, set, swap} from './dom.js';
 import {bestGrid} from './grid.js';
+import {Immersive} from './immersive.js';
 import {People} from './people.js';
 import {ScreenTile, SelfTile} from './tiles.js';
+import {tip} from './tip.js';
 import {toast} from './toast.js';
 
-const GAP = 8;
+// The space between tiles (app.css's --gap), and in full screen, where they nearly touch.
+const GAP = 8, IMMERSIVE_GAP = 4;
 // The width below which the people panel lies over the stage (app.css's narrow layout).
 const NARROW = window.matchMedia('(max-width: 860px)');
+// Whether there is a pointer that can rest somewhere without pressing: a mouse, not a finger.
+const HOVERS = window.matchMedia('(hover: hover)');
+// The controls for sharing, which a browser that cannot stream shows switched off.
+const STREAM_TOOLS = ['tool-screen', 'tool-audio', 'tool-mic', 'tool-self'];
 const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
 	+ 'turn on "Also share audio" in the browser\'s picker.';
 
@@ -44,6 +52,11 @@ export class RoomView {
 		this.busy = new Set();
 		this.peopleOver = false;
 		this.people = new People($('people-list'), () => this.render());
+		this.immersive = new Immersive(this.root, {tools: $('toolbar'), people: $('people')}, () => {
+			this.render();
+			this.layout(true);
+		});
+		this.hinted = false;
 		this.bind();
 	}
 
@@ -60,15 +73,17 @@ export class RoomView {
 		$('tool-screen').addEventListener('click', () => this.toggleScreen());
 		$('tool-mic').addEventListener('click', () => this.toggleMic());
 		$('tool-audio').addEventListener('click', () => {
-			if (!this.room) return;
+			if (!this.room || !canStream) return;
 			this.room.setStreamAudio(!settings.get('streamAudio'));
 			const capture = this.room.captures.get('screen');
 			if (settings.get('streamAudio') && capture && !capture.hasSound) toast(NO_SOUND);
 		});
 		$('tool-self').addEventListener('click', () => {
+			if (!canStream) return;
 			settings.set('selfView', !settings.get('selfView'));
 			this.render();
 		});
+		$('tool-full').addEventListener('click', () => this.toggleFull());
 		const quality = $('tool-quality');
 		RUNGS.forEach((rung, index) => {
 			const [size, rate] = rung.id.split('p');
@@ -106,9 +121,12 @@ export class RoomView {
 		this.root.hidden = false;
 		$('room-code').textContent = room.code;
 		$('tool-quality').value = String(settings.get('quality'));
-		$('tool-screen').disabled = !canShareScreen();
-		$('tool-mic').disabled = !canShareMic();
-		if (!canShareScreen()) $('tool-screen').title = 'This browser cannot share a screen.';
+		if (!canStream) this.streamingOff();
+		else {
+			$('tool-screen').disabled = !canShareScreen();
+			$('tool-mic').disabled = !canShareMic();
+			if (!canShareScreen()) $('tool-screen').title = 'This browser cannot share a screen.';
+		}
 		this.render();
 	}
 
@@ -117,6 +135,7 @@ export class RoomView {
 		this.clearTiles();
 		this.busy.clear();
 		if ($('password-dialog').open) $('password-dialog').close();
+		this.immersive.exit();
 		if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 		this.root.hidden = true;
 	}
@@ -156,8 +175,9 @@ export class RoomView {
 		set(lock, 'title', owner ? 'Only people who know the password can join'
 			: 'This room needs a password to join');
 		set($('room-connection'), 'hidden', room.connection !== 'reconnecting');
-		// On a narrow screen the panel covers the stage, so it opens only when asked for.
-		const open = NARROW.matches ? this.peopleOver : settings.get('people');
+		// On a narrow screen the panel covers the stage, so it opens only when asked for. In
+		// full screen it is always there, floating out of sight until the pointer calls it.
+		const open = this.immersive.on || (NARROW.matches ? this.peopleOver : settings.get('people'));
 		set($('people'), 'hidden', !open);
 		$('room-people-toggle').setAttribute('aria-expanded', String(open));
 		const count = room.members.size;
@@ -178,6 +198,11 @@ export class RoomView {
 		const self = settings.get('selfView');
 		$('tool-self').setAttribute('aria-pressed', String(self));
 		swap($('tool-self-icon'), self ? 'eye' : 'eye-off');
+		const full = this.immersive.on;
+		swap($('tool-full-icon'), full ? 'shrink' : 'expand');
+		set($('tool-full-text'), 'textContent', full ? 'Exit full screen' : 'Full screen');
+		set($('tool-full'), 'title', full ? 'Back to the room\'s page'
+			: 'Fill the screen with what is being shared');
 		const ctx = audioContext();
 		set($('stage-sound'), 'hidden', !ctx || ctx.state === 'running');
 	}
@@ -247,7 +272,7 @@ export class RoomView {
 		const stamp = `${width}x${height}|${this.order}|${aspects.map((a) => a.toFixed(3)).join(',')}`;
 		if (!force && stamp === this.laidOut) return;
 		this.laidOut = stamp;
-		const cell = bestGrid(aspects, width, height, GAP);
+		const cell = bestGrid(aspects, width, height, this.immersive.on ? IMMERSIVE_GAP : GAP);
 		const cellWidth = Math.floor(cell.width), cellHeight = Math.floor(cell.height);
 		for (const tile of tiles) {
 			tile.place(cellWidth, cellHeight);
@@ -255,9 +280,35 @@ export class RoomView {
 		}
 	}
 
+	// Shows the sharing controls switched off in a browser that cannot stream, each with a
+	// note that says why (on hover, focus or a tap). They stay real controls that can be
+	// pointed at, or the note would have nothing to open on; their clicks do nothing.
+	streamingOff() {
+		const quality = $('tool-quality'), tools = STREAM_TOOLS.map($);
+		if (quality.disabled) return;
+		quality.disabled = true;
+		for (const tool of tools) tool.setAttribute('aria-disabled', 'true');
+		for (const tool of [...tools, quality.closest('.tool')]) {
+			tool.classList.add('unavailable');
+			tool.removeAttribute('title');
+			tip(tool, () => [el('p', {text: STREAMING_ONLY})]);
+		}
+	}
+
+	// Into full screen and back. The first time, says how to reach what is now out of sight.
+	async toggleFull() {
+		const entering = !this.immersive.on;
+		await this.immersive.toggle();
+		if (!entering || this.hinted || !this.immersive.on) return;
+		this.hinted = true;
+		toast(HOVERS.matches ? 'Move the pointer to the bottom edge for the controls, or to '
+			+ 'the right edge for the people. Esc leaves full screen.'
+			: 'Tap the screen for the controls and the people.');
+	}
+
 	async toggleScreen() {
 		const room = this.room;
-		if (!room || this.busy.has('screen')) return;
+		if (!room || !canStream || this.busy.has('screen')) return;
 		if (room.captures.has('screen')) return room.stopCapture('screen');
 		this.busy.add('screen');
 		try {
@@ -274,7 +325,7 @@ export class RoomView {
 
 	async toggleMic() {
 		const room = this.room;
-		if (!room || this.busy.has('mic')) return;
+		if (!room || !canStream || this.busy.has('mic')) return;
 		if (room.captures.has('mic')) return room.stopCapture('mic');
 		this.busy.add('mic');
 		try {

@@ -55,11 +55,13 @@ const launch = () => chromium.launch({args: [
 ]});
 
 // One person's page. `options.init` runs before the site's scripts (to lower a limit, or take
-// WebRTC away); `options.storage` carries a browser's remembered settings to another visit.
+// WebRTC away); `options.storage` carries a browser's remembered settings to another visit;
+// `options.touch` gives the page a touch screen to tap.
 const person = async (browser, url, options = {}) => {
 	const context = await browser.newContext({
 		viewport: options.viewport || {width: 1280, height: 800},
 		storageState: options.storage,
+		hasTouch: !!options.touch,
 	});
 	const page = await context.newPage();
 	const errors = [];
@@ -179,8 +181,17 @@ const fakeTabWithSound = () => {
 	};
 };
 
+// Stands in for a browser that is not Chromium: it gives Firefox's name and no list of
+// brands. Underneath it is still Chromium, so it can watch, as a current Firefox can.
+const asFirefox = () => {
+	const browser = Object.getPrototypeOf(navigator);
+	Object.defineProperty(browser, 'userAgentData', {get: () => undefined});
+	Object.defineProperty(browser, 'userAgent', {get: () =>
+		'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0'});
+};
+
 const room = (page, read) => page.evaluate(read);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-module.exports = {WAIT_MS, create, fakeTabWithSound, join, launch, loudness, person, pictured,
-	room, sleep, startServer, watches, watching};
+module.exports = {WAIT_MS, asFirefox, create, fakeTabWithSound, join, launch, loudness, person,
+	pictured, room, sleep, startServer, watches, watching};

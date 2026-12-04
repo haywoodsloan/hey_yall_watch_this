@@ -1,0 +1,212 @@
+// Full screen: the stage alone, edge to edge, so one shared screen looks like the monitor it
+// came from. The toolbar and the people panel float over the pictures and stay out of sight
+// until asked for: the pointer near the bottom edge calls the toolbar in, near the right edge
+// the people panel, and on a touch screen a tap calls both. Keyboard focus inside a panel
+// shows it too. While the pointer rests, the names on the tiles and the pointer itself go.
+//
+// The whole page goes full screen, not the stage, so toasts and dialogs still show. Where
+// the browser has no full screen to give (an iPhone), the same layout fills the window.
+// The look is app.css's `.room.immersive`; this file only decides what is showing.
+
+import {closeTip} from './tip.js';
+
+const NAMES = ['tools', 'people'];
+// How near the bottom and the right edge, in CSS pixels, the pointer calls that edge's panel
+// in, and how far outside a panel that is out the pointer may stray before the panel goes.
+const EDGE = {tools: 96, people: 64}, MARGIN = 24;
+// The pointer stays near an edge this long before its panel comes, so passing by calls
+// nothing; a panel stays this long after the pointer leaves it; and a pointer still this
+// long is at rest.
+const DWELL_MS = 100, LINGER_MS = 350, IDLE_MS = 2500;
+// What lies over the pictures and answers the pointer: a badge on a tile, a chip on the
+// stage. The pointer on one of these (or its note pinned open, ui/tip.js) is not at rest, and
+// is not asking for an edge's panel, which would slide in over the very thing reached for.
+const OVERLAY = '.chip, .tile-frame > :not(canvas, video)';
+
+export class Immersive {
+	// `panels` is {tools, people}, the two elements that float; `changed` runs when the mode
+	// turns on or off.
+	constructor(root, panels, changed) {
+		this.root = root;
+		this.panels = panels;
+		this.changed = changed;
+		this.on = false;
+		// Whether the browser's own full screen is behind the mode, so leaving one leaves both.
+		this.native = false;
+		this.keyboard = false;
+		this.touch = false;
+		this.shown = {tools: false, people: false};
+		this.held = {tools: false, people: false};
+		this.timers = {tools: 0, people: 0, idle: 0};
+		document.addEventListener('fullscreenchange', () => this.fullscreenChanged());
+		document.addEventListener('keydown', (event) => {
+			this.keyboard = true;
+			if (this.on && !this.native && event.key === 'Escape') this.exit();
+		});
+		document.addEventListener('pointerdown', (event) => {
+			this.keyboard = false;
+			this.touch = event.pointerType === 'touch';
+			// A press puts the pointer in charge: focus the keyboard left in a panel holds it
+			// out no longer.
+			this.held.tools = false;
+			this.held.people = false;
+			if (this.on && !this.touch) this.point(event.clientX, event.clientY, event.target);
+		}, true);
+		document.documentElement.addEventListener('pointerleave', () => {
+			if (this.on && !this.touch) this.point(-1, -1, null);
+		});
+		root.addEventListener('pointermove', (event) => {
+			if (!this.on || event.pointerType === 'touch') return;
+			this.wake();
+			this.point(event.clientX, event.clientY, event.target);
+		});
+		root.addEventListener('click', (event) => this.tapped(event));
+		for (const name of NAMES) {
+			const panel = panels[name];
+			panel.addEventListener('focusin', () => this.focused(name, true));
+			panel.addEventListener('focusout', (event) => {
+				if (!panel.contains(event.relatedTarget)) this.focused(name, false);
+			});
+		}
+	}
+
+	toggle() {
+		return this.on ? this.exit() : this.enter();
+	}
+
+	// Call it from a click: the browser's full screen needs the gesture.
+	async enter() {
+		if (this.on) return;
+		this.set(true);
+		const page = document.documentElement;
+		if (typeof page.requestFullscreen !== 'function') return;
+		try {
+			await page.requestFullscreen({navigationUI: 'hide'});
+		} catch (e) { /* refused: the same layout, inside the window */ }
+		// Left again before the browser answered (the room closed): nothing to stay full for.
+		if (!this.on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+	}
+
+	exit() {
+		if (!this.on) return;
+		this.set(false);
+		if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+	}
+
+	set(on) {
+		if (this.on === on) return;
+		this.on = on;
+		this.native = false;
+		this.root.classList.toggle('immersive', on);
+		for (const name of NAMES) {
+			clearTimeout(this.timers[name]);
+			this.timers[name] = 0;
+			this.show(name, on && this.held[name]);
+			// The click that came in left its focus on a control that is now out of sight.
+			this.release(name);
+		}
+		clearTimeout(this.timers.idle);
+		this.timers.idle = 0;
+		this.root.classList.remove('idle');
+		if (on) this.wake();
+		this.changed();
+	}
+
+	// Esc, or the browser's own way out of full screen, ends the mode with it.
+	fullscreenChanged() {
+		const full = document.fullscreenElement === document.documentElement;
+		if (full && this.on) this.native = true;
+		else if (!full && this.native) this.set(false);
+	}
+
+	show(name, on) {
+		if (this.shown[name] === on) return;
+		this.shown[name] = on;
+		// The people panel ends above the toolbar while both are out (app.css reads this).
+		if (on && name === 'tools') {
+			this.root.style.setProperty('--tools-height', `${this.panels.tools.offsetHeight}px`);
+		}
+		this.root.classList.toggle(`show-${name}`, on);
+		this.release(name);
+	}
+
+	// A control that is out of sight should not still answer the keyboard, and a note pinned
+	// open on something in a panel goes with the panel. Outside full screen the panels are
+	// part of the page, and nothing is out of sight.
+	release(name) {
+		if (!this.on || this.shown[name]) return;
+		const panel = this.panels[name], focus = document.activeElement;
+		if (focus && panel.contains(focus)) focus.blur();
+		const noted = panel.querySelector('[aria-expanded="true"]');
+		if (noted) closeTip(noted);
+	}
+
+	// Brings a panel the pointer or the keyboard is on, and lets one that neither is on go,
+	// each after its own short wait. A wait under way always heads for what is wanted now.
+	want(name, over) {
+		const goal = over || this.held[name];
+		if (goal === this.shown[name]) {
+			clearTimeout(this.timers[name]);
+			this.timers[name] = 0;
+		} else if (!this.timers[name]) {
+			this.timers[name] = setTimeout(() => {
+				this.timers[name] = 0;
+				this.show(name, goal);
+			}, goal ? DWELL_MS : LINGER_MS);
+		}
+	}
+
+	// Where the pointer is: near an edge calls that edge's panel, and a panel that is out
+	// stays while the pointer is anywhere along its side of the screen.
+	point(x, y, target) {
+		const reaching = !!target && !!target.closest && !!target.closest(OVERLAY);
+		const near = {tools: !reaching && y >= window.innerHeight - EDGE.tools,
+			people: !reaching && x >= window.innerWidth - EDGE.people};
+		for (const name of NAMES) {
+			const panel = this.panels[name];
+			let over = near[name] || (!!target && panel.contains(target));
+			if (!over && this.shown[name]) {
+				const box = panel.getBoundingClientRect();
+				over = name === 'tools' ? y >= box.top - MARGIN : x >= box.left - MARGIN;
+			}
+			this.want(name, over);
+		}
+	}
+
+	// A touch screen has no pointer to rest near an edge: a tap on the pictures calls both
+	// panels in, and the next sends them away.
+	tapped(event) {
+		if (!this.on || !this.touch) return;
+		const target = event.target;
+		if (NAMES.some((name) => this.panels[name].contains(target))) return;
+		if (target.closest && target.closest('button, input, select, a')) return;
+		const show = !(this.shown.tools || this.shown.people);
+		for (const name of NAMES) {
+			clearTimeout(this.timers[name]);
+			this.timers[name] = 0;
+			this.show(name, show);
+		}
+		this.wake();
+	}
+
+	// Focus that the keyboard moved into a panel holds it out; a click's focus does not, or
+	// every panel would stay for good once something in it was clicked.
+	focused(name, inside) {
+		const was = this.held[name];
+		this.held[name] = inside && this.keyboard;
+		if (this.on && (was || this.held[name])) this.want(name, false);
+	}
+
+	wake() {
+		this.root.classList.remove('idle');
+		clearTimeout(this.timers.idle);
+		this.timers.idle = setTimeout(() => {
+			this.timers.idle = 0;
+			if (!this.on) return;
+			const busy = this.shown.tools || this.shown.people
+				|| this.root.querySelector(`:is(${OVERLAY}):is(:hover, [aria-expanded="true"])`);
+			if (busy) this.wake();
+			else this.root.classList.add('idle');
+		}, IDLE_MS);
+	}
+}

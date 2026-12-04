@@ -7,8 +7,10 @@ import {DEFAULT_ASPECT, contain} from './grid.js';
 import {relayBadge} from './relay.js';
 import {volumeControl} from './volume.js';
 
+// One tile fills the screen, or with anything already full screen (this tile, or the whole
+// stage: ui/immersive.js) leaves it.
 const toggleFullscreen = (node) => {
-	if (document.fullscreenElement === node) document.exitFullscreen().catch(() => {});
+	if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 	else if (node.requestFullscreen) node.requestFullscreen().catch(() => {});
 };
 
@@ -19,7 +21,8 @@ class Tile {
 		this.relay = relayBadge('tile-relay');
 		this.wait = el('div', {className: 'tile-wait'});
 		this.bar = el('div', {className: 'tile-bar'});
-		this.expand = iconButton('expand', 'Full screen', () => toggleFullscreen(this.root));
+		this.expand = iconButton('expand', 'Only this screen, full screen',
+			() => toggleFullscreen(this.root));
 		this.frame = el('div', {className: 'tile-frame'}, this.wait,
 			el('div', {className: 'tile-name'}, this.label), this.relay.node, this.bar);
 		this.root = el('div', {className}, this.frame);
