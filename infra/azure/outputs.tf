@@ -17,3 +17,8 @@ output "resource_group" {
   description = "The resource group holding everything. Deleting it removes the site."
   value       = azurerm_resource_group.site.name
 }
+
+output "app" {
+  description = "The container app's name."
+  value       = var.name
+}

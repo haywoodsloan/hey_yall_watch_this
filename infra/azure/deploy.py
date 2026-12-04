@@ -8,11 +8,12 @@
 It needs the Azure CLI, signed in (`az login`), and Terraform on the PATH; Python's standard
 library is enough to run it. Three steps, each safe to run again:
 
-1. Terraform makes everything but the app (the registry above all), so there is somewhere
-   to put the image.
+1. The first time only, Terraform makes everything but the app (the registry above all), so
+   there is somewhere to put the image.
 2. The image is built from `server/Dockerfile` and pushed: in Azure by default (`az acr
    build`, nothing needed locally), or with `--builder docker` on this machine.
-3. Terraform makes or updates the app to run that image, and the site's address is printed.
+3. Terraform makes the app, or moves the running one to that image, and the site's address
+   is printed.
 
 Settings go to Terraform as usual: a `terraform.tfvars` file in this folder, or `-var` options
 after `--` (for example `-- -var location=westeurope`).
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import os
 import shutil
 import subprocess
@@ -32,6 +34,16 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DOCKERFILE = "server/Dockerfile"
+APP = "azurerm_container_app.site"  # the app's address in main.tf
+
+# Seen on the first deployment: Container Apps could not yet look up a registry made a few
+# minutes before, and the app it failed to make stayed in Azure, outside Terraform's state,
+# where it blocks the next try.
+FIRST_APP_FAILED = """\
+The app could not be made. A registry made minutes ago may not have a name Azure can look up
+yet, and a failed first try stays behind in Azure where Terraform cannot see it. Remove it,
+wait a few minutes, and run this again:
+    az containerapp delete --name {app} --resource-group {group} --yes"""
 
 # Runs one command and returns what it printed; raises CalledProcessError when it fails.
 Run = Callable[..., str]
@@ -70,8 +82,10 @@ def terraform(action: str, args: argparse.Namespace, *more: str) -> list[str]:
     return command
 
 
-def output(run: Run, name: str) -> str:
-    return run(["terraform", "output", "-raw", name], cwd=HERE, capture=True)
+def outputs(run: Run) -> dict[str, str]:
+    """What the last apply recorded; nothing before the first one."""
+    recorded = run(["terraform", "output", "-json"], cwd=HERE, capture=True)
+    return {name: str(entry["value"]) for name, entry in json.loads(recorded or "{}").items()}
 
 
 def deploy(args: argparse.Namespace, run: Run, now: datetime.datetime) -> str:
@@ -80,9 +94,13 @@ def deploy(args: argparse.Namespace, run: Run, now: datetime.datetime) -> str:
     if args.destroy:
         run(terraform("destroy", args), cwd=HERE)
         return ""
-    # Everything but the app: an empty tag leaves the app out.
-    run(terraform("apply", args, "-var", "image_tag="), cwd=HERE)
-    registry, repository = output(run, "registry"), output(run, "image_repository")
+    made = outputs(run)
+    if not made.get("registry"):
+        # Everything but the app: an empty tag leaves the app out. Only while there is no
+        # registry, because once the app runs an empty tag would take the site down.
+        run(terraform("apply", args, "-var", "image_tag="), cwd=HERE)
+        made = outputs(run)
+    registry, repository = made["registry"], made["image_repository"]
     tag = args.tag or image_tag(run, now)
     image = f"{repository}:{tag}"
     if args.builder == "docker":
@@ -93,8 +111,17 @@ def deploy(args: argparse.Namespace, run: Run, now: datetime.datetime) -> str:
     else:
         run(["az", "acr", "build", "--registry", registry, "--image", image, "--file",
              DOCKERFILE, "."])  # fmt: skip
-    run(terraform("apply", args, "-var", f"image_tag={tag}"), cwd=HERE)
-    return output(run, "url")
+    known = APP in run(["terraform", "state", "list"], cwd=HERE, capture=True)
+    try:
+        run(terraform("apply", args, "-var", f"image_tag={tag}"), cwd=HERE)
+    except subprocess.CalledProcessError:
+        if not known:
+            hint = FIRST_APP_FAILED.format(
+                app=made.get("app", "<app>"), group=made.get("resource_group", "<group>")
+            )
+            print(hint, file=sys.stderr)
+        raise
+    return outputs(run)["url"]
 
 
 def parse(argv: Sequence[str]) -> argparse.Namespace:
