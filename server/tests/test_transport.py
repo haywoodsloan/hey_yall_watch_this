@@ -257,6 +257,18 @@ class LimitedTransportTest(ListenerCase):
         )
         self.assertEqual(service.limits.stats()["refused_requests"], 5)
 
+    async def test_the_hosts_own_health_check_is_answered_whatever_was_spent(self) -> None:
+        # Refused three times, Azure's probe would restart the server and end every room.
+        await self.start(replace(UNLIMITED, requests=Allowance(2, 0)))
+        for _ in range(2):
+            self.assertEqual((await self.get("/"))[0], 200)
+        self.assertEqual((await self.get("/"))[0], 429)
+        for _ in range(5):
+            self.assertEqual((await self.get("/healthz"))[0], 200)
+        # Through the proxy it is a visitor's request like any other.
+        ann = self.forwarded("198.51.100.1")
+        self.assertEqual([(await self.get("/healthz", ann))[0] for _ in range(3)], [200, 200, 429])
+
     async def test_the_sites_files_are_counted_by_their_bytes_and_a_304_is_free(self) -> None:
         await self.start(replace(UNLIMITED, page_bytes=Allowance(2500, 0)))
         ann = self.forwarded("198.51.100.1")

@@ -10,7 +10,7 @@ shape lets a real person do a lot at once (load the page, join a busy room, watc
 the relay) while bounding what any one address can draw over a day or a month.
 
 The sizes are `Policy`'s defaults. A visitor that spent every allowance around the clock for
-a month would draw about 225 GB, some $20 at $0.087 a GB, three quarters of it relayed video.
+a month would draw about 240 GB, some $21 at $0.087 a GB, most of it relayed video.
 
 | Allowance | Counts | Past it |
 | --- | --- | --- |
@@ -61,6 +61,8 @@ _CROWD: bytes = b"crowd"
 # many are only ever held while that many addresses are all spending.
 MAX_VISITORS: int = 50_000
 SWEEP_MS: int = 10_000
+# A full table is looked through for room at most this often, however many newcomers ask.
+FULL_SWEEP_MS: int = 1000
 # A visitor whose relay allowance ran out is relayed again once this share of it is back, so
 # its streams do not start and stop every few seconds.
 RELAY_RESUME: float = 0.05
@@ -91,14 +93,15 @@ _DEFAULT_RELAY = Allowance.daily(DEFAULT_RELAY_MB_PER_DAY * 1e6, RELAY_DAYS_SAVE
 class Policy:
     """Every limit. None, or 0 for a count, means that one is not limited."""
 
-    # A fresh page load is about 40 requests; a few people behind one address may load at once.
-    requests: Allowance | None = Allowance(400, 10)
+    # A fresh page load is about 40 requests, and a classroom or an office is one address: 30
+    # loads at once, then one every two seconds.
+    requests: Allowance | None = Allowance(1200, 20)
     # The site is about 0.3 MB, so 80 fresh loads at once and one more every 40 seconds. A
     # reload costs nothing: the browser asks again and is told nothing changed.
     page_bytes: Allowance | None = Allowance(24 << 20, 8 << 10)
     # Joining a full room with every stream shared costs about 0.2 MB; after that a room is
-    # quiet but for pings.
-    signaling: Allowance | None = Allowance(2 << 20, 8 << 10)
+    # quiet but for pings. A household doing that together is one address.
+    signaling: Allowance | None = Allowance(4 << 20, 8 << 10)
     failed_joins: Allowance | None = Allowance(20, 1 / 10)
     # Loose, since a room is cheap to make: what one visitor may hold at once is `rooms`.
     new_rooms: Allowance | None = Allowance(30, 1 / 20)
@@ -142,6 +145,7 @@ class Limits:
         self._reported: dict[str, int] = dict(self._refused)
         self._refusers: set[bytes] = set()
         self._swept_ms = clock()
+        self._full_swept_ms: dict[str, int] = {}
 
     # Allowances -------------------------------------------------------------------------------
 
@@ -186,7 +190,10 @@ class Limits:
         bucket = table.get(visitor)
         if bucket is None:
             if len(table) >= MAX_VISITORS and visitor != _CROWD:
-                self._sweep(kind, now_ms)
+                swept_ms = self._full_swept_ms.get(kind)
+                if swept_ms is None or now_ms - swept_ms >= FULL_SWEEP_MS:
+                    self._full_swept_ms[kind] = now_ms
+                    self._sweep(kind, now_ms)
                 if len(table) >= MAX_VISITORS:
                     return self._bucket(kind, _CROWD)
             bucket = table[visitor] = [allowance.burst, float(now_ms)]

@@ -287,9 +287,9 @@ carries on. An allowance saves up to a burst and comes back steadily:
 
 | What | Saved up | Comes back | Past it |
 | --- | --- | --- | --- |
-| Requests and WebSocket handshakes | 400 | 10 a second | `429` |
+| Requests and WebSocket handshakes | 1200 | 20 a second | `429` |
 | The site's files (a `304` is free) | 24 MB | 8 KB a second | `429` |
-| Signaling: a message's bytes plus every byte sent on because of it | 2 MB | 8 KB a second | Closed: "too many messages" |
+| Signaling: a message's bytes plus every byte sent on because of it | 4 MB | 8 KB a second | Closed: "too many messages" |
 | Joins that fail (no such room, wrong password, lost place) | 20 | One in 10 seconds | Refused: `slow_down` |
 | Rooms created | 30 | One in 20 seconds | Refused: `slow_down` |
 | Relayed stream data received | 15 GB | 5 GB a day | Not relayed until 5% is back |
@@ -308,7 +308,11 @@ and the server holds a signaling socket for every place in every room plus 64.
   saved up, so one sitting can run about five hours
   (`HYWT_RELAY_PERSON_MB_PER_DAY`).
 - **What one address can cost.** Spending every allowance around the clock for a month
-  draws about 225 GB, some $20, three quarters of it relayed video.
+  draws about 240 GB, some $21, most of it relayed video. A refusal is 70 bytes, so a
+  thousand refused requests a second on top would add about 6 GB a day.
+- **The host's health check is always answered.** Behind a proxy, a `/healthz` request
+  without the proxy's header came from the host itself; refusing it would have the host
+  restart the server and end every room.
 - **No server-wide relay cap unless asked for.** `HYWT_RELAY_SERVER_MB_PER_DAY` adds one
   (six days saved up) as a hard ceiling on what many addresses together can draw. Without
   it, an attack from many addresses is bounded by the rooms, their places and each
@@ -341,7 +345,7 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay, the limits and the real listener (153 tests with
+- `server/tests` drive rooms, the relay, the limits and the real listener (155 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's. `test_privacy.py` holds the logs
   to [what they may say](#privacy).

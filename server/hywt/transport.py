@@ -276,10 +276,15 @@ class Transport:
         return self.visitors.of(connection.remote_address, forwarded)
 
     def _process_request(self, connection: ServerConnection, request: Request) -> Response | None:
+        path = request.path.split("?", 1)[0]
+        # Behind a proxy, only the host's own health check arrives without the proxy's header.
+        # It is always answered: refused, the host would restart the server and end every room.
+        probe = bool(self.visitors.proxy_hops) and FORWARDED_HEADER not in request.headers
+        if path == "/healthz" and probe:
+            return self._health()
         visitor = self._visitor(connection, request)
         if not self.limits.take(REQUESTS, visitor):
             return _too_many()
-        path = request.path.split("?", 1)[0]
         if path in (protocol.SIGNAL_PATH, protocol.MEDIA_PATH):
             if "Sec-WebSocket-Protocol" in request.headers:
                 return connection.respond(http.HTTPStatus.BAD_REQUEST, "Unsupported subprotocol.\n")
@@ -292,8 +297,7 @@ class Transport:
                 return _too_many()
             return None
         if path == "/healthz":
-            body = json.dumps(self.rooms.stats(), separators=(",", ":")).encode("ascii")
-            return _response(http.HTTPStatus.OK, body, "application/json", cache="no-store")
+            return self._health()
         found = self.site.get(path)
         if found is None:
             return _response(
@@ -304,6 +308,10 @@ class Transport:
         if not self.limits.take(PAGE_BYTES, visitor, len(found.body)):
             return _too_many()
         return _response(http.HTTPStatus.OK, found.body, found.content_type, found.etag)
+
+    def _health(self) -> Response:
+        body = json.dumps(self.rooms.stats(), separators=(",", ":")).encode("ascii")
+        return _response(http.HTTPStatus.OK, body, "application/json", cache="no-store")
 
     async def _handle(self, connection: ServerConnection) -> None:
         request = connection.request

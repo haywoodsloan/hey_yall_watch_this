@@ -97,6 +97,21 @@ class AllowanceTest(unittest.TestCase):
         self.assertTrue(self.limits.take(REQUESTS, bytes((20,))))
         self.assertLessEqual(len(self.limits._buckets[REQUESTS]), 4)
 
+    def test_a_full_table_is_searched_for_room_once_a_second_at_most(self) -> None:
+        original = limits.MAX_VISITORS
+        limits.MAX_VISITORS = 4
+        self.addCleanup(setattr, limits, "MAX_VISITORS", original)
+        searches: list[int] = []
+        sweep = self.limits._sweep
+        self.limits._sweep = lambda kind, now_ms: (searches.append(now_ms), sweep(kind, now_ms))[1]  # type: ignore[method-assign]
+        for visitor in range(40):
+            self.limits.take(REQUESTS, bytes((visitor,)))
+        self.assertEqual(searches, [1000])
+        self.clock.now_ms += limits.FULL_SWEEP_MS
+        for visitor in range(40, 80):
+            self.limits.take(REQUESTS, bytes((visitor,)))
+        self.assertEqual(searches, [1000, 2000])
+
 
 class SocketsTest(unittest.TestCase):
     def test_a_visitor_holds_only_so_many_sockets_of_a_kind(self) -> None:

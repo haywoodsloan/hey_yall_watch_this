@@ -45,7 +45,7 @@ These settings in [variables.tf](variables.tf) hold the cost down and watch it:
 The server also holds every address to allowances of requests, page files, signaling, rooms
 and sockets, which are not settings
 ([the list](../../docs/architecture.md#holding-one-visitor-back)). One address spending all
-of them around the clock for a month draws about 225 GB, some $20. Nothing but
+of them around the clock for a month draws about 240 GB, some $21. Nothing but
 `relay_gb_per_day` bounds what many addresses together can cost, and the budget only warns:
 Azure does not stop anything when it is passed.
 
