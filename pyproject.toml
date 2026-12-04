@@ -8,5 +8,5 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 ignore = ["SIM117"]
 
 [tool.pytest.ini_options]
-testpaths = ["server/tests"]
+testpaths = ["server/tests", "infra/tests"]
 pythonpath = ["server"]

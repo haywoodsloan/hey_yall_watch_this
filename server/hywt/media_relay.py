@@ -18,13 +18,12 @@ message, FLAG_END its last, and FLAG_KEY on the first a video keyframe). The rel
 them verbatim and reads nothing past the header: since wire version 2 their bodies are sealed
 end to end (AES-256-GCM under keys the room's members exchange among themselves), so the relay
 could not read them anyway, and a version 1 message is refused. It sends KIND_ACCEPTED, whose
-fourth byte
-holds CAP_* bits, once a ticket is redeemed, and KIND_VIEWERS (u16 LE viewers, then u16 LE of
-them wanting the full layer) to a sharer whenever its audience changes.
+fourth byte holds CAP_* bits, once a ticket is redeemed, and KIND_VIEWERS (u16 LE viewers, then
+u16 LE of them wanting the full layer) to a sharer whenever its audience changes.
 
 Video comes in two layers: the world layer every viewer starts on, and a full layer
 (FLAG_FULL on its KIND_CONFIG and KIND_VIDEO messages) a sharer sends while anyone wants it.
-A viewer's only message is KIND_LAYER, ``[1][5][0][u8 layer]``, choosing LAYER_WORLD or
+A viewer's only message is KIND_LAYER, ``[2][5][0][u8 layer]``, choosing LAYER_WORLD or
 LAYER_FULL; it moves at the next chunk once that layer's cache holds a keyframe, getting the
 layer's configuration and cached video. Audio belongs to no layer and reaches every viewer.
 Once no viewer wants the full layer its cache is dropped, so the next request waits for the

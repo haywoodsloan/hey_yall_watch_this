@@ -13,6 +13,8 @@ const REFRESH_TICKS = 10;
 let room = null, ticks = 0;
 const view = new RoomView();
 
+const TITLE = document.title;
+
 const lobby = new Lobby(async ({name, room: code, password}) => {
 	// The click that submitted the form is what lets the browser play sound.
 	resumeAudio();
@@ -24,12 +26,14 @@ const lobby = new Lobby(async ({name, room: code, password}) => {
 	next.onClosed = (why) => {
 		room = null;
 		view.close();
+		document.title = TITLE;
 		// Leaving on purpose forgets the room; losing it keeps its code to join again.
 		if (why === 'left') history.replaceState(null, '', location.pathname + location.search);
 		lobby.show(why === 'left' ? '' : errorText(why));
 	};
 	// The address is the invite link while in the room.
 	history.replaceState(null, '', `#${next.code}`);
+	document.title = `${next.code} · ${TITLE}`;
 	lobby.hide();
 	view.open(next);
 	if (!code) toast('Room created. Copy the invite link to bring people in.');

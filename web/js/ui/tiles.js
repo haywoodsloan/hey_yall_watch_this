@@ -23,6 +23,8 @@ class Tile {
 			el('div', {className: 'tile-name'}, this.label, this.badge), this.bar);
 		this.root = el('div', {className}, this.frame);
 		this.root.addEventListener('dblclick', () => toggleFullscreen(this.root));
+		// Two quick clicks on a control are two clicks, not a request for full screen.
+		this.bar.addEventListener('dblclick', (event) => event.stopPropagation());
 	}
 
 	// The size the picture is drawn at, in CSS pixels, inside a `width` by `height` cell.

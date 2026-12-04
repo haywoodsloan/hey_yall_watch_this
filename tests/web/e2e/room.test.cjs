@@ -295,6 +295,9 @@ scene('a full sharer passes viewers on: one viewer forwards the stream to the ne
 	const benId = await room(ben.page, () => window.__hywtTest.room().me);
 	assert.equal(watch.peer, benId, 'Cy watches through Ben');
 	assert.ok(await pictured(cy.page, 'Ana'));
+	// The sharer counts everyone the stream reaches, not only the viewers it serves itself.
+	await ana.page.waitForFunction(() => /2 people watching/.test(
+		document.querySelector('.tile.mine').textContent));
 	// The forwarder leaves: its viewer moves to another source and keeps its picture.
 	await ben.page.click('#room-leave');
 	await sleep(3000);

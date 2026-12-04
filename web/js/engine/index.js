@@ -24,6 +24,10 @@ const rtc = typeof RTCPeerConnection === 'function';
 // played, `viewers` everyone a share reaches and `direct` those it serves itself, `orphan`
 // why a direct watch lost its source, `sync` the shared delay or clock error in ms (-1 on its
 // own lead), `quality` the full layer's plan.
+// Everyone a share reaches peer to peer: its direct viewers, and the viewers each one reports
+// forwarding to (a report lists the viewer itself first).
+const reach = (link) => serving(link).reduce(
+	(count, peer) => count + (peer.tree ? peer.tree.length : 1), 0);
 const stats = (link) => {
 	const sharing = link.role === 'share';
 	const peers = sharing ? serving(link).length : link.direct && link.state === 'live' ? 1 : 0;
@@ -35,7 +39,7 @@ const stats = (link) => {
 		height: link.height,
 		frames: sharing ? link.frames : link.uploaded,
 		audio: link.audio,
-		viewers: link.viewers + (sharing ? peers : serving(link).length),
+		viewers: link.viewers + (sharing ? reach(link) : serving(link).length),
 		direct: peers,
 		bytes: link.bytes + (sharing ? link.directBytes : 0),
 		lead: Math.round(link.lead * 1000),

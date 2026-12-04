@@ -12,7 +12,7 @@ with the lowest id, usually the creator: it sets the password and hands out the 
 A password never reaches the server. The browser derives a verifier from it and the room code
 (PBKDF2, then HKDF), and the server keeps only that verifier's SHA-256, so a join proves it
 knows the password without revealing it, and the same password also authenticates the members'
-key exchange against the server itself (``web/js/engine/room-keys.js``).
+key exchange against the server itself (``web/js/room-keys.js``).
 
 A member whose socket drops without a goodbye is held for RESUME_GRACE_MS: it stays in the
 roster, marked away, and a join naming its resume token takes its place back with the same id.
