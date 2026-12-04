@@ -213,6 +213,66 @@ scene('a password set by the owner is needed to join, and its streams open', asy
 	await watches(cy.page, 'Ana');
 });
 
+scene('a room password is typed as dots into a field no browser offers to save', async () => {
+	const ana = await visit();
+	// A browser offers to save what goes into type="password", so the page has none.
+	assert.equal(await ana.page.locator('input[type="password"]').count(), 0);
+	for (const id of ['lobby-password', 'password-input']) {
+		assert.deepEqual(await ana.page.evaluate((which) => {
+			const field = document.getElementById(which);
+			return {type: field.type, dots: getComputedStyle(field).webkitTextSecurity,
+				remembers: field.autocomplete, checksSpelling: field.spellcheck};
+		}, id), {type: 'text', dots: 'disc', remembers: 'off', checksSpelling: false}, id);
+	}
+});
+
+scene('a generated password is copied, said so, and lets in whoever is sent it', async () => {
+	const ana = await visit();
+	await ana.context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	const code = await create(ana.page, 'Ana');
+	await ana.page.click('#room-lock');
+	await ana.page.click('#password-generate');
+	// The notice shows inside the dialog, which covers the rest of the page.
+	const notice = ana.page.locator('#password-dialog .toast');
+	await notice.waitFor();
+	assert.match(await notice.textContent(), /generated and copied/);
+	const password = await ana.page.inputValue('#password-input');
+	assert.match(password, /^[2-9a-z]{5}(-[2-9a-z]{5}){3}$/);
+	assert.equal(await ana.page.evaluate(() => navigator.clipboard.readText()), password);
+	// Save is one press of Enter away, and nothing is set until then.
+	assert.equal(await ana.page.evaluate(() => document.activeElement.id), 'password-save');
+	assert.equal(await ana.page.textContent('#room-lock-text'), 'Set a password');
+	// Another press makes another password.
+	await ana.page.click('#password-generate');
+	const second = await ana.page.inputValue('#password-input');
+	assert.notEqual(second, password);
+	assert.equal(await ana.page.evaluate(() => navigator.clipboard.readText()), second);
+	await ana.page.keyboard.press('Enter');
+	await ana.page.waitForFunction(() =>
+		document.getElementById('room-lock-text').textContent === 'Password on');
+	// Copying the invite link next would lose it, so the owner is told to send it first.
+	await ana.page.locator('#toasts .toast', {hasText: 'on your clipboard'}).waitFor();
+	const ben = await visit({hash: code});
+	assert.equal(await join(ben.page, 'Ben'), 'password');
+	assert.match(await join(ben.page, 'Ben', {password}), /not right/);
+	assert.equal(await join(ben.page, 'Ben', {password: second}), '');
+});
+
+scene('a generated password is shown to copy by hand where the clipboard is refused', async () => {
+	const ana = await visit({init: () => {
+		navigator.clipboard.writeText = () => Promise.reject(new Error('refused'));
+	}});
+	await create(ana.page, 'Ana');
+	await ana.page.click('#room-lock');
+	const shown = new Promise((resolve) => ana.page.once('dialog', (dialog) => {
+		resolve(dialog.defaultValue());
+		dialog.dismiss();
+	}));
+	await ana.page.click('#password-generate');
+	assert.equal(await shown, await ana.page.inputValue('#password-input'));
+	assert.equal(await ana.page.locator('#password-dialog .toast').count(), 0);
+});
+
 scene('a screen is shared with its sound, and Stream audio turns the sound off', async () => {
 	const ana = await visit({init: fakeTabWithSound});
 	const code = await create(ana.page, 'Ana');

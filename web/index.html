@@ -54,9 +54,10 @@
 				<span class="field-label">Room code</span>
 				<input id="lobby-code" type="text" maxlength="80" placeholder="Paste a code or an invite link" autocapitalize="characters" spellcheck="false">
 			</label>
+			<!-- Not type="password": a browser would offer to save each room's (app.css, .secret). -->
 			<label class="field" id="lobby-password-field" hidden>
 				<span class="field-label">Room password</span>
-				<input id="lobby-password" type="password" maxlength="256" placeholder="Ask whoever invited you" autocomplete="off">
+				<input id="lobby-password" class="secret" type="text" maxlength="256" placeholder="Ask whoever invited you" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
 			</label>
 			<p id="lobby-error" class="error" role="alert" hidden></p>
 			<div class="actions">
@@ -141,10 +142,13 @@
 	<form id="password-form" method="dialog" novalidate autocomplete="off">
 		<h2>Room password</h2>
 		<p id="password-hint" class="dialog-text"></p>
-		<label class="field">
-			<span class="field-label">Password</span>
-			<input id="password-input" type="password" maxlength="256" autocomplete="new-password">
-		</label>
+		<div class="field">
+			<label class="field-label" for="password-input">Password</label>
+			<div class="field-row">
+				<input id="password-input" class="secret" type="text" maxlength="256" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+				<button type="button" id="password-generate" class="button" title="Make a strong password and copy it">Generate</button>
+			</div>
+		</div>
 		<p id="password-error" class="error" role="alert" hidden></p>
 		<div class="dialog-actions">
 			<button type="button" id="password-remove" class="button danger-quiet">Remove password</button>
@@ -153,6 +157,7 @@
 			<button type="submit" id="password-save" class="button primary">Save</button>
 		</div>
 	</form>
+	<div id="password-toasts" class="toasts" role="status" aria-live="polite"></div>
 </dialog>
 
 <div id="toasts" class="toasts" role="status" aria-live="polite"></div>

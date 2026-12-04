@@ -84,6 +84,14 @@ rounds, salted with the room code) and derives two independent values with HKDF:
 - `kex`, which the server never sees. It salts the key exchange below, so a server (or
   anyone who got past it) that does not know the password cannot read the room's keys.
 
+Both password fields are text fields drawn as dots (`.secret` in `app.css`), never
+`type="password"`: a browser offers to save what is typed into one of those, and there is a
+new password for every room. `autocomplete="off"` keeps them out of the browser's form
+history too. **Generate** in the owner's dialog (`crypto/password.js`) makes twenty random
+letters and digits (100 bits) in four groups, copies it and says so; **Save** still sets it.
+The page keeps no password once it is set, so an owner who loses a generated one makes
+another.
+
 ### The relay (`/media`, binary)
 
 A relay connection opens with a ticket from signaling, then carries messages that start
@@ -105,6 +113,7 @@ style) is why workers and the audio worklet are separate files.
 | `room.js` | One membership: signaling, the roster, the keys, captures, streams. |
 | `net/signaling.js` | The signaling socket, with reconnect and resume. |
 | `room-keys.js`, `crypto/keys.js` | The room's secrets and the boxes that carry them. |
+| `crypto/password.js` | The strong password the owner's dialog can generate. |
 | `streams.js` | A share link per capture and a watch link per stream others share. |
 | `return.js` | Trying the direct route again after falling back to the relay. |
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
@@ -350,15 +359,17 @@ code. None of the game's UI came across.
   constants or the media wire differs from the server's. `test_privacy.py` holds the logs
   to [what they may say](#privacy).
 - `tests/web/unit` cover the pure modules with `node --test`: the key exchange played
-  between pages over a message hub, the cryptography, the grid, quality stepping, the
-  playback timing maths, the relay badge's words and which browsers count as Chromium.
+  between pages over a message hub, the cryptography, generated passwords, the grid, quality
+  stepping, the playback timing maths, the relay badge's words and which browsers count as
+  Chromium.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
-  Chromium's fake screen and microphone: direct, forwarded and relayed watching, passwords,
-  sound on and off, volume, the grid, hiding, self view, key changes when someone leaves,
-  an owner leaving, a dropped connection resuming, full screen with its floating panels
-  (by pointer, touch and keyboard), and a page that gives Firefox's name being held to
-  watching. That page is still Chromium underneath, so the tests show what the site
-  decides, not that Firefox itself can decode a stream.
+  Chromium's fake screen and microphone: direct, forwarded and relayed watching, passwords
+  (typed and generated, in fields a browser does not offer to save), sound on and off,
+  volume, the grid, hiding, self view, key changes when someone leaves, an owner leaving, a
+  dropped connection resuming, full screen with its floating panels (by pointer, touch and
+  keyboard), and a page that gives Firefox's name being held to watching. That page is still
+  Chromium underneath, so the tests show what the site decides, not that Firefox itself can
+  decode a stream.
 
 Three globals exist only for those tests: `__hywtTest` (the page exposes its room),
 `__hywtMediaDirectLimit` and `__hywtMediaForwardLimit` (lower the fan-out so a small room

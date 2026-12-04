@@ -3,6 +3,7 @@
 
 import {STREAMING_ONLY, canStream} from '../browser.js';
 import {canShareMic, canShareScreen} from '../capture.js';
+import {generatePassword} from '../crypto/password.js';
 import {audioContext, resumeAudio} from '../engine/audio.js';
 import {RUNGS} from '../engine/ladder.js';
 import {settings} from '../settings.js';
@@ -57,6 +58,8 @@ export class RoomView {
 			this.layout(true);
 		});
 		this.hinted = false;
+		// The password Generate last made and copied, until its dialog closes.
+		this.generated = '';
 		this.bind();
 	}
 
@@ -102,8 +105,13 @@ export class RoomView {
 			event.preventDefault();
 			this.savePassword($('password-input').value);
 		});
+		$('password-generate').addEventListener('click', () => this.generatePassword());
 		$('password-remove').addEventListener('click', () => this.savePassword(''));
 		$('password-cancel').addEventListener('click', () => $('password-dialog').close());
+		$('password-dialog').addEventListener('close', () => {
+			this.generated = '';
+			$('password-toasts').replaceChildren();
+		});
 		new ResizeObserver(() => this.layout(true)).observe($('stage'));
 		document.addEventListener('fullscreenchange', () => this.layout(true));
 		// Any click in the room starts the sound, where the browser held it back.
@@ -366,6 +374,22 @@ export class RoomView {
 		$('password-input').focus();
 	}
 
+	// Fills in a strong password and copies it, ready to send to people. Save still sets it.
+	async generatePassword() {
+		const password = generatePassword();
+		$('password-input').value = password;
+		$('password-error').hidden = true;
+		$('password-save').focus();
+		try {
+			await navigator.clipboard.writeText(password);
+			this.generated = password;
+			toast('Password generated and copied. Press Save to use it.');
+		} catch (e) {
+			// No clipboard here (an insecure page, or the browser said no): show it to copy.
+			window.prompt('Copy this password:', password);
+		}
+	}
+
 	// Sets the room's password, or with '' removes it.
 	async savePassword(password) {
 		const room = this.room, error = $('password-error');
@@ -382,8 +406,13 @@ export class RoomView {
 			error.hidden = false;
 			return;
 		}
+		// Copying the invite link next would push a generated password off the clipboard, and
+		// nothing else holds it.
+		const copied = password && password === this.generated;
 		$('password-dialog').close();
-		toast(password ? 'Password set. Share it separately from the invite link.'
-			: 'Password removed. The link alone lets people in.');
+		toast(copied ? 'Password set. It is on your clipboard, so send it before you copy the '
+			+ 'invite link.'
+			: password ? 'Password set. Share it separately from the invite link.'
+				: 'Password removed. The link alone lets people in.');
 	}
 }

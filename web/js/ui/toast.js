@@ -5,7 +5,8 @@ import {$, el} from './dom.js';
 const SHOWN_MS = 5000, MOST = 4;
 
 export const toast = (text, bad = false) => {
-	const host = $('toasts');
+	// An open dialog dims and silences the page behind it, so it shows its own messages.
+	const host = document.querySelector('dialog[open] .toasts') || $('toasts');
 	if (!host || !text) return;
 	// The same message twice in a row is said once.
 	const last = host.lastElementChild;

@@ -5,7 +5,8 @@ and nothing to install: create a room, send the link, and everyone who opens it 
 talk, and share a screen of their own.
 
 - **Rooms.** Create one or join by code or invite link. Whoever started the room can set a
-  password at any time; after that the link alone no longer gets anyone in.
+  password at any time, or have a strong one generated and copied; after that the link alone
+  no longer gets anyone in. Browsers are not asked to remember room passwords.
 - **Many screens at once.** Several people can share, and the stage tiles every screen as
   large as the window allows. Hide any screen you do not want to look at.
 - **Full screen.** One button leaves only the screens, edge to edge, so a single share
