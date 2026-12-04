@@ -55,8 +55,12 @@ everyone lands back on the front page and can create a room again.
 
 Terraform's state stays in this folder (`terraform.tfstate`, ignored by git). Keep it, or
 move it to a [remote backend](https://developer.hashicorp.com/terraform/language/backend/azurerm)
-if more than one person deploys. After the first `terraform init`, commit the
-`.terraform.lock.hcl` it writes so everyone uses the same provider versions.
+if more than one person deploys.
+
+`.terraform.lock.hcl` pins the provider versions and their checksums for Windows, Linux and
+macOS, so every deployment uses the same ones. To move to newer providers, run
+`terraform init -upgrade`, then `terraform providers lock -platform=windows_amd64
+-platform=linux_amd64 -platform=darwin_arm64 -platform=darwin_amd64`, and commit the file.
 
 ## A custom domain
 
