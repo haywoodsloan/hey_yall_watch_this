@@ -39,8 +39,10 @@ Run = Callable[..., str]
 
 def run(command: Sequence[str], cwd: Path = ROOT, capture: bool = False) -> str:
     print("+ " + " ".join(command), flush=True)
+    # Windows starts a script such as `az.cmd` only by its whole name, so look the program up.
+    program = shutil.which(command[0]) or command[0]
     done = subprocess.run(
-        list(command),
+        [program, *command[1:]],
         cwd=cwd,
         check=True,
         text=True,
