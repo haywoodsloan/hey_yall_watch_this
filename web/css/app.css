@@ -198,13 +198,14 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus {
 	background: var(--surface);
 	min-width: 0;
 }
-.brand-bar { font-size: 16px; white-space: nowrap; }
-.brand-bar .brand-small { display: inline; font-size: 11px; margin: 0 2px 0 0; }
+.brand-bar { font-size: 16px; letter-spacing: -.01em; white-space: nowrap; }
 .room-id {
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	margin-left: 14px;
+	margin-left: 12px;
+	padding-left: 22px;
+	border-left: 1px solid var(--border);
 	min-width: 0;
 }
 .room-id-label { color: var(--muted); font-size: 13px; }
@@ -549,7 +550,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 
 @media (max-width: 860px) {
 	.brand-bar, .room-id-label, .topbar .button span, .divider { display: none; }
-	.room-id { margin-left: 0; }
+	.room-id { margin-left: 0; padding-left: 0; border-left: 0; }
 	.people {
 		position: absolute;
 		right: 0;
