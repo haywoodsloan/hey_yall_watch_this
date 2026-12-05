@@ -58,8 +58,6 @@ python infra/azure-vm/deploy.py
 GitHub Pages cannot host it by itself, because Pages only serves files and rooms need a
 server; [the architecture notes](docs/architecture.md#hosting) explain the choice. The site
 can also answer on [a domain name of your own](infra/azure-vm/README.md#a-custom-domain).
-[infra/azure](infra/azure/README.md) is the older hosting, one container on Azure Container
-Apps with no TURN server.
 
 ## Settings
 
@@ -77,7 +75,7 @@ The server reads these from the environment (or `--set NAME=value`):
 | `HYWT_TURN_SECRET_FILE` | none | The file whose first line is the secret that TURN server shares. Needed with `HYWT_TURN_URLS`. |
 | `HYWT_SITE` | `1` | `0` serves no files, for a page hosted somewhere else. |
 | `HYWT_WEB_ROOT` | `web/` | Where the site's files are. |
-| `HYWT_PROXY_HOPS` | `0` | How many proxies in front append to `X-Forwarded-For`: `1` behind Caddy or Azure Container Apps. It decides whose address a connection counts as. |
+| `HYWT_PROXY_HOPS` | `0` | How many proxies in front append to `X-Forwarded-For`: `1` behind Caddy, as on the virtual machine. It decides whose address a connection counts as. |
 | `HYWT_RELAY_PERSON_MB_PER_DAY` | `5000` | The megabytes a day the relay sends one address, with three days saved up. `0` for no limit. |
 | `HYWT_RELAY_SERVER_MB_PER_DAY` | `0` (no limit) | The megabytes a day the relay sends everyone together, with six days saved up. |
 | `HYWT_LIMITS` | on | `0` turns every per-visitor limit off. |
@@ -111,7 +109,6 @@ so they need no screen, camera or microphone.
 | `server/hywt/` | The Python server: rooms, passwords, signaling, the media relay. |
 | `tests/web/` | Unit tests (`unit/`) and browser tests (`e2e/`) for the site. |
 | `infra/azure-vm/` | Terraform, the machine's setup and the deploy script for an Azure virtual machine and Static Web App. |
-| `infra/azure/` | The older hosting: Terraform and the deploy script for Azure Container Apps. |
 | `docs/` | [How it works](docs/architecture.md). |
 
 ## Browsers

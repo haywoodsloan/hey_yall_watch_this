@@ -39,9 +39,8 @@ The site is hosted in two parts ([infra/azure-vm](../infra/azure-vm/README.md)):
   one lost packet delays only itself; the WebSocket relay, whose TCP holds a whole stream
   behind a lost packet, is left for networks that block UDP.
 
-`infra/azure` is the older hosting: one Azure Container App serving page and server from
-one address. It has no TURN server, so there everything that cannot go direct uses the
-WebSocket relay.
+The server can still serve the page itself from one address (`HYWT_SITE=1`, the default),
+which is how it runs on a developer's computer and in the tests.
 
 Rooms live in the server's memory. That keeps the server tiny and means there is no
 database, but it also means one replica (see [limits](#limits)).
@@ -354,8 +353,7 @@ The server is built to know as little as it can and to write down less.
   once (an IPv6 address by its /64), and only the hash is kept, to count that visitor's
   [allowances](#holding-one-visitor-back). The key is random, lives only in the process's
   memory and is new at every start, so a hash cannot be turned back into an address or
-  matched to one later. Behind a proxy (Caddy on the virtual machine, or Container Apps'
-  ingress) the address is the last entry of `X-Forwarded-For`, which the proxy appends; whatever a client wrote before it is
+  matched to one later. Behind a proxy (Caddy on the virtual machine) the address is the last entry of `X-Forwarded-For`, which the proxy appends; whatever a client wrote before it is
   ignored (`HYWT_PROXY_HOPS`).
 - **Logs.** `logs.py` gives the process one log handler that cannot hold anyone's data. A
   message from this package is a fixed sentence with only numbers filled in. An error is
@@ -375,9 +373,6 @@ The server is built to know as little as it can and to write down less.
   server's lines go to the machine's journal, kept 30 days.
 - **Azure.** `infra/azure-vm` makes no log workspace, flow log or diagnostic setting, so
   Azure collects nothing from the machine or its network, and a test keeps it that way.
-  (The older `infra/azure` sends a Log Analytics workspace what the server prints. Azure
-  could also log every request there with its visitor's address, but only when a
-  diagnostic setting asks for it, and it makes none.)
 
 `server/tests/test_privacy.py` runs the real server with every kind of failure at once (a
 handler, the relay, a socket's end, asyncio, a Python warning) while people's data is in
@@ -463,7 +458,7 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay, the limits and the real listener (204 tests with
+- `server/tests` drive rooms, the relay, the limits and the real listener (177 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's. `test_privacy.py` holds the logs
   to [what they may say](#privacy).

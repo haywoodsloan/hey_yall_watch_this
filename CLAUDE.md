@@ -3,8 +3,7 @@
 Hey Y'all Watch This: a browser screen-sharing site. A static page in `web/` (plain ES
 modules, no build step) and a small Python server in `server/hywt` (rooms, passwords,
 signaling, media relay). On Azure the page is a Static Web App and the server runs on one
-virtual machine beside its own TURN server (`infra/azure-vm`; `infra/azure` is the older
-one-container hosting).
+virtual machine beside its own TURN server (`infra/azure-vm`).
 
 Read [README](README.md) for setup and commands and [docs/architecture.md](docs/architecture.md)
 before changing how streaming, keys or the protocol work; update them in the same change.
