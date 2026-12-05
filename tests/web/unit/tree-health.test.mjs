@@ -82,6 +82,16 @@ test('a viewer is behind by time, not by a flat count of bytes', () => {
 	assert.equal(behind.dc.sent.length, 0, 'skipped until it catches up');
 	assert.equal(behind.behindAt, clock);
 	assert.equal(keeping.behindAt, -Infinity);
+	// Back under the mark is not enough: it gets pictures again, from a keyframe, only once its
+	// channel is nearly empty, so it picks the stream up live.
+	behind.dc.bufferedAmount = 100000;
+	direct.fanout(share, picture(START | KEY));
+	assert.equal(behind.dc.sent.length, 0, 'still draining');
+	behind.dc.bufferedAmount = DROP / 2 / direct.LIVE_PART;
+	direct.fanout(share, picture(START));
+	assert.equal(behind.dc.sent.length, 0, 'waits for a keyframe');
+	direct.fanout(share, picture(START | KEY));
+	assert.equal(behind.dc.sent.length, 1, 'live again');
 	// The same backlog on the full layer is nothing.
 	const full = viewer(share, 3, {layer: 1, want: 1});
 	full.dc.bufferedAmount = 300000;

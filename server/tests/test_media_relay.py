@@ -279,6 +279,11 @@ class ForwardingTest(RelayCase):
         self.share(video(FLAG_START, b"h"), video(FLAG_END, b"t"), audio(), sock=sharer)
         self.share(key(b"k-behind"), sock=sharer)
         self.assertEqual(viewer.sent[-1], audio())
+        # Under the mark is not enough: it waits until the backlog is nearly gone, so it
+        # picks the stream up live.
+        viewer.pending = VIEWER_DROP_BYTES // 2
+        self.share(key(b"k-still-behind"), sock=sharer)
+        self.assertEqual(viewer.sent[-1], audio())
         viewer.pending = 0
         self.share(delta(b"d"), key(b"k"), delta(b"d2"), sock=sharer)
         self.assertEqual(viewer.sent[-3:], [audio(), key(b"k"), delta(b"d2")])

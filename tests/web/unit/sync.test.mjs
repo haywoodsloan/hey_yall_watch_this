@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-	SYNC_DELAY_MS, SYNC_HOLD_MS, SYNC_MARGIN_MS, SYNC_MAX_MS, SYNC_MIN_MS, SYNC_STALE_MS,
+	SYNC_DELAY_MS, SYNC_GIVE_UP, SYNC_HOLD_MS, SYNC_MARGIN_MS, SYNC_MAX_MS, SYNC_MIN_MS, SYNC_STALE,
+	SYNC_STALE_MS,
 	delayNeed, delayState, steerState, syncBase, syncDelay, syncHeard, syncNeed, syncSample,
 	syncState, syncSteer, syncWanted,
 } from '../../../web/js/engine/sync.js';
@@ -71,4 +72,30 @@ test('a viewer plays the sharer\'s time plus the shared delay, and reports what 
 	assert.equal(syncNeed(heard), null);
 	for (let second = 0; second < 6; second++) syncHeard(heard, second + 0.5, 0.12 + second / 100);
 	assert.equal(syncNeed(heard), Math.ceil((0.12 + 3 / 100) * 1000));
+});
+
+test('what a stall held back is skipped, and a viewer left behind jumps back to live', () => {
+	const state = steerState();
+	// Live: sound for sharer time t arrives 0.1 s later; everyone plays 0.4 s late.
+	let t = 0;
+	for (; t < 6; t += 0.02) assert.ok(syncSteer(state, t + 0.1, t, 0.02, t, 0.4));
+	const need = syncNeed(state);
+	// A two-second stall, then everything it held back arrives at once: none of it plays, and
+	// none of it counts toward what this viewer needs the room to wait for.
+	const back = t + 2;
+	for (; t < back - 0.5; t += 0.02) assert.equal(syncSteer(state, back, t, 0.02, t, 0.4), null);
+	for (; t < back + 4; t += 0.02) assert.ok(syncSteer(state, t + 0.1, t, 0.02, t, 0.4));
+	assert.ok(Math.abs(syncNeed(state) - need) <= 1, 'the stall raised nothing');
+	assert.equal(state.late, 0);
+	// A viewer the path held back for long enough to play later than the room...
+	Object.assign(state, {late: 2, raised: t, anchor: null});
+	let slot = syncSteer(state, t + 0.1, t, 0.02, t, 0.4);
+	assert.ok(Math.abs(slot.at - (t + 2.4)) < 1e-9, 'plays two seconds late');
+	// ...moves up once everything has arrived in time for a while.
+	const from = t;
+	for (t += 0.02; t < from + SYNC_GIVE_UP + 0.1; t += 0.02) {
+		slot = syncSteer(state, t + 0.1, t, 0.02, t, 0.4);
+	}
+	assert.ok(state.late < SYNC_STALE, 'back to live');
+	assert.ok(slot.at - t < 0.4 + SYNC_STALE);
 });

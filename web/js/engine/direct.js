@@ -81,7 +81,10 @@ export const STUCK = 4 << 20, SLOW_MS = 4000;
 // unsent (`behindBytes`), between DROP / 2 and 4 x DROP: the relay's flat DROP is three seconds
 // of the world layer, long after a viewer has fallen out of step, and under half a second of a
 // 1440p60 full layer, which one large keyframe can pass on a link that is keeping up.
-export const BEHIND_S = 1.5;
+// Once behind, it is sent no more pictures until its channel is down to a LIVE_PART of that,
+// and then starts again at a keyframe: it picks the stream up where it is now, rather than
+// staying a second and a half back with the channel never emptying.
+export const BEHIND_S = 1.5, LIVE_PART = 8;
 export {rtc};
 export const behindBytes = (link, index) => {
 	const bits = link.role === 'share' ? layerBits(link)[index]
@@ -251,7 +254,9 @@ export const fanout = (link, bytes) => {
 				demote(link, peer);
 				continue;
 			}
-			peer.skip = behind || (peer.waitingKey && !key);
+			if (behind) peer.draining = true;
+			else if (backlog <= most / LIVE_PART) peer.draining = false;
+			peer.skip = peer.draining || (peer.waitingKey && !key);
 			peer.waitingKey = peer.skip;
 		}
 		if (!peer.skip) deliver(link, peer, bytes);
@@ -637,7 +642,7 @@ export const asked = (link, from, blind, held) => {
 		return outgoing(link, from, 'relay', {});
 	}
 	link.peers.set(from, {id: from, dc: null, open: false, demoted: false, want: 0, layer: 0,
-		waitingKey: true, skip: true, burst: 0, slow: 0, window: 0, asks: 0, reports: 0,
+		waitingKey: true, skip: true, draining: false, burst: 0, slow: 0, window: 0, asks: 0, reports: 0,
 		asked: 0, tree: null, since: performance.now()});
 	ensure(from);
 	outgoing(link, from, 'accept', {});

@@ -6,8 +6,8 @@ import {sealKit} from './seal.js';
 import {WIRE, audible, links, running} from './state.js';
 import {
 	SYNC_FLOOR, SYNC_MARGIN_MS, SYNC_MAX_MS, SYNC_MIN_MS, delayNeed, delayState, steerState,
-	syncBase, syncDelay, syncHeard, syncNeed, syncPick, syncSample, syncState, syncSteer,
-	syncWanted, syncWorst,
+	syncBase, syncCounts, syncDelay, syncHeard, syncNeed, syncPick, syncSample, syncState,
+	syncSteer, syncWanted, syncWorst,
 } from './sync.js';
 
 export const TIME = 10, PING = 11, PONG = 12, NEED = 13, SYNC = 2;
@@ -264,15 +264,17 @@ export const syncSlot = (link, ctx, now, stamp, length) => {
 // decoded frame's stamp; false when it plays on its own lead. With sound, `play` steers the
 // anchor. Without, the anchor is the sharer's time plus the delay and the watch's own `late`,
 // which each newest frame's lag sets as a sound chunk's would, so a picture shows no sooner
-// than the room's and a viewer on a slow path still reports its need.
-export const syncPicture = (link, ctx, now, last) => {
+// than the room's and a viewer on a slow path still reports its need. A frame a stall held
+// back does not count toward it unless `slow`: the watch found them all that late for a while.
+export const syncPicture = (link, ctx, now, last, slow) => {
 	const clock = syncClock(link, ctx);
 	if (!clock) return false;
 	if (link.audio && link.anchor !== null) return true;
 	const state = link.timing, steer = clock.steer;
 	if (last !== state.frame) {
 		state.frame = last;
-		syncHeard(steer, now, now + SYNC_FLOOR - clock.zero - last);
+		const arrival = now + SYNC_FLOOR - clock.zero - last;
+		if (slow || syncCounts(steer, arrival - clock.delay)) syncHeard(steer, now, arrival);
 	}
 	const worst = syncWorst(steer);
 	if (worst !== null) steer.late = Math.max(0, worst + SYNC_MARGIN_MS / 1000 - clock.delay);

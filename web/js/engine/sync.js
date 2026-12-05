@@ -15,6 +15,13 @@ export const SYNC_FAST_MS = 250, SYNC_SLOW_MS = 2000;
 // SYNC_SNAP rather than drifting back.
 export const SYNC_TOL = 0.005, SYNC_SNAP = 0.08, SYNC_TRIM = 0.005, SYNC_FLOOR = 0.02;
 export const SYNC_GIVE_UP = 1, SYNC_SLACK = 0.05, SYNC_WINDOW = 8, SYNC_RANK = 3;
+// Being live comes first. Anything that arrives more than SYNC_STALE later than the viewer
+// plays is what a stall held back: it is skipped like other late sound but does not count
+// toward the need, so the viewer plays what is live as soon as that arrives instead of a
+// window later. And a viewer playing later than the room moves up at once (`cut`, for the
+// player to drop the sound it had scheduled) when everything has arrived SYNC_STALE sooner
+// than it plays for SYNC_GIVE_UP seconds.
+export const SYNC_STALE = 0.25;
 // The shared delay (ms): SYNC_DELAY_MS at first, raised at once to the slowest fresh need plus
 // SYNC_MARGIN_MS, lowered once SYNC_HOLD_MS have wanted less (all the way from SYNC_DELAY_MS, by
 // at most SYNC_STEP_MS afterwards), and kept within SYNC_MIN_MS..SYNC_MAX_MS. A need older than
@@ -58,7 +65,9 @@ export const syncBase = (sync, epoch, stamp) =>
 	sync.offset === null || !Number.isFinite(epoch) ? null : epoch + stamp * 1000 + sync.offset;
 export const steerState = () =>
 	({anchor: null, late: 0, worst: [], second: null, skipping: null, skipLag: 0,
-		raised: -Infinity});
+		raised: -Infinity, early: null, earlyLag: 0});
+// Whether something arriving `lag` (s) after the room plays it counts toward the need.
+export const syncCounts = (state, lag) => lag - state.late <= SYNC_STALE;
 // The SYNC_RANK-th worst lag of the seconds seen (s), or null before half a window.
 export const syncWorst = (state) => {
 	const seen = state.worst.filter((value) => value !== null && value !== undefined);
@@ -84,8 +93,8 @@ export const syncHeard = (state, now, arrival) => {
 // `length / speed - length` as it plays.
 export const syncSteer = (state, now, stamp, length, base, delay) => {
 	const arrival = now + SYNC_FLOOR - base;
-	syncHeard(state, now, arrival);
 	const lag = arrival - delay;
+	if (syncCounts(state, lag)) syncHeard(state, now, arrival);
 	if (lag > state.late) {
 		if (state.skipping === null) {
 			state.skipping = now;
@@ -97,6 +106,16 @@ export const syncSteer = (state, now, stamp, length, base, delay) => {
 		state.raised = now;
 	}
 	state.skipping = null;
+	if (Math.max(0, lag) < state.late - SYNC_STALE) {
+		state.earlyLag = state.early === null ? lag : Math.max(state.earlyLag, lag);
+		if (state.early === null) state.early = now;
+		if (now - state.early >= SYNC_GIVE_UP) {
+			Object.assign(state, {late: Math.max(0, state.earlyLag + SYNC_SLACK), worst: [],
+				second: null, raised: now, early: null});
+		}
+	} else {
+		state.early = null;
+	}
 	const worst = syncWorst(state);
 	if (worst !== null) {
 		const late = Math.max(0, worst + SYNC_MARGIN_MS / 1000 - delay);

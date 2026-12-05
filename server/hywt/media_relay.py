@@ -31,7 +31,8 @@ sharer's next full keyframe instead of starting from stale pictures.
 
 A viewer joining late gets the configuration and every message since the last keyframe
 (CACHE_BYTES at most, else it waits for the next keyframe). A viewer more than
-VIEWER_DROP_BYTES behind skips video chunks until a keyframe it can take; audio is never
+VIEWER_DROP_BYTES behind skips video chunks until it is down to VIEWER_LIVE_PART of that and a
+keyframe comes, so it picks the stream up live rather than staying behind; audio is never
 skipped, and a viewer that cannot take it is closed.
 
 Relayed bytes are the one cost of hosting that grows with use, so every byte sent to a viewer
@@ -76,6 +77,7 @@ TICKET_TTL_MS: int = 10_000
 REDEEM_TIMEOUT_MS: int = 5_000
 CACHE_BYTES: int = 1 << 20
 VIEWER_DROP_BYTES: int = 512 << 10
+VIEWER_LIVE_PART: int = 8
 # A relay socket's unsent bytes and messages; a send past either closes it.
 SOCKET_BUFFER_BYTES: int = 2 << 20
 MAX_QUEUED_FRAMES: int = 4096
@@ -158,6 +160,7 @@ class _Client:
     # it gets and the one it asked for.
     waiting_key: bool = True
     skipping: bool = True
+    draining: bool = False
     join_burst: int = 0
     layer: int = LAYER_WORLD
     want: int = LAYER_WORLD
@@ -550,8 +553,11 @@ class MediaRelay:
                 backlog = viewer.socket.pending_bytes()
                 if backlog <= VIEWER_DROP_BYTES:
                     viewer.join_burst = 0
-                behind = backlog > VIEWER_DROP_BYTES + viewer.join_burst
-                viewer.skipping = behind or (viewer.waiting_key and not key)
+                if backlog > VIEWER_DROP_BYTES + viewer.join_burst:
+                    viewer.draining = True
+                elif backlog <= VIEWER_DROP_BYTES // VIEWER_LIVE_PART:
+                    viewer.draining = False
+                viewer.skipping = viewer.draining or (viewer.waiting_key and not key)
                 viewer.waiting_key = viewer.skipping
             if not viewer.skipping:
                 self._send(viewer_id, packet)

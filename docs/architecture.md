@@ -112,7 +112,8 @@ A relay connection opens with a ticket from signaling, then carries messages tha
 `[version][kind][flags]`. The relay reads nothing past that header: it forwards a sharer's
 configuration, video and sound messages to the viewers of that stream, keeps everything
 since the last keyframe so a late viewer starts at once, and lets a viewer that falls behind
-skip video (never sound) until the next keyframe. Bodies are sealed, so it could not read
+skip video (never sound) until its backlog is nearly gone and the next keyframe comes, so
+it picks the stream up live. Bodies are sealed, so it could not read
 them if it tried. What it sends a viewer is counted against that viewer's
 [allowance](#holding-one-visitor-back).
 
@@ -212,6 +213,15 @@ style) is why workers and the audio worklet are separate files.
   sharer moves the viewers it already has, with theirs, to a healthy place (a rescue, one
   every five seconds). A viewer sent to the relay for falling behind is taken back after a
   minute, twice as long each time it happens again, instead of never.
+- **Live first.** Sloan's rule: a viewer that falls behind jumps to what is live, and
+  nothing it missed is replayed. A source stops sending pictures to a viewer that is behind
+  until its channel holds under an eighth of that mark, then starts again at a keyframe
+  (the server relay does the same). On the watching page, a picture or sound arriving more
+  than a quarter second after its time is what a stall held back: it is not shown or
+  played and does not raise what the viewer asks the room to wait for, and a viewer left
+  playing later than it needs moves up after a second, dropping the sound it had
+  scheduled (`sync.js`, `watch.js`). Only when everything keeps arriving that late (a
+  second of sound, three of pictures) is it a slower path, which the viewer then plays.
 - **Voices** are small, so a microphone skips the tree: its sharer sends it straight to
   every listener, with a shorter playback delay.
 - **Fallback.** A viewer that cannot get the stream from the sharer or a forwarder within

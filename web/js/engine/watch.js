@@ -10,9 +10,22 @@ import {
 	OWN_WINDOW, QUEUE, START, TRIM, VIDEO, VOICE_START, WIRE, audible, create, fail, links, running,
 	supported,
 } from './state.js';
-import {SYNC_TOL} from './sync.js';
+import {SYNC_GIVE_UP, SYNC_STALE, SYNC_TOL} from './sync.js';
 import {syncPicture, syncSlot} from './timing.js';
 
+// Being live comes first: a picture or sound that comes more than SYNC_STALE after its time
+// is what a stall held back, and is skipped rather than played late or run through. Sound
+// that stays that late for SYNC_GIVE_UP seconds, or pictures for STALE_MS, are a slower path
+// instead, and play.
+export const STALE_MS = 3000;
+// Drops the sound a watch scheduled to play from `at` on: it is moving up to what is live.
+export const cut = (link, at) => {
+	for (const sound of link.sounds) {
+		if (sound.end > at) try { sound.source.stop(at); } catch (e) { /* already over */ }
+	}
+	link.sounds = link.sounds.filter((sound) => sound.end <= at);
+	link.next = null;
+};
 // This watch's own lead: {ahead, slow, fast, second, from, changed}, the lead it
 // plays at when nothing sets its time, and each second's latest and soonest arrival.
 export const ownLead = (link) => link.own || (link.own = {ahead: link.voice ? VOICE_START : OWN_START, slow: [], fast: [],
@@ -68,6 +81,14 @@ export const leadSlot = (link, now, stamp, length) => {
 	if (link.anchor === null) reanchor(link, now, stamp);
 	let at = link.anchor + stamp;
 	if (link.next !== null && Math.abs(at - link.next) < 0.03) at = link.next;
+	// What a stall held back is skipped, the anchor staying where it was, so the watch goes on
+	// from what arrives in time rather than from where it stopped.
+	if (now - at > SYNC_STALE) {
+		if (link.missed === null) link.missed = now;
+		if (now - link.missed < SYNC_GIVE_UP) return null;
+	} else {
+		link.missed = null;
+	}
 	if (at - now < 0.02 || at - now > ahead + 1) {
 		reanchor(link, now, stamp);
 		at = link.anchor + stamp;
@@ -104,9 +125,11 @@ export const play = (link, data, sent) => {
 	else if (slot) {
 		// A slot the room's lower delay moved before sound already scheduled is skipped until
 		// that has played, rather than heard twice; one just before it joins it, the anchor
-		// following so the steering trims the difference.
+		// following so the steering trims the difference. One far before it is a watch moving
+		// up to what is live: the scheduled sound is dropped instead.
 		if (link.next !== null && slot.at < link.next) {
-			if (link.next - slot.at > 0.03) slot = null;
+			if (link.next - slot.at > SYNC_STALE) cut(link, slot.at);
+			else if (link.next - slot.at > 0.03) slot = null;
 			else {
 				link.anchor += link.next - slot.at;
 				slot.at = link.next;
@@ -154,6 +177,8 @@ export const play = (link, data, sent) => {
 	source.connect(link.gauge || link.gain);
 	source.start(slot.at);
 	link.next = slot.at + length / speed;
+	while (link.sounds.length && link.sounds[0].end <= now) link.sounds.shift();
+	link.sounds.push({source, end: link.next});
 	link.audio++;
 };
 // Chromium stamps a sound decoder's output from its first chunk on by counting samples, so a
@@ -352,7 +377,8 @@ export const watcher = (options) => {
 		gain: null, gauge: null, canvas: null, context: null, clock: '', uploaded: 0, caps: 0,
 		asked: 0,
 		askedAt: -1e9, noFull: false, fullRefused: false, audioKey: '', epoch: null,
-		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false});
+		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false,
+		sounds: [], missed: null, staleAt: null});
 	return link;
 };
 export const watch = (url, ticket, options) => {
@@ -437,7 +463,9 @@ export const present = (link) => {
 	const first = link.queue[0].timestamp / 1e6;
 	const last = link.queue[link.queue.length - 1].timestamp / 1e6;
 	// In step, the sound or the sharer's time holds the anchor.
-	const inStep = syncPicture(link, ctx, now, last);
+	const wall = performance.now();
+	const inStep = syncPicture(link, ctx, now, last,
+		link.staleAt !== null && wall - link.staleAt >= STALE_MS);
 	const ahead = ownLead(link).ahead;
 	// A first frame, or one more than a second past the lead: the sharer's clock moved.
 	if (!inStep && (link.anchor === null || link.anchor + first > now + ahead + 1)) {
@@ -460,10 +488,20 @@ export const present = (link) => {
 	}
 	if (!chosen) return;
 	// After a direct watch moves, pictures its new source replays are not shown twice.
-	if (link.replay && replayed(link, 'shown', chosen.timestamp / 1e6)) return chosen.close();
-	link.shownStamp = chosen.timestamp / 1e6;
-	if (!link.audio && !inStep && now - (link.anchor + chosen.timestamp / 1e6) > 1) {
-		reanchor(link, now, chosen.timestamp / 1e6);
+	const stamp = chosen.timestamp / 1e6;
+	if (link.replay && replayed(link, 'shown', stamp)) return chosen.close();
+	// A picture a stall held back is not shown: the watch keeps the one it has until the
+	// stream is live again, rather than running through what it missed.
+	const late = now - (link.anchor + stamp);
+	if (late > SYNC_STALE && link.uploaded) {
+		if (link.staleAt === null) link.staleAt = wall;
+		if (wall - link.staleAt < STALE_MS) return chosen.close();
+	} else {
+		link.staleAt = null;
+	}
+	link.shownStamp = stamp;
+	if (!link.audio && !inStep && late > (link.uploaded ? SYNC_STALE : 1)) {
+		reanchor(link, now, stamp);
 	}
 	if (link.epoch !== null) {
 		link.latency = performance.timeOrigin + performance.now()
