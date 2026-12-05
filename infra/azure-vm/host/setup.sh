@@ -395,6 +395,22 @@ proxy() {
 	fi
 }
 
+# Chooses the release to run, as RELEASE: the one just unpacked, or the one running now when
+# the two hold the same server, file for file. Releases are named for commits and most
+# commits leave the server alone, so this is what lets a deployment of those (a change to
+# the page, say) restart nothing and end no rooms. The copy just unpacked is then removed.
+choose_release() {
+	local fresh="$1" running
+	running="$(readlink "$ROOT/current" 2>/dev/null || true)"
+	RELEASE="$fresh"
+	if [ -z "$running" ] || [ "$running" = "$fresh" ] || [ ! -f "$running/.ready" ]; then
+		return 0
+	fi
+	diff -r -q "$running/server" "$fresh/server" >/dev/null 2>&1 || return 0
+	rm -rf "$fresh"
+	RELEASE="$running"
+}
+
 # Unpacks the release and the Python packages it needs; prints nothing on success.
 release() {
 	need HYWT_TAG; need HYWT_BUNDLE; need HYWT_BUNDLE_SHA256
@@ -413,19 +429,19 @@ release() {
 		chmod -R a+rX,go-w "$target"
 		touch "$target/.ready"
 	fi
+	choose_release "$target"
 	# One set of packages per requirements file, made once and reused by later releases.
 	local wanted venv
-	wanted="$(sha256sum "$target/server/requirements.txt" | cut -c1-16)"
+	wanted="$(sha256sum "$RELEASE/server/requirements.txt" | cut -c1-16)"
 	venv="$ROOT/venvs/$wanted"
 	if [ ! -f "$venv/.ready" ]; then
 		rm -rf "$venv"
 		python3 -m venv "$venv"
 		"$venv/bin/pip" install --quiet --disable-pip-version-check --no-cache-dir \
-			--require-hashes -r "$target/server/requirements.txt" \
+			--require-hashes -r "$RELEASE/server/requirements.txt" \
 			|| fail "the server's Python packages could not be installed"
 		touch "$venv/.ready"
 	fi
-	RELEASE="$target"
 	VENV="$venv"
 }
 
@@ -485,7 +501,8 @@ install_everything() {
 	room_server
 	proxy
 	tidy
-	say "HYWT_OK tag=${HYWT_TAG} room_server_restarted=${ROOM_RESTARTED}" \
+	# `server` is the release whose server runs: an earlier one, when this one's is the same.
+	say "HYWT_OK tag=${HYWT_TAG} server=${RELEASE##*/} room_server_restarted=${ROOM_RESTARTED}" \
 		"rooms_ended=${ROOMS_BEFORE:-0} turn_restarted=${TURN_RESTARTED}"
 	say "HYWT_HEALTH $(healthy)"
 }

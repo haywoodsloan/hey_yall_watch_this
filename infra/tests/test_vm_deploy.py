@@ -275,6 +275,95 @@ def test_the_flag_a_piped_write_sets_is_still_set_after_the_pipe(tmp_path) -> No
     assert said.split() == ["first=yes", "second="]
 
 
+def chosen_release(root: Path, fresh: str) -> str:
+    """The release the setup script would run, given the one it just unpacked."""
+    script = SETUP.read_text(encoding="utf-8")
+    start = script.index("\nchoose_release() {")
+    choose = script[start : script.index("\n}\n", start) + 3]
+    done = subprocess.run(
+        [BASH, "-c", f'set -euo pipefail\nROOT="$1"\n{choose}\n'
+         f'choose_release "$ROOT/releases/$2"; echo "$RELEASE"\n',
+         "bash", str(root), fresh],
+        text=True, capture_output=True, check=True,
+    )  # fmt: skip
+    return Path(done.stdout.strip()).name
+
+
+def unpack_release(root: Path, name: str, files: dict[str, str]) -> Path:
+    release = root / "releases" / name
+    for path, text in files.items():
+        (release / path).parent.mkdir(parents=True, exist_ok=True)
+        (release / path).write_text(text, "utf-8")
+    (release / ".ready").touch()
+    return release
+
+
+SERVER = {"server/requirements.txt": "aiohttp\n", "server/hywt/__main__.py": "print('rooms')\n"}
+
+
+@needs_bash
+def test_a_release_with_the_same_server_keeps_the_running_one_so_no_room_ends(tmp_path) -> None:
+    """Releases are named for commits, and a restart of the room server ends every open
+    room. A commit that changed only the page used to restart it all the same."""
+    running = unpack_release(tmp_path, "aaa111", SERVER)
+    (tmp_path / "current").symlink_to(running)
+    fresh = unpack_release(tmp_path, "bbb222", SERVER)
+    assert chosen_release(tmp_path, "bbb222") == "aaa111"
+    assert running.is_dir() and not fresh.exists()
+    # Deploying the commit that is running changes nothing either.
+    assert chosen_release(tmp_path, "aaa111") == "aaa111"
+    assert running.is_dir()
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"server/hywt/__main__.py": "print('new rooms')\n"},
+        {"server/requirements.txt": "aiohttp\nwebsockets\n"},
+        {"server/hywt/limits.py": "LIMIT = 1\n"},
+    ],
+)
+def test_a_release_whose_server_changed_replaces_the_running_one(tmp_path, change) -> None:
+    running = unpack_release(tmp_path, "aaa111", SERVER)
+    (tmp_path / "current").symlink_to(running)
+    fresh = unpack_release(tmp_path, "bbb222", {**SERVER, **change})
+    assert chosen_release(tmp_path, "bbb222") == "bbb222"
+    # The one before it stays, to go back to if the new one does not start.
+    assert running.is_dir() and fresh.is_dir()
+
+
+@needs_bash
+def test_a_release_with_a_file_gone_replaces_the_running_one(tmp_path) -> None:
+    running = unpack_release(tmp_path, "aaa111", {**SERVER, "server/hywt/old.py": "OLD = 1\n"})
+    (tmp_path / "current").symlink_to(running)
+    unpack_release(tmp_path, "bbb222", SERVER)
+    assert chosen_release(tmp_path, "bbb222") == "bbb222"
+
+
+@needs_bash
+def test_the_first_release_and_one_after_a_broken_one_are_run_as_they_come(tmp_path) -> None:
+    unpack_release(tmp_path, "bbb222", SERVER)
+    assert chosen_release(tmp_path, "bbb222") == "bbb222"
+    # A running release that never finished unpacking is not one to keep.
+    half = unpack_release(tmp_path, "aaa111", SERVER)
+    (half / ".ready").unlink()
+    (tmp_path / "current").symlink_to(half)
+    assert chosen_release(tmp_path, "bbb222") == "bbb222"
+    assert (tmp_path / "releases" / "bbb222").is_dir()
+
+
+def test_the_room_server_restarts_only_for_a_release_it_is_not_running() -> None:
+    script = SETUP.read_text(encoding="utf-8")
+    release = script.split("\nrelease() {", 1)[1].split("\n}\n", 1)[0]
+    # The release is chosen before its packages are, and before the room server compares it
+    # with the one that runs.
+    assert release.index("choose_release ") < release.index("requirements.txt")
+    order = script.split("\ninstall_everything() {", 1)[1].split("\n}\n", 1)[0]
+    assert order.index("\trelease\n") < order.index("\troom_server\n")
+    assert '[ "$before" = "$RELEASE" ] || changed=yes' in script
+
+
 @needs_bash
 def test_the_turn_server_relays_only_to_itself_over_udp_and_logs_nothing() -> None:
     lines = generated("turn-config").splitlines()

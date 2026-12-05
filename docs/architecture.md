@@ -478,7 +478,7 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay, the limits and the real listener (177 tests with
+- `server/tests` drive rooms, the relay, the limits and the real listener (184 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's. `test_privacy.py` holds the logs
   to [what they may say](#privacy).

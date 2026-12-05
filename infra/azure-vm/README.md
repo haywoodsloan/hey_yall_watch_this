@@ -106,7 +106,10 @@ page's address. The first run takes about ten minutes, because the machine insta
 packages and Caddy gets its certificate; later runs take two or three.
 
 - **A deployment ends open rooms** only when the server's code or settings changed. A
-  change to the page alone restarts nothing.
+  change to the page alone restarts nothing: the machine compares the new release's server
+  files with those of the one it runs and, when they are the same, keeps running that one.
+  The script's last line says which (`server=`) and whether it restarted
+  (`room_server_restarted=`, `rooms_ended=`).
 - **State.** Terraform keeps `terraform.tfstate` in this folder. It is the only record of
   what was made, so every later deployment and `--destroy` runs from the same folder. It
   and `terraform.tfvars` are ignored by git; never commit them.
