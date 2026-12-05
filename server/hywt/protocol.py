@@ -15,7 +15,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 # Signaling protocol version. A client offering another version is told to reload.
-VERSION: int = 2
+VERSION: int = 3
 
 SIGNAL_PATH: str = "/ws"
 MEDIA_PATH: str = "/media"

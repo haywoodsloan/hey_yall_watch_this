@@ -335,3 +335,36 @@ test('a member who leaves takes the connection and what was known of reaching it
 	assert.deepEqual(two.peers.held(), []);
 	assert.ok(!one.peers.reachable(1), 'nobody connects to themselves');
 });
+
+test('a connection that loses its route is replaced after a few seconds, not blocked', async () => {
+	const one = await page(1), two = await page(2);
+	const channel = two.peers.open(1, '1:screen');
+	await deliver();
+	assert.equal(channel.readyState, 'open');
+	const [first, second] = FakeConnection.made;
+	const state = (connection, value) => {
+		connection.connectionState = value;
+		connection.onconnectionstatechange();
+	};
+	// A blip: the route comes back within LOST_MS, and nothing changes.
+	state(second, 'disconnected');
+	clock += two.peers.LOST_MS - 1;
+	two.peers.tick();
+	state(second, 'connected');
+	clock += two.peers.LOST_MS;
+	two.peers.tick();
+	assert.equal(two.peers.held().length, 1);
+	// Gone for good: both ends let go, the stream's channel closes, and the pair may try again.
+	const heard = ended(channel);
+	state(second, 'disconnected');
+	state(first, 'disconnected');
+	clock += two.peers.LOST_MS + 1;
+	two.peers.tick();
+	assert.deepEqual(sent(), ['2>1 bye']);
+	await deliver();
+	assert.equal(heard.closed, true);
+	assert.deepEqual(two.peers.held(), []);
+	assert.deepEqual(one.peers.held(), []);
+	assert.equal(two.peers.reachable(1), true);
+	assert.equal(one.peers.reachable(2), true);
+});

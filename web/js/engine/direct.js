@@ -7,14 +7,15 @@
 
 import {
 	NOMINAL, SHARE_STEP, TOTAL_SHARE, TOTAL_STEP, UPLOAD, bucket, holds, liftMove, loads, meter,
-	overloadMove, overloaded, shed, surplusMove, uploadOf,
+	overloadMove, overloaded, shed, surplusMove, uploadFor, uploadOf,
 } from './capacity.js';
 import {route} from './joins.js';
 import {ensure, open, reachable, rtc} from './peers.js';
 import {
 	ACCEPTED, AUDIO, CONFIG, FULL, KEY, LAYER, LAYERS, START, VIDEO, WIRE, fail, links, supported,
 } from './state.js';
-import {heardAbove, heardBelow, syncCaps} from './timing.js';
+import {rescueMove} from './rescue.js';
+import {heardAbove, heardBelow, lagging, syncCaps} from './timing.js';
 import {decoders, receive, watcher} from './watch.js';
 
 // A test may lower MAX_DIRECT and FAN_OUT (and with them SHARER_FAN_OUT) before this loads, so
@@ -35,12 +36,18 @@ export const sharerFanOut = (link) => (link.voice ? VOICE_DIRECT : SHARER_FAN_OU
 export const TREE = 6, TREE_ENTRY = 10, TREE_MAX = 32, TREE_MS = 1000, TREE_GAP = 250, TREE_RATE = 8;
 // An entry's flags: bit 0 (TAKES) takes more; with BALANCE, bit 1 (OWN_FULL) watches full
 // screen by its own choice, bit 2 (MOVABLE) follows the sharer's planned moves, and bits 3-5
-// are its measured upload's bucket (`bucket`, 0 unmeasured); with MOVES, bit 6 (DIRECT_MOVE)
-// follows one off the sharer as its direct viewer; 7 is reserved. A source offers BALANCE (4,
-// after LAYERS and SYNC) in ACCEPTED, a sharer MOVES (8) too, and a report to a source that did
-// not carries bit 0 alone, or no bit 6.
+// are the bucket of what its page's measured upload leaves this stream (`bucket` of
+// capacity.js's `uploadFor`, 0 unmeasured); with MOVES, bit 6 (DIRECT_MOVE)
+// follows one off the sharer as its direct viewer; and with BALANCE, bit 7 (WEAK): the stream
+// reaches this viewer late (its own word, `lagging`) or in fits and starts (its source's word,
+// `weak`, set on the entry as the report passes up), so nobody should watch through it. A
+// source offers BALANCE (4, after LAYERS and SYNC) in ACCEPTED, a sharer MOVES (8) too, and a
+// report to a source that did not carries bit 0 alone, or no bit 6.
 export const BALANCE = 4, MOVES = 8, TAKES = 1, OWN_FULL = 2, MOVABLE = 4, DIRECT_MOVE = 64;
-export const BALANCE_BITS = 0x3f;
+export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
+// A viewer stays weak in its source's eyes for WEAK_MS after its channel last fell behind.
+export const WEAK_MS = 5000;
+export const weak = (peer, now) => !!peer.slow || now - (peer.behindAt || -Infinity) < WEAK_MS;
 // Planned moves: a layer change counts once it has held SETTLE_MS, a viewer is weighed for the
 // peak once reported that long, the room moves at most one viewer every MOVE_GAP_MS, and a
 // moved viewer stays STAY_MS (capacity.js's OVER_MS and steps say when a move is due).
@@ -70,7 +77,17 @@ export const SIGNALS = 64, CONNECT_MS = 10000, LINGER_MS = 3000;
 // the relay's CACHE_BYTES, VIEWER_DROP_BYTES and MAX_LAYER_REQUESTS_PER_SECOND.
 export const CACHE = 1 << 20, DROP = 1 << 19, LAYER_RATE = 8;
 export const STUCK = 4 << 20, SLOW_MS = 4000;
+// A direct viewer is behind once its channel holds more than BEHIND_S seconds of its layer
+// unsent (`behindBytes`), between DROP / 2 and 4 x DROP: the relay's flat DROP is three seconds
+// of the world layer, long after a viewer has fallen out of step, and under half a second of a
+// 1440p60 full layer, which one large keyframe can pass on a link that is keeping up.
+export const BEHIND_S = 1.5;
 export {rtc};
+export const behindBytes = (link, index) => {
+	const bits = link.role === 'share' ? layerBits(link)[index]
+		: index ? Math.max(WORLD_BITS, link.inPeak || 0) : WORLD_BITS;
+	return Math.min(4 * DROP, Math.max(DROP / 2, bits / 8 * BEHIND_S));
+};
 export const outgoing = (link, to, signal, payload) => {
 	if (link.outbox.length < SIGNALS) link.outbox.push({to, signal, payload});
 };
@@ -118,12 +135,25 @@ export const dropPeer = (link, id, delay) => {
 	if (delay) setTimeout(() => release(peer.dc), delay);
 	else release(peer.dc);
 };
+// A viewer this link sent to the relay is not taken back for REFUSE_MS, twice as long each
+// time it happens again, up to MAX_REFUSE_MS: a connection that was bad for a while gets
+// another go, and one that is always bad is seldom tried.
+export const REFUSE_MS = 60000, MAX_REFUSE_MS = 960000;
+export const refuse = (link, id) => {
+	const last = link.refused.get(id), now = performance.now();
+	const wait = last ? Math.min(last.wait * 2, MAX_REFUSE_MS) : REFUSE_MS;
+	link.refused.set(id, {until: now + wait, wait});
+};
+export const refusing = (link, id) => {
+	const last = link.refused.get(id);
+	return !!last && performance.now() < last.until;
+};
 // The viewer hears why before its channel closes.
 export const demote = (link, peer) => {
 	if (peer.demoted) return;
 	peer.demoted = true;
 	peer.open = false;
-	link.refused.add(peer.id);
+	refuse(link, peer.id);
 	outgoing(link, peer.id, 'relay', {});
 	refresh(link);
 	setTimeout(() => { if (link.peers.get(peer.id) === peer) dropPeer(link, peer.id); }, LINGER_MS);
@@ -208,12 +238,13 @@ export const fanout = (link, bytes) => {
 	}
 	if (start) for (const peer of serving(link)) switchPeer(link, peer);
 	cacheIn(layer, bytes);
+	const most = start ? behindBytes(link, index) : 0;
 	for (const peer of serving(link)) {
 		if (peer.layer !== index) continue;
 		if (start) {
 			const backlog = peer.dc.bufferedAmount;
-			if (backlog <= DROP) peer.burst = 0;
-			const behind = backlog > DROP + peer.burst;
+			if (backlog <= most) peer.burst = 0;
+			const behind = backlog > most + peer.burst;
 			if (behind) peer.behindAt = now;
 			peer.slow = behind ? peer.slow || now : 0;
 			if (peer.slow && now - peer.slow > SLOW_MS) {
@@ -250,30 +281,36 @@ export const readTree = (peer, bytes) => {
 	return tree;
 };
 // A forwarder takes another viewer while it is live, below FAN_OUT, hearing its own source,
-// keeping up with those it has and, once its upload is measured, holding one more of what its
-// source sends it (`inBits`) within SAFE, so a weak uplink forwards to fewer; one falling behind
-// takes none until they catch up, one moving or held none until its stream returns, and the
-// leaf (a watch that takes no viewers) none.
+// keeping up with those it has and, once its page's upload is measured, holding one more of
+// what its source sends it (`inBits`) within SAFE of what that leaves this stream (`uploadFor`),
+// so a weak uplink, or one busy with other streams, forwards to fewer; one falling behind
+// takes none until they catch up, one moving or held none until its stream returns, one the
+// stream reaches late (`lagging`) none, and the leaf (a watch that takes no viewers) none.
 export const accepting = (link) => !link.leaf && link.reached && link.state === 'live'
-	&& link.peers.size < FAN_OUT && !link.holdSince
+	&& link.peers.size < FAN_OUT && !link.holdSince && !lagging(link)
 	&& !(link.beats && performance.now() - link.heardAt > QUIET_MS)
-	&& !serving(link).some((peer) => peer.slow || peer.dc.bufferedAmount > DROP)
-	&& holds(link.upload, (link.peers.size + 1) * (link.inBits || 0));
+	&& !serving(link).some((peer) => peer.slow
+		|| peer.dc.bufferedAmount > behindBytes(link, peer.layer || 0))
+	&& holds(uploadFor(link), (link.peers.size + 1) * (link.inBits || 0));
 // This viewer's report: itself, then its viewers' subtrees, up to TREE_MAX entries, with the
 // flags its source reads (`link.caps`, from ACCEPTED). `fullScreen` is the viewer's own choice;
 // streams.js follows a planned move (`_on_move`), a direct watch's too, so every page
 // viewer is MOVABLE and DIRECT_MOVE.
 export const treeBytes = (link) => {
 	const own = (accepting(link) ? TAKES : 0) | (link.fullScreen ? OWN_FULL : 0) | MOVABLE
-		| DIRECT_MOVE | bucket(link.upload) << UPLOAD;
+		| DIRECT_MOVE | bucket(uploadFor(link)) << UPLOAD | (lagging(link) ? WEAK : 0);
 	const bits = (link.caps & BALANCE ? BALANCE_BITS : TAKES)
 		| (link.caps & MOVES ? DIRECT_MOVE : 0);
 	const entries = [[0, 0, link.peers.size, own]], seen = new Set([0]);
+	const now = performance.now();
 	for (const peer of serving(link)) {
 		for (const entry of peer.tree || [[peer.id, 0, 0, 0]]) {
 			if (entries.length >= TREE_MAX || seen.has(entry[0]) || !seen.has(entry[1])) continue;
 			seen.add(entry[0]);
-			entries.push(entry);
+			// This source's word on its own viewer: its channel fell behind lately.
+			if (entry[0] === peer.id && weak(peer, now)) {
+				entries.push([entry[0], entry[1], entry[2], entry[3] | WEAK]);
+			} else entries.push(entry);
 		}
 	}
 	const bytes = new Uint8Array(4 + TREE_ENTRY * entries.length);
@@ -365,7 +402,7 @@ export const claim = (link, id, viewer, now) => {
 };
 // Planned moves (the balance spec's Moves and When), each TREE_MS on the sharer's page, at most
 // one every MOVE_GAP_MS: an overload move (`overloadMove`) once the sharer is `overloaded`;
-// else a surplus move (`surplusMove`), even while a choice settles or within MOVE_GAP_MS of
+// else a rescue (rescue.js's `rescueMove`: a viewer leaves a weak source); else a surplus move (`surplusMove`), even while a choice settles or within MOVE_GAP_MS of
 // another move, so the sharer returns to SHARER_FAN_OUT as soon as a forwarder has room;
 // else, while the full layer has chunks of its own, none while any
 // viewer's full-screen choice changed in the last SETTLE_MS; else a layer move (`layerMove`), a
@@ -380,13 +417,17 @@ export const balance = (link) => {
 	const nodes = new Map(), branches = [];
 	let deepest = 0;
 	for (const peer of serving(link)) {
-		const branch = {want: peer.want ? 1 : 0, size: 0, full: 0, slow: !!peer.slow};
+		const branch = {want: peer.want ? 1 : 0, size: 0, full: 0, slow: weak(peer, now)};
 		branches.push(branch);
 		for (const [id, parent, children, flags] of peer.tree || [[peer.id, 0, 0, 0]]) {
 			const up = parent ? nodes.get(parent) : null;
 			if (nodes.has(id) || (parent && (!up || up.branch !== branch))) continue;
 			const level = up ? up.level + 1 : 1;
-			const node = {id, parent, children, flags, branch, level, kids: []};
+			// `weak`: nobody should watch through it; `shaky`: it is weak, or watches through
+			// one that is, so nobody is moved under it either.
+			const frail = !!(flags & WEAK) || (!up && branch.slow);
+			const node = {id, parent, children, flags, branch, level, kids: [], weak: frail,
+				shaky: frail || (!!up && up.shaky)};
 			nodes.set(id, node);
 			if (up) up.kids.push(node);
 			branch.size++;
@@ -427,9 +468,9 @@ export const balance = (link) => {
 	const parents = new Map([...nodes.values()].map((node) => [node.id, node.parent]));
 	const room = {link, nodes, deepest, bits, sharer, seen, moved, now, parents};
 	Object.assign(room, loads(room));
-	const best = gap ? surplusMove(room) : (over ? overloadMove(room) : null) || surplusMove(room)
-		|| (settling ? null : (layers ? layerMove(room) : null) || peakMove(room)
-		|| liftMove(room));
+	const best = gap ? surplusMove(room) : (over ? overloadMove(room) : null) || rescueMove(room)
+		|| surplusMove(room) || (settling ? null : (layers ? layerMove(room) : null)
+		|| peakMove(room) || liftMove(room));
 	if (!best) return;
 	const {node, target} = best;
 	if (target) claim(link, target.id, node.id, now);
@@ -486,13 +527,13 @@ export const layerMove = ({link, nodes, deepest, bits, sharer, seen, moved, now,
 		const stays = (from.want && !from.full) || from.full > full ? 1 : 0;
 		const saved = branchNeeds(from) * from.size - stays * (from.size - size);
 		const left = sharer + bits[stays] - bits[branchNeeds(from)], own = full ? 1 : 0;
-		const places = link.peers.size < sharerFanOut(link) && holds(link.upload, left + bits[own])
+		const places = link.peers.size < sharerFanOut(link) && holds(uploadFor(link), left + bits[own])
 			? [{target: null, level: 0, load: 0, order: 0, saves: saved - (full ? size : 0),
 				misfit: 0, up: left + bits[own], to: 0}] : [];
 		for (const target of nodes.values()) {
 			const to = target.branch;
 			const load = target.children + pendingAt(link, target.id, now, parents);
-			if (to === from || to.slow || !(target.flags & TAKES) || load >= FAN_OUT
+			if (to === from || target.shaky || !(target.flags & TAKES) || load >= FAN_OUT
 				|| Math.max(rest, target.level + height) > deepest) continue;
 			const named = link.named.get(target.id), needs = branchNeeds(to);
 			const carries = needs || full ? 1 : 0;
@@ -538,12 +579,12 @@ export const peakMove = ({link, nodes, deepest, bits, sharer, seen, moved, now, 
 		const stays = (from.want && !from.full) || from.full > full ? 1 : 0;
 		if (node.level > 1 && bits[stays] !== rate) continue;
 		const places = node.level > 1 && link.peers.size < sharerFanOut(link)
-			&& holds(link.upload, sharer + rate)
+			&& holds(uploadFor(link), sharer + rate)
 			? [{target: null, id: 0, level: 0, load: 0, order: 0, carries: full ? 1 : 0}] : [];
 		for (const target of nodes.values()) {
 			const load = target.children + pendingAt(link, target.id, now, parents);
 			const needs = branchNeeds(target.branch);
-			if (inside.has(target.id) || target.id === node.parent || target.branch.slow
+			if (inside.has(target.id) || target.id === node.parent || target.shaky
 				|| !(target.flags & TAKES) || load >= FAN_OUT || bits[needs] !== rate) continue;
 			const named = link.named.get(target.id);
 			places.push({target, id: target.id, level: target.level, load,
@@ -575,7 +616,7 @@ export const asked = (link, from, blind, held) => {
 	if (link.waiting) link.waiting.delete(from);
 	const sharing = link.role === 'share';
 	const able = sharing ? !!link.worker : link.reached && link.state === 'live';
-	if (!rtc || !able || link.refused.has(from)
+	if (!rtc || !able || refusing(link, from)
 		|| (link.state !== 'connecting' && link.state !== 'live')) {
 		return outgoing(link, from, 'relay', {});
 	}
@@ -716,7 +757,7 @@ export const direct = (sharer, forwarded, options) => {
 	const link = watcher(options), now = performance.now();
 	Object.assign(link, {direct: true, sharer, stream: String((options && options.stream) || ''),
 		outbox: [], dc: null, attempt: 0, blind: false, answered: false, reached: false,
-		peers: new Map(), refused: new Set(),
+		peers: new Map(), refused: new Map(),
 		layers: [layerState(), layerState()], told: [0, 0], directBytes: 0, upstream: 0,
 		tree: false, leaf: false, reported: '', reportedAt: -Infinity, forwarded: !!forwarded,
 		orphan: '', heardAt: now, tickedAt: now, holdSince: 0, heldAt: -Infinity, beats: false,

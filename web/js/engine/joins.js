@@ -1,10 +1,10 @@
 // Where a sharer sends a viewer that offers: itself, forwarders, a wait, or the relay.
 // Ported from Untitled Friends Game (scripts/media/web_media_joins.gd).
 
-import {NOMINAL, holds, sharerBits, uploadOf} from './capacity.js';
+import {NOMINAL, holds, sharerBits, uploadFor, uploadOf} from './capacity.js';
 import {
 	CONNECT_MS, FAN_OUT, MAX_DEPTH, MAX_VIA, OWN_FULL, REJOIN_MS, SIGNALS, SLOW_MS, STAY_MS, TAKES,
-	WAIT_MS, claim, layerBits, maxDirect, pendingAt, serving, sharerFanOut,
+	WAIT_MS, WEAK, claim, layerBits, maxDirect, pendingAt, serving, sharerFanOut, weak,
 } from './direct.js';
 
 // The forwarders a sharer names for a viewer, from its direct viewers' reports, ranked as the
@@ -15,8 +15,9 @@ import {
 // counting those named in the last PENDING_MS) and the longest since named, so later viewers go
 // round-robin. A branch carries the layer its direct viewer gets; a viewer counts as in-world
 // unless a report says it, or one it serves, watches full screen. A forwarder that is full, or
-// not reported yet, is a last resort. A slow direct
-// viewer's subtree is passed over, as is the asking viewer's own. Without reports (a room
+// not reported yet, is a last resort. A weak viewer's subtree is passed over (one the sharer's
+// own channel to fell behind lately, or whose report sets WEAK), as is the asking viewer's
+// own. Without reports (a room
 // without `media_tree`) every direct viewer is a forwarder with none of its own.
 // A strict call (with a slot to `spare`) names only reported forwarders with room down to
 // MAX_DEPTH whose bucket holds the viewer too; `route` places the viewer elsewhere only when
@@ -49,7 +50,7 @@ export const forwarders = (link, from, spare) => {
 				continue;
 			}
 			deepest = Math.max(deepest, level);
-			if (parent ? blocked.has(parent) : peer.slow) {
+			if ((parent ? blocked.has(parent) : weak(peer, now)) || flags & WEAK) {
 				blocked.add(id);
 				continue;
 			}
@@ -90,7 +91,7 @@ export const soon = (link, from) => {
 	for (const peer of serving(link)) {
 		for (const [id, parent, children, flags] of peer.tree || []) {
 			reported.add(id);
-			if (peer.slow || id === from || depth.has(id)
+			if (weak(peer, now) || flags & WEAK || id === from || depth.has(id)
 				|| (parent && !depth.has(parent))) continue;
 			const level = parent ? depth.get(parent) + 1 : 1, took = link.took && link.took.get(id);
 			depth.set(id, level);
@@ -119,7 +120,7 @@ export const soon = (link, from) => {
 export const route = (link, from, waited, back, blind) => {
 	const bits = layerBits(link), now = performance.now();
 	const spare = link.peers.size < maxDirect(link)
-		&& holds(link.upload, sharerBits(link, bits) + bits[0]);
+		&& holds(uploadFor(link), sharerBits(link, bits) + bits[0]);
 	const held = link.waiting ? link.waiting.size : 0;
 	if (blind) {
 		const named = forwarders(link, from, back);

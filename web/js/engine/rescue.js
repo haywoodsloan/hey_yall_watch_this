@@ -1,0 +1,46 @@
+// The move that takes a viewer out from under a weak source.
+
+import {holds, uploadFor, uploadOf} from './capacity.js';
+import {
+	FAN_OUT, MAX_DEPTH, MOVABLE, SETTLE_MS, TAKES, branchNeeds, pendingAt, sharerFanOut, subtree,
+} from './direct.js';
+
+// A rescue, each TREE_MS on the sharer's page once no overload move is due: a viewer whose
+// source is weak (the stream reaches that source late, or in fits and starts: direct.js's
+// WEAK, or the sharer's own word on a direct viewer) moves, with its own viewers, to a source
+// that is not weak and watches through none that is. The weak viewer keeps watching where it
+// is, with nobody behind it. The viewer moved is one whose report sets MOVABLE, reported for
+// SETTLE_MS and not moved lately, and its place a forwarder with room whose bucket holds what
+// it would then send, or a free direct slot below SHARER_FAN_OUT, wherever the sharer's
+// upload holds what the move adds to it and the tree stays within MAX_DEPTH. Of several, the
+// one bringing the most viewers along goes first; ties go to the fewest levels, the
+// shallowest place, the least loaded, then round-robin.
+export const rescueMove = ({link, nodes, bits, sharer, seen, moved, now, parents}) => {
+	const rank = (one, other) => other.size - one.size || one.levels - other.levels
+		|| one.level - other.level || one.load - other.load || one.order - other.order;
+	let best = null;
+	for (const node of nodes.values()) {
+		const source = node.parent ? nodes.get(node.parent) : null;
+		if (!source || !source.weak || !(node.flags & MOVABLE) || moved.has(node.id)
+			|| now - seen.get(node.id).since < SETTLE_MS) continue;
+		const {inside, height, full, rest, size} = subtree(node, nodes), own = full ? 1 : 0;
+		const places = link.peers.size < sharerFanOut(link)
+			&& holds(uploadFor(link), sharer + bits[own])
+			? [{target: null, level: 0, load: 0, order: 0, levels: Math.max(rest, height)}] : [];
+		for (const target of nodes.values()) {
+			const load = target.children + pendingAt(link, target.id, now, parents);
+			const needs = branchNeeds(target.branch), carries = needs || full ? 1 : 0;
+			const levels = Math.max(rest, target.level + height);
+			if (inside.has(target.id) || target.shaky || !(target.flags & TAKES) || load >= FAN_OUT
+				|| levels > MAX_DEPTH || !holds(uploadOf(target.flags), (load + 1) * bits[carries])
+				|| (carries > needs && !holds(uploadFor(link), sharer + bits[1] - bits[0]))) continue;
+			const named = link.named.get(target.id);
+			places.push({target, level: target.level, load, order: named ? named.order : 0, levels});
+		}
+		for (const place of places) {
+			Object.assign(place, {node, size});
+			if (!best || rank(place, best) < 0) best = place;
+		}
+	}
+	return best;
+};

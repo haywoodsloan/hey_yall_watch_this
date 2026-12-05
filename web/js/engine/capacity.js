@@ -5,16 +5,65 @@ import {
 	DIRECT_MOVE, FAN_OUT, LEAVE, LEAVE_MS, MAX_DEPTH, MOVABLE, MOVE_GAP_MS, SETTLE_MS, TAKES,
 	TREE_MS, branchNeeds, control, deliver, dropPeer, pendingAt, serving, sharerFanOut, subtree,
 } from './direct.js';
+import {links} from './state.js';
 
 // A measured upload (`meter`) carries at most SAFE of itself (`holds`); an unmeasured peer is
 // weighed against NOMINAL bits a second. UPLOAD is the report's bucket shift (bits 3-5).
 export const SAFE = 0.8, NOMINAL = 10000000, UPLOAD = 3;
+// One uplink carries everything a page sends, its own shares and each stream it passes on, so
+// its upload is measured once, for the page (the game measured each link by itself, having
+// one stream): `upload` in bits a second, 0 until measured; `held`, the most the page was
+// seen to send. A measure nothing has confirmed for `calm` ms lifts (`lift`).
+export const page = {upload: 0, held: 0, limitedAt: -Infinity, fadedAt: -Infinity, liftedAt: 0,
+	lifting: false, calm: 0, shedAt: -Infinity};
+// A limited window fades what was held before by FADE, so an uplink that got worse is believed
+// within seconds. A link's need, as the page's other links see it, is its highest rate
+// lately, fading OUT_FADE a window. A measure lifts LIFT a second once CALM_MS have gone by
+// without a limited window, up to TOP (the highest bucket, as good as unmeasured), so an
+// uplink that was weak only for a while gets its viewers back; one limited again after
+// lifting waits twice as long the next time, up to MAX_CALM_MS, so an uplink that really is
+// weak is seldom tried.
+export const FADE = 0.9, OUT_FADE = 0.9, LIFT = 0.03, TOP = 64000000;
+export const CALM_MS = 30000, MAX_CALM_MS = 480000;
+page.calm = CALM_MS;
+// Starts the page's measure over, as a new page would.
+export const forget = () => Object.assign(page, {upload: 0, held: 0, limitedAt: -Infinity,
+	fadedAt: -Infinity, liftedAt: 0, lifting: false, calm: CALM_MS, shedAt: -Infinity});
+// What the page's links drained in their last windows, together.
+const sending = () => {
+	let sum = 0;
+	for (const link of links.values()) if (link.peers) sum += link.outBits || 0;
+	return sum;
+};
+// Whether the window since `since` was limited by this page's uplink: every viewer `link`
+// serves fell behind in it. One viewer alone says as much only where nobody else the page
+// sends pictures to kept up: beside viewers who did, the trouble is that viewer's own.
+const limited = (link, open, since) => {
+	if (!open.every((peer) => peer.behindAt > since)) return false;
+	if (open.length > 1) return true;
+	for (const other of links.values()) {
+		if (other === link || !other.peers || other.voice) continue;
+		if (serving(other).some((peer) => !(peer.behindAt > since))) return false;
+	}
+	return true;
+};
+const lift = (now) => {
+	if (!page.upload || now - page.limitedAt < page.calm) {
+		page.liftedAt = now;
+		return;
+	}
+	const seconds = (now - page.liftedAt) / 1000;
+	if (seconds <= 0) return;
+	page.liftedAt = now;
+	page.lifting = true;
+	page.upload = Math.min(TOP, page.upload * (1 + LIFT) ** seconds);
+};
 // The balance spec's Capacity, each TREE_MS for a link serving viewers: the window's rate is
 // what its channels drained (bytes handed to them less their backlogs' growth), and `inBits`
-// what its own source sent it. A window in which every viewer it serves fell behind (`fanout`)
-// is limited: `upload` becomes the larger of its rate and the most a window with nobody behind
-// drained (`held`), and a later window draining more raises it. Never limited, it stays 0
-// (unmeasured), so only an uplink that could not keep up is ever weighed as weak.
+// what its own source sent it. In a `limited` window the page's upload becomes what all its
+// links drained together, or what is still held of the most they ever did if that is more; a
+// later window draining more raises it. Never limited, it stays 0 (unmeasured), so only an
+// uplink that could not keep up is ever weighed as weak.
 export const meter = (link) => {
 	if (!link.peers) return;
 	const now = performance.now(), last = link.meter;
@@ -31,13 +80,43 @@ export const meter = (link) => {
 	const seconds = (now - last.at) / 1000;
 	const rate = Math.max(0, link.directBytes - last.sent - grew) * 8 / seconds;
 	link.inBits = (got - last.got) * 8 / seconds;
+	link.inPeak = Math.max(link.inBits, (link.inPeak || 0) * OUT_FADE);
+	link.outBits = rate;
+	link.out = Math.max(rate, (link.out || 0) * OUT_FADE);
+	lift(now);
 	if (!open.length) return;
-	if (open.every((peer) => peer.behindAt > last.at)) {
-		link.upload = Math.max(rate, link.held || 0);
+	const total = sending();
+	if (limited(link, open, last.at)) {
+		if (now - page.fadedAt >= TREE_MS) {
+			page.held *= FADE;
+			page.fadedAt = now;
+		}
+		page.held = Math.max(page.held, total);
+		if (page.lifting) page.calm = Math.min(page.calm * 2, MAX_CALM_MS);
+		page.lifting = false;
+		page.upload = page.held;
+		page.limitedAt = now;
 	} else {
-		link.held = Math.max(link.held || 0, rate);
-		if (link.upload && rate > link.upload) link.upload = rate;
+		page.held = Math.max(page.held, total);
+		if (page.upload && total > page.upload) page.upload = total;
 	}
+};
+// What `link` may send of the page's measured upload, in bits a second: all of it but what
+// the page's other links need (`out`). The page's own shares come first: a share makes room
+// only for the page's other shares, and a stream passed on for someone else fits in what is
+// left. 0 while the page is unmeasured, and never 0 once it is, but for a voice: it is too
+// small to be worth holding back, so it is never weighed (its bits still count against the
+// rest).
+export const uploadFor = (link) => {
+	if (!page.upload || link.voice) return 0;
+	let others = 0;
+	for (const other of links.values()) {
+		if (other === link || !other.peers || (link.role === 'share' && other.role !== 'share')) {
+			continue;
+		}
+		others += other.out || 0;
+	}
+	return Math.max(1, page.upload - others);
 };
 // Whether a measured upload carries `bits` a second within SAFE; an unmeasured one (0) does.
 export const holds = (upload, bits) => !upload || bits <= SAFE * upload;
@@ -66,7 +145,7 @@ export const OVER_MS = 5000, TOTAL_STEP = 1000000, TOTAL_SHARE = 0.1, SHARE_STEP
 // is FAN_OUT / SHARER_FAN_OUT of that: with no stream in, its SHARER_FAN_OUT streams weigh as a
 // forwarder's FAN_OUT.
 export const loads = ({link, nodes, bits, sharer, now, parents}) => {
-	const own = NOMINAL * FAN_OUT / ((link.upload || NOMINAL) * sharerFanOut(link));
+	const own = NOMINAL * FAN_OUT / ((uploadFor(link) || NOMINAL) * sharerFanOut(link));
 	const up = new Map([[0, sharer]]), weight = new Map([[0, own]]);
 	let total = sharer;
 	for (const node of nodes.values()) {
@@ -80,7 +159,7 @@ export const loads = ({link, nodes, bits, sharer, now, parents}) => {
 // Whether the sharer's measured upload has carried what it sends (`sharer`) past SAFE for
 // OVER_MS.
 export const overloaded = (link, sharer, now) => {
-	if (holds(link.upload, sharer)) link.overSince = 0;
+	if (holds(uploadFor(link), sharer)) link.overSince = 0;
 	else link.overSince = link.overSince || now;
 	return !!link.overSince && now - link.overSince >= OVER_MS;
 };
@@ -110,13 +189,13 @@ export const overloadMove = ({link, nodes, bits, sharer, seen, moved, now, paren
 			const cap = uploadOf(target.flags), levels = Math.max(rest, target.level + height);
 			const up = sharer - rate + bits[carries] - bits[needs];
 			const misfit = bits[needs] === rate && bits[carries] === rate ? 0 : 1;
-			if (inside.has(target.id) || target.branch.slow || !(target.flags & TAKES)
+			if (inside.has(target.id) || target.shaky || !(target.flags & TAKES)
 				|| (fit && misfit)
 				|| load >= FAN_OUT || levels > MAX_DEPTH || up >= sharer
 				|| !holds(cap, (load + 1) * bits[carries])) continue;
 			const named = link.named.get(target.id);
 			const place = {node, target, levels, up, size, level: target.level,
-				over: holds(link.upload, up) ? 0 : 1, share: (load + 1) / (cap || NOMINAL),
+				over: holds(uploadFor(link), up) ? 0 : 1, share: (load + 1) / (cap || NOMINAL),
 				misfit, order: named ? named.order : 0};
 			if (!best || rank(place, best) < 0) best = place;
 		}
@@ -152,7 +231,7 @@ export const liftMove = ({link, nodes, deepest, bits, seen, moved, now, parents,
 		}
 		const load = node.children + pendingAt(link, node.id, now, parents);
 		const rate = bits[branchNeeds(node.branch)], cap = uploadOf(node.flags);
-		if (node.level > deepest - 2 || node.branch.slow || !(node.flags & TAKES)) continue;
+		if (node.level > deepest - 2 || node.shaky || !(node.flags & TAKES)) continue;
 		let room = 0;
 		while (load + room < FAN_OUT && holds(cap, (load + room + 1) * rate)) room++;
 		free[kind(node.branch)] += room;
@@ -169,23 +248,25 @@ export const liftMove = ({link, nodes, deepest, bits, seen, moved, now, parents,
 	}
 	return null;
 };
-// A forwarder whose measured upload has carried its viewers past SAFE for OVER_MS lets one go,
-// the one bringing the fewest viewers, then the newest, as when it leaves (LEAVE, then its
-// channel closes): it re-attaches through the sharer, which places it by the objective, a
-// level deeper only where the shallower places are past SAFE. Another may go OVER_MS later.
+// A forwarder whose share of the page's measured upload (`uploadFor`) has carried its viewers
+// past SAFE for OVER_MS lets one go, the one bringing the fewest viewers, then the newest, as
+// when it leaves (LEAVE, then its channel closes): it re-attaches through the sharer, which
+// places it by the objective, a level deeper only where the shallower places are past SAFE.
+// Another may go OVER_MS later, from whichever of the page's links is then still over: one
+// viewer at a time for the whole page, which then sees what that freed.
 export const shed = (link) => {
 	if (link.role !== 'watch') return;
 	const open = serving(link), now = performance.now();
-	if (!open.length || holds(link.upload, open.length * (link.inBits || 0))) {
+	if (!open.length || holds(uploadFor(link), open.length * (link.inBits || 0))) {
 		link.shedSince = 0;
 		return;
 	}
 	link.shedSince = link.shedSince || now;
-	if (now - link.shedSince < OVER_MS) return;
+	if (now - link.shedSince < OVER_MS || now - page.shedAt < OVER_MS) return;
 	const size = (peer) => (peer.tree ? peer.tree.length : 1);
 	const peer = open.reduce((one, other) => (size(other) < size(one)
 		|| (size(other) === size(one) && other.since > one.since) ? other : one));
 	deliver(link, peer, control(LEAVE, 0));
 	dropPeer(link, peer.id, LEAVE_MS);
-	link.shedSince = now;
+	link.shedSince = page.shedAt = now;
 };

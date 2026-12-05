@@ -3,9 +3,9 @@
 // and a return that falls back to the relay within STAY_MS, double that dwell, up to
 // MAX_DWELL_MS; a return that lasted starts afresh. Probes go on for as long as the share
 // does: the relay is the server's bandwidth, a probe is four small signals, and the server's
-// budget for a pair's signals comes back faster than the longest dwell spends it. None is
-// made once the sharer turned one away (`refused`: a sharer that never serves this viewer
-// directly).
+// budget for a pair's signals comes back faster than the longest dwell spends it. A sharer
+// that turns one away (it sent this viewer to the relay for falling behind, and takes it back
+// only after a while: engine/direct.js's REFUSE_MS) is not asked again for REFUSED_MS.
 //
 // Once due (`check`), a live relay watch tells the sharer it is coming back (`relay`, so the
 // sharer holds the ask for a slot) and asks it for the probe, a muted direct watch beside the
@@ -20,6 +20,7 @@
 import {engine} from './engine/index.js';
 
 export const DWELL_MS = 10000, STAY_MS = 60000, MAX_DWELL_MS = 160000;
+export const REFUSED_MS = 60000;
 // How long the sharer may hold a probe's ask, unanswered, until a slot frees (the sharer's
 // page forgets it after its RETURN_MS, 35 s).
 export const HOLD_MS = 30000;
@@ -118,8 +119,9 @@ export class Return {
 			this.drop(false);
 			this.next(now);
 		} else if (kind === 'relay' || kind === 'end') {
-			if (kind === 'relay' && !this.forwarded) this.refused = true;
+			const turnedAway = kind === 'relay' && !this.forwarded;
 			this.fail(now, false);
+			if (turnedAway) this.at = Math.max(this.at, now + REFUSED_MS);
 		} else {
 			if (kind === 'accept' && !this.forwarded) {
 				this.answered = true;

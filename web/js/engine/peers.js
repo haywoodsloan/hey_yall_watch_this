@@ -15,9 +15,13 @@
 // CONNECT_MS (less than a watch waits for its stream, so the watch learns why it got none), or
 // failed before it did, blocks its pair for BLOCK_MS, doubling up to MAX_BLOCK_MS, and the
 // next one that forms clears that. One with no stream on it for IDLE_MS is closed, and says so
-// (`bye`).
+// (`bye`). One that formed and then lost its route (the browser's `disconnected`) has LOST_MS
+// to find it again before it is closed the same way, unblocked, so the streams on it start
+// over on a new connection at once: left alone, a browser takes half a minute to call it
+// failed.
 
 export const CONNECT_MS = 7000, IDLE_MS = 30000, BLOCK_MS = 15000, MAX_BLOCK_MS = 240000;
+export const LOST_MS = 3000;
 // The channel the offerer makes so that its offer has something to carry.
 export const CONTROL = 'hywt';
 export const rtc = typeof RTCPeerConnection === 'function';
@@ -87,7 +91,7 @@ const make = (id, call) => {
 	const now = performance.now();
 	const pair = {id, pc, session: 0, offers: me < id, state: 'connecting', answered: false,
 		described: false, early: [], channels: new Set(), control: null, since: now,
-		idleSince: now};
+		idleSince: now, lostAt: 0};
 	pairs.set(id, pair);
 	const live = () => pairs.get(id) === pair;
 	pc.onicecandidate = (event) => {
@@ -111,7 +115,10 @@ const make = (id, call) => {
 		if (!live()) return;
 		if (pc.connectionState === 'connected') {
 			pair.state = 'open';
+			pair.lostAt = 0;
 			blocked.delete(id);
+		} else if (pc.connectionState === 'disconnected') {
+			pair.lostAt = pair.lostAt || performance.now();
 		} else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
 			close(pair, pair.state !== 'open');
 		}
@@ -209,12 +216,14 @@ export const inbound = (from, kind, body) => {
 		else if (pair.early.length < 64) pair.early.push(found);
 	}
 };
-// Each tick: a connection that never formed is given up, blocking its pair for a while, and
-// one that has carried no stream for IDLE_MS is closed.
+// Each tick: a connection that never formed is given up, blocking its pair for a while; one
+// that lost its route LOST_MS ago is closed; and so is one that has carried no stream for
+// IDLE_MS.
 export const tick = () => {
 	const now = performance.now();
 	for (const pair of [...pairs.values()]) {
 		if (pair.state !== 'open' && now - pair.since > CONNECT_MS) close(pair, true);
+		else if (pair.lostAt && now - pair.lostAt > LOST_MS) close(pair, false);
 		else if (pair.channels.size) pair.idleSince = now;
 		else if (now - pair.idleSince > IDLE_MS) close(pair, false);
 	}

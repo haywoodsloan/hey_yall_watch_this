@@ -166,7 +166,8 @@ style) is why workers and the audio worklet are separate files.
   it to. A pair whose connection does not form in seven seconds is not tried again for 15
   seconds, doubling up to four minutes, so every stream between them goes another way at
   once instead of each finding out for itself. A connection nothing has used for 30
-  seconds is closed.
+  seconds is closed, and one that loses its route has three seconds to find it again before
+  it is closed and made anew: left alone, a browser takes half a minute to call it failed.
 - **Direct links** (`direct.js`, `joins.js`, `capacity.js`). A viewer asks the sharer for
   the stream and, once accepted, opens its channel. A sharer serves three viewers itself;
   beyond that it names viewers that are keeping up, and newcomers connect to one of those
@@ -176,6 +177,26 @@ style) is why workers and the audio worklet are separate files.
   another and keeps its picture. A viewer that cannot connect to the sharer says so, and
   is named forwarders it may be able to reach instead, so the server's relay is only for
   someone who can reach nobody that has the stream.
+- **One upload per person** (`capacity.js`). Everything a page sends leaves by one uplink:
+  its own screen and voice, and each stream it passes on. So the upload is measured once,
+  for the page, as what all its links sent together in a second when the viewers of one of
+  them all fell behind (one slow viewer beside others keeping up is that viewer's own
+  trouble, and measures nothing). Each stream is then allowed what the page's other streams
+  do not need, the page's own shares first: a forwarder tells each sharer only what it has
+  left for that stream, takes no viewer it cannot carry, and when the page is over lets go
+  of one passed-on viewer at a time, never one of its own. A measure fades when the uplink
+  proves worse, and one that nothing has confirmed for 30 seconds lifts again, so a
+  connection that was bad for a while gets its viewers back; found wanting again, it waits
+  twice as long before the next try, up to eight minutes.
+- **Slow and late connections** (`direct.js`, `rescue.js`). A viewer counts as behind once
+  a second and a half of its layer is waiting to be sent to it. Nobody should watch
+  through a viewer the stream reaches in fits and starts, or more than 300 ms late, so
+  such a viewer is marked weak in the tree: by its source, which sees its channel back up,
+  or by itself, from the lag it already measures to stay in step. A weak viewer keeps
+  watching, but no newcomer is sent to it, no planned move puts anyone under it, and the
+  sharer moves the viewers it already has, with theirs, to a healthy place (a rescue, one
+  every five seconds). A viewer sent to the relay for falling behind is taken back after a
+  minute, twice as long each time it happens again, instead of never.
 - **Voices** are small, so a microphone skips the tree: its sharer sends it straight to
   every listener, with a shorter playback delay.
 - **Fallback.** A viewer that cannot get the stream from the sharer or a forwarder within
@@ -413,7 +434,8 @@ code. None of the game's UI came across.
   to [what they may say](#privacy).
 - `tests/web/unit` cover the pure modules with `node --test`: the key exchange played
   between pages over a message hub, the one connection two members share played the same
-  way over a stand-in for WebRTC, the cryptography, generated passwords, the grid, quality
+  way over a stand-in for WebRTC, the page's one upload measure, weak viewers and the
+  moves that rescue theirs, the cryptography, generated passwords, the grid, quality
   stepping, the playback timing maths, the relay badge's words and which browsers count as
   Chromium.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
@@ -427,6 +449,10 @@ code. None of the game's UI came across.
   keyboard), and a page that gives Firefox's name being kept from sharing a screen while it
   still watches and talks. That page is still Chromium underneath, so the tests show what
   the site decides, not that Firefox itself can decode a stream or send a microphone.
+
+The tree's reactions to a weak uplink, a slow viewer or a lost route are tested with
+stand-ins for the channels and the clock, and the browser tests run on one machine where
+nothing is ever slow: none of it has been tried yet on a real slow or lossy network.
 
 Four globals exist only for those tests: `__hywtTest` (the page exposes its room),
 `__hywtMediaDirectLimit` and `__hywtMediaForwardLimit` (lower the fan-out so a small room

@@ -204,6 +204,18 @@ export const heardBelow = (link, peer, bytes) => {
 	}
 	return true;
 };
+// Whether the stream reaches this watch too late for it to pass on: its need (the lag its
+// sharer is told of, sync.js's `syncNeed`) is past WEAK_NEED_MS while its TIME is fresh.
+// Whoever watched through it would get the stream later still, past any delay the room can
+// share (SYNC_MAX_MS).
+export const WEAK_NEED_MS = 300;
+export const lagging = (link) => {
+	const state = link.timing;
+	if (!SYNC_ON || !state || !state.steer || !state.time
+		|| wallNow() - state.time.at > TIME_AGE_MS) return false;
+	const need = syncNeed(state.steer);
+	return need !== null && need > WEAK_NEED_MS;
+};
 // The tick's `sync_ms`: a share's delay once it sent TIME; a watch's clock error bound while
 // its TIME is fresh; -1 otherwise.
 export const syncStatus = (link) => {
