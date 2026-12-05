@@ -57,8 +57,11 @@ try {
 // The end-to-end tests read the room through this; nothing else sets it.
 if (globalThis.__hywtTest) globalThis.__hywtTest.room = () => room;
 
-const frame = () => {
-	if (room) room.show();
+const frame = (now) => {
+	if (room) {
+		room.show();
+		view.frame(now);
+	}
 	requestAnimationFrame(frame);
 };
 requestAnimationFrame(frame);

@@ -13,7 +13,9 @@ talk, and share a screen of their own.
   looks like the sharer's own monitor. Move the pointer to the bottom edge for the controls
   or to the right side for the people; on a touch screen, tap.
 - **Sound, separately.** A sharer chooses whether the sound of what they share goes out with
-  the picture, and separately whether their microphone is on. Viewers can talk too.
+  the picture, and separately whether their microphone is on. Viewers can talk too. A
+  microphone's icon fills with how loud it is, so you can see who is talking and that your
+  own is being sent.
 - **Your own mix.** Mute anyone, or set each screen's and each microphone's volume from 0% to
   500%.
 - **See your own screen, or don't.** A sharer chooses whether their own screen shows as a

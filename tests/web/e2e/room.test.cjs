@@ -4,8 +4,8 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
-	asFirefox, create, fakeTabWithSound, join, launch, loudness, person, pictured, room, sleep,
-	startServer, watches, watching,
+	asFirefox, create, fakeMic, fakeTabWithSound, join, launch, loudness, person, pictured, room,
+	sleep, startServer, watches, watching,
 } = require('./helpers.cjs');
 
 let server, browser;
@@ -34,6 +34,24 @@ const tipText = (page) => page.evaluate(() => {
 const fades = (page, selector, value) => page.waitForFunction(([which, wanted]) =>
 	Number(getComputedStyle(document.querySelector(which)).opacity) === wanted, [selector, value]);
 const classes = (page) => page.evaluate(() => [...document.getElementById('room').classList]);
+// How full a microphone icon is drawn, 0 (empty) to 1 (full): the toolbar's own, or with a
+// name the one beside it in the people panel. Null where there is no such icon.
+const micFill = (who) => {
+	const row = !who ? document.getElementById('tool-mic')
+		: [...document.querySelectorAll('.person')].find((each) =>
+			each.querySelector('.person-name').textContent.startsWith(who));
+	const fill = row && row.querySelector('.mic-fill');
+	return fill ? Number(fill.getAttribute('height')) / 11 : null;
+};
+// Waits until that icon is filled between `low` and `high`, and returns how full it is.
+const micFilled = async (page, who, low, high) => {
+	let fill = null;
+	for (const until = Date.now() + 5000; Date.now() < until; await sleep(50)) {
+		fill = await page.evaluate(micFill, who);
+		if (fill !== null && fill >= low && fill <= high) return fill;
+	}
+	return assert.fail(`${who || 'the toolbar'}'s microphone is ${fill} full, not ${low} to ${high}`);
+};
 const scene = (name, run) => test(name, async () => {
 	try {
 		await run();
@@ -86,6 +104,11 @@ scene('a shared screen reaches a viewer peer to peer, sealed, and is drawn', asy
 		const tile = document.querySelector('.tile.mine');
 		return tile && /1 person watching/.test(tile.textContent);
 	});
+	// A screen's corners are square, so a shared one's are too: the viewer's and the sharer's.
+	for (const page of [ben.page, ana.page]) {
+		assert.equal(await page.evaluate(() =>
+			getComputedStyle(document.querySelector('.tile-frame')).borderRadius), '0px');
+	}
 	// Nothing goes through the server, so nobody is shown the relay badge.
 	assert.deepEqual(await relayBadges(ben.page), []);
 	assert.deepEqual(await relayBadges(ana.page), []);
@@ -333,6 +356,48 @@ scene('anyone can talk: a microphone is heard, muted and turned up to 500%', asy
 	// Turning the microphone off takes its controls away.
 	await ben.page.click('#tool-mic');
 	await ana.page.waitForFunction(() => !document.querySelector('.person-row'));
+});
+
+scene('a microphone\'s icons fill with how loud it is, for its owner and for the room', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code, init: fakeMic});
+	await join(ben.page, 'Ben');
+	// A microphone that is off has an empty icon in the toolbar and none in the people panel.
+	assert.equal(await micFilled(ben.page, '', 0, 0), 0);
+	assert.equal(await ben.page.locator('.person .mic-fill').count(), 0);
+	await ben.page.click('#tool-mic');
+	await watches(ana.page, 'Ben', 'mic');
+	const everywhere = [[ben.page, ''], [ben.page, 'Ben'], [ana.page, 'Ben']];
+	const voice = (gain) => ben.page.evaluate((value) => { window.__hywtVoice.value = value; }, gain);
+	// A loud voice fills most of the icon: his own in the toolbar and beside his name, as the
+	// room is sent it, and Ana's beside his name, as it reaches her.
+	const loud = [];
+	for (const [page, where] of everywhere) loud.push(await micFilled(page, where, 0.75, 0.95));
+	// A quiet one fills less of each, and silence empties them, with the microphone still on.
+	await voice(0.02);
+	for (const [index, [page, where]] of everywhere.entries()) {
+		assert.ok(await micFilled(page, where, 0.2, 0.45) < loud[index]);
+	}
+	await voice(0);
+	for (const [page, where] of everywhere) await micFilled(page, where, 0, 0);
+	assert.equal(await ben.page.getAttribute('#tool-mic', 'aria-pressed'), 'true');
+	// Ana's own microphone is off: nothing of Ben's shows on her toolbar.
+	await voice(0.25);
+	await micFilled(ana.page, 'Ben', 0.75, 0.95);
+	assert.equal(await micFilled(ana.page, '', 0, 0), 0);
+	// A voice she mutes is not received, so its icon stays empty for her while his own fills.
+	const mute = ana.page.locator('.person', {hasText: 'Ben'}).locator('.person-row .icon-button');
+	await mute.click();
+	await micFilled(ana.page, 'Ben', 0, 0);
+	await micFilled(ben.page, '', 0.75, 0.95);
+	await mute.click();
+	await micFilled(ana.page, 'Ben', 0.75, 0.95);
+	// Turning the microphone off empties the toolbar's icon at once and takes the others away.
+	await ben.page.click('#tool-mic');
+	assert.equal(await micFilled(ben.page, '', 0, 0), 0);
+	await ana.page.waitForFunction(() => !document.querySelector('.person .mic-fill'));
+	assert.equal(await ben.page.locator('.person .mic-fill').count(), 0);
 });
 
 scene('several screens tile the stage, and each can be hidden and shown', async () => {

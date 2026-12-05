@@ -1,13 +1,14 @@
 // What this member shares: a screen, window or tab from the browser's own picker, with its
 // sound where the browser offers it, and a microphone. Each capture is an item the engine's
-// share takes: {kind, el, source, stream, box}.
+// share takes: {kind, el, source, stream, box}. A microphone's also has a `gauge`, which says
+// how loud it is (engine/audio.js's `loudness`).
 //
 // A screen's picture plays in a muted <video> (the local preview, and the engine's fallback
 // source), and its sound feeds only the encoder, never the speakers: the program already
 // plays here. Ending its tracks, as the browser's own "Stop sharing" does, ends the share.
 // Adapted from Untitled Friends Game (scripts/media/web_local_media.gd).
 
-import {audioContext} from './engine/audio.js';
+import {audioContext, gauge} from './engine/audio.js';
 import {pickBox} from './engine/ladder.js';
 
 export const canShareScreen = () => !!navigator.mediaDevices
@@ -32,6 +33,12 @@ const sourceOf = (track) => {
 	} catch (e) {
 		return null;
 	}
+};
+const gaugeOf = (source) => {
+	if (!source) return null;
+	const node = gauge(source.context);
+	source.connect(node);
+	return node;
 };
 const ended = (capture) => () => {
 	if (capture.stopped) return;
@@ -109,12 +116,14 @@ export const captureMic = async () => {
 		video: false,
 	});
 	const track = stream.getAudioTracks()[0] || null;
+	const source = sourceOf(track);
 	const capture = {
 		kind: 'audio',
 		el: null,
 		stream,
 		box: null,
-		source: sourceOf(track),
+		source,
+		gauge: gaugeOf(source),
 		label: String((track && track.label) || 'Microphone').slice(0, 80),
 		hasSound: !!track,
 		stopped: false,

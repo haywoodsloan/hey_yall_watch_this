@@ -6,7 +6,7 @@
 import {captureMic, captureScreen} from './capture.js';
 import {MEDIA_URL, SIGNAL_URL} from './config.js';
 import {newIdentity, passwordKeys} from './crypto/keys.js';
-import {resumeAudio} from './engine/audio.js';
+import {loudness, resumeAudio} from './engine/audio.js';
 import {engine} from './engine/index.js';
 import {RUNGS} from './engine/ladder.js';
 import {ERROR_TEXT} from './net/protocol.js';
@@ -99,6 +99,20 @@ export class Room {
 	sharing(id, kind) {
 		if (id === this.me) return this.captures.has(kind);
 		return !!this.streams && this.streams.on.has(streamKey(id, kind));
+	}
+
+	// How loud member `id`'s microphone is now: its RMS, 0 to 1 of full scale. This page's own
+	// counts while its share is live, which is while the room is sent it; anyone else's as it
+	// arrives here, before this person's volume for it. 0 for a microphone that is off, and for
+	// one this person muted, which is not received.
+	loudness(id) {
+		if (!this.streams) return 0;
+		if (id !== this.me) {
+			const watcher = this.streams.watchers.get(streamKey(id, 'mic'));
+			return watcher ? watcher.loudness : 0;
+		}
+		const capture = this.captures.get('mic'), share = this.streams.shares.get('mic');
+		return capture && share && share.live ? loudness(capture.gauge) : 0;
 	}
 
 	// The link that invites someone to this room.

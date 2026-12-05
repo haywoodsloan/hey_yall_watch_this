@@ -8,6 +8,7 @@
 // page shares with each other member, which streams.js tells who the page is.
 // Ported from Untitled Friends Game (scripts/media/web_media_link.gd).
 
+import {loudness} from './audio.js';
 import {
 	attach, balance, closeDirect, direct, inbound, reattach, report, serving, signals, upkeep,
 	wantsFull, watchDirect,
@@ -120,6 +121,12 @@ export const engine = {
 		link.canvas = canvas;
 		link.context = null;
 	},
+	// How loud a voice's watch is as it arrives, before the listener's volume for it: its RMS,
+	// 0 to 1 of full scale. 0 for any other link, and until the voice's first sound plays.
+	loudness(id) {
+		const link = links.get(id);
+		return link && link.gauge ? loudness(link.gauge) : 0;
+	},
 	// Silences a share's sound without stopping it.
 	mute(id, on) {
 		const link = links.get(id);
@@ -153,8 +160,9 @@ export const engine = {
 		if (link.role === 'share') return stopShare(link);
 		if (link.ws && link.ws.readyState < 2) link.ws.close(1000);
 		decoders(link);
-		if (link.gain) {
-			try { link.gain.disconnect(); } catch (e) { /* already gone */ }
+		for (const node of [link.gauge, link.gain]) {
+			if (!node) continue;
+			try { node.disconnect(); } catch (e) { /* already gone */ }
 		}
 	},
 };

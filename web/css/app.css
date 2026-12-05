@@ -52,6 +52,8 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 	stroke-linejoin: round;
 }
 .icon.big { width: 56px; height: 56px; stroke-width: 1.2; }
+/* What fills a microphone's icon with how loud it is (ui/mic-meter.js). */
+.mic-fill { fill: currentColor; stroke: none; }
 .spacer { flex: 1; }
 
 :focus-visible {
@@ -259,10 +261,10 @@ input[type="text"]:focus, select:focus {
 	justify-content: center;
 	background: transparent;
 }
+/* A shared screen keeps its square corners, as the monitor it came from has. */
 .tile-frame {
 	position: relative;
 	overflow: hidden;
-	border-radius: var(--radius);
 	background: #05060a;
 	box-shadow: 0 0 0 1px var(--border);
 }
@@ -278,7 +280,6 @@ input[type="text"]:focus, select:focus {
 .tile:fullscreen .tile-frame {
 	width: 100% !important;
 	height: 100% !important;
-	border-radius: 0;
 	box-shadow: none;
 }
 .tile-wait {
@@ -591,7 +592,6 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .room.immersive .stage { padding: 0; }
 .room.immersive .grid { gap: 4px; }
 .room.immersive .tile-frame, .room.immersive .tile.mine .tile-frame {
-	border-radius: 0;
 	box-shadow: none;
 	background: #000;
 }

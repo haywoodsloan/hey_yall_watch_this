@@ -183,6 +183,21 @@ const fakeTabWithSound = () => {
 	};
 };
 
+// Stands in for the microphone with a steady tone, as someone holding a note would sound. A
+// test sets how loud it is through `__hywtVoice` (a quarter of full scale to start with).
+const fakeMic = () => {
+	navigator.mediaDevices.getUserMedia = async () => {
+		const sound = new AudioContext();
+		const tone = sound.createOscillator(), level = sound.createGain();
+		const out = sound.createMediaStreamDestination();
+		level.gain.value = 0.25;
+		window.__hywtVoice = level.gain;
+		tone.connect(level).connect(out);
+		tone.start();
+		return out.stream;
+	};
+};
+
 // Stands in for a browser that is not Chromium: it gives Firefox's name and no list of
 // brands. Underneath it is still Chromium, so it can watch, as a current Firefox can.
 const asFirefox = () => {
@@ -195,5 +210,5 @@ const asFirefox = () => {
 const room = (page, read) => page.evaluate(read);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-module.exports = {WAIT_MS, asFirefox, create, fakeTabWithSound, join, launch, loudness, person,
-	pictured, room, sleep, startServer, watches, watching};
+module.exports = {WAIT_MS, asFirefox, create, fakeMic, fakeTabWithSound, join, launch, loudness,
+	person, pictured, room, sleep, startServer, watches, watching};

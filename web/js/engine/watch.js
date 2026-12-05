@@ -1,7 +1,7 @@
 // Watching: opening sealed bodies, decoding, and playing them on the sound's clock.
 // Ported from Untitled Friends Game (scripts/media/web_media_watch.gd).
 
-import {output} from './audio.js';
+import {gauge, output} from './audio.js';
 import {replayed} from './direct.js';
 import {sealKit} from './seal.js';
 import {
@@ -141,12 +141,17 @@ export const play = (link, data, sent) => {
 		link.gain.gain.value = link.level;
 		// Through the page's limiter, so a stream turned up past 100% does not clip.
 		link.gain.connect(output(ctx));
+		// A voice is measured as it arrives, ahead of the listener's own volume for it.
+		if (link.voice) {
+			link.gauge = gauge(ctx);
+			link.gauge.connect(link.gain);
+		}
 	}
 	const speed = slot.speed;
 	const source = ctx.createBufferSource();
 	source.buffer = buffer;
 	source.playbackRate.value = speed;
-	source.connect(link.gain);
+	source.connect(link.gauge || link.gain);
 	source.start(slot.at);
 	link.next = slot.at + length / speed;
 	link.audio++;
@@ -344,7 +349,8 @@ export const watcher = (options) => {
 	Object.assign(link, {ws: null, queue: [], parts: null, partKind: 0, partFlags: 0,
 		kit: sealKit(), stash: [null, null], opening: Promise.resolve(),
 		needKey: true, videoDecoder: null, audioDecoder: null, anchor: null, next: null,
-		gain: null, canvas: null, context: null, clock: '', uploaded: 0, caps: 0, asked: 0,
+		gain: null, gauge: null, canvas: null, context: null, clock: '', uploaded: 0, caps: 0,
+		asked: 0,
 		askedAt: -1e9, noFull: false, fullRefused: false, audioKey: '', epoch: null,
 		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false});
 	return link;

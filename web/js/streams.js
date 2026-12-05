@@ -161,6 +161,12 @@ export class Watcher {
 			|| (!!this.link && this.direct && engine.peers.relayed(this.peer) === true);
 	}
 
+	// How loud a voice is as it arrives here, before this person's volume for it: its RMS, 0 to 1
+	// of full scale. 0 for a screen, and for a voice that is not received (a muted one is not).
+	get loudness() {
+		return this.link ? engine.loudness(this.link) : 0;
+	}
+
 	signal(to, kind, payload) {
 		this.env.signal(this.sharer, this.kind, to, kind, payload);
 	}

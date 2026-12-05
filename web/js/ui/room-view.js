@@ -11,6 +11,7 @@ import {streamKey} from '../streams.js';
 import {$, el, set, swap} from './dom.js';
 import {bestGrid} from './grid.js';
 import {Immersive} from './immersive.js';
+import {micMeter} from './mic-meter.js';
 import {People} from './people.js';
 import {ScreenTile, SelfTile} from './tiles.js';
 import {tip} from './tip.js';
@@ -66,6 +67,8 @@ export class RoomView {
 		this.busy = new Set();
 		this.peopleOver = false;
 		this.people = new People($('people-list'), () => this.render());
+		// The toolbar's microphone fills with how loud this person's own is.
+		this.mic = micMeter($('tool-mic-icon').parentNode);
 		this.immersive = new Immersive(this.root, {tools: $('toolbar'), people: $('people')}, () => {
 			this.render();
 			this.layout(true);
@@ -183,6 +186,16 @@ export class RoomView {
 	// picture's shape, the viewer count).
 	refresh() {
 		this.render();
+	}
+
+	// Once a display frame: the microphone icons fill with how loud each microphone is, the
+	// toolbar's with this person's own while the room is sent it.
+	frame(now) {
+		const room = this.room;
+		if (!room) return;
+		if (room.captures.has('mic')) this.mic.show(room.loudness(room.me), now);
+		else this.mic.clear();
+		this.people.frame(now);
 	}
 
 	renderTop(room) {

@@ -222,7 +222,8 @@ style) is why workers and the audio worklet are separate files.
 
 Tiles share one cell size. For every possible number of columns the page works out how
 large each screen would be drawn, keeping its own shape, and picks the layout that draws
-them largest (`ui/grid.js`). A tile drawn larger than 960x540 device pixels asks for the
+them largest (`ui/grid.js`). A tile's corners are square, as a screen's are. A tile drawn
+larger than 960x540 device pixels asks for the
 full-quality layer; a hidden screen's picture is not decoded at all, and a stream that is
 both hidden and muted is not received.
 
@@ -252,6 +253,25 @@ screen, and while they wait each still shows the remembered choice the next shar
 with. Quality stays usable: chosen ahead it is what a share starts at, and changed during a
 share it takes effect at once ([above](#the-engine-webjsengine)). The microphone and full
 screen stand apart from the group.
+
+### Microphone icons
+
+A microphone that is on fills its icon from the bottom with how loud it is
+(`ui/mic-meter.js`): this person's own in the toolbar, and everyone's beside their name in
+the people panel.
+
+- **Their own** is measured where it is captured (`capture.js`) and counts only while its
+  share is live, so an icon that fills means the room is being sent the sound.
+- **Anyone else's** is measured as it arrives (`engine/watch.js`), ahead of the listener's
+  volume for it: the icon shows how loud they are, not how loud the listener made them. A
+  voice the listener muted is not received, so its icon stays empty.
+
+Each measure is a node the sound flows through (`engine/audio.js`'s `gauge`), read once a
+display frame for the loudness (RMS) of its last 43 ms. `ui/level.js` turns that into a
+fill on a decibel scale, empty at -50 dB and full at -10 dB, so talking fills most of the
+icon. The fill rises at once and falls over 300 ms, so it does not flicker between
+syllables. The filled shape is a rectangle clipped to the microphone's body in the icon
+sprite (`#i-mic-body` in `index.html`).
 
 ### Full screen
 
@@ -466,8 +486,8 @@ code. None of the game's UI came across.
   between pages over a message hub, the one connection two members share played the same
   way over a stand-in for WebRTC, the page's one upload measure, weak viewers and the
   moves that rescue theirs, the cryptography, generated passwords, the grid, quality
-  stepping, the playback timing maths, the relay badge's words and which browsers count as
-  Chromium.
+  stepping, the playback timing maths, the relay badge's words, how full a loudness draws a
+  microphone's icon and which browsers count as Chromium.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual
@@ -475,7 +495,8 @@ code. None of the game's UI came across.
   streams between two people on one connection, a viewer cut off from the sharer watching
   through another viewer, silence costing next to nothing, passwords
   (typed and generated, in fields a browser does not offer to save), sound on and off,
-  volume, the grid, hiding, self view, the quality changed up and down during a share, the
+  volume, a microphone's icons filling with how loud it is for its owner and a listener, the
+  grid, hiding, self view, the quality changed up and down during a share, the
   share's controls waiting for a share, key changes when someone leaves, an owner leaving, a
   dropped connection resuming, full screen with its floating panels (by pointer, touch and
   keyboard), and a page that gives Firefox's name being kept from sharing a screen while it

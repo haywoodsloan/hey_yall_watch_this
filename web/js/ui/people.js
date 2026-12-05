@@ -2,6 +2,7 @@
 // over it: a screen's picture on or off, and each sound's mute and volume.
 
 import {el, icon, iconButton, relabel, set} from './dom.js';
+import {micMeter} from './mic-meter.js';
 import {relayBadge} from './relay.js';
 import {volumeControl} from './volume.js';
 
@@ -21,6 +22,8 @@ class Person {
 				this.tags), this.note);
 		this.screen = null;
 		this.mic = null;
+		// The microphone tag's meter, while this member's microphone is on.
+		this.meter = null;
 		this.tagged = '';
 	}
 
@@ -77,10 +80,12 @@ class Person {
 			const tag = (name, className, title) => {
 				const node = el('span', {className, title}, icon(name));
 				this.tags.append(node);
+				return node;
 			};
 			if (owner) tag('star', 'owner', 'Started this room and can set its password');
 			if (screen) tag('screen', 'live', 'Sharing a screen');
-			if (mic) tag('mic', 'live', 'Microphone on');
+			// The microphone's icon fills with how loud it is (`People.frame`).
+			this.meter = mic ? micMeter(tag('mic', 'live', 'Microphone on').firstChild) : null;
 		}
 		if (!me) {
 			this.sync('screen', 'screen', 'Screen', screen);
@@ -108,6 +113,16 @@ export class People {
 		this.room = room;
 		this.rows.clear();
 		this.list.replaceChildren();
+	}
+
+	// Once a display frame: each microphone that is on fills its icon with how loud it is, this
+	// person's own as the room is sent it and anyone else's as it arrives.
+	frame(now) {
+		const room = this.room;
+		if (!room) return;
+		for (const row of this.rows.values()) {
+			if (row.meter) row.meter.show(room.loudness(row.id), now);
+		}
 	}
 
 	// This person first, then everyone else in the order they joined.
