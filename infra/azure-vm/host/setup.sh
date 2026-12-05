@@ -17,6 +17,9 @@
 # TURN server on your own computer:
 #   setup.sh turn-config | caddy-config | quota-rules | unit
 set -euo pipefail
+# `config | write <path> ... <flag>` has to set the flag in this shell, not in a copy of it
+# that ends with the pipe; without this a changed file never restarts what reads it.
+shopt -s lastpipe
 
 # Settings -------------------------------------------------------------------------------------
 

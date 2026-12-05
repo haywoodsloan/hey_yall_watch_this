@@ -245,6 +245,36 @@ def test_the_setup_script_is_valid_bash_with_unix_line_endings() -> None:
     subprocess.run([BASH, "-n", str(SETUP)], check=True)
 
 
+def test_a_file_written_through_a_pipe_can_say_it_changed() -> None:
+    """`config | write <path> ... <flag>` sets the flag in a copy of the shell unless the
+    pipe's last command runs in the shell itself. The first machine never reloaded Caddy
+    after writing its configuration, so HTTPS never answered."""
+    lines = SETUP.read_text(encoding="utf-8").splitlines()
+    piped = [
+        number
+        for number, line in enumerate(lines)
+        if "| write " in line and not line.lstrip().startswith("#")
+    ]
+    assert piped
+    assert lines.index("shopt -s lastpipe") < piped[0]
+
+
+@needs_bash
+def test_the_flag_a_piped_write_sets_is_still_set_after_the_pipe(tmp_path) -> None:
+    script = SETUP.read_text(encoding="utf-8")
+    start = script.index("\nwrite() {")
+    write = script[start : script.index("\n}\n", start) + 3]
+    path = tmp_path / "file"
+    said = subprocess.run(
+        [BASH, "-c", f'shopt -s lastpipe\n{write}\nnew=""\n'
+         f'echo one | write "$1" 0644 "$(id -un):$(id -gn)" new; echo "first=$new"\nnew=""\n'
+         f'echo one | write "$1" 0644 "$(id -un):$(id -gn)" new; echo "second=$new"\n',
+         "bash", str(path)],
+        text=True, capture_output=True, check=True,
+    ).stdout  # fmt: skip
+    assert said.split() == ["first=yes", "second="]
+
+
 @needs_bash
 def test_the_turn_server_relays_only_to_itself_over_udp_and_logs_nothing() -> None:
     lines = generated("turn-config").splitlines()
