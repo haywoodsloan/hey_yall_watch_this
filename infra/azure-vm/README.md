@@ -114,6 +114,10 @@ packages and Caddy gets its certificate; later runs take two or three.
   `python infra/azure-vm/deploy.py -- -var vm_size=Standard_B2ats_v2`.
 - **Remove everything:** `python infra/azure-vm/deploy.py --destroy`.
 
+To check a deployment from your own computer, `node tests/web/e2e/live.cjs https://<the page>`
+opens two browser pages on it and shares a screen between them, once as any visitors would
+and once with only relayed routes allowed, which the TURN server has to carry.
+
 ## A custom domain
 
 The page can answer on a name of your own, with a free certificate Azure renews. Set
