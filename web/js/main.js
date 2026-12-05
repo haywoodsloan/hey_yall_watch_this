@@ -6,6 +6,7 @@ import {Room, errorText} from './room.js';
 import {Lobby} from './ui/lobby.js';
 import {RoomView} from './ui/room-view.js';
 import {toast} from './ui/toast.js';
+import {remember, updated} from './version.js';
 
 // How many 50 ms ticks pass between the page's own redraws.
 const REFRESH_TICKS = 10;
@@ -14,6 +15,19 @@ let room = null, ticks = 0;
 const view = new RoomView();
 
 const TITLE = document.title;
+// What the lobby says once the page has reloaded to a new version, kept across the reload.
+const NOTICE = 'hywt.notice';
+
+// The lobby's message the page left for itself before it reloaded, read once.
+const takeNotice = () => {
+	try {
+		const notice = sessionStorage.getItem(NOTICE) || '';
+		sessionStorage.removeItem(NOTICE);
+		return notice;
+	} catch (e) {
+		return '';
+	}
+};
 
 const lobby = new Lobby(async ({name, room: code, password}) => {
 	// The click that submitted the form is what lets the browser play sound.
@@ -23,13 +37,23 @@ const lobby = new Lobby(async ({name, room: code, password}) => {
 	await next.join({name, room: code, password});
 	room = next;
 	next.onChange = () => view.render();
-	next.onClosed = (why) => {
+	next.onClosed = async (why) => {
 		room = null;
 		view.close();
 		document.title = TITLE;
 		// Leaving on purpose forgets the room; losing it keeps its code to join again.
 		if (why === 'left') history.replaceState(null, '', location.pathname + location.search);
-		lobby.show(why === 'left' ? '' : errorText(why));
+		const message = why === 'left' ? '' : errorText(why);
+		// Between rooms the page becomes the version now deployed, if there is a newer one. A
+		// deployment that restarts the server ends every room, so this is usually why.
+		if (await updated()) {
+			try {
+				sessionStorage.setItem(NOTICE, message);
+			} catch (e) { /* the lobby just says nothing */ }
+			location.reload();
+			return;
+		}
+		lobby.show(message);
 	};
 	// The address is the invite link while in the room.
 	history.replaceState(null, '', `#${next.code}`);
@@ -71,4 +95,5 @@ window.addEventListener('pagehide', () => {
 	if (room) room.leave();
 });
 
-lobby.show('');
+remember();
+lobby.show(takeNotice());

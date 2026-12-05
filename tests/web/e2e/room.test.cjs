@@ -87,6 +87,57 @@ scene('a room is created, joined from its invite link, and lists both people', a
 	await ana.page.waitForFunction(() => document.querySelectorAll('.person').length === 1);
 });
 
+scene('a page back in the lobby becomes the version now deployed, and only then', async () => {
+	const ana = await visit();
+	await create(ana.page, 'Ana');
+	// A mark the page loses when it reloads.
+	const marked = () => ana.page.evaluate(() => window.__hywtMarked === true);
+	await ana.page.evaluate(() => { window.__hywtMarked = true; });
+	// With nothing new deployed, leaving keeps the page as it is.
+	await ana.page.click('#room-leave');
+	await ana.page.waitForSelector('#lobby:not([hidden])');
+	await sleep(500);
+	assert.ok(await marked(), 'the same version stays');
+	// The site is deployed again: the page is served as another version from now on.
+	// (Only the page's own check is answered so: Chromium keeps a document a test answered
+	// itself from reaching the server on this machine.)
+	let version = '"next"';
+	await ana.page.route(server.url, async (route) => {
+		if (route.request().resourceType() !== 'fetch') return route.continue();
+		const response = await route.fetch();
+		return route.fulfill({response, headers: {...response.headers(), etag: version}});
+	});
+	await create(ana.page, 'Ana');
+	await ana.page.evaluate(() => { window.__hywtMarked = true; });
+	// A room open during the deployment carries on as it was.
+	await sleep(500);
+	assert.ok(await marked());
+	let reloaded = ana.page.waitForEvent('load');
+	await ana.page.click('#room-leave');
+	await reloaded;
+	await ana.page.waitForSelector('#lobby:not([hidden])');
+	assert.ok(!(await marked()), 'the page reloaded');
+	assert.equal(await ana.page.inputValue('#lobby-name'), 'Ana');
+	assert.ok(!(await ana.page.isVisible('#lobby-error')));
+	// A room lost to a deployment (the server restarted) comes back as the new version, still
+	// saying why and still holding the room's code to join again.
+	const code = await create(ana.page, 'Ana');
+	await ana.page.evaluate(() => { window.__hywtMarked = true; });
+	version = '"later"';
+	reloaded = ana.page.waitForEvent('load');
+	await ana.page.evaluate(() => window.__hywtTest.room().net.stop('resume_expired'));
+	await reloaded;
+	await ana.page.waitForSelector('#lobby:not([hidden])');
+	assert.ok(!(await marked()), 'the page reloaded');
+	assert.equal((await ana.page.textContent('#lobby-error')).trim(),
+		'You were away too long and lost your place in the room.');
+	assert.equal((await ana.page.textContent('#lobby-invited-code')).trim(), code);
+	// The message is said once: a reload of its own shows a clean lobby.
+	await ana.page.reload();
+	await ana.page.waitForSelector('#lobby:not([hidden])');
+	assert.ok(!(await ana.page.isVisible('#lobby-error')));
+});
+
 scene('a shared screen reaches a viewer peer to peer, sealed, and is drawn', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
@@ -104,10 +155,19 @@ scene('a shared screen reaches a viewer peer to peer, sealed, and is drawn', asy
 		const tile = document.querySelector('.tile.mine');
 		return tile && /1 person watching/.test(tile.textContent);
 	});
-	// A screen's corners are square, so a shared one's are too: the viewer's and the sharer's.
+	// A shared screen looks like a screen, for the viewer and the sharer: square corners, no
+	// outline, and the picture right to the frame's edges.
 	for (const page of [ben.page, ana.page]) {
-		assert.equal(await page.evaluate(() =>
-			getComputedStyle(document.querySelector('.tile-frame')).borderRadius), '0px');
+		assert.deepEqual(await page.evaluate(() => {
+			const frame = document.querySelector('.tile-frame');
+			const picture = frame.querySelector('canvas, video');
+			const style = getComputedStyle(frame), box = frame.getBoundingClientRect();
+			const drawn = picture.getBoundingClientRect();
+			return {corners: style.borderRadius, outline: style.boxShadow, border: style.borderWidth,
+				fit: getComputedStyle(picture).objectFit,
+				edges: [drawn.left - box.left, box.right - drawn.right, drawn.top - box.top,
+					box.bottom - drawn.bottom].map(Math.round)};
+		}), {corners: '0px', outline: 'none', border: '0px', fit: 'fill', edges: [0, 0, 0, 0]});
 	}
 	// Nothing goes through the server, so nobody is shown the relay badge.
 	assert.deepEqual(await relayBadges(ben.page), []);
@@ -515,7 +575,7 @@ scene('a share\'s sound and preview controls wait for a share, beside its button
 	// One group holds what belongs to the screen share; the microphone stands apart.
 	assert.deepEqual(await page.evaluate(() =>
 		[...document.querySelectorAll('.tool-group :is(button, select)')].map((tool) => tool.id)),
-	['tool-screen', 'tool-audio', 'tool-self', 'tool-quality']);
+	['tool-screen', 'tool-quality', 'tool-audio', 'tool-self']);
 	assert.equal(await page.evaluate(() =>
 		document.getElementById('tool-mic').closest('.tool-group')), null);
 	// Nothing is shared, so there is no sound to send and no preview to show: neither takes a

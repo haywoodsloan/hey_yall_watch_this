@@ -261,27 +261,30 @@ input[type="text"]:focus, select:focus {
 	justify-content: center;
 	background: transparent;
 }
-/* A shared screen keeps its square corners, as the monitor it came from has. */
+/* A shared screen looks like the monitor it came from: square corners, no outline, and the
+   picture right to the frame's edges. The frame has the picture's own shape (ui/tiles.js),
+   rounded down to whole pixels, so the picture fills it: fitted inside, that rounding would
+   leave a line of the frame showing down each side. */
 .tile-frame {
 	position: relative;
 	overflow: hidden;
 	background: #05060a;
-	box-shadow: 0 0 0 1px var(--border);
 }
 .tile canvas, .tile video {
 	position: absolute;
 	inset: 0;
 	width: 100%;
 	height: 100%;
-	object-fit: contain;
+	object-fit: fill;
 	display: block;
 }
+/* One tile full screen has the display's shape, so its picture is fitted inside. */
 .tile:fullscreen { background: #000; }
 .tile:fullscreen .tile-frame {
 	width: 100% !important;
 	height: 100% !important;
-	box-shadow: none;
 }
+.tile:fullscreen canvas, .tile:fullscreen video { object-fit: contain; }
 .tile-wait {
 	position: absolute;
 	inset: 0;
@@ -373,7 +376,6 @@ input[type="text"]:focus, select:focus {
 .tip ul { margin: 0 0 8px; padding-left: 18px; color: #c9cedb; }
 .tip li { margin: 2px 0; }
 .tip > :last-child { margin-bottom: 0; }
-.tile.mine .tile-frame { box-shadow: 0 0 0 1px #6b5520; }
 
 .icon-button {
 	display: inline-flex;
@@ -591,10 +593,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .room.immersive .body { position: relative; }
 .room.immersive .stage { padding: 0; }
 .room.immersive .grid { gap: 4px; }
-.room.immersive .tile-frame, .room.immersive .tile.mine .tile-frame {
-	box-shadow: none;
-	background: #000;
-}
+.room.immersive .tile-frame { background: #000; }
 /* The people panel has each screen's controls, so the pictures carry none of their own. */
 .room.immersive .tile-bar { display: none; }
 .room.immersive .tile-frame > :not(canvas, video), .room.immersive #stage-hidden {

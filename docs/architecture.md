@@ -135,8 +135,18 @@ style) is why workers and the audio worklet are separate files.
 | `capture.js` | The browser's screen picker and the microphone. |
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen and talk. |
 | `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality. |
+| `version.js` | Whether the site was deployed again since the page loaded (below). |
 | `engine/` | The streaming engine (below). |
 | `ui/` | The lobby, the stage and its tiles, the people panel, the toolbar, full screen. |
+
+A page keeps the version it loaded for as long as it is open, and a room ending does not
+reload it, so a tab open across a deployment would take the old page into its next room.
+So when a room ends, whether left or lost, the page asks for its own address again past
+every cache (`version.js`) and, if the version differs, reloads before the lobby shows,
+keeping the lobby's message and the room's code. The version is the response's ETag: the
+Static Web App gives every file of one deployment the same one, and the room server each
+file its content's hash. A room that is open keeps its version: the page changes only
+between rooms.
 
 ### The engine (`web/js/engine`)
 
@@ -232,7 +242,10 @@ style) is why workers and the audio worklet are separate files.
 
 Tiles share one cell size. For every possible number of columns the page works out how
 large each screen would be drawn, keeping its own shape, and picks the layout that draws
-them largest (`ui/grid.js`). A tile's corners are square, as a screen's are. A tile drawn
+them largest (`ui/grid.js`). A tile looks like the screen it shows: square corners, no
+outline, and the picture filling it to the edge. Its frame has the picture's own shape,
+rounded down to whole pixels, so the picture is stretched by under a pixel to fill it; fitted
+inside instead, it would leave a thin line down each side. A tile drawn
 larger than 960x540 device pixels asks for the
 full-quality layer; a hidden screen's picture is not decoded at all, and a stream that is
 both hidden and muted is not received.
@@ -257,7 +270,7 @@ that is full screen so that it still shows there.
 ### The toolbar
 
 The toolbar keeps what belongs to one thing together. The first group is the screen share:
-**Share screen**, **Stream audio**, **See my screen** and **Quality**. Stream audio and
+**Share screen**, **Quality**, **Stream audio** and **See my screen**. Stream audio and
 See my screen act on a running share, so they are disabled until this person shares a
 screen, and while they wait each still shows the remembered choice the next share starts
 with. Quality stays usable: chosen ahead it is what a share starts at, and changed during a
@@ -497,7 +510,7 @@ code. None of the game's UI came across.
   way over a stand-in for WebRTC, the page's one upload measure, weak viewers and the
   moves that rescue theirs, the cryptography, generated passwords, the grid, quality
   stepping, the playback timing maths, the relay badge's words, how full a loudness draws a
-  microphone's icon and which browsers count as Chromium.
+  microphone's icon, what names a deployed version and which browsers count as Chromium.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual
@@ -505,7 +518,8 @@ code. None of the game's UI came across.
   streams between two people on one connection, a viewer cut off from the sharer watching
   through another viewer, silence costing next to nothing, passwords
   (typed and generated, in fields a browser does not offer to save), sound on and off,
-  volume, a microphone's icons filling with how loud it is for its owner and a listener, the
+  volume, a microphone's icons filling with how loud it is for its owner and a listener, a
+  page reloading to a newly deployed version between rooms, the
   grid, hiding, self view, the quality changed up and down during a share, the
   share's controls waiting for a share, key changes when someone leaves, an owner leaving, a
   dropped connection resuming, full screen with its floating panels (by pointer, touch and

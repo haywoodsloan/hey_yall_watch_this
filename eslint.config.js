@@ -1,6 +1,7 @@
 // Lint for the site's plain ES modules and their tests. Run with `npm run lint`.
 const browser = Object.fromEntries([
-	'window', 'document', 'navigator', 'location', 'history', 'localStorage', 'performance',
+	'window', 'document', 'navigator', 'location', 'history', 'localStorage', 'sessionStorage',
+	'performance',
 	'crypto', 'console', 'fetch', 'URL', 'URLSearchParams', 'Blob', 'TextEncoder', 'TextDecoder',
 	'WebSocket', 'Worker', 'MessageChannel', 'RTCPeerConnection', 'AudioContext',
 	'AudioWorkletNode', 'MediaStream', 'MediaStreamTrackProcessor', 'VideoEncoder',
