@@ -85,7 +85,7 @@ export class ScreenTile extends Tile {
 		const watcher = this.watcher;
 		set(this.label, 'textContent', name);
 		// The badge in the tile's corner, while the screen reaches this person through the relay.
-		const relayed = watcher.path === 'relay';
+		const relayed = watcher.relayed;
 		this.relay.show(name, relayed ? ['screen'] : []);
 		this.frame.classList.toggle('relayed', relayed);
 		// A stream that drops keeps its last picture up while it comes back.

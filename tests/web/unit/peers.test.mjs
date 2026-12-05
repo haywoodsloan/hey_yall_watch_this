@@ -368,3 +368,23 @@ test('a connection that loses its route is replaced after a few seconds, not blo
 	assert.equal(two.peers.reachable(1), true);
 	assert.equal(one.peers.reachable(2), true);
 });
+
+test('a connection through a TURN relay is told from a direct one by its chosen route', async () => {
+	const {peers} = await page(1);
+	const stats = (local, remote, more = []) => new Map([
+		{id: 'T', type: 'transport', selectedCandidatePairId: 'P'},
+		{id: 'P', type: 'candidate-pair', localCandidateId: 'L', remoteCandidateId: 'R'},
+		{id: 'L', type: 'local-candidate', candidateType: local},
+		{id: 'R', type: 'remote-candidate', candidateType: remote},
+		...more,
+	].map((report) => [report.id, report]));
+	assert.equal(peers.relayedIn(stats('host', 'srflx')), false);
+	assert.equal(peers.relayedIn(stats('relay', 'host')), true);
+	assert.equal(peers.relayedIn(stats('prflx', 'relay')), true);
+	// A relay candidate that was gathered but not chosen says nothing.
+	assert.equal(peers.relayedIn(stats('host', 'host', [
+		{id: 'X', type: 'local-candidate', candidateType: 'relay'}])), false);
+	assert.equal(peers.relayedIn(new Map()), null, 'no route chosen yet');
+	assert.equal(peers.relayed(2), null, 'unknown until a connection is looked at');
+});
+

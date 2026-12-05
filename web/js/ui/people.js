@@ -86,7 +86,7 @@ class Person {
 			this.sync('screen', 'screen', 'Screen', screen);
 			this.sync('mic', 'mic', 'Mic', mic);
 			this.relay.show(member.name, ['screen', 'mic'].filter((kind) =>
-				this[kind] && this[kind].watcher.path === 'relay'));
+				this[kind] && this[kind].watcher.relayed));
 		}
 		const notes = [];
 		if (member.away) notes.push('Reconnecting…');

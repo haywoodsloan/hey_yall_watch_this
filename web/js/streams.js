@@ -154,6 +154,13 @@ export class Watcher {
 		return this.phase !== NONE ? 'relay' : '';
 	}
 
+	// Whether the stream reaches this page by way of the server: through its relay, or from a
+	// member this page connects to only through the room's TURN server.
+	get relayed() {
+		return this.path === 'relay'
+			|| (!!this.link && this.direct && engine.peers.relayed(this.peer) === true);
+	}
+
 	signal(to, kind, payload) {
 		this.env.signal(this.sharer, this.kind, to, kind, payload);
 	}

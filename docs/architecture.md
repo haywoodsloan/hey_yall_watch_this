@@ -168,6 +168,8 @@ style) is why workers and the audio worklet are separate files.
   once instead of each finding out for itself. A connection nothing has used for 30
   seconds is closed, and one that loses its route has three seconds to find it again before
   it is closed and made anew: left alone, a browser takes half a minute to call it failed.
+  Every ten seconds a connection reads its own statistics for whether it runs through a
+  TURN server (`relayed`): the welcome names none today, so none does.
 - **Direct links** (`direct.js`, `joins.js`, `capacity.js`). A viewer asks the sharer for
   the stream and, once accepted, opens its channel. A sharer serves three viewers itself;
   beyond that it names viewers that are keeping up, and newcomers connect to one of those
@@ -214,8 +216,9 @@ both hidden and muted is not received.
 Volume runs from 0% to 500% per stream. Everything plays through a limiter so 500% is loud
 instead of clipped.
 
-A stream that reaches someone through the relay gets one red "Relayed" badge
-(`ui/relay.js`), because direct is better and the relay spends the server's bandwidth. Only
+A stream that reaches someone through the relay, or over a connection that runs through a
+TURN server, gets one red "Relayed" badge (`ui/relay.js`), because direct is better and
+both spend the server's bandwidth. Only
 the viewer on the relayed end sees it: on the screen's tile, and beside the sharer's name in
 the people panel, which is where a relayed microphone shows. The sharer is shown nothing.
 It is the viewer's connection to the sharer that could not be made, and each page knows
@@ -454,10 +457,11 @@ The tree's reactions to a weak uplink, a slow viewer or a lost route are tested 
 stand-ins for the channels and the clock, and the browser tests run on one machine where
 nothing is ever slow: none of it has been tried yet on a real slow or lossy network.
 
-Four globals exist only for those tests: `__hywtTest` (the page exposes its room),
+Five globals exist only for those tests: `__hywtTest` (the page exposes its room),
 `__hywtMediaDirectLimit` and `__hywtMediaForwardLimit` (lower the fan-out so a small room
-exercises forwarding) and `__hywtMediaNoRoute` (members this page's connections find no
-route to).
+exercises forwarding), `__hywtMediaNoRoute` (members this page's connections find no
+route to) and `__hywtMediaTurnOnly` (members reached only through the TURN servers it
+names; no test uses it yet, and the TURN reading has not met a real TURN server).
 
 ## Limits
 

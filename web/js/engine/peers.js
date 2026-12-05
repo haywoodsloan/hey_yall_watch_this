@@ -19,18 +19,68 @@
 // to find it again before it is closed the same way, unblocked, so the streams on it start
 // over on a new connection at once: left alone, a browser takes half a minute to call it
 // failed.
+//
+// Where the room has a TURN server, two members who cannot reach each other directly connect
+// through it. That works like any connection but spends the server's bandwidth, so each
+// connection is looked at once it forms and every LOOK_MS after (`relayed`): its chosen route
+// has a `relay` candidate at either end. What was last seen of a member is remembered while
+// they stay, connection or no connection.
 
 export const CONNECT_MS = 7000, IDLE_MS = 30000, BLOCK_MS = 15000, MAX_BLOCK_MS = 240000;
-export const LOST_MS = 3000;
+export const LOST_MS = 3000, LOOK_MS = 10000;
 // The channel the offerer makes so that its offer has something to carry.
 export const CONTROL = 'hywt';
 export const rtc = typeof RTCPeerConnection === 'function';
 
-const pairs = new Map(), blocked = new Map();
+const pairs = new Map(), blocked = new Map(), seen = new Map();
 // For the tests: the members this page's connections find no route to, as behind a network
-// that lets nothing through but the server (`window.__hywtMediaNoRoute = [ids]`).
+// that lets nothing through but the server (`window.__hywtMediaNoRoute = [ids]`), and those
+// it reaches only through a TURN server (`window.__hywtMediaTurnOnly = {members: [ids],
+// servers: [...]}`).
 const cut = (id) => Array.isArray(globalThis.__hywtMediaNoRoute)
 	&& globalThis.__hywtMediaNoRoute.includes(id);
+const through = (id) => {
+	const only = globalThis.__hywtMediaTurnOnly;
+	return only && Array.isArray(only.members) && only.members.includes(id) ? only.servers : null;
+};
+// Whether a connection's chosen route goes through a relay, from its statistics; null while
+// no route is chosen.
+export const relayedIn = (stats) => {
+	const reports = new Map();
+	stats.forEach((report) => reports.set(report.id, report));
+	let chosen = null;
+	for (const report of reports.values()) {
+		if (report.type === 'transport' && report.selectedCandidatePairId) {
+			chosen = reports.get(report.selectedCandidatePairId) || chosen;
+		}
+	}
+	// A browser that names no chosen pair on its transport marks the pair itself.
+	for (const report of reports.values()) {
+		if (!chosen && report.type === 'candidate-pair' && (report.selected
+			|| (report.nominated && report.state === 'succeeded'))) chosen = report;
+	}
+	if (!chosen) return null;
+	return [chosen.localCandidateId, chosen.remoteCandidateId].some((end) => {
+		const candidate = reports.get(end);
+		return !!candidate && candidate.candidateType === 'relay';
+	});
+};
+const look = (pair) => {
+	pair.lookedAt = performance.now();
+	let asked;
+	try {
+		asked = pair.pc.getStats();
+	} catch (e) {
+		return;
+	}
+	Promise.resolve(asked).then((stats) => {
+		const relayed = relayedIn(stats);
+		if (relayed !== null && pairs.get(pair.id) === pair) seen.set(pair.id, relayed);
+	}, () => { /* closing */ });
+};
+// Whether what reaches member `id` goes through a relay: true or false as last seen, null
+// while unknown.
+export const relayed = (id) => (seen.has(id) ? seen.get(id) : null);
 let me = 0, ice = [], send = () => {}, incoming = () => false;
 
 // Who this page is (its member id), the room's ICE servers, `send(to, signal, payload)` for a
@@ -84,6 +134,7 @@ const make = (id, call) => {
 	let pc;
 	try {
 		pc = new RTCPeerConnection(cut(id) ? {iceServers: [], iceTransportPolicy: 'relay'}
+			: through(id) ? {iceServers: through(id), iceTransportPolicy: 'relay'}
 			: {iceServers: ice});
 	} catch (e) {
 		return null;
@@ -91,7 +142,7 @@ const make = (id, call) => {
 	const now = performance.now();
 	const pair = {id, pc, session: 0, offers: me < id, state: 'connecting', answered: false,
 		described: false, early: [], channels: new Set(), control: null, since: now,
-		idleSince: now, lostAt: 0};
+		idleSince: now, lostAt: 0, lookedAt: 0};
 	pairs.set(id, pair);
 	const live = () => pairs.get(id) === pair;
 	pc.onicecandidate = (event) => {
@@ -117,6 +168,7 @@ const make = (id, call) => {
 			pair.state = 'open';
 			pair.lostAt = 0;
 			blocked.delete(id);
+			look(pair);
 		} else if (pc.connectionState === 'disconnected') {
 			pair.lostAt = pair.lostAt || performance.now();
 		} else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
@@ -224,7 +276,10 @@ export const tick = () => {
 	for (const pair of [...pairs.values()]) {
 		if (pair.state !== 'open' && now - pair.since > CONNECT_MS) close(pair, true);
 		else if (pair.lostAt && now - pair.lostAt > LOST_MS) close(pair, false);
-		else if (pair.channels.size) pair.idleSince = now;
+		else if (pair.channels.size) {
+			pair.idleSince = now;
+			if (pair.state === 'open' && now - pair.lookedAt > LOOK_MS) look(pair);
+		}
 		else if (now - pair.idleSince > IDLE_MS) close(pair, false);
 	}
 };
@@ -233,11 +288,13 @@ export const drop = (id) => {
 	const pair = pairs.get(id);
 	if (pair) close(pair, false, true);
 	blocked.delete(id);
+	seen.delete(id);
 };
 // Ends every connection, as when the member leaves or joins again as someone new.
 export const reset = () => {
 	for (const pair of [...pairs.values()]) close(pair, false, true);
 	blocked.clear();
+	seen.clear();
 };
 // What the page holds now, for the tests: each connection's member, state and channels.
 export const held = () => [...pairs.values()].map((pair) => ({id: pair.id, state: pair.state,
