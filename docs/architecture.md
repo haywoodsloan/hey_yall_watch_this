@@ -461,7 +461,8 @@ Five globals exist only for those tests: `__hywtTest` (the page exposes its room
 `__hywtMediaDirectLimit` and `__hywtMediaForwardLimit` (lower the fan-out so a small room
 exercises forwarding), `__hywtMediaNoRoute` (members this page's connections find no
 route to) and `__hywtMediaTurnOnly` (members reached only through the TURN servers it
-names; no test uses it yet, and the TURN reading has not met a real TURN server).
+names). `turn.test.cjs` uses the last with a real coturn on the same machine and is skipped
+where `turnserver` is not installed (`apt-get install coturn`).
 
 ## Limits
 
