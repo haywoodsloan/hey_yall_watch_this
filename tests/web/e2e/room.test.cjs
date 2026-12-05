@@ -612,22 +612,25 @@ scene('full screen shows only the screens, and the edges bring the controls and 
 	assert.ok((await classes(page)).includes('show-tools'));
 	await page.mouse.move(640, 300);
 	await fades(page, '#toolbar', 0);
-	// The right quarter of the screen brings the people, and nothing short of it does.
-	const quarter = drawn.wide * 0.75;
-	await page.mouse.move(quarter - 20, 600);
+	// The people come once the pointer is three quarters of the way across their panel's box
+	// from its right side, at any height, and not before: the panel is 320 wide, 16 from the
+	// edge.
+	const reach = drawn.wide - 16 - 320 * 0.75;
+	await page.mouse.move(reach - 12, 600);
 	await sleep(500);
 	assert.deepEqual(await classes(page), ['room', 'immersive']);
-	await page.mouse.move(quarter + 10, 600);
+	await page.mouse.move(reach + 4, 600);
 	await fades(page, '#people', 1);
 	const panel = await page.locator('#people').boundingBox();
 	assert.ok(panel.y > 8 && panel.x + panel.width < drawn.wide - 8, 'the people float');
-	assert.ok(panel.y + panel.height < 560, 'the pointer is in the quarter, not on the panel');
+	assert.ok(Math.abs(panel.x + panel.width * 0.25 - reach) < 1, 'measured by the panel itself');
+	assert.ok(panel.y + panel.height < 560, 'the pointer is beside the panel, not on it');
 	// A pointer left lying there does not keep them over the picture: once it rests they go,
 	// and the names with them, until it moves again.
 	await page.waitForFunction(() => document.getElementById('room').classList.contains('idle'));
 	assert.deepEqual(await classes(page), ['room', 'immersive', 'idle']);
 	await fades(page, '#people', 0);
-	await page.mouse.move(quarter + 12, 602);
+	await page.mouse.move(reach + 6, 602);
 	await fades(page, '#people', 1);
 	// Resting on them keeps them, and so does the gap between them and the screen's edge.
 	await page.mouse.move(drawn.wide - 2, panel.y + 30);

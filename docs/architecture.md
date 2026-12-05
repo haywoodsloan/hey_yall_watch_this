@@ -208,18 +208,19 @@ screen to give (an iPhone), the same layout fills the window.
 The toolbar and the people panel become floating panels that stay out of sight until asked
 for:
 
-- The pointer within 96 pixels of the bottom edge brings the toolbar, and anywhere in the
-  right quarter of the screen the people panel, each after a 100 ms pause so that passing by
-  brings nothing. A panel stays while the pointer is anywhere along its side of the screen
-  and goes 350 ms after it leaves.
+- The pointer within 96 pixels of the bottom edge brings the toolbar. The people panel comes
+  once the pointer is three quarters of the way across that panel's own box from its right
+  side (240 of its 320 pixels, so 256 from the screen's edge), at any height. Each waits
+  100 ms so that passing by brings nothing. A panel stays while the pointer is anywhere
+  along its side of the screen and goes 350 ms after it leaves.
 - The pointer on a badge or a chip that lies over the pictures brings no panel, or the
   people panel would slide in over the "Relayed" badge being reached for.
 - A tap on a touch screen brings both panels and the next tap sends them away.
 - Focus the keyboard moved into a panel holds it out. Focus a click left there does not, or
   a panel would never go once something in it was clicked.
 
-After 2.5 seconds without the pointer moving, a panel the pointer is not on goes: a quarter
-of the screen calls the people panel, and a pointer left lying there would otherwise hold it
+After 2.5 seconds without the pointer moving, a panel the pointer is not on goes: the whole
+right side calls the people panel, and a pointer left lying there would otherwise hold it
 over the pictures for good. A panel the keyboard holds, or a tap brought, stays. Then the
 names and badges on the tiles fade and the pointer hides, unless a panel is still out or
 the pointer is on a badge. The pictures carry no bar of controls in this mode, because the

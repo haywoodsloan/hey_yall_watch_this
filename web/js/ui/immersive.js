@@ -1,9 +1,10 @@
 // Full screen: the stage alone, edge to edge, so one shared screen looks like the monitor it
 // came from. The toolbar and the people panel float over the pictures and stay out of sight
-// until asked for: the pointer near the bottom edge calls the toolbar in, in the right quarter
-// of the screen the people panel, and on a touch screen a tap calls both. Keyboard focus inside
-// a panel shows it too. While the pointer rests, the names on the tiles and the pointer itself
-// go, and so does a panel the pointer is not on.
+// until asked for: the pointer near the bottom edge calls the toolbar in, the pointer far
+// enough right to be over most of where the people panel lies calls that panel in, and on a
+// touch screen a tap calls both. Keyboard focus inside a panel shows it too. While the pointer
+// rests, the names on the tiles and the pointer itself go, and so does a panel the pointer is
+// not on.
 //
 // The whole page goes full screen, not the stage, so toasts and dialogs still show. Where
 // the browser has no full screen to give (an iPhone), the same layout fills the window.
@@ -13,9 +14,10 @@ import {closeTip} from './tip.js';
 
 const NAMES = ['tools', 'people'];
 // How near the bottom edge, in CSS pixels, the pointer calls the toolbar in; how much of the
-// screen's width, at its right, calls the people panel in; and how far outside a panel that is
-// out the pointer may stray before the panel goes.
-const TOOLS_EDGE = 96, PEOPLE_SHARE = 0.25, MARGIN = 24;
+// people panel's own width, from its right side, calls that panel in (the pointer need not
+// reach the screen's edge, and the left quarter of where the panel lies does not answer);
+// and how far outside a panel that is out the pointer may stray before the panel goes.
+const TOOLS_EDGE = 96, PEOPLE_SHARE = 0.75, MARGIN = 24;
 // The pointer stays near an edge this long before its panel comes, so passing by calls
 // nothing; a panel stays this long after the pointer leaves it; and a pointer still this
 // long is at rest.
@@ -165,14 +167,26 @@ export class Immersive {
 		}
 	}
 
-	// Where the pointer is: near the bottom edge calls the toolbar, the right quarter of the
-	// screen the people panel, and a panel that is out stays while the pointer is anywhere
-	// along its side of the screen.
+	// How far right the pointer comes before it calls the people panel: PEOPLE_SHARE of the
+	// way across the panel's box from its right side, at any height. The box is the panel's
+	// place when out; out of sight it is drawn a little aside (app.css), which its layout
+	// does not count.
+	reach() {
+		const panel = this.panels.people, home = panel.offsetParent;
+		if (!home) return Infinity;
+		const right = home.getBoundingClientRect().left + home.clientLeft + panel.offsetLeft
+			+ panel.offsetWidth;
+		return right - panel.offsetWidth * PEOPLE_SHARE;
+	}
+
+	// Where the pointer is: near the bottom edge calls the toolbar, far enough right the
+	// people panel, and a panel that is out stays while the pointer is anywhere along its
+	// side of the screen.
 	point(x, y, target) {
 		this.at = [x, y];
 		const reaching = !!target && !!target.closest && !!target.closest(OVERLAY);
 		const near = {tools: !reaching && y >= window.innerHeight - TOOLS_EDGE,
-			people: !reaching && x >= window.innerWidth * (1 - PEOPLE_SHARE)};
+			people: !reaching && x >= this.reach()};
 		for (const name of NAMES) {
 			const panel = this.panels[name];
 			let over = near[name] || (!!target && panel.contains(target));
@@ -216,9 +230,9 @@ export class Immersive {
 	}
 
 	// The pointer has come to rest: a panel it is not on goes, as the names do. The people
-	// panel answers a quarter of the screen, and a pointer left lying there would otherwise
-	// keep it over the pictures for good. The keyboard's panel stays, and a touch screen's
-	// wait for the next tap.
+	// panel answers the whole height of the right side, and a pointer left lying there would
+	// otherwise keep it over the pictures for good. The keyboard's panel stays, and a touch
+	// screen's wait for the next tap.
 	rest() {
 		if (this.touch) return;
 		for (const name of NAMES) {
