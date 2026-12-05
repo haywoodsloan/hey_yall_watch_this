@@ -14,6 +14,7 @@ signaling WebSocket and the media relay. [Why Azure](../../docs/architecture.md#
 | Budget `<name>-monthly` | Emails the resource group's owners as its cost nears $50 a month. |
 | Container Apps environment | The consumption-plan environment the app runs in. |
 | Container app `<name>` | The site: 0.5 vCPU, 1 GiB, HTTPS ingress to port 8080. |
+| Managed certificate | Only with [a custom domain](#a-custom-domain): free, renewed by Azure. |
 
 The app runs **exactly one replica, always on**. Rooms live in the server's memory, so a
 second replica would split a room's people between two servers, and scaling to zero would
@@ -149,12 +150,45 @@ Wait a few minutes and run the script again. Later deployments are not affected.
 
 ## A custom domain
 
-Add the domain to the container app in the Azure portal (Custom domains, with a free
-managed certificate), then tell the server to accept pages from it:
+The site can answer on a name of your own as well as its Azure address, over HTTPS with a
+free certificate that Azure issues and renews. Deploy the site once first, then:
 
-```sh
-python infra/azure/deploy.py -- -var 'extra_origins=["https://watch.example.com"]'
-```
+1. **Point the name at the site.** Azure looks up two DNS records before it takes a name.
+   Both values come from `terraform output` in this folder:
+
+   | Record | Name | Value |
+   | --- | --- | --- |
+   | A | `watch.example.com` | `ingress_ip` |
+   | TXT | `asuid.watch.example.com` | `domain_verification_id` |
+
+   For a free name from [Dynu](https://www.dynu.com), such as `watchthis.mywire.org`, a
+   script makes the name and both records, and changes only what differs if run again:
+
+   ```sh
+   python infra/azure/dynu.py watchthis.mywire.org
+   ```
+
+   It needs an API key from Dynu's control panel. Run in a terminal, it asks for the key
+   without showing it and keeps it nowhere. To have it not ask, save the key as the only
+   line of a file named `dynu.key` in this folder, which git ignores.
+
+2. **Name it** in `terraform.tfvars`:
+
+   ```hcl
+   custom_domain = "watchthis.mywire.org"
+   ```
+
+3. **Deploy.** `python infra/azure/deploy.py` adds the name to the app, has Azure issue its
+   certificate, binds the two, and tells the server to accept pages from the new address.
+   The certificate took about five minutes the first time. The script then prints the new
+   address. The Azure address keeps working.
+
+The certificate is renewed by Azure for as long as the A record points at the site. That
+address belongs to the Container Apps environment and stays the same across deployments; it
+changes only if the site is removed and made again, and then step 1 has to be repeated.
+
+To give the name up, take the line out of `terraform.tfvars` and deploy. Terraform unbinds
+the certificate first, because Azure will not delete one that is in use.
 
 ## Hosting the page somewhere else
 

@@ -96,8 +96,19 @@ variable "budget_emails" {
   default     = []
 }
 
+variable "custom_domain" {
+  description = "A domain name of your own for the site, such as watch.example.com. Azure checks its DNS records before taking the name, so make them first (the README says which). Empty leaves the site on its Azure address alone."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.custom_domain == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.custom_domain))
+    error_message = "Use the bare name in lower case, such as watch.example.com: no https:// and no path."
+  }
+}
+
 variable "extra_origins" {
-  description = "Other origins whose pages may use this server, such as a custom domain (https://watch.example.com). The app's own address is always allowed."
+  description = "Other origins whose pages may use this server, such as a page hosted elsewhere (https://pages.example.com). The app's own address and custom_domain are always allowed."
   type        = list(string)
   default     = []
 }

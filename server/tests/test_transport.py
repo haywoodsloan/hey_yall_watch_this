@@ -90,7 +90,8 @@ class TransportTest(ListenerCase):
         await super().asyncSetUp()
         (self.root / "index.html").write_text("<!doctype html><title>page</title>", "utf-8")
         (self.root / "js").mkdir()
-        (self.root / "js" / "main.js").write_text("export const one = 1;\n", "utf-8")
+        # As bytes: written as text, Windows would turn the line ending into two bytes.
+        (self.root / "js" / "main.js").write_bytes(b"export const one = 1;\n")
         (self.root / "notes.exe").write_bytes(b"MZ")
         await self.start()
 

@@ -56,7 +56,8 @@ python infra/azure/deploy.py
 ```
 
 GitHub Pages cannot host it by itself, because Pages only serves files and rooms need a
-server; [the architecture notes](docs/architecture.md#hosting) explain the choice.
+server; [the architecture notes](docs/architecture.md#hosting) explain the choice. The site
+can also answer on [a domain name of your own](infra/azure/README.md#a-custom-domain).
 
 ## Settings
 

@@ -240,6 +240,47 @@ def test_the_ingress_shuts_out_only_the_addresses_listed_and_none_by_default() -
     assert re.search(r"default\s*=\s*\[\]", blocked)
 
 
+def test_a_custom_domain_is_off_by_default_and_its_pages_may_use_the_server() -> None:
+    variables = (deploy.HERE / "variables.tf").read_text()
+    domain = variables.split('variable "custom_domain"')[1].split("\nvariable ")[0]
+    assert re.search(r'default\s*=\s*""', domain)
+    terraform = (deploy.HERE / "main.tf").read_text()
+    # The server refuses WebSockets from a page whose origin it was not told about.
+    origins = re.search(r"\n  origins\s*=\s*(.+)", terraform).group(1)
+    assert "local.origin" in origins and "local.domain_origin" in origins
+    assert re.search(r'domain_origin\s*=.*"https://\$\{var\.custom_domain\}"', terraform)
+    # The script prints the address people should use.
+    outputs = (deploy.HERE / "outputs.tf").read_text()
+    url = outputs.split('output "url"')[1].split("\noutput ")[0]
+    assert "var.custom_domain" in url and "local.origin" in url
+
+
+def test_a_custom_domain_gets_its_certificate_in_the_order_azure_allows() -> None:
+    terraform = (deploy.HERE / "main.tf").read_text()
+
+    def resource(kind: str, name: str) -> str:
+        return terraform.split(f'resource "{kind}" "{name}"')[1].split("\nresource ")[0]
+
+    name = resource("azurerm_container_app_custom_domain", "site")
+    certificate = resource("azurerm_container_app_environment_managed_certificate", "site")
+    binding = resource("terraform_data", "domain_binding")
+    # None of it exists without a domain, or before the app does.
+    for block in (name, certificate, binding):
+        assert "count = local.domain_count" in block
+    assert re.search(r'domain_count\s*=.*custom_domain != "".*image_tag != ""', terraform)
+    # Azure issues a certificate only for a name an app already has, and binds it after.
+    assert "depends_on = [azurerm_container_app_custom_domain.site]" in certificate
+    create, destroy = binding.split('provisioner "local-exec"')[1:]
+    assert "az containerapp hostname bind" in create and "when" not in create
+    assert "azurerm_container_app_environment_managed_certificate.site[0].id" in binding
+    # The binding is made outside the name's resource, which must not undo it.
+    assert "ignore_changes = [certificate_binding_type" in name
+    # Azure will not delete a bound certificate, and Terraform deletes it before the name.
+    assert re.search(r"when\s*=\s*destroy", destroy)
+    assert "az containerapp hostname delete" in destroy
+    assert "var." not in destroy and "azurerm_" not in destroy, "destroy may only read self"
+
+
 def test_nothing_in_azure_is_asked_to_log_visitors_requests() -> None:
     # Container Apps logs each request with its visitor's address (ContainerAppHTTPLogs)
     # only when a diagnostic setting asks for it. The site keeps no such record.

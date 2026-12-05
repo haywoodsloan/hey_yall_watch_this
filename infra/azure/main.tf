@@ -8,9 +8,13 @@
 locals {
   tags = merge({ app = "hey-yall-watch-this" }, var.tags)
   # The app's public address is known before the app exists: its name in the environment's
-  # domain. The server only accepts WebSockets from pages served there (and extra_origins).
-  origin  = "https://${var.name}.${azurerm_container_app_environment.site.default_domain}"
-  origins = join(",", concat([local.origin], var.extra_origins))
+  # domain. The server only accepts WebSockets from pages served there, on the owner's own
+  # domain if there is one, and from extra_origins.
+  origin        = "https://${var.name}.${azurerm_container_app_environment.site.default_domain}"
+  domain_origin = var.custom_domain == "" ? [] : ["https://${var.custom_domain}"]
+  origins       = join(",", concat([local.origin], local.domain_origin, var.extra_origins))
+  # The domain is added to the app, so it waits for the app's image like the app does.
+  domain_count = var.custom_domain != "" && var.image_tag != "" ? 1 : 0
 }
 
 resource "azurerm_resource_group" "site" {
@@ -220,4 +224,82 @@ resource "azurerm_container_app" "site" {
   }
 
   depends_on = [azurerm_role_assignment.pull]
+}
+
+# The owner's own domain name for the site, when `custom_domain` names one. Azure wants three
+# steps in this order: the name is added to the app (Azure looks up its DNS records first),
+# a certificate is issued for it, and the certificate is bound to the name.
+resource "azurerm_container_app_custom_domain" "site" {
+  count = local.domain_count
+
+  name             = var.custom_domain
+  container_app_id = azurerm_container_app.site[0].id
+
+  # The name starts with no certificate and the binding below gives it one. Without this the
+  # next apply would see that as a change and take the name off the app to add it again.
+  lifecycle {
+    ignore_changes = [certificate_binding_type, container_app_environment_certificate_id]
+  }
+}
+
+# Free, and Azure renews it for as long as the name's records still point here. Azure proves
+# the name is ours by asking it for a file over HTTP, which the name's A record makes work.
+resource "azurerm_container_app_environment_managed_certificate" "site" {
+  count = local.domain_count
+
+  name                         = replace(var.custom_domain, ".", "-")
+  container_app_environment_id = azurerm_container_app_environment.site.id
+  subject_name                 = var.custom_domain
+  domain_control_validation    = "HTTP"
+  tags                         = local.tags
+
+  # Azure only issues a certificate for a name an app already has.
+  depends_on = [azurerm_container_app_custom_domain.site]
+}
+
+# The provider has no way to bind a certificate that could only be made after the name was
+# added, so the Azure CLI does it (deploy.py needs the CLI anyway).
+resource "terraform_data" "domain_binding" {
+  count = local.domain_count
+
+  triggers_replace = [
+    azurerm_container_app_custom_domain.site[0].id,
+    azurerm_container_app_environment_managed_certificate.site[0].id,
+  ]
+
+  # The removal below may only read this resource's own values, so everything is kept here.
+  input = {
+    domain       = var.custom_domain
+    app          = azurerm_container_app.site[0].name
+    group        = azurerm_resource_group.site.name
+    environment  = azurerm_container_app_environment.site.name
+    certificate  = azurerm_container_app_environment_managed_certificate.site[0].id
+    subscription = split("/", azurerm_resource_group.site.id)[2]
+  }
+
+  provisioner "local-exec" {
+    command = join(" ", [
+      "az containerapp hostname bind --hostname ${self.input.domain}",
+      "--name ${self.input.app} --resource-group ${self.input.group}",
+      "--environment ${self.input.environment} --certificate ${self.input.certificate}",
+      "--subscription ${self.input.subscription} --output none",
+    ])
+  }
+
+  # Azure refuses to delete a certificate that is still bound, and Terraform removes the
+  # certificate before the name. So unbind first: the CLI can only do that by taking the
+  # name off the app and adding it back bare. If this fails, removing the certificate says so.
+  provisioner "local-exec" {
+    when       = destroy
+    on_failure = continue
+    command = join(" ", [
+      "az containerapp hostname delete --hostname ${self.input.domain}",
+      "--name ${self.input.app} --resource-group ${self.input.group}",
+      "--subscription ${self.input.subscription} --yes --output none",
+      "&&",
+      "az containerapp hostname add --hostname ${self.input.domain}",
+      "--name ${self.input.app} --resource-group ${self.input.group}",
+      "--subscription ${self.input.subscription} --output none",
+    ])
+  }
 }

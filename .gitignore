@@ -21,4 +21,5 @@ playwright-report/
 
 # Local
 .env
+dynu.key
 .DS_Store
