@@ -556,6 +556,112 @@ scene('a full sharer passes viewers on: one viewer forwards the stream to the ne
 	assert.ok(now.live && now.frames > then.frames, 'pictures still arrive');
 });
 
+scene('a share with nothing playing sends next to no sound, and it comes back whole', async () => {
+	const ana = await visit({init: fakeTabWithSound});
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	await ana.page.click('#tool-screen');
+	await watches(ben.page, 'Ana', 'screen', 'direct');
+	const heard = async (ms) => {
+		const then = await watching(ben.page, 'Ana');
+		await sleep(ms);
+		const now = await watching(ben.page, 'Ana');
+		return {audio: now.audio - then.audio, frames: now.frames - then.frames};
+	};
+	assert.ok((await heard(1000)).audio > 35, 'sound arrives fifty packets a second');
+	// The tab goes quiet: once the encoder has caught up, a few packets a second say so.
+	await ana.page.evaluate(() => { window.__hywtTone.value = 0; });
+	await sleep(2000);
+	const quiet = await heard(2000);
+	assert.ok(quiet.audio >= 2 && quiet.audio <= 8, `${quiet.audio} packets in two quiet seconds`);
+	assert.ok(quiet.frames > 30, 'the picture carries on');
+	assert.ok(await loudness(ben.page) < 0.001, 'and nothing is heard');
+	// It plays again: every packet is sent, and heard.
+	await ana.page.evaluate(() => { window.__hywtTone.value = 0.25; });
+	await sleep(1000);
+	assert.ok((await heard(1000)).audio > 35, 'the sound is back in full');
+	assert.ok(await loudness(ben.page) > 0.02, 'and heard');
+});
+
+// Counts the WebRTC connections a page makes.
+const countConnections = () => {
+	const Real = window.RTCPeerConnection;
+	window.__hywtConnections = 0;
+	window.RTCPeerConnection = class extends Real {
+		constructor(...given) {
+			super(...given);
+			window.__hywtConnections++;
+		}
+	};
+};
+// The connections a page holds to other members now, and the streams on each.
+const connections = (page) => page.evaluate(async () => {
+	const peers = await import('/js/engine/peers.js');
+	return {made: window.__hywtConnections, held: peers.held().map((pair) =>
+		({...pair, channels: pair.channels.sort()}))};
+});
+
+scene('everything two people share with each other rides one connection', async () => {
+	const ana = await visit({init: countConnections});
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code, init: countConnections});
+	await join(ben.page, 'Ben');
+	const [anaId, benId] = await Promise.all([ana, ben].map((each) =>
+		room(each.page, () => window.__hywtTest.room().me)));
+	await ana.page.click('#tool-screen');
+	await watches(ben.page, 'Ana', 'screen', 'direct');
+	assert.deepEqual(await connections(ben.page), {made: 1, held: [
+		{id: anaId, state: 'open', channels: [`${anaId}:screen`]}]});
+	// Three more streams between the two, in both directions: no connection is added.
+	await ana.page.click('#tool-mic');
+	await ben.page.click('#tool-screen');
+	await ben.page.click('#tool-mic');
+	await watches(ben.page, 'Ana', 'mic', 'direct');
+	await watches(ana.page, 'Ben', 'screen', 'direct');
+	await watches(ana.page, 'Ben', 'mic', 'direct');
+	const all = [`${anaId}:mic`, `${anaId}:screen`, `${benId}:mic`, `${benId}:screen`];
+	assert.deepEqual(await connections(ana.page), {made: 1, held: [
+		{id: benId, state: 'open', channels: all}]});
+	assert.deepEqual(await connections(ben.page), {made: 1, held: [
+		{id: anaId, state: 'open', channels: all}]});
+	// One stream ending leaves the others, and their connection, as they were.
+	await ben.page.click('#tool-screen');
+	await ana.page.waitForFunction(() => document.querySelectorAll('.tile').length === 1);
+	const then = await watching(ben.page, 'Ana');
+	await sleep(1500);
+	const now = await watching(ben.page, 'Ana');
+	assert.ok(now.live && now.frames > then.frames, 'the other screen still arrives');
+	assert.deepEqual((await connections(ana.page)).held, [
+		{id: benId, state: 'open', channels: all.filter((label) => label !== `${benId}:screen`)}]);
+});
+
+scene('a viewer that cannot connect to the sharer watches through another viewer', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	const cy = await visit({hash: code});
+	await join(cy.page, 'Cy');
+	const [anaId, benId] = await Promise.all([ana, ben].map((each) =>
+		room(each.page, () => window.__hywtTest.room().me)));
+	// Nothing gets through between Cy and Ana but the server.
+	await cy.page.evaluate((id) => { window.__hywtMediaNoRoute = [id]; }, anaId);
+	await ana.page.click('#tool-screen');
+	await watches(ben.page, 'Ana', 'screen', 'direct');
+	// Once the connection to Ana is given up, Cy asks her who else has the stream.
+	await cy.page.waitForFunction(([who]) => {
+		const watcher = window.__hywtTest.room().streams.watchers.get(`${who}:screen`);
+		return watcher && watcher.live && watcher.path === 'forwarded' && watcher.stats.frames > 5;
+	}, [anaId], {timeout: 30000});
+	const watch = await watching(cy.page, 'Ana');
+	assert.equal(watch.peer, benId, 'Cy watches through Ben');
+	assert.ok(await pictured(cy.page, 'Ana'));
+	assert.deepEqual(await relayBadges(cy.page), [], 'the server relays nothing');
+	const held = (await connections(cy.page)).held;
+	assert.deepEqual(held.map((pair) => pair.id), [benId], 'and Cy holds no connection to Ana');
+});
+
 scene('a dropped connection takes its place back without losing the room', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');

@@ -6,9 +6,9 @@ import unittest
 from dataclasses import replace
 from typing import Any
 
-from hywt import media_relay, protocol, rooms
+from hywt import media_relay, peer_signal, protocol, rooms
 from hywt.limits import FAILED_JOINS, SIGNALING, UNLIMITED, Allowance, Limits
-from hywt.media_signal import MAX_SIGNALS_PER_PAIR
+from hywt.media_signal import MAX_SIGNALS_PER_PAIR, SIGNAL_REFILL_MS
 from hywt.rooms import Rooms
 
 from .support import Clock, FakeSocket
@@ -28,14 +28,14 @@ def pub(letter: str) -> str:
     return letter * protocol.PUBLIC_KEY_LENGTH
 
 
-def signal(sharer: int, to: int, name: str = "offer", kind: str = "screen") -> dict[str, Any]:
-    message: dict[str, Any] = {
-        "type": "media_signal",
-        "sharer": sharer,
-        "kind": kind,
-        "to": to,
-        "signal": name,
-    }
+def signal(sharer: int, to: int, name: str = "ask", kind: str = "screen") -> dict[str, Any]:
+    return {"type": "media_signal", "sharer": sharer, "kind": kind, "to": to, "signal": name}
+
+
+def peer(to: int, name: str = "offer", session: int = 7) -> dict[str, Any]:
+    message: dict[str, Any] = {"type": "peer_signal", "to": to, "signal": name}
+    if name != "call":
+        message["session"] = session
     if name in ("offer", "answer"):
         message["description"] = {"type": name, "sdp": SDP}
     elif name == "candidate":
@@ -417,10 +417,10 @@ class SignalingTest(RoomsTestCase):
         self.share(self.ann)
         self.bo.send(signal(1, 1))
         self.assertEqual(self.ann.last("media_signal"), {**signal(1, 1), "from": 2})
-        self.ann.send(signal(1, 2, "answer"))
+        self.ann.send(signal(1, 2, "accept"))
         self.assertEqual(self.bo.last("media_signal")["from"], 1)
-        self.bo.send(signal(1, 1, "candidate"))
-        self.assertEqual(self.ann.last("media_signal")["candidate"], CANDIDATE)
+        self.bo.send({**signal(1, 1), "blind": True})
+        self.assertEqual(self.ann.last("media_signal")["blind"], True)
         self.assertEqual(self.cy.count("media_signal"), 0)
 
     def test_signals_need_that_stream_shared_and_its_sharer_on_one_end(self) -> None:
@@ -435,17 +435,21 @@ class SignalingTest(RoomsTestCase):
 
     def test_a_malformed_signal_is_an_error(self) -> None:
         self.share(self.ann)
-        self.bo.send({**signal(1, 1), "description": {"type": "answer", "sdp": SDP}})
-        self.assertEqual(self.bo.last("error")["reason"], "invalid_media_signal")
-        self.bo.clear()
-        self.bo.send({**signal(1, 1, "end"), "extra": 1})
-        self.assertEqual(self.bo.last("error")["reason"], "invalid_media_signal")
+        for bad in (
+            {**signal(1, 1), "description": {"type": "offer", "sdp": SDP}},
+            {**signal(1, 1, "end"), "extra": 1},
+            {**signal(1, 1), "blind": False},
+            {**signal(1, 1, "accept"), "blind": True},
+            signal(1, 1, "offer"),
+        ):
+            self.bo.clear()
+            self.bo.send(bad)
+            self.assertEqual(self.bo.last("error")["reason"], "invalid_media_signal")
 
     def test_each_pair_has_a_budget_that_a_new_share_restores(self) -> None:
         socket = self.share(self.ann)
         for _ in range(MAX_SIGNALS_PER_PAIR + 5):
-            self.clock.now_ms += 20
-            self.bo.send(signal(1, 1, "candidate"))
+            self.bo.send(signal(1, 1, "end"))
         self.assertEqual(self.ann.count("media_signal"), MAX_SIGNALS_PER_PAIR)
         self.cy.send(signal(1, 1))
         self.assertEqual(self.ann.last("media_signal")["from"], 3)
@@ -455,6 +459,24 @@ class SignalingTest(RoomsTestCase):
         self.bo.send(signal(1, 1))
         self.assertEqual(self.ann.last("media_signal")["from"], 2)
 
+    def test_a_spent_budget_comes_back_one_signal_at_a_time(self) -> None:
+        self.share(self.ann)
+        for _ in range(MAX_SIGNALS_PER_PAIR + 5):
+            self.bo.send(signal(1, 1, "end"))
+        self.clock.now_ms += SIGNAL_REFILL_MS * 3 - 1
+        for _ in range(5):
+            self.bo.send(signal(1, 1))
+        self.assertEqual(self.ann.count("media_signal"), MAX_SIGNALS_PER_PAIR + 2)
+        self.clock.now_ms += 1
+        self.bo.send(signal(1, 1))
+        self.assertEqual(self.ann.count("media_signal"), MAX_SIGNALS_PER_PAIR + 3)
+        # However long it rests, no more than the whole budget is saved up.
+        self.clock.now_ms += SIGNAL_REFILL_MS * MAX_SIGNALS_PER_PAIR * 4
+        self.ann.clear()
+        for _ in range(MAX_SIGNALS_PER_PAIR + 5):
+            self.bo.send(signal(1, 1, "end"))
+        self.assertEqual(self.ann.count("media_signal"), MAX_SIGNALS_PER_PAIR)
+
     def test_a_forward_names_members_a_viewer_may_then_signal(self) -> None:
         self.share(self.ann)
         self.cy.send(signal(1, 2))
@@ -463,7 +485,7 @@ class SignalingTest(RoomsTestCase):
         self.assertEqual(self.cy.last("media_signal"), {**forward(1, 3, [2]), "from": 1})
         self.cy.send(signal(1, 2))
         self.assertEqual(self.bo.last("media_signal")["from"], 3)
-        self.bo.send(signal(1, 3, "answer"))
+        self.bo.send(signal(1, 3, "accept"))
         self.assertEqual(self.cy.last("media_signal")["from"], 2)
         self.di.send(signal(1, 2))
         self.assertEqual(self.bo.last("media_signal")["from"], 3)
@@ -497,6 +519,80 @@ class SignalingTest(RoomsTestCase):
         self.share(self.bo)
         self.ann.send(signal(2, 2))
         self.assertEqual(self.bo.last("media_signal"), {**signal(2, 2), "from": 1})
+
+
+class PeerSignalingTest(RoomsTestCase):
+    """The handshake for the one connection two members share, whatever streams ride it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ann = self.create()
+        self.bo = self.join()
+        self.cy = self.join()
+
+    def test_any_two_members_exchange_a_handshake_with_nothing_shared(self) -> None:
+        self.bo.send(peer(1, "call"))
+        self.assertEqual(self.ann.last("peer_signal"), {**peer(1, "call"), "from": 2})
+        self.ann.send(peer(2))
+        self.assertEqual(self.bo.last("peer_signal"), {**peer(2), "from": 1})
+        self.bo.send(peer(1, "answer"))
+        self.assertEqual(self.ann.last("peer_signal")["description"]["type"], "answer")
+        self.bo.send(peer(1, "candidate"))
+        self.assertEqual(self.ann.last("peer_signal")["candidate"], CANDIDATE)
+        self.ann.send(peer(2, "bye"))
+        self.assertEqual(self.bo.last("peer_signal"), {**peer(2, "bye"), "from": 1})
+        self.assertEqual(self.cy.count("peer_signal"), 0)
+
+    def test_a_signal_for_oneself_or_for_nobody_goes_nowhere(self) -> None:
+        self.bo.send(peer(2))
+        self.bo.send(peer(9))
+        other = self.create()
+        other.send(peer(1))
+        for member in (self.ann, self.bo, self.cy, other):
+            self.assertEqual(member.count("peer_signal") + member.count("error"), 0)
+
+    def test_a_malformed_peer_signal_is_an_error(self) -> None:
+        for bad in (
+            {**peer(1), "description": {"type": "answer", "sdp": SDP}},
+            {**peer(1, "call"), "session": 7},
+            peer(1, "bye", 0),
+            {**peer(1, "candidate"), "extra": 1},
+            {**peer(1), "signal": "forward"},
+            {"type": "peer_signal", "to": 1, "signal": "offer", "session": 7},
+        ):
+            self.bo.clear()
+            self.bo.send(bad)
+            self.assertEqual(self.bo.last("error")["reason"], "invalid_peer_signal")
+        self.assertEqual(self.ann.count("peer_signal"), 0)
+
+    def test_each_pair_has_a_budget_that_comes_back_and_a_departure_forgets(self) -> None:
+        # A socket takes only so many messages a second, so the test's budget is a small one.
+        most = self.rooms.peers._budget.most = 40
+        self.assertGreater(peer_signal.MAX_SIGNALS_PER_PAIR, most)
+        for _ in range(most + 5):
+            self.bo.send(peer(1, "candidate"))
+        self.assertEqual(self.ann.count("peer_signal"), most)
+        # The budget is the pair's, whichever of the two sends, and no other pair's.
+        self.ann.send(peer(2, "bye"))
+        self.assertEqual(self.bo.count("peer_signal"), 0)
+        self.cy.send(peer(1, "call"))
+        self.assertEqual(self.ann.last("peer_signal")["from"], 3)
+        self.clock.now_ms += peer_signal.SIGNAL_REFILL_MS * 2
+        for _ in range(5):
+            self.bo.send(peer(1, "candidate"))
+        self.assertEqual(self.ann.count("peer_signal"), most + 3)
+        self.assertEqual(self.rooms.peers.pair_count(), 2)
+        self.bo.send({"type": "leave"})
+        self.assertEqual(self.rooms.peers.pair_count(), 1)
+        self.cy.send({"type": "leave"})
+        self.ann.send({"type": "leave"})
+        self.assertEqual(self.rooms.peers.pair_count(), 0)
+
+    def test_a_signal_for_someone_whose_socket_dropped_is_not_sent(self) -> None:
+        self.bo.drop()
+        self.ann.send(peer(2))
+        self.assertEqual(self.bo.count("peer_signal"), 0)
+        self.assertEqual(self.ann.count("error"), 0)
 
 
 class VisitorLimitsTest(unittest.TestCase):

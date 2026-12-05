@@ -174,6 +174,8 @@ const fakeTabWithSound = () => {
 		const tone = sound.createOscillator(), level = sound.createGain();
 		const out = sound.createMediaStreamDestination();
 		level.gain.value = 0.25;
+		// A test turns the sound down to nothing and back up here.
+		window.__hywtTone = level.gain;
 		tone.connect(level).connect(out);
 		tone.start();
 		return new MediaStream([canvas.captureStream(30).getVideoTracks()[0],

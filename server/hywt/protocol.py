@@ -15,7 +15,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 # Signaling protocol version. A client offering another version is told to reload.
-VERSION: int = 1
+VERSION: int = 2
 
 SIGNAL_PATH: str = "/ws"
 MEDIA_PATH: str = "/media"
@@ -26,9 +26,15 @@ STREAM_KINDS: tuple[str, ...] = ("screen", "mic")
 MEDIA_ROLES: tuple[str, ...] = ("share", "watch")
 # Why the server answered a media ticket request without a ticket.
 MEDIA_TICKET_REASONS: tuple[str, ...] = ("idle", "capacity")
-# What a direct media signal carries: a description, a candidate, forwarders (`via`), or
-# nothing.
-MEDIA_SIGNALS: tuple[str, ...] = ("offer", "answer", "candidate", "relay", "end", "forward")
+# What a media signal says about one stream: a viewer asks a source for it (`ask`), the source
+# takes the viewer (`accept`), names forwarders (`forward`, with `via`) or sends it to the relay
+# (`relay`), and either lets the other go (`end`).
+MEDIA_SIGNALS: tuple[str, ...] = ("ask", "accept", "relay", "end", "forward")
+# What a peer signal carries for the one WebRTC connection two members share: a request to be
+# offered one (`call`), a description (`offer`, `answer`), a `candidate`, or its end (`bye`).
+PEER_SIGNALS: tuple[str, ...] = ("call", "offer", "answer", "candidate", "bye")
+# A peer connection's session: its offerer's pick, so a signal for an older one is dropped.
+MAX_PEER_SESSION: int = 2147483647
 # The most forwarders one `forward` signal names.
 MAX_MEDIA_FORWARDERS: int = 4
 MEDIA_TICKET_LENGTH: int = 22

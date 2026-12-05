@@ -37,6 +37,7 @@ from . import protocol
 from .limits import FAILED_JOINS, NEW_ROOMS, SIGNALING, Limits
 from .media_relay import MediaRelay
 from .media_signal import MediaSignals
+from .peer_signal import PeerSignals
 
 Clock = Callable[[], int]
 Message = dict[str, Any]
@@ -141,6 +142,7 @@ class Rooms:
         self.media_hold_ms = protocol.MEDIA_HOLD_MS
         self.media = MediaRelay(clock, self._on_stream, self.limits)
         self.signals = MediaSignals()
+        self.peers = PeerSignals()
         self._rooms: dict[str, Room] = {}
         self._connections: dict[int, _Connection] = {}
         self._next_connection_id = 1
@@ -528,6 +530,14 @@ class Rooms:
             member.id,
             message,
             self.media.sharing,
+            self.clock(),
+        )
+        for event in events:
+            self._send_member(room, int(event["to"]), event["message"])
+
+    def _peer_signal(self, room: Room, member: Member, message: Message) -> None:
+        events = self.peers.events(
+            room.code, lambda member_id: member_id in room.members, member.id, message, self.clock()
         )
         for event in events:
             self._send_member(room, int(event["to"]), event["message"])
@@ -557,6 +567,7 @@ class Rooms:
             del self._rooms[room.code]
             self.media.close_room(room.code)
             self.signals.close_room(room.code)
+            self.peers.close_room(room.code)
             return
         self._broadcast(room, {"type": "member_left", "id": member.id})
         self._announce_room(room, owner_before)
@@ -564,6 +575,7 @@ class Rooms:
     def _drop_media(self, room: Room, member_id: int) -> None:
         self.media.drop_member(room.code, member_id)
         self.signals.drop_member(room.code, member_id)
+        self.peers.drop_member(room.code, member_id)
 
     def _on_stream(self, room_code: str, sharer: int, kind: str, sharing: bool) -> None:
         self.signals.reset_stream(room_code, sharer, kind)
@@ -627,5 +639,6 @@ _HANDLERS: dict[str, Callable[[Rooms, Room, Member, Message], None]] = {
     "key_request": Rooms._key_request,
     "media_ticket": Rooms._media_ticket,
     "media_signal": Rooms._media_signal,
+    "peer_signal": Rooms._peer_signal,
     "leave": Rooms._leave,
 }

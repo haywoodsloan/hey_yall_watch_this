@@ -68,6 +68,7 @@ export class Room {
 				this.net.send({type: 'media_ticket', sharer, kind, role}),
 			signal: (sharer, kind, to, signal, payload) =>
 				this.signal(sharer, kind, to, signal, payload),
+			peerSignal: (to, signal, payload) => this.peerSignal(to, signal, payload),
 			keysFor: (kind, sharer) => this.keys.keysFor(kind, sharer),
 			repairKeys: (now) => this.keys.repair(now, this.others()),
 		});
@@ -199,19 +200,28 @@ export class Room {
 			this.streams.onTicket(message);
 		} else if (type === 'media_signal') {
 			this.streams.onSignal(message);
+		} else if (type === 'peer_signal') {
+			this.streams.onPeerSignal(message);
 		}
 	}
 
-	// One of the engine's signals, as the server takes it.
+	// One of the engine's signals about a stream, as the server takes it.
 	signal(sharer, kind, to, signal, payload) {
 		const message = {type: 'media_signal', sharer, kind, to, signal};
+		if (signal === 'forward') message.via = payload.via;
+		else if (signal === 'ask' && payload.blind) message.blind = true;
+		this.net.send(message);
+	}
+
+	// One signal of the handshake for the connection shared with member `to`.
+	peerSignal(to, signal, payload) {
+		const message = {type: 'peer_signal', to, signal};
+		if (signal !== 'call') message.session = payload.session;
 		if (signal === 'offer' || signal === 'answer') {
 			message.description = {type: signal, sdp: String(payload.sdp || '')};
 		} else if (signal === 'candidate') {
 			message.candidate = {media: String(payload.media), index: payload.index | 0,
 				candidate: String(payload.candidate || '')};
-		} else if (signal === 'forward') {
-			message.via = payload.via;
 		}
 		this.net.send(message);
 	}

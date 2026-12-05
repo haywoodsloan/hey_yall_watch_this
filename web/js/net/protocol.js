@@ -1,7 +1,7 @@
 // The signaling protocol's constants, mirrored from `server/hywt/protocol.py`
 // (`server/tests/test_protocol_drift.py` compares the two).
 
-export const VERSION = 1;
+export const VERSION = 2;
 export const SIGNAL_PATH = '/ws';
 export const MEDIA_PATH = '/media';
 export const STREAM_KINDS = ['screen', 'mic'];

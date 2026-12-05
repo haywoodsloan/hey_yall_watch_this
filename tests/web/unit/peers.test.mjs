@@ -1,0 +1,337 @@
+// The one connection two members share, played between copies of peers.js over a stand-in for
+// WebRTC: what the browsers and the server would do between them, minus the network.
+
+import assert from 'node:assert/strict';
+import {afterEach, test} from 'node:test';
+import {setImmediate} from 'node:timers';
+
+// The clock every page reads.
+let clock = 1000;
+performance.now = () => clock;
+
+const settle = async () => {
+	for (let round = 0; round < 8; round++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+class FakeChannel extends EventTarget {
+	constructor(label) {
+		super();
+		this.label = label;
+		this.readyState = 'connecting';
+		this.twin = null;
+		this.onopen = this.onclose = this.onmessage = null;
+	}
+
+	opened() {
+		if (this.readyState !== 'connecting') return;
+		this.readyState = 'open';
+		if (this.onopen) this.onopen();
+	}
+
+	close() {
+		if (this.readyState === 'closed') return;
+		this.readyState = 'closed';
+		queueMicrotask(() => {
+			if (this.onclose) this.onclose();
+			this.dispatchEvent(new Event('close'));
+		});
+		if (this.twin) this.twin.close();
+	}
+}
+
+// Whether two connections that finished their handshake find a route to each other.
+let routable = () => true;
+class FakeConnection {
+	static made = [];
+
+	constructor(config) {
+		this.config = config;
+		this.number = FakeConnection.made.push(this);
+		this.connectionState = 'new';
+		this.channels = [];
+		this.candidates = [];
+		this.other = null;
+		this.offerer = 0;
+		this.localDescription = this.remoteDescription = null;
+		this.onicecandidate = this.ondatachannel = this.onconnectionstatechange = null;
+	}
+
+	createDataChannel(label) {
+		const channel = new FakeChannel(label);
+		this.channels.push(channel);
+		if (this.connectionState === 'connected') queueMicrotask(() => this.carry(channel));
+		return channel;
+	}
+
+	// The other end hears of a channel this end made.
+	carry(channel) {
+		if (channel.twin || channel.readyState !== 'connecting' || !this.other) return;
+		const twin = new FakeChannel(channel.label);
+		twin.twin = channel;
+		channel.twin = twin;
+		this.other.channels.push(twin);
+		twin.readyState = 'open';
+		channel.opened();
+		if (this.other.ondatachannel) this.other.ondatachannel({channel: twin});
+	}
+
+	async createOffer() {
+		return {type: 'offer', sdp: `offer ${this.number}`};
+	}
+
+	async createAnswer() {
+		return {type: 'answer', sdp: `answer ${this.offerer} ${this.number}`};
+	}
+
+	async setLocalDescription(description) {
+		this.localDescription = description;
+		// As in a browser, a candidate is found in a later task: after whatever waited for this.
+		setImmediate(() => {
+			if (this.onicecandidate && this.connectionState !== 'closed') {
+				this.onicecandidate({candidate: {candidate: `candidate:${this.number}`, sdpMid: '0',
+					sdpMLineIndex: 0}});
+			}
+		});
+	}
+
+	async setRemoteDescription(description) {
+		if (this.remoteDescription) throw new Error('described twice');
+		this.remoteDescription = description;
+		const [kind, first, second] = description.sdp.split(' ');
+		if (kind === 'offer') this.offerer = Number(first);
+		else this.meet(FakeConnection.made[Number(second) - 1]);
+	}
+
+	meet(other) {
+		if (!routable(this, other) || other.connectionState === 'closed') return;
+		this.other = other;
+		other.other = this;
+		for (const end of [this, other]) {
+			end.connectionState = 'connected';
+			if (end.onconnectionstatechange) end.onconnectionstatechange();
+		}
+		for (const end of [this, other]) for (const channel of [...end.channels]) end.carry(channel);
+	}
+
+	async addIceCandidate(found) {
+		this.candidates.push(found.candidate);
+	}
+
+	close() {
+		this.connectionState = 'closed';
+		for (const channel of this.channels) channel.close();
+	}
+}
+globalThis.RTCPeerConnection = FakeConnection;
+
+// A room of pages, and the signals between them as the server would pass them on.
+const pages = new Map();
+const queue = [];
+const page = async (me) => {
+	const peers = await import(`../../../web/js/engine/peers.js?page=${me}&run=${Math.random()}`);
+	const made = {me, peers, arrived: [], takes: () => true};
+	peers.configure({me, ice: [{urls: 'stun:example.test'}],
+		send: (to, signal, payload) => queue.push({from: me, to, signal, payload}),
+		incoming: (from, label, channel) => {
+			made.arrived.push({from, label, channel});
+			return made.takes(label);
+		}});
+	pages.set(me, made);
+	return made;
+};
+// Passes on every signal sent so far, and those sent because of them; `drop` names kinds lost.
+const deliver = async (drop = []) => {
+	await settle();
+	while (queue.length) {
+		const {from, to, signal, payload} = queue.shift();
+		if (!drop.includes(signal) && pages.has(to)) pages.get(to).peers.inbound(from, signal, payload);
+		await settle();
+	}
+};
+const sent = () => queue.map((entry) => `${entry.from}>${entry.to} ${entry.signal}`);
+const ended = (channel) => {
+	const heard = {closed: false};
+	channel.onclose = () => { heard.closed = true; };
+	return heard;
+};
+
+afterEach(() => {
+	for (const each of pages.values()) each.peers.reset();
+	pages.clear();
+	queue.length = 0;
+	FakeConnection.made.length = 0;
+	routable = () => true;
+});
+
+test('the lower id offers, whichever of the two wants the connection', async () => {
+	const one = await page(1), two = await page(2);
+	const channel = two.peers.open(1, '1:screen');
+	assert.equal(channel.readyState, 'connecting');
+	assert.deepEqual(sent(), ['2>1 call']);
+	await deliver();
+	assert.equal(channel.readyState, 'open', 'a channel made in wait opens with the connection');
+	assert.deepEqual(one.arrived.map(({from, label}) => [from, label]), [[2, '1:screen']]);
+	assert.equal(FakeConnection.made.length, 2, 'one connection each');
+	assert.deepEqual(FakeConnection.made[0].config.iceServers, [{urls: 'stun:example.test'}]);
+	assert.deepEqual(one.peers.held(), [{id: 2, state: 'open', channels: ['1:screen']}]);
+	assert.deepEqual(two.peers.held(), [{id: 1, state: 'open', channels: ['1:screen']}]);
+	// Each side's candidates reached the other, tagged for this connection.
+	assert.deepEqual(FakeConnection.made.map((made) => made.candidates.length), [1, 1]);
+});
+
+test('both wanting it at once still make one connection, carrying both their channels', async () => {
+	const one = await page(1), two = await page(2);
+	const mine = one.peers.open(2, '2:mic'), theirs = two.peers.open(1, '1:mic');
+	await deliver();
+	assert.equal(FakeConnection.made.length, 2);
+	assert.equal(mine.readyState, 'open');
+	assert.equal(theirs.readyState, 'open');
+	assert.deepEqual(two.arrived.map(({label}) => label), ['2:mic']);
+	assert.deepEqual(one.arrived.map(({label}) => label), ['1:mic']);
+});
+
+test('more streams ride the connection the two already share, with no more signals', async () => {
+	const one = await page(1), two = await page(2);
+	two.peers.open(1, '1:screen');
+	await deliver();
+	const second = two.peers.open(1, '1:mic'), third = one.peers.open(2, '2:screen');
+	await settle();
+	assert.deepEqual(sent(), []);
+	assert.equal(second.readyState, 'open');
+	assert.equal(third.readyState, 'open');
+	assert.equal(FakeConnection.made.length, 2);
+	assert.deepEqual(one.peers.held()[0].channels.sort(), ['1:mic', '1:screen', '2:screen']);
+});
+
+test('a channel nobody here expects is closed', async () => {
+	const one = await page(1), two = await page(2);
+	one.takes = (label) => label !== '9:screen';
+	const stray = two.peers.open(1, '9:screen'), heard = ended(stray);
+	await deliver();
+	assert.equal(stray.readyState, 'closed');
+	assert.ok(heard.closed);
+	assert.deepEqual(one.peers.held()[0].channels, []);
+});
+
+test('a pair that cannot connect is blocked, for longer each time, until it connects', async () => {
+	const one = await page(1), two = await page(2);
+	routable = () => false;
+	const attempt = async (blockedFor) => {
+		const channel = one.peers.open(2, '2:screen'), heard = ended(channel);
+		await deliver();
+		assert.equal(channel.readyState, 'connecting');
+		clock += one.peers.CONNECT_MS + 1;
+		one.peers.tick();
+		assert.ok(heard.closed, 'whoever held the channel hears');
+		assert.ok(!one.peers.reachable(2));
+		assert.equal(one.peers.open(2, '2:screen'), null);
+		// The other side hears the connection is given up, and counts the failure too.
+		await deliver();
+		assert.deepEqual(two.peers.held(), []);
+		assert.ok(!two.peers.reachable(1));
+		clock += blockedFor - 2;
+		assert.ok(!one.peers.reachable(2));
+		clock += 2;
+		assert.ok(one.peers.reachable(2));
+	};
+	await attempt(one.peers.BLOCK_MS);
+	await attempt(one.peers.BLOCK_MS * 2);
+	await attempt(one.peers.BLOCK_MS * 4);
+	routable = () => true;
+	const channel = two.peers.open(1, '1:screen');
+	await deliver();
+	assert.equal(channel.readyState, 'open');
+	// Connected once, the next failure starts from the shortest block again.
+	one.peers.drop(2);
+	two.peers.drop(1);
+	routable = () => false;
+	await attempt(one.peers.BLOCK_MS);
+});
+
+test('a connection that carries nothing for a while is closed, and both sides let go', async () => {
+	const one = await page(1), two = await page(2);
+	const channel = two.peers.open(1, '1:screen');
+	await deliver();
+	clock += one.peers.IDLE_MS * 3;
+	one.peers.tick();
+	two.peers.tick();
+	assert.equal(one.peers.held().length, 1, 'a stream is on it');
+	channel.close();
+	await settle();
+	one.peers.tick();
+	clock += one.peers.IDLE_MS - 1;
+	one.peers.tick();
+	assert.equal(one.peers.held().length, 1);
+	clock += 2;
+	one.peers.tick();
+	assert.deepEqual(one.peers.held(), []);
+	assert.deepEqual(sent(), ['1>2 bye']);
+	await deliver();
+	assert.deepEqual(two.peers.held(), []);
+	// Nothing failed: the two may connect again at once.
+	assert.ok(one.peers.reachable(2) && two.peers.reachable(1));
+	const again = one.peers.open(2, '2:screen');
+	await deliver();
+	assert.equal(again.readyState, 'open');
+	assert.equal(FakeConnection.made.length, 4);
+});
+
+test('a signal for a connection since replaced is dropped', async () => {
+	const one = await page(1), two = await page(2);
+	one.peers.open(2, '2:screen');
+	await settle();
+	const offer = queue.find((entry) => entry.signal === 'offer');
+	const stale = {...offer.payload, session: offer.payload.session + 1};
+	two.peers.inbound(1, 'candidate', {session: stale.session, media: '0', index: 0,
+		candidate: 'candidate:stale'});
+	one.peers.inbound(2, 'answer', {session: stale.session, sdp: 'answer 1 9'});
+	one.peers.inbound(2, 'bye', {session: stale.session});
+	await deliver();
+	assert.deepEqual(one.peers.held().map((pair) => pair.state), ['open']);
+	assert.ok(!FakeConnection.made.some((made) => made.candidates.includes('candidate:stale')));
+	// The higher id never offers, and an offer from it is not taken.
+	two.peers.inbound(1, 'call', {});
+	one.peers.inbound(2, 'offer', {session: 5, sdp: 'offer 9'});
+	await deliver();
+	assert.equal(FakeConnection.made.length, 2);
+});
+
+test('a call from someone who lost the connection replaces it', async () => {
+	const one = await page(1), two = await page(2);
+	const old = one.peers.open(2, '2:screen'), heard = ended(old);
+	await deliver();
+	// The other page starts over without a word, as one that loaded again would.
+	two.peers.reset();
+	const fresh = two.peers.open(1, '1:screen');
+	await deliver();
+	assert.ok(heard.closed, 'the stream on the old connection hears it is gone');
+	assert.equal(fresh.readyState, 'open');
+	assert.deepEqual(one.peers.held(), [{id: 2, state: 'open', channels: ['1:screen']}]);
+});
+
+test('a call that crosses an offer already on its way is left to that offer', async () => {
+	const one = await page(1), two = await page(2);
+	one.peers.ensure(2);
+	two.peers.ensure(1);
+	await settle();
+	assert.deepEqual(sent().sort(), ['1>2 candidate', '1>2 offer', '2>1 call']);
+	await deliver();
+	assert.equal(FakeConnection.made.length, 2);
+	assert.deepEqual(one.peers.held().map((pair) => pair.state), ['open']);
+});
+
+test('a member who leaves takes the connection and what was known of reaching it', async () => {
+	const one = await page(1), two = await page(2);
+	routable = () => false;
+	const channel = one.peers.open(2, '2:mic'), heard = ended(channel);
+	await deliver();
+	clock += one.peers.CONNECT_MS + 1;
+	one.peers.tick();
+	assert.ok(heard.closed && !one.peers.reachable(2));
+	one.peers.drop(2);
+	assert.ok(one.peers.reachable(2));
+	// A page that becomes someone else starts with nothing.
+	two.peers.configure({me: 7, send: () => {}, incoming: () => true});
+	assert.deepEqual(two.peers.held(), []);
+	assert.ok(!one.peers.reachable(1), 'nobody connects to themselves');
+});

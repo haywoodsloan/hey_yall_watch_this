@@ -4,12 +4,15 @@
 //   is captured;
 // - a watch link for each stream another member shares that this member has not turned off.
 //
-// A watch goes peer to peer first: a direct link offers the sharer a WebRTC connection,
-// signaled through the server. The server's relay is the fallback: for a sharer that sends the
-// viewer there (its direct viewers are full or its upload to the viewer fell behind), a route
-// that did not form within DIRECT_TIMEOUT_MS or failed, and a browser without WebRTC. A share
-// holds its relay socket throughout, as its claim on the stream; it uploads there only while
-// the relay has viewers for it.
+// A watch goes peer to peer first: a direct link asks the sharer for the stream, through the
+// server, and once accepted opens a channel for it on the one WebRTC connection the two
+// members share (engine/peers.js), which every other stream between them rides too. The
+// server's relay is the fallback: for a sharer that sends the viewer there (its direct viewers
+// are full or its upload to the viewer fell behind), a route that did not form within
+// DIRECT_TIMEOUT_MS or failed, and a browser without WebRTC. A viewer that cannot connect to
+// the sharer at all says so when it asks (it asks again as soon as it finds out), and is named
+// forwarders it may reach instead. A share holds its relay socket throughout, as its claim on
+// the stream; it uploads there only while the relay has viewers for it.
 //
 // A sharer whose direct viewers are full names up to four of them that keep up (`forward`),
 // and the watch connects to each in turn, within FORWARD_TIMEOUT_MS apiece, before the relay.
@@ -62,6 +65,11 @@ export const REATTACH_TIMEOUT_MS = 3000;
 export const START_MS = 4000, MAX_START_MS = 16000;
 // A watch whose stream arrives but does not open for this long asks for the room's keys again.
 export const UNOPENED_MS = 3000;
+// How long a watch waits to start for its stream's keys. A source sends a newcomer everything
+// since the last keyframe the moment its channel opens, which on a connection the two already
+// share is a few milliseconds after it is accepted: a watch that held no key yet would drop
+// that and wait for the next keyframe.
+export const KEYS_WAIT_MS = 1500;
 // Why the engine says a direct watch lost its source.
 const ORPHANED = ['left', 'stall', 'hold', 'relay', 'unreachable'];
 // Share failures that end the share for good; anything else starts it again.
@@ -111,12 +119,16 @@ export class Watcher {
 		this.askedSharer = false;
 		this.movedFrom = 0;
 		this.moves = 0;
+		// Whether, since this share last showed anything, the watch asked its sharer blind:
+		// for forwarders alone, its own connection to the sharer having failed.
+		this.askedBlind = false;
 		// Whether the current link has shown a picture or played a sound, and how many starts
 		// of this share's watch in a row showed nothing.
 		this.started = false;
 		this.startMisses = 0;
 		this.liveSince = -1;
 		this.keysFor = '';
+		this.keylessSince = 0;
 		this.progress = 0;
 		this.progressAt = 0;
 		this.ret = this.newReturn();
@@ -160,7 +172,7 @@ export class Watcher {
 			return;
 		}
 		if (this.phase === NONE) {
-			if (now >= this.retryAt && !this.watchDirect(now)
+			if (now >= this.retryAt && this.keyed(now) && !this.watchDirect(now)
 				&& this.env.requestTicket(this.sharer, this.kind, 'watch')) {
 				this.phase = REQUESTED;
 				this.since = now;
@@ -189,6 +201,17 @@ export class Watcher {
 		if (this.link) engine.show(this.link);
 	}
 
+	// Whether a watch may start: once it holds the stream's keys, or has waited KEYS_WAIT_MS
+	// for them (they may be on their way from the owner, and the watch asks again if not).
+	keyed(now) {
+		if (this.env.keysFor(this.kind, this.sharer)) {
+			this.keylessSince = 0;
+			return true;
+		}
+		this.keylessSince = this.keylessSince || now;
+		return now - this.keylessSince > KEYS_WAIT_MS;
+	}
+
 	// Forgets the share watched until now: its links, its route and its returns.
 	forget() {
 		this.endWatch();
@@ -198,6 +221,7 @@ export class Watcher {
 		this.forwardVia = [];
 		this.moves = 0;
 		this.startMisses = 0;
+		this.askedBlind = false;
 	}
 
 	// The room's keys for this stream, handed to each link whenever the keys or the link
@@ -250,7 +274,8 @@ export class Watcher {
 	// Connects the watch directly to `peer`, a forwarder when `forwarded`.
 	linkDirect(peer, now, forwarded) {
 		if (!engine.supported) return false;
-		this.adopt(engine.direct(peer, this.env.ice, forwarded, {voice: this.voice}), true, now);
+		this.adopt(engine.direct(peer, forwarded, {voice: this.voice,
+			stream: streamKey(this.sharer, this.kind)}), true, now);
 		this.peer = peer;
 		this.forwarded = forwarded;
 		return true;
@@ -279,6 +304,7 @@ export class Watcher {
 		if (this.stats.frames > 0 || this.stats.audio > 0) {
 			this.started = true;
 			this.startMisses = 0;
+			this.askedBlind = false;
 			return false;
 		}
 		const wait = Math.min(START_MS << Math.min(this.startMisses, 4), MAX_START_MS);
@@ -356,9 +382,15 @@ export class Watcher {
 		}
 	}
 
+	// A viewer that has just found it cannot connect to the sharer asks it once more, blind,
+	// for forwarders to watch through, before the relay.
 	afterDirect(forwarded, now) {
-		if (forwarded) this.tryForwarder(now);
-		else this.toRelay(now);
+		if (forwarded) return this.tryForwarder(now);
+		if (!this.askedBlind && engine.rtc && !engine.peers.reachable(this.sharer)) {
+			this.askedBlind = true;
+			if (this.linkDirect(this.sharer, now, false)) return;
+		}
+		this.toRelay(now);
 	}
 
 	// Moves the watch off the source it lost, telling that source to let go: back to the source
@@ -387,7 +419,7 @@ export class Watcher {
 	}
 
 	reattach(peer, forwarded) {
-		return engine.reattach(this.link, peer, this.env.ice, forwarded);
+		return engine.reattach(this.link, peer, forwarded);
 	}
 
 	reattachForwarder(now) {
@@ -430,6 +462,7 @@ export class Watcher {
 		this.since = now;
 		this.liveSince = now;
 		this.started = true;
+		this.askedBlind = false;
 		this.relayOnly = false;
 		this.forwardVia = [];
 		this.progressAt = now;
@@ -457,7 +490,7 @@ export class Watcher {
 	onSignal(from, kind, payload) {
 		if (this.ret.link && from === this.ret.peer) return this.ret.receive(from, kind, payload);
 		const watching = !!this.link && this.direct;
-		const inbound = () => engine.inbound(this.link, from, kind, payload, this.env.ice);
+		const inbound = () => engine.inbound(this.link, from, kind, payload);
 		if (from === this.sharer) {
 			if (!watching) return;
 			if (from !== this.peer) {
@@ -473,7 +506,7 @@ export class Watcher {
 			inbound();
 		} else if (watching && !this.voice && open(this.stats)) {
 			inbound();
-		} else if (kind === 'offer') {
+		} else if (kind === 'ask') {
 			this.signal(from, 'relay', {});
 		}
 	}
@@ -482,7 +515,8 @@ export class Watcher {
 	// the current one, or the current one alone for the sharer itself; for a watch the sharer
 	// serves, the new source alone. The watch moves as `reparent` does, keeping its picture,
 	// sound and viewers, and tells its old source to let go; `movedFrom` brings it back there
-	// if the move fails. A watch that is not settled on its source, or cannot move, stays.
+	// if the move fails. A watch that is not settled on its source, cannot move, or cannot
+	// connect to the source it is sent to, stays.
 	onMove(payload) {
 		const via = payload.via;
 		if (!Array.isArray(via) || !via.length || !this.settled()) return;
@@ -490,6 +524,7 @@ export class Watcher {
 		const toSharer = this.forwarded && peer === this.peer;
 		if (toSharer) peer = this.sharer;
 		else if ([0, this.sharer, this.env.me, this.peer].includes(peer)) return;
+		if (!engine.peers.reachable(peer)) return;
 		const old = this.peer;
 		if (!this.reattach(peer, !toSharer)) return;
 		this.moving = true;
@@ -628,11 +663,11 @@ export class Share {
 		this.phase = LINKED;
 	}
 
-	// A viewer's signal to this share. An offer it cannot answer is sent to the relay.
+	// A viewer's signal to this share. An ask it cannot answer is sent to the relay.
 	onSignal(from, kind, payload) {
 		if (this.link && (!this.stats || open(this.stats))) {
-			engine.inbound(this.link, from, kind, payload, this.env.ice);
-		} else if (kind === 'offer') {
+			engine.inbound(this.link, from, kind, payload);
+		} else if (kind === 'ask') {
 			this.env.signal(this.env.me, this.kind, from, 'relay', {});
 		}
 	}
@@ -656,7 +691,7 @@ export class Share {
 }
 
 // Every stream of the room on this page. `env` is the room (room.js): {me, ice, mediaUrl,
-// requestTicket, signal, keysFor, repairKeys}.
+// requestTicket, signal, peerSignal, keysFor, repairKeys}.
 export class Streams {
 	constructor(env) {
 		this.env = {...env, sharing: (sharer, kind) => this.on.has(streamKey(sharer, kind))};
@@ -683,21 +718,41 @@ export class Streams {
 		return watcher;
 	}
 
-	// The server's list of shared streams, from a welcome.
+	// The server's list of shared streams, from a welcome, which also says who this page is:
+	// the connections it shares with the other members are told.
 	reset(list) {
+		engine.peers.configure({me: this.env.me, ice: this.env.ice,
+			send: (to, signal, payload) => this.env.peerSignal(to, signal, payload),
+			incoming: (from, label, channel) => this.attach(from, label, channel)});
 		this.on = new Set();
 		for (const {sharer, kind} of list) this.announce(sharer, kind, true);
+	}
+
+	// A channel member `from` opened on the connection it shares with this page, named for the
+	// stream it carries: this page's share of it, or its watch, which passes it on. False when
+	// neither expects it.
+	attach(from, label, channel) {
+		const [sharer, kind] = String(label).split(':');
+		const mine = Number(sharer) === this.env.me;
+		const held = mine ? this.shares.get(kind) : this.watchers.get(label);
+		return !!held && !!held.link && (mine || held.direct)
+			&& engine.attach(held.link, from, channel);
 	}
 
 	announce(sharer, kind, on) {
 		const key = streamKey(sharer, kind);
 		if (on) this.on.add(key);
 		else this.on.delete(key);
-		if (on && sharer !== this.env.me) this.watcher(sharer, kind);
+		if (!on || sharer === this.env.me) return;
+		this.watcher(sharer, kind);
+		// Derived now, the stream's keys are ready when its watch starts on the next tick.
+		this.env.keysFor(kind, sharer);
 	}
 
-	// A member left for good: its streams and the choices made for them go.
+	// A member left for good: its streams and the choices made for them go, and the connection
+	// shared with it.
 	memberLeft(id) {
+		engine.peers.drop(id);
 		for (const [key, watcher] of [...this.watchers]) {
 			if (watcher.sharer !== id) continue;
 			watcher.forget();
@@ -739,20 +794,27 @@ export class Streams {
 	// A `media_signal` from the server, as the engine's {signal, payload}.
 	onSignal(message) {
 		const {sharer, kind, from, signal} = message;
-		const payload = message.description || message.candidate
-			|| (message.via ? {via: message.via} : {});
+		const payload = message.via ? {via: message.via} : message.blind ? {blind: true} : {};
 		if (sharer === this.env.me) {
 			const share = this.shares.get(kind);
 			if (share) share.onSignal(from, signal, payload);
-			else if (signal === 'offer') this.env.signal(sharer, kind, from, 'relay', {});
+			else if (signal === 'ask') this.env.signal(sharer, kind, from, 'relay', {});
 			return;
 		}
 		const watcher = this.watchers.get(streamKey(sharer, kind));
 		if (watcher) watcher.onSignal(from, signal, payload);
-		else if (signal === 'offer') this.env.signal(sharer, kind, from, 'relay', {});
+		else if (signal === 'ask') this.env.signal(sharer, kind, from, 'relay', {});
+	}
+
+	// A `peer_signal` from the server: the handshake of a connection shared with `from`.
+	onPeerSignal(message) {
+		const {from, signal, session} = message;
+		const payload = {session, ...(message.description || message.candidate || {})};
+		engine.peers.inbound(from, signal, payload);
 	}
 
 	tick(now) {
+		engine.peers.tick();
 		for (const share of this.shares.values()) share.update(now);
 		for (const watcher of this.watchers.values()) watcher.update(now);
 	}
@@ -768,5 +830,6 @@ export class Streams {
 		for (const watcher of this.watchers.values()) watcher.forget();
 		this.watchers.clear();
 		this.on.clear();
+		engine.peers.reset();
 	}
 }

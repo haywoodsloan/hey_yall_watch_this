@@ -106,19 +106,26 @@ export const soon = (link, from) => {
 	}
 	return false;
 };
-// Where the sharer sends an offer `waited` ms old: to a
+// Where the sharer sends an ask `waited` ms old: to a
 // free direct slot below SHARER_FAN_OUT its measured upload holds (`holds`); else to forwarders
 // (`forwarders`: with a slot to spare up to MAX_DIRECT, only reported ones with room); else,
 // while one may soon take it (`soon`), nowhere yet, for up to WAIT_MS (REJOIN_MS for a viewer
 // re-attaching); then, only as a last resort, to that spare slot, else to the relay. A viewer
 // coming `back` from the relay (return.js) waits, unbounded and unanswered, for the slot below
 // SHARER_FAN_OUT or a forwarder with room once the sharer serves no surplus: never the last
-// resort. Returns 'direct', the `via` list, 'wait' or 'relay'.
-export const route = (link, from, waited, back) => {
+// resort. A `blind` viewer, one whose connection to the sharer cannot be made, goes to
+// forwarders alone: any of them, or coming back only one with room, and it waits for that.
+// Returns 'direct', the `via` list, 'wait' or 'relay'.
+export const route = (link, from, waited, back, blind) => {
 	const bits = layerBits(link), now = performance.now();
 	const spare = link.peers.size < maxDirect(link)
 		&& holds(link.upload, sharerBits(link, bits) + bits[0]);
 	const held = link.waiting ? link.waiting.size : 0;
+	if (blind) {
+		const named = forwarders(link, from, back);
+		if (named.length) return named;
+		return back && held < SIGNALS ? 'wait' : 'relay';
+	}
 	if (back && link.peers.size > sharerFanOut(link)) return held < SIGNALS ? 'wait' : 'relay';
 	if (spare && link.peers.size < sharerFanOut(link)) return 'direct';
 	const via = forwarders(link, from, spare || back);

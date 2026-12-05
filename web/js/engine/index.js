@@ -4,20 +4,22 @@
 // A link is named by the id `share`, `watch` or `direct` returns. Nothing here knows about
 // rooms: streams.js asks the server for tickets, carries the signals `signals` hands it to
 // the other member, hands in the ones that arrive (`inbound`), and calls `tick` a few times a
-// second and `show` every display frame.
+// second and `show` every display frame. Direct links ride `peers`, the one connection this
+// page shares with each other member, which streams.js tells who the page is.
 // Ported from Untitled Friends Game (scripts/media/web_media_link.gd).
 
 import {
-	balance, closeDirect, direct, inbound, reattach, report, serving, signals, upkeep, wantsFull,
-	watchDirect,
+	attach, balance, closeDirect, direct, inbound, reattach, report, serving, signals, upkeep,
+	wantsFull, watchDirect,
 } from './direct.js';
+import * as peers from './peers.js';
 import {qualityStatus} from './quality.js';
 import {clock, mute, regrab, requalify, share, stopShare} from './share.js';
 import {CONFIG, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
 import {ask, decoders, opened, pictureOff, present, reclock, watch} from './watch.js';
 
-const rtc = typeof RTCPeerConnection === 'function';
+const rtc = peers.rtc;
 
 // What a link is doing, for the page: `state` is connecting, live, ended or failed (then
 // `error` says why), `frames` the pictures sent or shown, `audio` the sound packets sent or
@@ -63,6 +65,10 @@ export const engine = {
 	reattach,
 	inbound,
 	signals,
+	// The connections this page shares with other members, one each, and a channel one of them
+	// opened on theirs for the stream link `id` serves (false when the link did not expect it).
+	peers,
+	attach,
 	// Runs a link's upkeep and returns its stats, or null for a link that is gone. `level` is
 	// a watch's volume (0 to 5); `full` whether it wants the full layer; `videoOff` whether its
 	// picture is turned off; `tree` whether the room forwards (a voice's does not) and `leaf`

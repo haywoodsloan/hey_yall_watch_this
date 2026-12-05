@@ -256,10 +256,10 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
 
             # A handler, the relay's step and a socket's end each fail holding people's data.
             rooms._HANDLERS["key"] = broken
-            rooms._HANDLERS["media_signal"] = broken
+            rooms._HANDLERS["peer_signal"] = broken
             await ann.send(json.dumps({"type": "key", "to": 2, "box": self.BOX}))
             description = {"type": "offer", "sdp": self.SDP}
-            offer = {"type": "media_signal", "sharer": 1, "kind": "screen", "to": 2}
+            offer = {"type": "peer_signal", "to": 2, "session": 7}
             await ann.send(json.dumps({**offer, "signal": "offer", "description": description}))
             await ann.send(json.dumps({"type": "ping"}))
             await receive(ann, "pong")

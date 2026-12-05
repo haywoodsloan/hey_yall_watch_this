@@ -1,18 +1,21 @@
-"""Direct media signaling: the WebRTC offer, answer and ICE candidates that let a sharer stream
-straight to each viewer, peer to peer, instead of through the media relay.
+"""Media signaling: how a viewer and a source agree that one stream flows between them, peer to
+peer, instead of through the media relay.
 
 Ported from the game's coordinator (``server/coordinator/media_signal.py`` in Untitled Friends
-Game), with a stream named by its sharer and kind instead of a venue.
+Game), with a stream named by its sharer and kind instead of a venue, and with the WebRTC
+handshake moved out: two members share one connection for every stream between them
+(``peer_signal.py``), so these signals only say which streams ride it.
 
-A member sends ``{"type": "media_signal", "sharer", "kind", "to", "signal"}`` plus a
-``description`` (offer, answer) or a ``candidate`` (candidate); ``relay`` sends a viewer to the
-relay and ``end`` closes a direct link. The server forwards it, adding ``from``, only between
-two current room members one of whom is that stream's sharer, while it shares, so a stranger can
+A member sends ``{"type": "media_signal", "sharer", "kind", "to", "signal"}``. A viewer's
+``ask`` asks a source for the stream; ``blind`` on it says the viewer cannot reach that source
+itself and wants to be sent elsewhere. The source's ``accept`` takes the viewer, which then
+opens the stream's channel on their connection; ``relay`` sends it to the relay; ``end`` from
+either lets the other go. The server forwards a signal, adding ``from``, only between two
+current room members one of whom is that stream's sharer, while it shares, so a stranger can
 neither start nor watch a stream and nobody can signal about a stream that is not shared. The
-stream itself never reaches the server: it runs over a DTLS-encrypted WebRTC data channel whose
-fingerprints travel in these descriptions over the members' TLS signaling sockets.
+stream itself never reaches the server.
 
-A sharer whose direct viewers are full may answer a viewer's offer with ``forward``, naming in
+A sharer whose direct viewers are full may answer a viewer's ask with ``forward``, naming in
 ``via`` viewers it streams to directly. The server keeps only current members other than the
 sharer and the viewer, and sends ``relay`` instead when none is left. The viewer may then
 signal those forwarders, and they it, for the rest of the share: a forwarder hands on the same
@@ -22,8 +25,9 @@ be forwarded viewers, so forwarders chain into a tree several hops deep; that ne
 here, since the tree's shape travels on the data channels.
 
 Signals that lose a race (the share ended, the member left) are dropped silently; a malformed
-one is a control error. Each pair that may signal gets MAX_SIGNALS_PER_PAIR per share, so one
-member cannot flood another.
+one is a control error. Each pair that may signal has a budget per share, MAX_SIGNALS_PER_PAIR
+saved up and one back every SIGNAL_REFILL_MS, so one member cannot flood another and a viewer
+that keeps trying to leave the relay for a direct route is never out of tries for good.
 """
 
 from __future__ import annotations
@@ -34,8 +38,9 @@ from typing import Any
 from . import protocol
 from .protocol import MEDIA_SIGNALS, has_keys
 
-# Offer, answer, a few dozen candidates and some retries for one viewer of one share.
+# Asks, their answers, moves and returns from the relay for one viewer of one share.
 MAX_SIGNALS_PER_PAIR: int = 96
+SIGNAL_REFILL_MS: int = 1000
 
 Message = dict[str, Any]
 Event = dict[str, Any]
@@ -50,23 +55,14 @@ def valid(message: Message) -> bool:
     if not isinstance(kind, str) or kind not in MEDIA_SIGNALS:
         return False
     keys = ["type", "sharer", "kind", "to", "signal"]
-    if kind in ("offer", "answer"):
-        keys.append("description")
-    elif kind == "candidate":
-        keys.append("candidate")
-    elif kind == "forward":
+    if kind == "forward":
         keys.append("via")
-    description = message.get("description")
     return (
-        has_keys(message, keys, [])
+        has_keys(message, keys, ["blind"] if kind == "ask" else [])
         and protocol.valid_stream_kind(message.get("kind"))
         and protocol.valid_integer(message.get("sharer"), 1, protocol.MAX_MEMBER_ID)
         and protocol.valid_integer(message.get("to"), 1, protocol.MAX_MEMBER_ID)
-        and (
-            kind not in ("offer", "answer")
-            or (protocol.valid_sdp(description) and description["type"] == kind)
-        )
-        and (kind != "candidate" or protocol.valid_candidate(message.get("candidate")))
+        and message.get("blind", True) is True
         and (kind != "forward" or valid_via(message.get("via")))
     )
 
@@ -81,15 +77,44 @@ def valid_via(value: object) -> bool:
     )
 
 
+class Budget:
+    """What a pair may still pass: `most` saved up, one back every `refill_ms`."""
+
+    def __init__(self, most: int, refill_ms: int) -> None:
+        self.most = most
+        self.refill_ms = refill_ms
+        # key -> [signals left, when the count was last brought up to date]
+        self._left: dict[tuple[Any, ...], list[int]] = {}
+
+    def take(self, key: tuple[Any, ...], now_ms: int) -> bool:
+        """Counts one signal for `key`; False once it has none left."""
+        left = self._left.setdefault(key, [self.most, now_ms])
+        back = max(0, now_ms - left[1]) // self.refill_ms
+        if back:
+            left[0] = min(self.most, left[0] + back)
+            left[1] = now_ms if left[0] == self.most else left[1] + back * self.refill_ms
+        if left[0] <= 0:
+            return False
+        left[0] -= 1
+        return True
+
+    def forget(self, matches: Callable[[tuple[Any, ...]], bool]) -> None:
+        for key in [key for key in self._left if matches(key)]:
+            del self._left[key]
+
+    def __len__(self) -> int:
+        return len(self._left)
+
+
 class MediaSignals:
     """Forwards media signals between a stream's sharer and its viewers, and between a viewer
     and the forwarders its sharer named, within budgets."""
 
     def __init__(self) -> None:
         # (room, sharer, kind, sharer, viewer) or, between two viewers,
-        # (room, sharer, kind, lower, higher) -> signals passed either way this share. A viewer
-        # pair never includes the sharer, so the two never meet.
-        self._counts: dict[tuple[str, int, str, int, int], int] = {}
+        # (room, sharer, kind, lower, higher) -> what they may still pass either way this
+        # share. A viewer pair never includes the sharer, so the two never meet.
+        self._budget = Budget(MAX_SIGNALS_PER_PAIR, SIGNAL_REFILL_MS)
         # (room, sharer, kind, viewer) -> the forwarders the sharer last named it this share.
         self._forwarders: dict[tuple[str, int, str, int], set[int]] = {}
 
@@ -100,6 +125,7 @@ class MediaSignals:
         sender: int,
         message: Message,
         sharing: Sharing,
+        now_ms: int = 0,
     ) -> list[Event]:
         """The forwarded signal, nothing when the gate refuses it, or a control error."""
         if not valid(message):
@@ -120,10 +146,8 @@ class MediaSignals:
             key = (room, sharer, kind, min(sender, to), max(sender, to))
         else:
             return []
-        count = self._counts.get(key, 0)
-        if count >= MAX_SIGNALS_PER_PAIR:
+        if not self._budget.take(key, now_ms):
             return []
-        self._counts[key] = count + 1
         forwarded["from"] = sender
         return [{"to": to, "message": forwarded}]
 
@@ -162,16 +186,12 @@ class MediaSignals:
     def reset_stream(self, room: str, sharer: int, kind: str) -> None:
         """A stream started or ended: its pairs start afresh."""
         stream = (room, sharer, kind)
-        for key in [key for key in self._counts if key[:3] == stream]:
-            del self._counts[key]
+        self._budget.forget(lambda key: key[:3] == stream)
         for named in [key for key in self._forwarders if key[:3] == stream]:
             del self._forwarders[named]
 
     def drop_member(self, room: str, member_id: int) -> None:
-        for key in [
-            key for key in self._counts if key[0] == room and member_id in (key[1], key[3], key[4])
-        ]:
-            del self._counts[key]
+        self._budget.forget(lambda key: key[0] == room and member_id in (key[1], key[3], key[4]))
         for named in list(self._forwarders):
             if named[0] != room:
                 continue
@@ -181,13 +201,12 @@ class MediaSignals:
                 del self._forwarders[named]
 
     def close_room(self, room: str) -> None:
-        for key in [key for key in self._counts if key[0] == room]:
-            del self._counts[key]
+        self._budget.forget(lambda key: key[0] == room)
         for named in [key for key in self._forwarders if key[0] == room]:
             del self._forwarders[named]
 
     def pair_count(self) -> int:
-        return len(self._counts)
+        return len(self._budget)
 
     def forwarded_viewers(self) -> int:
         return len(self._forwarders)

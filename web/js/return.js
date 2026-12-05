@@ -1,23 +1,27 @@
 // When a watch that fell back to the relay tries the direct route again, and the probe it
 // tries with. The watch stays on the relay for at least DWELL_MS first. A probe that fails,
 // and a return that falls back to the relay within STAY_MS, double that dwell, up to
-// MAX_DWELL_MS; a return that lasted starts afresh. A share allows TRIES probes, which keeps
-// their signals well inside the server's per-pair budget, and none at all once its sharer
-// turned one away (`refused`: a sharer that never serves this viewer directly).
+// MAX_DWELL_MS; a return that lasted starts afresh. Probes go on for as long as the share
+// does: the relay is the server's bandwidth, a probe is four small signals, and the server's
+// budget for a pair's signals comes back faster than the longest dwell spends it. None is
+// made once the sharer turned one away (`refused`: a sharer that never serves this viewer
+// directly).
 //
 // Once due (`check`), a live relay watch tells the sharer it is coming back (`relay`, so the
-// sharer holds the offer for a slot) and offers it the probe, a muted direct watch beside the
-// relay watch, then through each forwarder the sharer names for it. The probe becomes the
-// watch once it shows the stream (the watcher's `promote`). One instance serves one share;
-// the watcher makes a new one when that share changes.
-// Ported from Untitled Friends Game (scripts/media/media_return.gd).
+// sharer holds the ask for a slot) and asks it for the probe, a muted direct watch beside the
+// relay watch, then through each forwarder the sharer names for it. A viewer whose connection
+// to the sharer cannot be made asks all the same, blind (engine/direct.js's `request`), and
+// is named forwarders alone. The probe becomes the watch once it shows the stream (the
+// watcher's `promote`). One instance serves one share; the watcher makes a new one when that
+// share changes.
+// Ported from Untitled Friends Game (scripts/media/media_return.gd), which stopped after six
+// probes because each one cost a whole WebRTC handshake's signals.
 
 import {engine} from './engine/index.js';
 
-export const DWELL_MS = 10000, STAY_MS = 60000, MAX_DWELL_MS = 160000, TRIES = 6;
-// How long the sharer may hold a probe's offer, unanswered, until a slot frees: within common
-// NAT mapping lifetimes, so the probe's gathered candidates still reach it (the sharer's page
-// forgets it after its RETURN_MS, 35 s).
+export const DWELL_MS = 10000, STAY_MS = 60000, MAX_DWELL_MS = 160000;
+// How long the sharer may hold a probe's ask, unanswered, until a slot frees (the sharer's
+// page forgets it after its RETURN_MS, 35 s).
 export const HOLD_MS = 30000;
 
 export class Return {
@@ -47,7 +51,7 @@ export class Return {
 
 	// Whether a probe may start now.
 	due(now) {
-		return !this.link && !this.refused && this.tries < TRIES && now >= this.at;
+		return !this.link && !this.refused && now >= this.at;
 	}
 
 	// The watch fell back to the relay at `now`.
@@ -117,11 +121,11 @@ export class Return {
 			if (kind === 'relay' && !this.forwarded) this.refused = true;
 			this.fail(now, false);
 		} else {
-			if (kind === 'answer' && !this.forwarded) {
+			if (kind === 'accept' && !this.forwarded) {
 				this.answered = true;
 				this.since = now;
 			}
-			engine.inbound(this.link, from, kind, payload, this.watcher.env.ice);
+			engine.inbound(this.link, from, kind, payload);
 		}
 	}
 
@@ -129,7 +133,8 @@ export class Return {
 	open(to, forwarded, now) {
 		const watcher = this.watcher;
 		if (!engine.supported || !engine.rtc) return false;
-		this.link = engine.direct(to, watcher.env.ice, forwarded, {voice: watcher.voice});
+		this.link = engine.direct(to, forwarded, {voice: watcher.voice,
+			stream: `${watcher.sharer}:${watcher.kind}`});
 		this.peer = to;
 		this.forwarded = forwarded;
 		this.answered = forwarded;

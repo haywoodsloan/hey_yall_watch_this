@@ -42,7 +42,8 @@ Python on the `websockets` library, one process, one port.
 | --- | --- |
 | `transport.py` | The listener: static files over HTTP, `/ws` and `/media` WebSockets, `/healthz`. |
 | `rooms.py` | Rooms, members, the owner, passwords, resume after a dropped socket. |
-| `media_signal.py` | Which WebRTC handshakes may pass between which members. |
+| `media_signal.py` | Which members may ask which for a stream, and be answered. |
+| `peer_signal.py` | The WebRTC handshake two members make their one connection with. |
 | `media_relay.py` | The relay: tickets, the two video layers, the keyframe cache, slow viewers. |
 | `protocol.py` | Constants, validators and JSON framing shared with the page. |
 | `static.py` | The site's files from memory, with a strict Content-Security-Policy. |
@@ -60,7 +61,8 @@ Python on the `websockets` library, one process, one port.
 | `set_password {auth \| null}` | Owner only: set, change or remove the password. |
 | `key {to, box}` / `key_request` | A sealed key box for one member; a member asking the owner for one. |
 | `media_ticket {sharer, kind, role}` | Ask for a one-use relay ticket to share or watch a stream. |
-| `media_signal {sharer, kind, to, signal, …}` | A WebRTC offer, answer or candidate, or `relay`, `end`, `forward`. |
+| `media_signal {sharer, kind, to, signal, …}` | A viewer asking a source for a stream (`ask`), and the source's answer: `accept`, `relay`, `forward` (try these members), `end`. |
+| `peer_signal {to, signal, …}` | The WebRTC handshake between two members: `call`, `offer`, `answer`, `candidate`, `bye`. |
 | `ping`, `leave` | Keep-alive; leave for good. |
 
 The server answers with `welcome` (the roster, the streams being shared, STUN servers, a
@@ -132,6 +134,10 @@ style) is why workers and the audio worklet are separate files.
   tapped by an AudioWorklet and encoded as Opus. Where the browser can hand a track's frames
   to a worker, a hidden or minimised tab keeps sharing. Nothing is encoded while nobody
   watches, and a still screen is re-sent twice a second so a newcomer gets a picture.
+  Silence is nearly free: of a run of Opus's three-byte packets of it, two or three a second
+  are sent instead of fifty. (Opus's own DTX is not used: Chromium's encoder then stamps
+  the sound that follows as if no time had passed, which would pull it away from the
+  picture.) A chunk goes out in messages of at most 16 KB.
 - **Quality** (`ladder.js`, `requalify` in `share.js`, `auto-quality.js`). The sharer picks
   one of eight rungs, 540p30 to 1440p60, before a share or during one. The capture is held
   to the chosen rung's size and frame rate, so a lower choice also captures less. Chromium
@@ -150,18 +156,31 @@ style) is why workers and the audio worklet are separate files.
   sound clock says it is due, so picture and sound stay together. Viewers of one screen
   play in step with each other: they measure their clock offset to the sharer and agree on
   a shared delay between 150 and 500 ms.
-- **Direct links** (`direct.js`, `joins.js`, `capacity.js`). A viewer first connects to the
-  sharer with a WebRTC data channel (STUN only, no TURN). A sharer serves three viewers
-  itself; beyond that it names viewers that are keeping up, and newcomers connect to one of
-  those instead. A forwarder passes on the sealed messages it receives without decoding
-  them for its own viewers, so the audience grows as a tree up to five hops deep. The
-  sharer measures its upload and rebalances the tree; a viewer whose source leaves moves to
-  another and keeps its picture.
+- **One connection per pair** (`peers.js`). Two members share a single WebRTC connection
+  (STUN only, no TURN), whatever passes between them: each stream one takes from the other,
+  in either direction, is a data channel of its own on it. A second stream between the same
+  two starts in a millisecond with no handshake, everything between them shares one
+  congestion window instead of competing, and a backlog on one channel does not hold up
+  another, which takes its turn message by message (hence the 16 KB messages: a voice
+  never waits long behind a picture). The member with the lower id offers; the other asks
+  it to. A pair whose connection does not form in seven seconds is not tried again for 15
+  seconds, doubling up to four minutes, so every stream between them goes another way at
+  once instead of each finding out for itself. A connection nothing has used for 30
+  seconds is closed.
+- **Direct links** (`direct.js`, `joins.js`, `capacity.js`). A viewer asks the sharer for
+  the stream and, once accepted, opens its channel. A sharer serves three viewers itself;
+  beyond that it names viewers that are keeping up, and newcomers connect to one of those
+  instead. A forwarder passes on the sealed messages it receives without decoding them for
+  its own viewers, so the audience grows as a tree up to five hops deep. The sharer
+  measures its upload and rebalances the tree; a viewer whose source leaves moves to
+  another and keeps its picture. A viewer that cannot connect to the sharer says so, and
+  is named forwarders it may be able to reach instead, so the server's relay is only for
+  someone who can reach nobody that has the stream.
 - **Voices** are small, so a microphone skips the tree: its sharer sends it straight to
   every listener, with a shorter playback delay.
-- **Fallback.** A viewer that cannot connect directly within eight seconds, or whose
-  browser has no WebRTC, watches through the server's relay, and tries the direct route
-  again later.
+- **Fallback.** A viewer that cannot get the stream from the sharer or a forwarder within
+  eight seconds, or whose browser has no WebRTC, watches through the server's relay, and
+  tries the direct route again later.
 
 ### What the stage does
 
@@ -388,16 +407,19 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay, the limits and the real listener (155 tests with
+- `server/tests` drive rooms, the relay, the limits and the real listener (175 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's. `test_privacy.py` holds the logs
   to [what they may say](#privacy).
 - `tests/web/unit` cover the pure modules with `node --test`: the key exchange played
-  between pages over a message hub, the cryptography, generated passwords, the grid, quality
+  between pages over a message hub, the one connection two members share played the same
+  way over a stand-in for WebRTC, the cryptography, generated passwords, the grid, quality
   stepping, the playback timing maths, the relay badge's words and which browsers count as
   Chromium.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
-  Chromium's fake screen and microphone: direct, forwarded and relayed watching, passwords
+  Chromium's fake screen and microphone: direct, forwarded and relayed watching, four
+  streams between two people on one connection, a viewer cut off from the sharer watching
+  through another viewer, silence costing next to nothing, passwords
   (typed and generated, in fields a browser does not offer to save), sound on and off,
   volume, the grid, hiding, self view, the quality changed up and down during a share, the
   share's controls waiting for a share, key changes when someone leaves, an owner leaving, a
@@ -406,9 +428,10 @@ code. None of the game's UI came across.
   still watches and talks. That page is still Chromium underneath, so the tests show what
   the site decides, not that Firefox itself can decode a stream or send a microphone.
 
-Three globals exist only for those tests: `__hywtTest` (the page exposes its room),
+Four globals exist only for those tests: `__hywtTest` (the page exposes its room),
 `__hywtMediaDirectLimit` and `__hywtMediaForwardLimit` (lower the fan-out so a small room
-exercises forwarding).
+exercises forwarding) and `__hywtMediaNoRoute` (members this page's connections find no
+route to).
 
 ## Limits
 
@@ -422,8 +445,9 @@ exercises forwarding).
   from a hidden tab, rely on Chromium features, so only Chromium browsers are allowed to
   share a screen ([above](#browsers-that-cannot-share-a-screen)). Watching and talking in
   Firefox and Safari are allowed but have not been tested in the real browsers.
-- **Each stream is its own connection.** Watching five screens and five microphones opens
-  ten peer connections. Fine for a room of friends, not for a conference.
+- **A voice goes to every listener directly.** In a room where everyone talks, every two
+  people hold a connection (one, whatever passes between them). Fine for a room of friends,
+  not for a conference.
 - **An owner trusts a newer key set from any member**, which is how a stand-in hands the
   room back. A misbehaving member could use that to disrupt streams (not to read anything
   they could not already).

@@ -1,13 +1,16 @@
-// Direct links: a viewer's WebRTC data channel to the sharer or a forwarder, the relay
-// tree's reports and planned moves, and the heartbeat that lets a watch move when its
-// source goes away.
-// Ported from Untitled Friends Game (scripts/media/web_media_direct.gd).
+// Direct links: a viewer's data channel to the sharer or a forwarder, the relay tree's reports
+// and planned moves, and the heartbeat that lets a watch move when its source goes away.
+// A channel rides the one WebRTC connection its two members share (peers.js), so asking for a
+// stream (`ask`) and being taken (`accept`) are all a link signals for itself.
+// Ported from Untitled Friends Game (scripts/media/web_media_direct.gd), which gave every link
+// a connection of its own.
 
 import {
 	NOMINAL, SHARE_STEP, TOTAL_SHARE, TOTAL_STEP, UPLOAD, bucket, holds, liftMove, loads, meter,
 	overloadMove, overloaded, shed, surplusMove, uploadOf,
 } from './capacity.js';
 import {route} from './joins.js';
+import {ensure, open, reachable, rtc} from './peers.js';
 import {
 	ACCEPTED, AUDIO, CONFIG, FULL, KEY, LAYER, LAYERS, START, VIDEO, WIRE, fail, links, supported,
 } from './state.js';
@@ -55,41 +58,27 @@ export const BEAT = 7, LEAVE = 8, HOLD = 9, BEAT_MS = 250, QUIET_MS = 500, SILEN
 export const HOLD_MS = 4000, GUARD_MS = 4000, LEAVE_MS = 250;
 export const control = (kind, value) => new Uint8Array([WIRE, kind, 0, value || 0]);
 export const BEAT_BYTES = control(BEAT), HOLD_BYTES = control(HOLD);
-// The sharer holds an offer it could place only past SHARER_FAN_OUT or on the relay up to
+// The sharer holds an ask it could place only past SHARER_FAN_OUT or on the relay up to
 // WAIT_MS while a forwarder may soon take it (`soon`); REJOIN_MS for a viewer its reports listed
 // in the last STAY_MS, which is re-attaching (streams.js's REATTACH_TIMEOUT_MSEC is 3 s). A
 // viewer returning from the relay is held unanswered up to RETURN_MS, past its own 30 s
 // (return.js's HOLD_MS), then forgotten.
 export const PENDING_MS = 3000, WAIT_MS = 3000, REJOIN_MS = 1000, RETURN_MS = 35000;
-export const SIGNALS = 64, CONNECT_MS = 15000, LINGER_MS = 3000;
+// A viewer a source accepted has CONNECT_MS to open its channel, past the time the pair's
+// connection has to form (peers.js's CONNECT_MS).
+export const SIGNALS = 64, CONNECT_MS = 10000, LINGER_MS = 3000;
 // the relay's CACHE_BYTES, VIEWER_DROP_BYTES and MAX_LAYER_REQUESTS_PER_SECOND.
 export const CACHE = 1 << 20, DROP = 1 << 19, LAYER_RATE = 8;
 export const STUCK = 4 << 20, SLOW_MS = 4000;
-export const rtc = typeof RTCPeerConnection === 'function';
+export {rtc};
 export const outgoing = (link, to, signal, payload) => {
 	if (link.outbox.length < SIGNALS) link.outbox.push({to, signal, payload});
 };
-export const connection = (link, ice, to) => {
-	const pc = new RTCPeerConnection({iceServers: Array.isArray(ice) ? ice : []});
-	pc.onicecandidate = (event) => {
-		const found = event.candidate;
-		if (!found || !found.candidate || links.get(link.id) !== link) return;
-		outgoing(link, to, 'candidate', {media: found.sdpMid || '0',
-			index: found.sdpMLineIndex || 0, candidate: found.candidate});
-	};
-	return pc;
-};
-// Candidates can arrive before their description is applied: they wait for it.
-export const remoteCandidate = (holder, payload) => {
-	const found = {candidate: payload.candidate, sdpMid: payload.media,
-		sdpMLineIndex: payload.index};
-	if (holder.described) holder.pc.addIceCandidate(found).catch(() => {});
-	else if (holder.early.length < SIGNALS) holder.early.push(found);
-};
-export const described = (holder) => {
-	holder.described = true;
-	for (const found of holder.early) holder.pc.addIceCandidate(found).catch(() => {});
-	holder.early = [];
+// Lets a channel go without hearing of it: the link has already moved on.
+export const release = (dc) => {
+	if (!dc) return;
+	dc.onclose = dc.onmessage = dc.onopen = null;
+	try { dc.close(); } catch (e) { /* already closed */ }
 };
 
 export const layerState = () => ({config: null, cache: [], bytes: 0, keyed: false});
@@ -119,18 +108,15 @@ export const refresh = (link) => {
 	link.told = [viewers, full];
 	link.worker.postMessage({type: 'direct', viewers, full});
 };
-// Closes a viewer's connection now, or after `delay` ms (a LEAVE on its way).
+// Closes a viewer's channel now, or after `delay` ms (a LEAVE on its way).
 export const dropPeer = (link, id, delay) => {
 	const peer = link.peers.get(id);
 	if (!peer) return;
 	link.peers.delete(id);
 	peer.open = false;
 	refresh(link);
-	const close = () => {
-		try { peer.pc.close(); } catch (e) { /* already closed */ }
-	};
-	if (delay) setTimeout(close, delay);
-	else close();
+	if (delay) setTimeout(() => release(peer.dc), delay);
+	else release(peer.dc);
 };
 // The viewer hears why before its channel closes.
 export const demote = (link, peer) => {
@@ -578,11 +564,13 @@ export const peakMove = ({link, nodes, deepest, bits, sharer, seen, moved, now, 
 	}
 	return best;
 };
-// A sharer answers an offer `route` sends direct, holding one it says to wait (`waiting`, its
-// candidates kept) and routing it again each tick (`upkeep`); a forwarder while `accepting`; a
-// direct viewer, once its own stream is live.
-export const answer = (link, from, payload, ice, held) => {
-	// A repeat offer replaces the viewer's old connection, or its held offer.
+// A source's answer to a viewer's ask: a sharer accepts one `route` sends direct, holding one
+// it says to wait (`waiting`) and routing it again each tick (`upkeep`); a forwarder accepts
+// while `accepting`; a direct viewer, once its own stream is live. A `blind` viewer cannot
+// reach this source and is only told where else to go. An accepted viewer opens the stream's
+// channel on the connection the two share (`attach`), which this side starts meanwhile.
+export const asked = (link, from, blind, held) => {
+	// A repeat ask replaces the viewer's old channel, or its held ask.
 	dropPeer(link, from);
 	if (link.waiting) link.waiting.delete(from);
 	const sharing = link.role === 'share';
@@ -591,68 +579,46 @@ export const answer = (link, from, payload, ice, held) => {
 		|| (link.state !== 'connecting' && link.state !== 'live')) {
 		return outgoing(link, from, 'relay', {});
 	}
+	// A pair this side knows cannot connect is as far away as one the viewer says so of.
+	const far = !!blind || !reachable(from);
 	if (sharing) {
 		const back = !!(link.returning && link.returning.has(from));
-		const way = route(link, from, held ? performance.now() - held.at : 0, back);
+		const way = route(link, from, held ? performance.now() - held.at : 0, back, far);
 		if (way !== 'wait' && back) link.returning.delete(from);
 		if (way === 'wait') {
 			const waiting = link.waiting || (link.waiting = new Map());
-			waiting.set(from, held || {payload, ice, at: performance.now(), described: false,
-				early: []});
+			waiting.set(from, held || {at: performance.now(), blind: !!blind});
 			return;
 		}
 		if (way === 'relay') return outgoing(link, from, 'relay', {});
 		if (way !== 'direct') return outgoing(link, from, 'forward', {via: way});
-	} else if (!accepting(link)) {
+	} else if (far || !accepting(link)) {
 		return outgoing(link, from, 'relay', {});
 	}
-	let pc;
-	try {
-		pc = connection(link, ice, from);
-	} catch (e) {
-		return outgoing(link, from, 'relay', {});
-	}
-	const peer = {id: from, pc, dc: null, open: false, demoted: false, want: 0, layer: 0,
+	link.peers.set(from, {id: from, dc: null, open: false, demoted: false, want: 0, layer: 0,
 		waitingKey: true, skip: true, burst: 0, slow: 0, window: 0, asks: 0, reports: 0,
-		asked: 0, tree: null, since: performance.now(), described: false,
-		early: held ? held.early : []};
-	link.peers.set(from, peer);
-	const current = () => link.peers.get(from) === peer;
-	pc.ondatachannel = (event) => {
-		const dc = event.channel;
-		if (!current() || peer.dc) return dc.close();
-		peer.dc = dc;
-		dc.binaryType = 'arraybuffer';
-		dc.onopen = () => {
-			if (current() && !peer.demoted && !peer.open) admit(link, peer);
-		};
-		dc.onmessage = (message) => { if (current()) fromViewer(link, peer, message.data); };
-		dc.onclose = () => { if (current()) dropPeer(link, from); };
-		if (dc.readyState === 'open') dc.onopen();
-	};
-	pc.onconnectionstatechange = () => {
-		if (current() && ['failed', 'closed'].includes(pc.connectionState)) dropPeer(link, from);
-	};
-	pc.setRemoteDescription({type: 'offer', sdp: payload.sdp})
-		.then(() => {
-			described(peer);
-			return pc.createAnswer();
-		})
-		.then((reply) => pc.setLocalDescription(reply))
-		.then(() => {
-			if (current()) {
-				outgoing(link, from, 'answer', {type: 'answer', sdp: pc.localDescription.sdp});
-			}
-		})
-		.catch(() => {
-			if (!current()) return;
-			dropPeer(link, from);
-			outgoing(link, from, 'relay', {});
-		});
+		asked: 0, tree: null, since: performance.now()});
+	ensure(from);
+	outgoing(link, from, 'accept', {});
 };
-// Each tick: viewers whose connection never formed are let go (their own side gives up
-// sooner), held offers are routed again (`answer`), a returning viewer's only once no joiner's
-// is held, the upload is measured (`meter`), and a forwarder past SAFE sheds a viewer (`shed`).
+// The channel a viewer this link accepted opened for the stream; false for anyone else's.
+export const attach = (id, from, dc) => {
+	const link = links.get(id), peer = link && link.peers ? link.peers.get(from) : null;
+	if (!peer || peer.dc || peer.demoted) return false;
+	const current = () => link.peers.get(from) === peer;
+	peer.dc = dc;
+	dc.binaryType = 'arraybuffer';
+	dc.onopen = () => {
+		if (current() && !peer.demoted && !peer.open) admit(link, peer);
+	};
+	dc.onmessage = (message) => { if (current()) fromViewer(link, peer, message.data); };
+	dc.onclose = () => { if (current()) dropPeer(link, from); };
+	if (dc.readyState === 'open') dc.onopen();
+	return true;
+};
+// Each tick: viewers whose channel never opened are let go (their own side gives up sooner),
+// held asks are routed again (`asked`), a returning viewer's only once no joiner's is held,
+// the upload is measured (`meter`), and a forwarder past SAFE sheds a viewer (`shed`).
 export const upkeep = (link) => {
 	if (!link.peers) return;
 	const now = performance.now();
@@ -666,7 +632,7 @@ export const upkeep = (link) => {
 			link.waiting.delete(id);
 			back.delete(id);
 		} else if (!joining || !back.has(id)) {
-			answer(link, id, offer.payload, offer.ice, offer);
+			asked(link, id, offer.blind, offer);
 		}
 	}
 	meter(link);
@@ -685,10 +651,9 @@ export const closeDirect = (link, ended) => {
 			dropPeer(link, id, watching ? LEAVE_MS : 0);
 		}
 	}
-	if (link.pc) {
-		try { link.pc.close(); } catch (e) { /* already closed */ }
-		link.pc = null;
-	}
+	release(link.dc);
+	link.dc = null;
+	link.attempt = 0;
 };
 
 // The sharer closing a channel that formed ends its stream; a route that never formed is
@@ -702,61 +667,62 @@ export const settle = (link, outcome) => {
 };
 // A live watch's source went away: a forwarder (`left`), or the source it was moving to
 // (`relay` or `unreachable`). The watch keeps its picture, sound and viewers (`orphan`) while
-// streams.js finds it another source (`reattach`); a sharer's direct viewer settles.
-export const lost = (link, pc, outcome) => {
-	if (link.pc !== pc || links.get(link.id) !== link) return;
+// streams.js finds it another source (`reattach`); a sharer's direct viewer settles. `attempt`
+// names the ask it is about: one the link has since replaced is ignored.
+export const lost = (link, attempt, outcome) => {
+	if (!attempt || link.attempt !== attempt || links.get(link.id) !== link) return;
 	if (link.state === 'live' && (link.forwarded || !link.reached || link.orphan)) {
 		orphan(link, outcome === 'relay' ? 'relay' : link.reached ? 'left' : 'unreachable');
 	} else settle(link, outcome);
 };
 // `reason`: left, stall, hold, relay or unreachable.
 export const orphan = (link, reason) => {
-	const pc = link.pc;
-	Object.assign(link, {orphan: reason, pc: null, dc: null, reached: false, parts: null});
-	try { if (pc) pc.close(); } catch (e) { /* already closed */ }
+	const dc = link.dc;
+	Object.assign(link, {orphan: reason, dc: null, attempt: 0, reached: false, parts: null});
+	release(dc);
 	guard(link);
 };
-// Offers the link's source (`sharer`) a connection carrying one ordered `media` channel; false
-// where it cannot. A connection the link has since replaced is ignored.
-export const offer = (link, ice) => {
-	const to = link.sharer;
-	let pc;
-	try {
-		pc = connection(link, ice, to);
-	} catch (e) {
-		return false;
-	}
-	const current = () => link.pc === pc && links.get(link.id) === link;
-	link.pc = pc;
-	const dc = pc.createDataChannel('media', {ordered: true});
-	dc.binaryType = 'arraybuffer';
+let attempts = 0;
+// Asks the link's source (`sharer`) for the stream; its `accept` opens the channel (`join`).
+// Where the pair's connection cannot be tried now the ask is `blind`: a sharer may still name
+// forwarders, but there is nothing to ask of a forwarder, and the call is false.
+export const request = (link) => {
+	const to = link.sharer, blind = !reachable(to);
+	if (blind && link.forwarded) return false;
+	Object.assign(link, {attempt: ++attempts, answered: false, reached: false, blind});
+	outgoing(link, to, 'ask', blind ? {blind: true} : {});
+	return true;
+};
+// Opens the stream's ordered channel to the source that accepted this link; false where the
+// pair's connection cannot be tried after all.
+export const join = (link) => {
+	const dc = open(link.sharer, link.stream), attempt = link.attempt;
+	if (!dc) return false;
+	const current = () => link.dc === dc && links.get(link.id) === link;
 	link.dc = dc;
 	dc.onopen = () => { if (current()) link.reached = true; };
 	dc.onmessage = (event) => {
 		if (current() && event.data instanceof ArrayBuffer) arrived(link, new Uint8Array(event.data));
 	};
-	dc.onclose = () => lost(link, pc, link.reached ? 'ended' : 'unreachable');
-	pc.onconnectionstatechange = () => {
-		if (pc.connectionState === 'failed') lost(link, pc, link.reached ? 'closed' : 'unreachable');
+	dc.onclose = () => {
+		if (current()) lost(link, attempt, link.reached ? 'ended' : 'unreachable');
 	};
-	pc.createOffer()
-		.then((made) => pc.setLocalDescription(made))
-		.then(() => {
-			if (current()) outgoing(link, to, 'offer', {type: 'offer', sdp: pc.localDescription.sdp});
-		})
-		.catch(() => lost(link, pc, 'unsupported'));
+	if (dc.readyState === 'open') dc.onopen();
 	return true;
 };
-// A direct watch of `sharer`, or of a viewer it named (`forwarded`).
-export const direct = (sharer, ice, forwarded, options) => {
+// A direct watch of `sharer`, or of a viewer it named (`forwarded`). `options.stream` names
+// the stream, as its channel's label.
+export const direct = (sharer, forwarded, options) => {
 	const link = watcher(options), now = performance.now();
-	Object.assign(link, {direct: true, sharer, outbox: [], pc: null, dc: null, described: false,
-		answered: false, reached: false, early: [], peers: new Map(), refused: new Set(),
+	Object.assign(link, {direct: true, sharer, stream: String((options && options.stream) || ''),
+		outbox: [], dc: null, attempt: 0, blind: false, answered: false, reached: false,
+		peers: new Map(), refused: new Set(),
 		layers: [layerState(), layerState()], told: [0, 0], directBytes: 0, upstream: 0,
 		tree: false, leaf: false, reported: '', reportedAt: -Infinity, forwarded: !!forwarded,
 		orphan: '', heardAt: now, tickedAt: now, holdSince: 0, heldAt: -Infinity, beats: false,
 		heard: -Infinity, shownStamp: -Infinity, replay: null});
-	if (!supported || !rtc || !offer(link, ice)) fail(link, 'unsupported');
+	if (!supported || !rtc) fail(link, 'unsupported');
+	else if (!request(link)) fail(link, 'unreachable');
 	return link.id;
 };
 export const tell = (link, bytes) => {
@@ -831,7 +797,7 @@ export const watchDirect = (link) => {
 // Moves a live direct watch to `peer`, the sharer or a forwarder, keeping its picture, sound and
 // viewers: `orphan` is `moving` until the new source's first message. False for a peer this
 // watch serves, directly or below, which would make a loop.
-export const reattach = (id, peer, ice, forwarded) => {
+export const reattach = (id, peer, forwarded) => {
 	const link = links.get(id);
 	if (!link || !link.direct || link.state !== 'live' || !rtc) return false;
 	for (const served of link.peers.values()) {
@@ -839,14 +805,13 @@ export const reattach = (id, peer, ice, forwarded) => {
 			return false;
 		}
 	}
-	const pc = link.pc;
-	Object.assign(link, {pc: null, dc: null, sharer: peer, forwarded: !!forwarded,
-		answered: false, described: false, early: [], reached: false, parts: null,
-		accepted: false, caps: 0, asked: 0, askedAt: -1e9, holdSince: 0, beats: false,
+	const dc = link.dc;
+	Object.assign(link, {dc: null, sharer: peer, forwarded: !!forwarded, reached: false,
+		parts: null, accepted: false, caps: 0, asked: 0, askedAt: -1e9, holdSince: 0, beats: false,
 		reported: '', reportedAt: -Infinity, heardAt: performance.now(), orphan: 'moving'});
-	try { if (pc) pc.close(); } catch (e) { /* already closed */ }
+	release(dc);
 	guard(link);
-	if (!offer(link, ice)) orphan(link, 'unreachable');
+	if (!request(link)) orphan(link, 'unreachable');
 	return true;
 };
 // For GUARD_MS after a move, the sound and pictures the new source replays from its keyframe
@@ -868,41 +833,34 @@ export const replayed = (link, name, stamp) => {
 	link.replay[name] = -Infinity;
 	return false;
 };
-// A viewer's signal to this link as its source: a share's, or a forwarder's. A held offer
-// keeps its candidates and ends with `end`. A share's viewer says `relay` before it offers to
-// come back from the relay (return.js), for `route`.
-export const serve = (link, from, kind, payload, ice) => {
-	const held = link.waiting ? link.waiting.get(from) : null;
-	if (kind === 'offer') answer(link, from, payload, ice);
-	else if (kind === 'candidate' && (link.peers.has(from) || held)) {
-		remoteCandidate(link.peers.get(from) || held, payload);
-	} else if (kind === 'relay' && link.role === 'share') {
+// A viewer's signal to this link as its source: a share's, or a forwarder's. A held ask ends
+// with `end`. A share's viewer says `relay` before it asks to come back from the relay
+// (return.js), for `route`.
+export const serve = (link, from, kind, payload) => {
+	if (kind === 'ask') asked(link, from, payload.blind === true);
+	else if (kind === 'relay' && link.role === 'share') {
 		const back = link.returning || (link.returning = new Map());
 		if (back.size < SIGNALS) back.set(from, performance.now());
 	} else if (kind === 'end') {
 		dropPeer(link, from);
-		if (held) link.waiting.delete(from);
+		if (link.waiting) link.waiting.delete(from);
 		if (link.returning) link.returning.delete(from);
 	}
 };
-export const inbound = (id, from, kind, body, ice) => {
+export const inbound = (id, from, kind, body) => {
 	const link = links.get(id);
 	if (!link || !link.outbox) return;
 	const payload = body && typeof body === 'object' ? body : {};
-	if (link.role === 'share') return serve(link, from, kind, payload, ice);
+	if (link.role === 'share') return serve(link, from, kind, payload);
 	if (!link.direct) return;
-	if (from !== link.sharer) return serve(link, from, kind, payload, ice);
-	const pc = link.pc;
-	if (!pc) return;
-	if (kind === 'answer' && !link.answered) {
+	if (from !== link.sharer) return serve(link, from, kind, payload);
+	const attempt = link.attempt;
+	if (!attempt) return;
+	if (kind === 'accept' && !link.answered) {
 		link.answered = true;
-		pc.setRemoteDescription({type: 'answer', sdp: payload.sdp})
-			.then(() => { if (link.pc === pc) described(link); },
-				() => lost(link, pc, 'unreachable'));
-	} else if (kind === 'candidate') {
-		remoteCandidate(link, payload);
+		if (!join(link)) lost(link, attempt, 'unreachable');
 	} else if (kind === 'relay' || kind === 'end') {
-		lost(link, pc, kind === 'relay' ? 'relay' : 'ended');
+		lost(link, attempt, kind === 'relay' ? 'relay' : 'ended');
 	}
 };
 export const signals = (id) => {

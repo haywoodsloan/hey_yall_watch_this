@@ -8,7 +8,16 @@ import {sealKit} from './seal.js';
 const kit = sealKit();
 const WIRE = 2, ACCEPTED = 0, CONFIG = 1, VIDEO = 2, AUDIO = 3, VIEWERS = 4;
 const KEY = 1, START = 2, END = 4, FULL = 8;
-const MAX = 65536, KEY_EVERY = 60, BACKLOG = 1 << 20, OVERFLOW = 6 << 20;
+// A chunk goes out in messages of at most MAX bytes: small enough that a voice on the same
+// connection, which takes its turn between messages, never waits long behind a big picture
+// (the relay takes up to 64 KB a message).
+const MAX = 16384, KEY_EVERY = 60, BACKLOG = 1 << 20, OVERFLOW = 6 << 20;
+// Opus spends QUIET_BYTES on 20 ms of silence. Of a run of such packets only the first
+// QUIET_KEEP, which settle a decoder, and then one in QUIET_EVERY are sent: a share with
+// nothing playing sends two or three small packets a second, not fifty, and a decoder that
+// never saw the rest gives the same sound when it resumes. (Opus's own `usedtx` saves as
+// much, but Chromium's encoder then stamps what follows as if no time had passed.)
+const QUIET_BYTES = 3, QUIET_KEEP = 2, QUIET_EVERY = 20;
 // A newer room key seals 1.5 s after it arrives, once every viewer should hold it.
 const SWITCH_MS = 1500;
 const CODECS = ['avc1.42e01f', 'vp8', 'vp09.00.10.08'], WORLD_RATE = 30;
@@ -20,6 +29,7 @@ let ws = null, state = 'connecting', error = '', code = 0, viewers = 0, live = f
 let peers = 0, relayFull = 0, peersFull = 0, worldConfig = null;
 let video = null, audio = null, videoSetup = null, audioSetup = null, codec = '';
 let videoName = '', frames = 0, packets = 0, sent = 0, sinceKey = 0, wantKey = true;
+let quiet = 0;
 let port = null, timer = 0;
 let epoch = null, accepted = false;
 // A share made `onDemand` drops its pictures unencoded while nobody watches, so a screen
@@ -491,6 +501,8 @@ const setupAudio = async (sampleRate) => {
 		if (!(await AudioEncoder.isConfigSupported(config)).supported) return false;
 		audio = new AudioEncoder({
 			output: (encoded) => {
+				if (encoded.byteLength > QUIET_BYTES) quiet = 0;
+				else if (++quiet > QUIET_KEEP && (quiet - QUIET_KEEP) % QUIET_EVERY) return;
 				packets++;
 				chunk(AUDIO, false, encoded.timestamp, encoded, 0);
 			},
