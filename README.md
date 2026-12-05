@@ -11,7 +11,7 @@ talk, and share a screen of their own.
   large as the window allows. Hide any screen you do not want to look at.
 - **Full screen.** One button leaves only the screens, edge to edge, so a single share
   looks like the sharer's own monitor. Move the pointer to the bottom edge for the controls
-  or to the right edge for the people; on a touch screen, tap.
+  or to the right side for the people; on a touch screen, tap.
 - **Sound, separately.** A sharer chooses whether the sound of what they share goes out with
   the picture, and separately whether their microphone is on. Viewers can talk too.
 - **Your own mix.** Mute anyone, or set each screen's and each microphone's volume from 0% to

@@ -333,7 +333,7 @@ export class RoomView {
 		if (!entering || this.hinted || !this.immersive.on) return;
 		this.hinted = true;
 		toast(HOVERS.matches ? 'Move the pointer to the bottom edge for the controls, or to '
-			+ 'the right edge for the people. Esc leaves full screen.'
+			+ 'the right side for the people. Esc leaves full screen.'
 			: 'Tap the screen for the controls and the people.');
 	}
 

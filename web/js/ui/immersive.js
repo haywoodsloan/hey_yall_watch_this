@@ -1,8 +1,9 @@
 // Full screen: the stage alone, edge to edge, so one shared screen looks like the monitor it
 // came from. The toolbar and the people panel float over the pictures and stay out of sight
-// until asked for: the pointer near the bottom edge calls the toolbar in, near the right edge
-// the people panel, and on a touch screen a tap calls both. Keyboard focus inside a panel
-// shows it too. While the pointer rests, the names on the tiles and the pointer itself go.
+// until asked for: the pointer near the bottom edge calls the toolbar in, in the right quarter
+// of the screen the people panel, and on a touch screen a tap calls both. Keyboard focus inside
+// a panel shows it too. While the pointer rests, the names on the tiles and the pointer itself
+// go, and so does a panel the pointer is not on.
 //
 // The whole page goes full screen, not the stage, so toasts and dialogs still show. Where
 // the browser has no full screen to give (an iPhone), the same layout fills the window.
@@ -11,9 +12,10 @@
 import {closeTip} from './tip.js';
 
 const NAMES = ['tools', 'people'];
-// How near the bottom and the right edge, in CSS pixels, the pointer calls that edge's panel
-// in, and how far outside a panel that is out the pointer may stray before the panel goes.
-const EDGE = {tools: 96, people: 64}, MARGIN = 24;
+// How near the bottom edge, in CSS pixels, the pointer calls the toolbar in; how much of the
+// screen's width, at its right, calls the people panel in; and how far outside a panel that is
+// out the pointer may stray before the panel goes.
+const TOOLS_EDGE = 96, PEOPLE_SHARE = 0.25, MARGIN = 24;
 // The pointer stays near an edge this long before its panel comes, so passing by calls
 // nothing; a panel stays this long after the pointer leaves it; and a pointer still this
 // long is at rest.
@@ -35,6 +37,8 @@ export class Immersive {
 		this.native = false;
 		this.keyboard = false;
 		this.touch = false;
+		// Where the pointer last was, off the page until it moves.
+		this.at = [-1, -1];
 		this.shown = {tools: false, people: false};
 		this.held = {tools: false, people: false};
 		this.timers = {tools: 0, people: 0, idle: 0};
@@ -50,13 +54,17 @@ export class Immersive {
 			// out no longer.
 			this.held.tools = false;
 			this.held.people = false;
-			if (this.on && !this.touch) this.point(event.clientX, event.clientY, event.target);
+			if (!this.on || this.touch) return;
+			this.wake();
+			this.point(event.clientX, event.clientY, event.target);
 		}, true);
 		document.documentElement.addEventListener('pointerleave', () => {
 			if (this.on && !this.touch) this.point(-1, -1, null);
 		});
 		root.addEventListener('pointermove', (event) => {
 			if (!this.on || event.pointerType === 'touch') return;
+			// A browser may repeat a still pointer's place when what lies under it changes.
+			if (event.clientX === this.at[0] && event.clientY === this.at[1]) return;
 			this.wake();
 			this.point(event.clientX, event.clientY, event.target);
 		});
@@ -97,6 +105,7 @@ export class Immersive {
 		if (this.on === on) return;
 		this.on = on;
 		this.native = false;
+		this.at = [-1, -1];
 		this.root.classList.toggle('immersive', on);
 		for (const name of NAMES) {
 			clearTimeout(this.timers[name]);
@@ -156,12 +165,14 @@ export class Immersive {
 		}
 	}
 
-	// Where the pointer is: near an edge calls that edge's panel, and a panel that is out
-	// stays while the pointer is anywhere along its side of the screen.
+	// Where the pointer is: near the bottom edge calls the toolbar, the right quarter of the
+	// screen the people panel, and a panel that is out stays while the pointer is anywhere
+	// along its side of the screen.
 	point(x, y, target) {
+		this.at = [x, y];
 		const reaching = !!target && !!target.closest && !!target.closest(OVERLAY);
-		const near = {tools: !reaching && y >= window.innerHeight - EDGE.tools,
-			people: !reaching && x >= window.innerWidth - EDGE.people};
+		const near = {tools: !reaching && y >= window.innerHeight - TOOLS_EDGE,
+			people: !reaching && x >= window.innerWidth * (1 - PEOPLE_SHARE)};
 		for (const name of NAMES) {
 			const panel = this.panels[name];
 			let over = near[name] || (!!target && panel.contains(target));
@@ -197,12 +208,34 @@ export class Immersive {
 		if (this.on && (was || this.held[name])) this.want(name, false);
 	}
 
+	// Whether the pointer is on a panel, or in the gap between it and the screen's edge.
+	beside(name) {
+		const box = this.panels[name].getBoundingClientRect(), [x, y] = this.at;
+		return x >= box.left - MARGIN && x <= box.right + MARGIN
+			&& y >= box.top - MARGIN && y <= box.bottom + MARGIN;
+	}
+
+	// The pointer has come to rest: a panel it is not on goes, as the names do. The people
+	// panel answers a quarter of the screen, and a pointer left lying there would otherwise
+	// keep it over the pictures for good. The keyboard's panel stays, and a touch screen's
+	// wait for the next tap.
+	rest() {
+		if (this.touch) return;
+		for (const name of NAMES) {
+			if (!this.shown[name] || this.held[name] || this.beside(name)) continue;
+			clearTimeout(this.timers[name]);
+			this.timers[name] = 0;
+			this.show(name, false);
+		}
+	}
+
 	wake() {
 		this.root.classList.remove('idle');
 		clearTimeout(this.timers.idle);
 		this.timers.idle = setTimeout(() => {
 			this.timers.idle = 0;
 			if (!this.on) return;
+			this.rest();
 			const busy = this.shown.tools || this.shown.people
 				|| this.root.querySelector(`:is(${OVERLAY}):is(:hover, [aria-expanded="true"])`);
 			if (busy) this.wake();

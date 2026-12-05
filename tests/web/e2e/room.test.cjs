@@ -612,11 +612,28 @@ scene('full screen shows only the screens, and the edges bring the controls and 
 	assert.ok((await classes(page)).includes('show-tools'));
 	await page.mouse.move(640, 300);
 	await fades(page, '#toolbar', 0);
-	// The right edge brings the people, whose controls work from there.
-	await page.mouse.move(1272, 400);
+	// The right quarter of the screen brings the people, and nothing short of it does.
+	const quarter = drawn.wide * 0.75;
+	await page.mouse.move(quarter - 20, 600);
+	await sleep(500);
+	assert.deepEqual(await classes(page), ['room', 'immersive']);
+	await page.mouse.move(quarter + 10, 600);
 	await fades(page, '#people', 1);
 	const panel = await page.locator('#people').boundingBox();
 	assert.ok(panel.y > 8 && panel.x + panel.width < drawn.wide - 8, 'the people float');
+	assert.ok(panel.y + panel.height < 560, 'the pointer is in the quarter, not on the panel');
+	// A pointer left lying there does not keep them over the picture: once it rests they go,
+	// and the names with them, until it moves again.
+	await page.waitForFunction(() => document.getElementById('room').classList.contains('idle'));
+	assert.deepEqual(await classes(page), ['room', 'immersive', 'idle']);
+	await fades(page, '#people', 0);
+	await page.mouse.move(quarter + 12, 602);
+	await fades(page, '#people', 1);
+	// Resting on them keeps them, and so does the gap between them and the screen's edge.
+	await page.mouse.move(drawn.wide - 2, panel.y + 30);
+	await sleep(3200);
+	assert.deepEqual(await classes(page), ['room', 'immersive', 'show-people']);
+	// Their controls work from there.
 	await page.locator('.person', {hasText: 'Ana'}).locator('input[type=range]').fill('150');
 	assert.equal(await room(page, () =>
 		[...window.__hywtTest.room().streams.watchers.values()][0].level), 1.5);
