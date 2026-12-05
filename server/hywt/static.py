@@ -65,11 +65,12 @@ def _load(path: Path) -> StaticFile | None:
 
 
 class StaticSite:
-    def __init__(self, root: Path, dev: bool = False) -> None:
-        self.root = root.resolve()
-        self.dev = dev
+    def __init__(self, root: Path | None, dev: bool = False) -> None:
+        """`root` None serves nothing: the page is hosted somewhere else (HYWT_SITE=0)."""
+        self.root = root.resolve() if root is not None else None
+        self.dev = dev and root is not None
         self._files: dict[str, StaticFile] = {}
-        if not dev:
+        if root is not None and not dev:
             for path in sorted(self.root.rglob("*")):
                 loaded = _load(path)
                 if loaded is not None:
@@ -80,7 +81,7 @@ class StaticSite:
         path = request_path.split("?", 1)[0].split("#", 1)[0]
         if path in ("", "/"):
             path = "/index.html"
-        if not self.dev:
+        if not self.dev or self.root is None:
             return self._files.get(path)
         if (
             "\\" in path

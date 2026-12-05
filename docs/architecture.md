@@ -22,14 +22,26 @@ them cannot connect directly, passes their sealed bytes along.
 
 The site needs a server: something has to hold the room's roster, check passwords, carry
 the WebRTC handshakes, and relay streams for people whose networks block peer-to-peer
-connections. GitHub Pages only serves files, so by itself it cannot host this. Azure
-Container Apps runs the server as one container that also serves the page, which keeps
-everything on one HTTPS address: no cross-origin setup, one thing to deploy, and WebSockets
-work through its ingress as they are.
+connections. GitHub Pages only serves files, so by itself it cannot host this.
 
-The page itself has no build step and no server-side rendering, so it *could* be served
-from Pages with the server on Azure ([how](../infra/azure/README.md#hosting-the-page-somewhere-else)).
-Serving both from the container is simpler and is what `infra/azure` sets up.
+The site is hosted in two parts ([infra/azure-vm](../infra/azure-vm/README.md)):
+
+- **The page** is on an Azure Static Web App, which serves `web/` as it is, for free. The
+  deployment writes the server's address into its copy of the page
+  (`<meta name="hywt-server">`, read by `config.js`) and gives the Static Web App the same
+  security headers the server would send (`SECURITY_HEADERS` in `static.py`). The server
+  runs with `HYWT_SITE=0`, serves no files, and takes connections only from that page
+  (`HYWT_ALLOWED_ORIGINS`).
+- **The server** is one small virtual machine: the room server behind Caddy, which holds
+  the HTTPS certificate, and a TURN server (coturn) of the site's own. TURN is why it is a
+  virtual machine: TURN runs over UDP, and a container platform's ingress passes only
+  HTTP. Two browsers that cannot connect directly meet at the TURN server over UDP, where
+  one lost packet delays only itself; the WebSocket relay, whose TCP holds a whole stream
+  behind a lost packet, is left for networks that block UDP.
+
+`infra/azure` is the older hosting: one Azure Container App serving page and server from
+one address. It has no TURN server, so there everything that cannot go direct uses the
+WebSocket relay.
 
 Rooms live in the server's memory. That keeps the server tiny and means there is no
 database, but it also means one replica (see [limits](#limits)).
@@ -47,6 +59,7 @@ Python on the `websockets` library, one process, one port.
 | `media_relay.py` | The relay: tickets, the two video layers, the keyframe cache, slow viewers. |
 | `protocol.py` | Constants, validators and JSON framing shared with the page. |
 | `static.py` | The site's files from memory, with a strict Content-Security-Policy. |
+| `turn.py` | A day's pass to the TURN server for each welcome, made from a secret coturn shares. |
 | `visitors.py` | Whose connection is whose, as a keyed hash instead of an address. |
 | `limits.py` | What one visitor may have: requests, signaling, rooms, relayed data. |
 | `logs.py` | The one log handler, which cannot hold anyone's data. |
@@ -66,7 +79,7 @@ Python on the `websockets` library, one process, one port.
 | `ping`, `leave` | Keep-alive; leave for good. |
 
 The server answers with `welcome` (the roster, the streams being shared, STUN servers, a
-resume token), and broadcasts `member_joined`, `member_left`, `member_away`, `room` (owner
+day's pass to the TURN server where there is one (`turn.py`), a resume token), and broadcasts `member_joined`, `member_left`, `member_away`, `room` (owner
 and whether it is locked) and `stream` (someone started or stopped sharing).
 
 A stream is named by **who shares it and what kind it is**: `screen` or `mic`. Each member
@@ -157,7 +170,8 @@ style) is why workers and the audio worklet are separate files.
   play in step with each other: they measure their clock offset to the sharer and agree on
   a shared delay between 150 and 500 ms.
 - **One connection per pair** (`peers.js`). Two members share a single WebRTC connection
-  (STUN only, no TURN), whatever passes between them: each stream one takes from the other,
+  (direct, or through the server's TURN server when no direct route is found), whatever
+  passes between them: each stream one takes from the other,
   in either direction, is a data channel of its own on it. A second stream between the same
   two starts in a millisecond with no handshake, everything between them shares one
   congestion window instead of competing, and a backlog on one channel does not hold up
@@ -169,7 +183,7 @@ style) is why workers and the audio worklet are separate files.
   seconds is closed, and one that loses its route has three seconds to find it again before
   it is closed and made anew: left alone, a browser takes half a minute to call it failed.
   Every ten seconds a connection reads its own statistics for whether it runs through a
-  TURN server (`relayed`): the welcome names none today, so none does.
+  TURN server (`relayed`).
 - **Direct links** (`direct.js`, `joins.js`, `capacity.js`). A viewer asks the sharer for
   the stream and, once accepted, opens its channel. A sharer serves three viewers itself;
   beyond that it names viewers that are keeping up, and newcomers connect to one of those
@@ -340,8 +354,8 @@ The server is built to know as little as it can and to write down less.
   once (an IPv6 address by its /64), and only the hash is kept, to count that visitor's
   [allowances](#holding-one-visitor-back). The key is random, lives only in the process's
   memory and is new at every start, so a hash cannot be turned back into an address or
-  matched to one later. Behind Azure Container Apps the address is the last entry of
-  `X-Forwarded-For`, which the ingress appends; whatever a client wrote before it is
+  matched to one later. Behind a proxy (Caddy on the virtual machine, or Container Apps'
+  ingress) the address is the last entry of `X-Forwarded-For`, which the proxy appends; whatever a client wrote before it is
   ignored (`HYWT_PROXY_HOPS`).
 - **Logs.** `logs.py` gives the process one log handler that cannot hold anyone's data. A
   message from this package is a fixed sentence with only numbers filled in. An error is
@@ -353,10 +367,17 @@ The server is built to know as little as it can and to write down less.
   `ERROR: signaling message failed (KeyError at rooms.py:447 in _key < rooms.py:216 in receive)`.
 - **The health check** (`/healthz`) answers with counts and nothing else: rooms, people,
   sockets, bytes relayed, visitors connected, and how often each limit refused someone.
-- **Azure.** The Container Apps environment sends its Log Analytics workspace what the
-  server prints and the platform's own notices. Azure can also log every request with its
-  visitor's address (`ContainerAppHTTPLogs`), but only when a diagnostic setting asks for
-  it; `infra/azure` makes none, and a test keeps it that way.
+- **The machine.** Everything else on the virtual machine is set up to write nothing about
+  a visitor (`infra/azure-vm/host/setup.sh`). Caddy writes no request, error or proxy
+  lines, since each would carry an address. coturn knows the addresses of the connections
+  it is carrying while they last, as it must, and writes nothing at all. The firewall rule
+  behind the TURN allowance keeps a keyed hash of each address, never the address. The
+  server's lines go to the machine's journal, kept 30 days.
+- **Azure.** `infra/azure-vm` makes no log workspace, flow log or diagnostic setting, so
+  Azure collects nothing from the machine or its network, and a test keeps it that way.
+  (The older `infra/azure` sends a Log Analytics workspace what the server prints. Azure
+  could also log every request there with its visitor's address, but only when a
+  diagnostic setting asks for it, and it makes none.)
 
 `server/tests/test_privacy.py` runs the real server with every kind of failure at once (a
 handler, the relay, a socket's end, asyncio, a Python warning) while people's data is in
@@ -379,6 +400,7 @@ carries on. An allowance saves up to a burst and comes back steadily:
 | Joins that fail (no such room, wrong password, lost place) | 20 | One in 10 seconds | Refused: `slow_down` |
 | Rooms created | 30 | One in 20 seconds | Refused: `slow_down` |
 | Relayed stream data received | 15 GB | 5 GB a day | Not relayed until 5% is back |
+| Stream data received through TURN | 15 GB | All of it, three days after the first byte | Dropped; the page goes on over the relay |
 
 A visitor also holds at most 6 rooms, 32 signaling sockets and 128 relay sockets at once,
 and the server holds a signaling socket for every place in every room plus 64.
@@ -393,8 +415,18 @@ and the server holds a signaling socket for every place in every room plus 64.
   free. A day's allowance is about 1.8 hours of relayed 1080p60 and three days' worth is
   saved up, so one sitting can run about five hours
   (`HYWT_RELAY_PERSON_MB_PER_DAY`).
+- **TURN is counted by the machine's firewall.** coturn cannot count by address, so an
+  nftables rule does (`hywt-turn-quota`, written by `infra/azure-vm/host/setup.sh`):
+  whatever coturn sends one address past 15 GB in three days is dropped, counted against a
+  keyed hash of the address that is forgotten when the three days end. That address's TURN
+  connections then stop and the page carries on over the relay, within the allowance
+  above. Its STUN answers stop with them, so it may find fewer direct routes until then.
+  A pass comes only with a room's welcome and lasts a day, and coturn relays only to
+  itself (both ends of a relayed pair hold a pass), so it is of no use for reaching
+  anything else.
 - **What one address can cost.** Spending every allowance around the clock for a month
-  draws about 240 GB, some $21, most of it relayed video. A refusal is 70 bytes, so a
+  draws about 240 GB, some $21, most of it relayed video, and 150 GB more ($13) through
+  TURN where there is one. A refusal is 70 bytes, so a
   thousand refused requests a second on top would add about 6 GB a day.
 - **The host's health check is always answered.** Behind a proxy, a `/healthz` request
   without the proxy's header came from the host itself; refusing it would have the host
@@ -402,12 +434,12 @@ and the server holds a signaling socket for every place in every room plus 64.
 - **No server-wide relay cap unless asked for.** `HYWT_RELAY_SERVER_MB_PER_DAY` adds one
   (six days saved up) as a hard ceiling on what many addresses together can draw. Without
   it, an attack from many addresses is bounded by the rooms, their places and each
-  address's own allowance, and the budget alert in `infra/azure` is what gives notice.
+  address's own allowance, and the hosting's budget alert is what gives notice.
 - **What this does not do.** It bounds cost, not availability: a flood from many addresses
-  can still keep the one small container busy. Azure absorbs network-level floods before
+  can still keep the one small server busy. Azure absorbs network-level floods before
   they reach it; filtering requests by what they ask would take a web application firewall
   in front, which costs more than the site does. Someone who keeps at it from one address
-  can be shut out at the ingress ([how](../infra/azure/README.md#shutting-someone-out)).
+  can be shut out at the network ([how](../infra/azure-vm/README.md#shutting-someone-out)).
 
 Once a minute, if any limit refused anyone, the server logs how many visitors were held back
 and how many refusals of each kind: counts, never who.
@@ -431,7 +463,7 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay, the limits and the real listener (175 tests with
+- `server/tests` drive rooms, the relay, the limits and the real listener (204 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's. `test_privacy.py` holds the logs
   to [what they may say](#privacy).
@@ -442,7 +474,9 @@ code. None of the game's UI came across.
   stepping, the playback timing maths, the relay badge's words and which browsers count as
   Chromium.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
-  Chromium's fake screen and microphone: direct, forwarded and relayed watching, four
+  Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
+  between two pages that may only use TURN, through a real coturn running the virtual
+  machine's own configuration (`turn_machine.test.cjs`, skipped where coturn is not installed), four
   streams between two people on one connection, a viewer cut off from the sharer watching
   through another viewer, silence costing next to nothing, passwords
   (typed and generated, in fields a browser does not offer to save), sound on and off,
@@ -469,9 +503,11 @@ where `turnserver` is not installed (`apt-get install coturn`).
 - **One server, in memory.** A restart or a new deployment ends open rooms; people land on
   the front page and start again. Spreading rooms over several replicas would need shared
   state and is not built.
-- **No TURN server.** Two browsers that cannot reach each other directly use the relay,
-  which costs the server bandwidth: a relayed 1080p60 viewer is about 6 Mbit/s, within
-  [a daily allowance](#holding-one-visitor-back).
+- **TURN over UDP only.** Two browsers that cannot reach each other directly meet at the
+  server's TURN server, and where UDP is blocked altogether they use the relay. Either
+  way the stream costs the server bandwidth: a relayed 1080p60 viewer is about 6 Mbit/s,
+  within [an allowance](#holding-one-visitor-back). The tree does not yet prefer a direct
+  forwarder over a route through TURN.
 - **Chromium only for sharing a screen.** Sharing a tab's or screen's sound, and sharing
   from a hidden tab, rely on Chromium features, so only Chromium browsers are allowed to
   share a screen ([above](#browsers-that-cannot-share-a-screen)). Watching and talking in

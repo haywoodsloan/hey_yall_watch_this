@@ -33,6 +33,10 @@ def fetch(url: str, headers: dict[str, str] | None = None) -> tuple[int, dict[st
         return error.code, dict(error.headers.items()), error.read()
 
 
+def create(name: str) -> dict[str, Any]:
+    return {"type": "create", "v": protocol.VERSION, "name": name, "pub": PUB}
+
+
 async def receive(socket: ClientConnection, type_name: str) -> dict[str, Any]:
     """The next signaling message of `type_name`."""
     while True:
@@ -118,6 +122,37 @@ class TransportTest(ListenerCase):
         ):
             status, _headers, _body = await self.get(path)
             self.assertEqual(status, 404, path)
+
+    async def test_a_server_whose_page_is_hosted_elsewhere_serves_no_files(self) -> None:
+        await self.start(HYWT_SITE="0", HYWT_WEB_ROOT="/nonexistent")
+        for path in ("/", "/index.html", "/js/main.js"):
+            status, _headers, _body = await self.get(path)
+            self.assertEqual(status, 404, path)
+        status, _headers, body = await self.get("/healthz")
+        self.assertEqual((status, json.loads(body)["rooms"]), (200, 0))
+        async with connect(self.ws + protocol.SIGNAL_PATH) as socket:
+            await socket.send(json.dumps(create("Ana")))
+            self.assertEqual((await receive(socket, "welcome"))["id"], 1)
+
+    async def test_a_welcome_carries_a_pass_to_the_turn_server_when_there_is_one(self) -> None:
+        secret = self.root / "turn.secret"
+        secret.write_text("0123456789abcdef0123456789abcdef\n", "ascii")
+        await self.start(
+            HYWT_STUN_URLS="stun:relay.example:3478",
+            HYWT_TURN_URLS="turn:relay.example:3478?transport=udp",
+            HYWT_TURN_SECRET_FILE=str(secret),
+        )
+        passes = []
+        for name in ("Ana", "Ben"):
+            async with connect(self.ws + protocol.SIGNAL_PATH) as socket:
+                await socket.send(json.dumps(create(name)))
+                ice = (await receive(socket, "welcome"))["ice"]
+            self.assertEqual(ice[0], {"urls": ["stun:relay.example:3478"]})
+            self.assertEqual(ice[1]["urls"], ["turn:relay.example:3478?transport=udp"])
+            passes.append((ice[1]["username"], ice[1]["credential"]))
+        # Each welcome has a pass of its own, and none of them is the secret.
+        self.assertNotEqual(passes[0], passes[1])
+        self.assertNotIn("0123456789abcdef", json.dumps(passes))
 
     async def test_the_health_check_counts_rooms(self) -> None:
         status, _headers, body = await self.get("/healthz")
@@ -388,6 +423,12 @@ class ConfigTest(unittest.TestCase):
             ({"HYWT_MAX_ROOMS": "0"}, "HYWT_MAX_ROOMS"),
             ({"HYWT_MAX_MEMBERS": "1"}, "HYWT_MAX_MEMBERS"),
             ({"HYWT_STUN_URLS": "turn:relay.example"}, "HYWT_STUN_URLS"),
+            ({"HYWT_TURN_URLS": "stun:relay.example"}, "HYWT_TURN_URLS"),
+            ({"HYWT_TURN_URLS": "turn:relay.example"}, "HYWT_TURN_SECRET_FILE"),
+            (
+                {"HYWT_TURN_URLS": "turn:relay.example", "HYWT_TURN_SECRET_FILE": "/nonexistent"},
+                "HYWT_TURN_SECRET_FILE",
+            ),
             ({"HYWT_WEB_ROOT": "/nonexistent"}, "HYWT_WEB_ROOT"),
             ({"HYWT_PROXY_HOPS": "9"}, "HYWT_PROXY_HOPS"),
             ({"HYWT_RELAY_PERSON_MB_PER_DAY": "lots"}, "HYWT_RELAY_PERSON_MB_PER_DAY"),
@@ -397,6 +438,35 @@ class ConfigTest(unittest.TestCase):
 
     def test_no_stun_servers_is_allowed(self) -> None:
         self.assertEqual(from_environment({"HYWT_STUN_URLS": " "}).ice_servers, [])
+
+    def test_there_is_no_turn_server_unless_one_is_named(self) -> None:
+        config = from_environment({})
+        self.assertEqual((config.turn_urls, config.turn_secret), ((), ""))
+        self.assertIsNone(Service(config).rooms.turn)
+        # A secret with no server to use it on is not read at all.
+        config = from_environment({"HYWT_TURN_SECRET_FILE": "/nonexistent"})
+        self.assertEqual((config.error, config.turn_secret), ("", ""))
+
+    def test_a_turn_servers_secret_is_the_first_line_of_its_file(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            secret = Path(folder) / "turn.secret"
+            values = {
+                "HYWT_TURN_URLS": "turn:a.example:3478?transport=udp, turns:a.example",
+                "HYWT_TURN_SECRET_FILE": str(secret),
+            }
+            for unusable in ("short\n", "", "sécret-that-is-long-enough\n"):
+                secret.write_text(unusable, "utf-8")
+                self.assertIn("HYWT_TURN_SECRET_FILE", from_environment(values).error, unusable)
+            secret.write_text("0123456789abcdef0123456789abcdef\nnotes\n", "ascii")
+            config = from_environment(values)
+        self.assertEqual(config.error, "")
+        self.assertEqual(config.turn_urls, ("turn:a.example:3478?transport=udp", "turns:a.example"))
+        self.assertEqual(config.turn_secret, "0123456789abcdef0123456789abcdef")
+
+    def test_the_site_can_be_left_to_another_host(self) -> None:
+        self.assertTrue(from_environment({}).serve_site)
+        config = from_environment({"HYWT_SITE": "0", "HYWT_WEB_ROOT": "/nonexistent"})
+        self.assertEqual((config.error, config.serve_site), ("", False))
 
     def test_limits_are_on_with_a_relay_allowance_for_each_person_only(self) -> None:
         config = from_environment({})

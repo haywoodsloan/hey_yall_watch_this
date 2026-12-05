@@ -2,7 +2,9 @@
 
 Hey Y'all Watch This: a browser screen-sharing site. A static page in `web/` (plain ES
 modules, no build step) and a small Python server in `server/hywt` (rooms, passwords,
-signaling, media relay), hosted as one container on Azure Container Apps.
+signaling, media relay). On Azure the page is a Static Web App and the server runs on one
+virtual machine beside its own TURN server (`infra/azure-vm`; `infra/azure` is the older
+one-container hosting).
 
 Read [README](README.md) for setup and commands and [docs/architecture.md](docs/architecture.md)
 before changing how streaming, keys or the protocol work; update them in the same change.
@@ -31,11 +33,19 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
 - **Logs.** A log line is a fixed sentence with only numbers filled in, from
   `logging.getLogger("hywt")`: never an address, name, room code, password, message or an
   error's text (`logs.py`; `test_privacy.py` reads the source and a real run for it). Do not
-  add a diagnostic setting in `infra/azure`: it would record every visitor's address.
+  add a diagnostic setting, flow log or log workspace under `infra/`, and keep Caddy and
+  coturn writing nothing (`infra/azure-vm/host/setup.sh`): each would record every
+  visitor's address.
 - **Limits.** Everything a visitor can make the server do is counted against that visitor's
   allowance in `limits.py`. A new request, message or socket needs one too, and a new join
   refusal needs its words in `ERROR_TEXT`. The visitor is the last `X-Forwarded-For` entry
   (`HYWT_PROXY_HOPS=1` on Azure); the browser tests all come from one address, so a tighter
   default can fail them.
-- **One replica.** Rooms are in memory; do not add scaling rules to `infra/azure`.
-- **Deploy only when asked.** `infra/azure/deploy.py` creates billable Azure resources.
+- **One server.** Rooms are in memory; do not add a second machine or scaling rules.
+- **The page is on another origin.** It finds the server through `web/js/config.js`, and its
+  headers come from `SECURITY_HEADERS` in `static.py`, which the deploy copies to the Static
+  Web App. A new address or header goes through those two.
+- **The machine is set up by one script.** `infra/azure-vm/host/setup.sh` runs again on
+  every deploy, so anything it does must be safe to repeat, and it restarts only what
+  changed (a restart of the room server ends open rooms).
+- **Deploy only when asked.** `infra/azure-vm/deploy.py` creates billable Azure resources.

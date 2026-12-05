@@ -21,6 +21,7 @@ from .limits import UNLIMITED, Limits, Policy, relay_policy
 from .rooms import Clock, Rooms
 from .static import StaticSite
 from .transport import Transport
+from .turn import Turn
 from .visitors import Visitors
 
 STARTUP_LINE: str = "Hey Y'all Watch This is listening on port {port}."
@@ -49,12 +50,13 @@ class Service:
                 else UNLIMITED
             )
         self.limits = Limits(clock, policy)
+        turn = Turn(config.turn_urls, config.turn_secret) if config.turn_urls else None
         self.rooms = Rooms(
-            clock, config.ice_servers, config.max_rooms, config.max_members, self.limits
+            clock, config.ice_servers, config.max_rooms, config.max_members, self.limits, turn
         )
         self.transport = Transport(
             self.rooms,
-            StaticSite(config.web_root, config.dev),
+            StaticSite(config.web_root if config.serve_site else None, config.dev),
             config.allowed_origins,
             Visitors(config.proxy_hops),
         )

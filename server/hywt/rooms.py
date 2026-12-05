@@ -38,6 +38,7 @@ from .limits import FAILED_JOINS, NEW_ROOMS, SIGNALING, Limits
 from .media_relay import MediaRelay
 from .media_signal import MediaSignals
 from .peer_signal import PeerSignals
+from .turn import Turn
 
 Clock = Callable[[], int]
 Message = dict[str, Any]
@@ -131,9 +132,11 @@ class Rooms:
         max_rooms: int = protocol.DEFAULT_MAX_ROOMS,
         max_members: int = protocol.DEFAULT_MAX_MEMBERS,
         limits: Limits | None = None,
+        turn: Turn | None = None,
     ) -> None:
         self.clock = clock
         self.ice_servers = ice_servers or []
+        self.turn = turn
         self.max_rooms = max_rooms
         self.max_members = max_members
         self.max_sockets = max_rooms * max_members + SPARE_SOCKETS
@@ -426,6 +429,11 @@ class Rooms:
         self._welcome(room, member, resumed=True)
         self._announce_room(room, owner_before, member.id)
 
+    def _ice(self) -> list[dict[str, Any]]:
+        """The servers a member's connections may use: STUN to find a direct route, and a
+        fresh pass to the host's TURN server, if it runs one, for pairs that have none."""
+        return [*self.ice_servers, self.turn.entry()] if self.turn else self.ice_servers
+
     def _welcome(self, room: Room, member: Member, resumed: bool = False) -> None:
         self._send_member(
             room,
@@ -444,7 +452,7 @@ class Rooms:
                     {"sharer": sharer, "kind": kind}
                     for sharer, kind in self.media.streams(room.code)
                 ],
-                "ice": self.ice_servers,
+                "ice": self._ice(),
                 "max_members": self.max_members,
             },
         )
