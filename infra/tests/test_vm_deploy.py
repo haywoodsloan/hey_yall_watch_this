@@ -77,6 +77,7 @@ class Recorder:
             return json.dumps({"value": [{"message": self.machine_says}]})
         if command[0] == "npx":
             folder = Path(command[command.index("deploy") + 1])
+            self.uploaded = (folder, Path(cwd))
             self.page = {
                 path.relative_to(folder).as_posix(): path.read_text("utf-8")
                 for path in folder.rglob("*")
@@ -121,6 +122,17 @@ def test_a_deployment_makes_the_machine_sets_it_up_then_uploads_the_page(answeri
     assert run.environments[6] == {"SWA_CLI_DEPLOYMENT_TOKEN": "page-token-do-not-print"}
     assert "page-token-do-not-print" not in json.dumps(run.commands)
     assert run.commands[6][-2:] == ["--env", "production"]
+
+
+def test_the_page_is_uploaded_from_outside_its_own_folder(answering) -> None:
+    """The upload tool stops when it is started from inside the folder it uploads."""
+    run = Recorder()
+    deploy.deploy(arguments("--yes"), run, NOW)
+    folder, started_in = run.uploaded
+    assert not started_in.is_relative_to(folder)
+    # And from a folder of the deployment's own, where no setting of someone else's is found.
+    assert started_in == folder.parent
+    assert "index.html" in run.page
 
 
 def test_the_machine_is_sent_its_settings_the_release_and_the_setup_script(answering) -> None:

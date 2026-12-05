@@ -180,10 +180,11 @@ def build_page(server: str, target: Path, source: Path = ROOT / "web") -> None:
 
 
 def upload_page(folder: Path, token: str, run: Run) -> None:
-    # The token goes in the environment, where the command line does not show it.
+    # The token goes in the environment, where the command line does not show it. The tool
+    # refuses to start from inside the folder it uploads, so it starts from the one above.
     run(
         ["npx", "--yes", PAGE_TOOL, "deploy", str(folder), "--env", "production"],
-        cwd=folder,
+        cwd=folder.parent,
         env={"SWA_CLI_DEPLOYMENT_TOKEN": token},
     )
 
@@ -250,8 +251,9 @@ def deploy(args: argparse.Namespace, run: Run, now: datetime.datetime) -> str:
     script = host_script(made["host_settings"], tag, bundle(), SETUP.read_text(encoding="utf-8"))
     send_to_machine(script, made["resource_group"], made["vm"], run)
     with tempfile.TemporaryDirectory() as folder:
-        build_page(made["server_host"], Path(folder))
-        upload_page(Path(folder), made["page_token"], run)
+        page = Path(folder) / "page"
+        build_page(made["server_host"], page)
+        upload_page(page, made["page_token"], run)
     # The Azure address always serves the page; a domain's own address may not be moved yet.
     answers(made["server_host"], f"https://{made['page_host']}/")
     return made["url"]
