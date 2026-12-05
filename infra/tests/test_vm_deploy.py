@@ -465,6 +465,8 @@ def test_a_name_is_not_moved_before_azure_has_checked_it(capsys) -> None:
     assert code == 3 and account.calls == []
     assert "not finished checking" in capsys.readouterr().err
     azure["ready"] = "watch.example.org"
+    # Azure no longer gives the proof value for a name it has checked.
+    azure["proof"] = ""
     assert (
         dynu.main(["watch.example.org", "--move"], lambda: azure, lambda key: account, lambda: "k")
         == 0

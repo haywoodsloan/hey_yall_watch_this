@@ -192,14 +192,16 @@ def main(
     except (OSError, subprocess.SubprocessError, ValueError, KeyError):
         print("Azure could not be asked. Are Terraform and the Azure CLI set up?", file=sys.stderr)
         return 1
-    if not made.get("proof") or not made.get("address"):
+    ready = name in made.get("ready", "").split(",")
+    # Azure forgets the proof value once it has checked the name, so a move goes without it.
+    if not made.get("address") or not (made.get("proof") or (moving and ready)):
         print(
             f'Set custom_domain = "{name}" in terraform.tfvars and deploy first: '
             "`python infra/azure-vm/deploy.py`.",
             file=sys.stderr,
         )
         return 1
-    if moving and name not in made["ready"].split(","):
+    if moving and not ready:
         print(
             f"Azure has not finished checking {name} yet, so it stays where it is. "
             "Try again in a few minutes.",
