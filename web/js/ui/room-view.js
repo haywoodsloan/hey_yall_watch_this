@@ -5,6 +5,7 @@ import {SCREEN_SHARING_ONLY, mayShareScreen} from '../browser.js';
 import {canShareMic, canShareScreen} from '../capture.js';
 import {generatePassword} from '../crypto/password.js';
 import {audioContext, resumeAudio} from '../engine/audio.js';
+import {advancedStatus, advancedStored} from '../engine/deepfilter.js';
 import {RUNGS} from '../engine/ladder.js';
 import {settings} from '../settings.js';
 import {streamKey} from '../streams.js';
@@ -12,6 +13,7 @@ import {$, el, set, swap} from './dom.js';
 import {bestGrid} from './grid.js';
 import {Immersive} from './immersive.js';
 import {micMeter} from './mic-meter.js';
+import {NoiseMenu} from './noise-menu.js';
 import {People} from './people.js';
 import {ScreenTile, SelfTile} from './tiles.js';
 import {tip} from './tip.js';
@@ -28,6 +30,14 @@ const HOVERS = window.matchMedia('(hover: hover)');
 const SCREEN_TOOLS = ['tool-screen', 'tool-audio', 'tool-self'];
 const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
 	+ 'turn on "Also share audio" in the browser\'s picker.';
+
+// The level noise cancelling is on at, as the toolbar shows it beside its name.
+const noiseLevelText = () => {
+	if (settings.get('noiseLevel') !== 'advanced') return 'Standard';
+	const loading = advancedStatus();
+	return loading.state === 'loading' ? `Advanced ${Math.floor(loading.fraction * 100)}%`
+		: 'Advanced';
+};
 
 // Why a capture could not start, or '' when the person just closed the picker.
 const captureTrouble = (error, what) => {
@@ -84,8 +94,25 @@ export class RoomView {
 		NARROW.addEventListener('change', () => this.render());
 		$('tool-screen').addEventListener('click', () => this.toggleScreen());
 		$('tool-mic').addEventListener('click', () => this.toggleMic());
+		// Noise cancelling: on, one click turns it off; off, a click asks at which level to turn it
+		// on, and the last one chosen is marked.
+		this.noiseMenu = new NoiseMenu($('tool-noise'), $('noise-menu'), (level) => {
+			if (this.room) this.room.setNoiseCancel(true, level);
+		});
 		$('tool-noise').addEventListener('click', () => {
-			if (this.room) this.room.setNoiseCancel(!settings.get('noiseCancel'));
+			if (!this.room) return;
+			if (settings.get('noiseCancel')) {
+				this.room.setNoiseCancel(false);
+				return;
+			}
+			if (this.noiseMenu.open) {
+				this.noiseMenu.close(false);
+				return;
+			}
+			this.noiseMenu.show(settings.get('noiseLevel'));
+			// Advanced says it downloads, until it is kept here.
+			$('noise-download').hidden = true;
+			advancedStored().then((kept) => { $('noise-download').hidden = kept; });
 		});
 		$('tool-audio').addEventListener('click', () => {
 			if (!this.room || !mayShareScreen) return;
@@ -157,6 +184,7 @@ export class RoomView {
 		this.busy.clear();
 		if ($('password-dialog').open) $('password-dialog').close();
 		this.immersive.exit();
+		this.noiseMenu.close(false);
 		if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 		this.root.hidden = true;
 	}
@@ -228,10 +256,17 @@ export class RoomView {
 		const mic = room.captures.has('mic');
 		$('tool-mic').setAttribute('aria-pressed', String(mic));
 		swap($('tool-mic-icon'), mic ? 'mic' : 'mic-off');
-		// Set before the microphone is on, or while it is: it switches in place.
-		const quiet = settings.get('noiseCancel');
-		$('tool-noise').setAttribute('aria-pressed', String(quiet));
+		// Set before the microphone is on, or while it is: it switches in place. On, it says at
+		// which level, and how far Advanced has downloaded the first time.
+		const quiet = settings.get('noiseCancel'), noise = $('tool-noise');
+		noise.setAttribute('aria-pressed', String(quiet));
+		if (noise.hasAttribute('aria-haspopup') === quiet) {
+			if (quiet) noise.removeAttribute('aria-haspopup');
+			else noise.setAttribute('aria-haspopup', 'menu');
+		}
 		swap($('tool-noise-icon'), quiet ? 'denoise' : 'denoise-off');
+		set($('tool-noise-level'), 'hidden', !quiet);
+		set($('tool-noise-level'), 'textContent', noiseLevelText());
 		const self = settings.get('selfView');
 		$('tool-self').setAttribute('aria-pressed', String(self));
 		swap($('tool-self-icon'), self ? 'eye' : 'eye-off');

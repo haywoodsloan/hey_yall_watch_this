@@ -1,8 +1,8 @@
 // What this member shares: a screen, window or tab from the browser's own picker, with its
 // sound where the browser offers it, and a microphone. Each capture is an item the engine's
 // share takes: {kind, el, source, stream, box}. A microphone's also has a `gauge`, which says
-// how loud it is (engine/audio.js's `loudness`), and can switch its noise suppression while it
-// is shared (`denoise`).
+// how loud it is (engine/audio.js's `loudness`), and can switch its noise suppression, and how
+// hard it works, while it is shared (`denoise`).
 //
 // A screen's picture plays in a muted <video> (the local preview, and the engine's fallback
 // source), and its sound feeds only the encoder, never the speakers: the program already
@@ -10,6 +10,7 @@
 // Adapted from Untitled Friends Game (scripts/media/web_local_media.gd).
 
 import {audioContext, gauge} from './engine/audio.js';
+import {advancedReady} from './engine/deepfilter.js';
 import {canDenoise, denoiser} from './engine/denoise.js';
 import {pickBox} from './engine/ladder.js';
 
@@ -112,25 +113,29 @@ export const captureScreen = async (quality) => {
 
 // The microphone's sound as the browser hands it over: with its echo cancelling and gain
 // control always (the room's sound plays on the same computer), and with its own noise
-// suppression only where `browserNoise` asks for it, the fallback where RNNoise cannot run.
-// `deviceId` keeps a reopened microphone the same one.
+// suppression only where `browserNoise` asks for it, the fallback where neither of ours can
+// run. `deviceId` keeps a reopened microphone the same one.
 const openMic = (browserNoise, deviceId) => navigator.mediaDevices.getUserMedia({
 	audio: {deviceId: deviceId ? {exact: deviceId} : undefined, echoCancellation: true,
 		noiseSuppression: !!browserNoise, autoGainControl: true},
 	video: false,
 });
 
-// A shared microphone. Its sound runs through RNNoise (engine/denoise.js) while noise
-// cancelling is on, and comes out of `source`, which stays the same node whatever is switched
-// behind it, so the share and the gauge hanging off it never notice.
+// A shared microphone. While noise cancelling is on, its sound runs through a suppressor at the
+// level asked for (engine/denoise.js): Standard, RNNoise, or Advanced, DeepFilterNet. It comes
+// out of `source`, which stays the same node whatever is switched behind it, so the share and
+// the gauge hanging off it never notice.
 //
-// Where RNNoise cannot run (an old browser, a clock that is not 48 kHz, its files not
-// loading), the browser's own noise suppression stands in. A browser keeps the processing a
-// microphone was opened with for as long as any track of it is live, and changing a track's
-// constraints does not change it, so switching that one closes the microphone and opens it
-// again underneath: its sound pauses for as long as that takes, usually a blink.
+// Advanced runs only once its files are loaded (engine/deepfilter.js's `loadAdvanced`, which
+// the room starts): until then, or where it breaks or this computer cannot keep up with it,
+// Standard stands in, and `onTrouble` says why. Where neither can run (an old browser, a clock
+// that is not 48 kHz, its files not loading), the browser's own noise suppression stands in. A
+// browser keeps the processing a microphone was opened with for as long as any track of it is
+// live, and changing a track's constraints does not change it, so switching that one closes the
+// microphone and opens it again underneath: its sound pauses for as long as that takes,
+// usually a blink.
 class Mic {
-	constructor(ctx, rnnoise, noiseCancel) {
+	constructor(ctx, canRun, noise) {
 		this.kind = 'audio';
 		this.el = null;
 		this.box = null;
@@ -143,19 +148,38 @@ class Mic {
 		this.stopped = false;
 		this.onEnded = () => {};
 		this.ending = ended(this);
-		// Whether RNNoise does the suppressing here, its node once made, and whether it is on.
-		this.rnnoise = rnnoise;
+		// Called when Advanced stops ('failed') or this computer cannot keep up ('slow').
+		this.onTrouble = noise.onTrouble || (() => {});
+		// Which of ours can run here, the suppressor in place once made, and whether it is on.
+		this.canRun = canRun;
+		this.can = {standard: canRun, advanced: canRun};
 		this.suppressor = null;
 		this.filtering = false;
 		// Whether the browser's own suppression runs on the microphone as opened.
 		this.browserNoise = false;
-		this.wanted = !!noiseCancel;
+		this.wanted = {on: !!noise.on, level: noise.level === 'advanced' ? 'advanced' : 'standard'};
 		this.switching = null;
 	}
 
-	// Whether its noise is suppressed now, by either.
+	// What suppresses its noise now: 'advanced', 'standard', 'browser' or 'off'.
+	get suppression() {
+		if (this.filtering && this.suppressor) return this.suppressor.level;
+		return this.browserNoise ? 'browser' : 'off';
+	}
+
+	// Whether its noise is suppressed now, by any.
 	get noiseCancel() {
-		return this.rnnoise ? this.filtering : this.browserNoise;
+		return this.suppression !== 'off';
+	}
+
+	// What should suppress it: the level asked for, or the nearest this page can run now.
+	get target() {
+		if (!this.wanted.on) return 'off';
+		if (this.wanted.level === 'advanced' && this.can.advanced && advancedReady()) {
+			return 'advanced';
+		}
+		if (this.can.standard) return 'standard';
+		return 'browser';
 	}
 
 	// Feeds a newly opened microphone in.
@@ -184,46 +208,71 @@ class Mic {
 		try { this.input.disconnect(); } catch (e) { /* already gone */ }
 	}
 
-	// Puts RNNoise between the microphone and `source`.
+	// Puts a suppressor between the microphone and `source`, in place of the one there was.
 	insert(made) {
+		const old = this.suppressor;
 		made.node.connect(this.source);
 		try { this.input.disconnect(); } catch (e) { /* already gone */ }
 		this.input.connect(made.node);
+		if (old) old.stop();
 		this.suppressor = made;
 		this.filtering = true;
-		// A suppressor that breaks while running is taken out, and the browser's stands in.
-		made.onfail = () => {
-			if (this.suppressor !== made || this.stopped) return;
-			this.suppressor = null;
-			this.filtering = false;
-			this.rnnoise = false;
-			try { this.input.disconnect(); } catch (e) { /* already gone */ }
-			this.input.connect(this.source);
-			made.stop();
-			this.denoise(this.wanted);
-		};
+		made.onfail = () => this.lose(made, 'failed');
+		made.onslow = () => this.lose(made, 'slow');
 	}
 
-	// One step towards noise cancelling `on`.
-	async apply(on) {
-		if (this.rnnoise) {
-			if (on && !this.suppressor) {
+	// A suppressor that breaks while running, or cannot keep up, gives way to the next best. It
+	// stays in place until that one is in, so no noise slips out meanwhile (a broken one passes
+	// nothing).
+	lose(made, why) {
+		if (this.suppressor !== made || this.stopped || !this.can[made.level]) return;
+		this.can[made.level] = false;
+		if (made.level === 'advanced') this.onTrouble(why);
+		this.denoise(this.wanted.on, this.wanted.level);
+	}
+
+	// Takes the suppressor out, the microphone straight into `source`.
+	remove() {
+		const made = this.suppressor;
+		this.suppressor = null;
+		this.filtering = false;
+		try { this.input.disconnect(); } catch (e) { /* already gone */ }
+		this.input.connect(this.source);
+		made.stop();
+	}
+
+	// One step towards `target`.
+	async apply(target) {
+		if (target === 'advanced' || target === 'standard') {
+			if (this.suppressor && this.suppressor.level === target) {
+				this.suppressor.on(true);
+				this.filtering = true;
+			} else {
 				let made = null;
 				try {
-					made = await denoiser(this.source.context, true);
+					made = await denoiser(this.source.context, true, target);
 				} catch (e) {
-					this.rnnoise = false;
+					this.can[target] = false;
+					if (target === 'advanced') this.onTrouble('failed');
 					return;
 				}
-				if (this.stopped) made.stop();
-				else this.insert(made);
-				return;
+				if (this.stopped) {
+					made.stop();
+					return;
+				}
+				this.insert(made);
 			}
-			if (this.suppressor) this.suppressor.on(on);
-			this.filtering = on && !!this.suppressor;
+			// One of ours does the work: the browser's own would only take out more of the voice.
+			if (this.browserNoise) await this.reopen(false);
 			return;
 		}
-		await this.reopen(on);
+		// Off, ours passes the sound through, ready to switch back on at once; one that can no
+		// longer run here is taken out.
+		if (this.suppressor && !this.can[this.suppressor.level]) this.remove();
+		else if (this.suppressor) this.suppressor.on(false);
+		this.filtering = false;
+		const browser = target === 'browser';
+		if (this.browserNoise !== browser) await this.reopen(browser);
 	}
 
 	// Closes the microphone and opens it again with the browser's noise suppression `on`. One
@@ -243,17 +292,22 @@ class Mic {
 		}
 	}
 
-	// Resolves once noise cancelling is `on`, or as near as this browser gets, or the
+	// Resolves once noise cancelling is `on` at `level`, or as near as this page gets, or the
 	// microphone has ended. Switching again while it switches just changes where it ends up.
-	denoise(on) {
-		this.wanted = !!on;
+	// `chosen` is the person choosing it: Advanced, given up on earlier, is tried again.
+	denoise(on, level = this.wanted.level, chosen = false) {
+		this.wanted = {on: !!on, level: level === 'advanced' ? 'advanced' : 'standard'};
+		if (chosen && this.wanted.on && this.wanted.level === 'advanced') {
+			this.can.advanced = this.canRun;
+		}
 		if (!this.switching) {
 			this.switching = (async () => {
-				while (!this.stopped && this.noiseCancel !== this.wanted) {
-					const browsers = !this.rnnoise;
-					await this.apply(this.wanted);
-					// A browser that cannot switch its own says so: stop asking.
-					if (browsers && !this.stopped && this.noiseCancel !== this.wanted) break;
+				while (!this.stopped && this.suppression !== this.target) {
+					const target = this.target;
+					await this.apply(target);
+					// A step that got nowhere, with nothing else to try (a browser that cannot
+					// switch its own says so): stop asking.
+					if (!this.stopped && this.suppression !== target && this.target === target) break;
 				}
 			})().finally(() => { this.switching = null; });
 		}
@@ -270,14 +324,18 @@ class Mic {
 	}
 }
 
-// Opens the microphone, with noise cancelling while `noiseCancel` is on (settings.js
-// remembers the person's choice). RNNoise loads alongside the browser's permission prompt.
-export const captureMic = async (noiseCancel = true) => {
+// Opens the microphone, with noise cancelling while `noise.on`, at `noise.level` (settings.js
+// remembers the person's choice); `noise.onTrouble` hears why Advanced could not run. The
+// suppressor loads alongside the browser's permission prompt: Advanced where its files are
+// already loaded on this page, else Standard, until they are.
+export const captureMic = async (noise = {on: true, level: 'standard'}) => {
 	const ctx = audioContext();
 	if (!ctx) throw new Error('no sound');
-	const rnnoise = canDenoise(ctx);
-	const early = rnnoise && noiseCancel ? denoiser(ctx, true).catch(() => null) : null;
-	const browserNoise = !rnnoise && !!noiseCancel;
+	const canRun = canDenoise(ctx);
+	const first = !canRun || !noise.on ? null
+		: noise.level === 'advanced' && advancedReady() ? 'advanced' : 'standard';
+	const early = first ? denoiser(ctx, true, first).catch(() => null) : null;
+	const browserNoise = !canRun && !!noise.on;
 	let stream;
 	try {
 		stream = await openMic(browserNoise);
@@ -285,7 +343,7 @@ export const captureMic = async (noiseCancel = true) => {
 		if (early) early.then((made) => made && made.stop());
 		throw e;
 	}
-	const capture = new Mic(ctx, rnnoise, noiseCancel);
+	const capture = new Mic(ctx, canRun, noise);
 	try {
 		capture.plugIn(stream, browserNoise);
 	} catch (e) {
@@ -297,10 +355,13 @@ export const captureMic = async (noiseCancel = true) => {
 		const made = await early;
 		if (made && !capture.stopped) capture.insert(made);
 		else if (made) made.stop();
-		else capture.rnnoise = false;
+		else {
+			capture.can[first] = false;
+			if (first === 'advanced') capture.onTrouble('failed');
+		}
 	}
-	// Where RNNoise did not load, the browser's own takes over.
-	await capture.denoise(noiseCancel);
+	// Where the first did not load, the next best takes over.
+	await capture.denoise(noise.on, noise.level);
 	if (capture.stopped) throw new Error('no sound');
 	return capture;
 };

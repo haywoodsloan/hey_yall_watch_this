@@ -10,7 +10,7 @@ const browser = Object.fromEntries([
 	'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
 	'queueMicrotask', 'atob', 'btoa', 'globalThis', 'ResizeObserver', 'HTMLElement', 'Event',
 	'CustomEvent', 'EventTarget', 'AbortController', 'structuredClone', 'getComputedStyle',
-	'matchMedia', 'WebAssembly',
+	'matchMedia', 'WebAssembly', 'caches', 'Response',
 ].map((name) => [name, 'readonly']));
 const worker = {postMessage: 'readonly', close: 'readonly', onmessage: 'writable', self: 'readonly'};
 const worklet = {
@@ -30,7 +30,8 @@ const rules = {
 };
 
 export default [
-	{ignores: ['node_modules/**', '.venv/**']},
+	// Vendored code is kept exactly as it was made (web/vendor/*/README.md).
+	{ignores: ['node_modules/**', '.venv/**', 'web/vendor/**']},
 	{
 		files: ['web/**/*.js', 'tests/**/*.mjs', 'tests/**/*.js'],
 		languageOptions: {ecmaVersion: 2023, sourceType: 'module', globals: browser},

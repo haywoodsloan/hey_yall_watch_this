@@ -1,6 +1,7 @@
 // What this browser remembers between rooms and visits: the person's name and how they like to
 // share. Kept in localStorage; a browser that refuses it just forgets.
 
+import {LEVELS} from './engine/denoise.js';
 import {DEFAULT, validRung} from './engine/ladder.js';
 
 const KEY = 'hywt.settings.v1';
@@ -14,8 +15,10 @@ const DEFAULTS = {
 	quality: DEFAULT,
 	// Whether the people panel is open.
 	people: true,
-	// Whether the browser suppresses the noise around this person's microphone.
+	// Whether the browser suppresses the noise around this person's microphone, and how hard:
+	// a level of engine/denoise.js.
 	noiseCancel: true,
+	noiseLevel: 'standard',
 };
 
 const read = () => {
@@ -38,6 +41,7 @@ export const settings = (() => {
 		people: typeof stored.people === 'boolean' ? stored.people : DEFAULTS.people,
 		noiseCancel: typeof stored.noiseCancel === 'boolean' ? stored.noiseCancel
 			: DEFAULTS.noiseCancel,
+		noiseLevel: LEVELS.includes(stored.noiseLevel) ? stored.noiseLevel : DEFAULTS.noiseLevel,
 	};
 	return {
 		get: (name) => values[name],

@@ -96,11 +96,12 @@ class Policy:
     # A fresh page load is about 50 requests, and a classroom or an office is one address: 40
     # loads at once, then one every two seconds.
     requests: Allowance | None = Allowance(2000, 25)
-    # The site is about 0.3 MB, and the microphone's noise suppressor 1.4 MB more the first
-    # time someone turns their microphone on: 36 fresh loads that use it at once (200 that do
-    # not), then one more every 75 seconds. A reload costs nothing: the browser asks again and
-    # is told nothing changed.
-    page_bytes: Allowance | None = Allowance(64 << 20, 24 << 10)
+    # The site is about 0.3 MB, the microphone's Standard noise suppressor 1.4 MB more the
+    # first time someone turns their microphone on, and Advanced 19 MB more the first time
+    # someone chooses it (each browser keeps both): 6 people choosing Advanced at once, or 75
+    # fresh loads that use Standard (400 that use neither), then one more of those every 55
+    # seconds. A reload costs nothing: the browser asks again and is told nothing changed.
+    page_bytes: Allowance | None = Allowance(128 << 20, 32 << 10)
     # Joining a full room with every stream shared costs about 0.2 MB; after that a room is
     # quiet but for pings. A household doing that together is one address.
     signaling: Allowance | None = Allowance(4 << 20, 8 << 10)

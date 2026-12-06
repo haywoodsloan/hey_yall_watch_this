@@ -29,6 +29,10 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   them. Change both sides together.
 - **Hidden tabs.** Room upkeep runs from `ticker.worker.js` because a hidden page's own
   timers are throttled, and the sharer is usually looking at another window.
+- **Vendored builds.** `web/vendor/` holds other projects' code as they built it (RNNoise
+  from Jitsi, DeepFilterNet 3 from its own repository); each folder's README says where it
+  came from and how to replace it, and ESLint skips it. New DeepFilterNet files need their
+  sizes and hashes in `FILES` (`web/js/engine/deepfilter.js`), which the unit tests check.
 - **Logs.** A log line is a fixed sentence with only numbers filled in, from
   `logging.getLogger("hywt")`: never an address, name, room code, password, message or an
   error's text (`logs.py`; `test_privacy.py` reads the source and a real run for it). Do not

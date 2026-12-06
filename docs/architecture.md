@@ -126,7 +126,7 @@ them if it tried. What it sends a viewer is counted against that viewer's
 
 Plain ES modules, loaded as they are. A strict CSP (`script-src 'self' 'wasm-unsafe-eval'`,
 no inline script or style) is why workers and the audio worklets are separate files. The
-WebAssembly it allows is the microphone's noise suppressor, a file of the site like any other
+WebAssembly it allows is the microphone's noise suppressors, files of the site like any other
 ([Noise cancelling](#noise-cancelling)); no JavaScript can be made from a string.
 
 | Module | What it does |
@@ -141,7 +141,7 @@ WebAssembly it allows is the microphone's noise suppressor, a file of the site l
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
 | `capture.js` | The browser's screen picker and the microphone, with its noise cancelling. |
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen and talk. |
-| `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality, noise cancelling. |
+| `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality, noise cancelling and its level. |
 | `version.js` | Whether the site was deployed again since the page loaded (below). |
 | `engine/` | The streaming engine (below). |
 | `ui/` | The lobby, the stage and its tiles, the people panel, the toolbar, full screen. |
@@ -291,8 +291,14 @@ microphone is on and switches while it is. Full screen stands apart.
 
 ### Noise cancelling
 
-While **Noise cancelling** is on (the default, remembered in `settings.js`), the microphone
-runs through RNNoise, Xiph.Org's recurrent network noise suppressor, which OBS, Jitsi Meet
+**Noise cancelling** has two levels. While it is on (the default, at Standard), one click
+turns it off. While it is off, a click opens a menu above it (`ui/noise-menu.js`) to turn it
+on at **Standard** or **Advanced**, with the last one chosen marked. On, the button says which
+level, and how far Advanced has downloaded the first time. Whether it is on and its level are
+both remembered in `settings.js`. Turned off and on again, the level is chosen each time, so
+the voice goes out unfiltered for a moment between the two.
+
+**Standard** is RNNoise, Xiph.Org's recurrent network noise suppressor, which OBS, Jitsi Meet
 and Mumble use: it takes out fans, hum, typing and voices in the background, and leaves
 speech. The page runs Jitsi's own WebAssembly build of release 0.2, the one Jitsi Meet runs
 in its audio worklet ([`web/vendor/rnnoise`](../web/vendor/rnnoise/README.md)), so nothing
@@ -306,11 +312,47 @@ of the algorithm is ours.
   sound through just as late, so switching never skips or repeats any, and costs no new
   connection: the capture's `source` stays the same node, and the share and its icon hang
   off it. RNNoise costs about 6% of one core while on.
-- With RNNoise doing the work, the microphone is opened without the browser's own noise
+
+**Advanced** is DeepFilterNet 3 (Hendrik Schröter's deep filtering network, MIT or
+Apache-2.0), built for the browser from its own repository
+([`web/vendor/deepfilternet`](../web/vendor/deepfilternet/README.md)), for loud places: a
+television, a crowd, traffic. It takes out everything it can (no attenuation limit, and its
+post-filter at the strength its own command line uses), so the voice can come out a little
+thinner. With a spoken sentence under noise 9 dB louder, Standard took out 22 dB of the noise
+and Advanced 36 dB, each keeping the voice within 2 dB (2026-12-06, in the sandbox's
+Chromium).
+
+- **Downloaded once, when chosen.** Its two files (an 11 MB module and its 8 MB model) are
+  fetched only when someone chooses Advanced (`engine/deepfilter.js`'s `loadAdvanced`, which
+  `room.js` starts, even with the microphone off), checked against their SHA-256, and kept in
+  the browser's Cache Storage under a name made of those hashes; every later room and visit
+  reads them from there, and a new build is downloaded once and the old one let go. The
+  menu says it downloads until both are kept. Until the files are in, the microphone keeps
+  Standard and moves over when they are. A download that fails leaves Standard on and chosen,
+  and says so.
+- **Off the audio thread.** The network runs in a worker (`engine/deepfilter.worker.js`):
+  building it takes most of a second, and each 10 ms frame about 2.5 ms of a 2.3 GHz server
+  core, which the audio thread, playing everyone else in the room, must never wait for. The
+  worklet (`engine/deepfilter.worklet.js`) only carries the sound: it sends each frame to the
+  worker on a port of their own and plays back what returns, starting 20 ms behind; a frame
+  late in coming back holds playing back to wait for it, so the delay settles where this
+  computer needs it (about 30 to 40 ms), and past 80 ms it drops what is waiting to catch
+  up. DeepFilterNet itself is 30 ms behind (its window and look ahead), so the voice goes out
+  60 to 70 ms after it was spoken. Switched off, frames are not sent and the sound plays as it
+  came, just as late, so switching never skips or repeats any.
+- **When it cannot keep up.** The worker counts its own time: if the work takes more than 85%
+  of the sound's length for 3 seconds running, it says this computer is too slow, and the
+  microphone moves to Standard, which is then the level remembered, with a note saying why.
+  It does the same if the worker breaks. The suppressor that gives way stays in place until
+  the next one is in, so no noise slips out meanwhile.
+
+Common to both:
+
+- With one of ours doing the work, the microphone is opened without the browser's own noise
   suppression (its echo cancelling and gain control stay on: the room plays on the same
   computer). Off sends every sound, for music or an instrument.
-- Where RNNoise cannot run (no worklet or WebAssembly, a clock that is not 48 kHz, its file
-  not loading, or a failure while running), the browser's own suppression stands in. A
+- Where neither can run (no worklet or WebAssembly, a clock that is not 48 kHz, RNNoise's
+  file not loading, or a failure while running), the browser's own suppression stands in. A
   browser keeps a microphone's processing for as long as any track of it is live, and
   changing a track's constraints does not change it (Chromium 158 resolves and changes
   nothing), so switching that one closes the microphone and opens it again under the same
@@ -549,7 +591,9 @@ code. None of the game's UI came across.
   way over a stand-in for WebRTC, the page's one upload measure, weak viewers and the
   moves that rescue theirs, the cryptography, generated passwords, the grid, quality
   stepping, the playback timing maths, the relay badge's words, how full a loudness draws a
-  microphone's icon, what names a deployed version and which browsers count as Chromium.
+  microphone's icon, what names a deployed version and which browsers count as Chromium, and
+  Advanced noise cancelling's files against the sizes and hashes the page checks and the
+  delay its worklet copies from the model.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual
@@ -559,7 +603,9 @@ code. None of the game's UI came across.
   (typed and generated, in fields a browser does not offer to save), sound on and off,
   volume, a microphone's icons filling with how loud it is for its owner and a listener,
   noise cancelling taking a microphone's hiss out and switching while it is shared (and the
-  browser's own standing in where RNNoise does not load), a room everyone left staying
+  browser's own standing in where RNNoise does not load), its menu of levels, Advanced
+  downloading once when chosen and coming from the browser's store on the next visit,
+  moving to Standard where it cannot download or keep up, a room everyone left staying
   open, a page reloading to a newly deployed version between rooms, the
   grid, hiding, self view, the quality changed up and down during a share, the
   share's sound and preview set before a share and remembered, key changes when someone leaves, an owner leaving, a

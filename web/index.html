@@ -137,9 +137,22 @@
 			<button type="button" id="tool-mic" class="tool" aria-pressed="false" title="Talk to the room">
 				<svg class="icon"><use id="tool-mic-icon" href="#i-mic-off"/></svg><span>Mic</span>
 			</button>
-			<button type="button" id="tool-noise" class="tool" aria-pressed="true" title="Removes background noise like fans and typing from your mic. Turn it off for music.">
-				<svg class="icon"><use id="tool-noise-icon" href="#i-denoise"/></svg><span>Noise cancelling</span>
-			</button>
+			<div class="menu-anchor">
+				<button type="button" id="tool-noise" class="tool" aria-pressed="true" aria-controls="noise-menu" aria-expanded="false" title="Removes background noise like fans and typing from your mic. Turn it off for music.">
+					<svg class="icon"><use id="tool-noise-icon" href="#i-denoise"/></svg><span>Noise cancelling</span><span id="tool-noise-level" class="tool-level" hidden></span>
+				</button>
+				<div id="noise-menu" class="menu" role="menu" aria-label="Noise cancelling" hidden>
+					<button type="button" class="menu-item" role="menuitemradio" aria-checked="true" data-level="standard">
+						<span class="menu-item-name">Standard</span>
+						<span class="menu-item-note">Takes out fans, typing and hum. Easy on your computer.</span>
+					</button>
+					<button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-level="advanced">
+						<span class="menu-item-name">Advanced</span>
+						<span class="menu-item-note">For loud places, like a TV, a crowd or traffic. Your voice may sound a little thinner, and it works your computer harder.</span>
+						<span id="noise-download" class="menu-item-note" hidden>Downloads 19 MB the first time.</span>
+					</button>
+				</div>
+			</div>
 		</div>
 		<span class="divider"></span>
 		<button type="button" id="tool-full" class="tool">

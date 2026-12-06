@@ -22,13 +22,15 @@ CONTENT_TYPES: dict[str, str] = {
     ".webmanifest": "application/manifest+json",
     ".txt": "text/plain; charset=utf-8",
     ".wasm": "application/wasm",
+    ".bin": "application/octet-stream",
 }
-MAX_FILE_BYTES: int = 4 << 20
+# The largest file is Advanced noise cancelling's program, 11 MB (web/vendor/deepfilternet).
+MAX_FILE_BYTES: int = 16 << 20
 
 # Scripts, workers and worklets load only from the site itself; a page can reach any WebSocket
 # origin so the same build also runs against a separately hosted server. WebAssembly may be
-# compiled (the microphone's noise suppressor, web/js/engine/denoise.js), which lets in no
-# JavaScript that is not a file of the site.
+# compiled (the microphone's noise suppressors, web/js/engine/denoise.js and deepfilter.js),
+# which lets in no JavaScript that is not a file of the site.
 CONTENT_SECURITY_POLICY: str = "; ".join(
     (
         "default-src 'self'",

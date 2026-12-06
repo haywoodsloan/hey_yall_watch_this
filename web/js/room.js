@@ -6,7 +6,9 @@
 import {captureMic, captureScreen} from './capture.js';
 import {MEDIA_URL, SIGNAL_URL} from './config.js';
 import {newIdentity, passwordKeys} from './crypto/keys.js';
-import {loudness, resumeAudio} from './engine/audio.js';
+import {audioContext, loudness, resumeAudio} from './engine/audio.js';
+import {loadAdvanced} from './engine/deepfilter.js';
+import {canDenoise} from './engine/denoise.js';
 import {engine} from './engine/index.js';
 import {RUNGS} from './engine/ladder.js';
 import {ERROR_TEXT} from './net/protocol.js';
@@ -268,7 +270,8 @@ export class Room {
 
 	async startMic() {
 		await resumeAudio();
-		const capture = await captureMic(settings.get('noiseCancel'));
+		const capture = await captureMic({on: settings.get('noiseCancel'),
+			level: settings.get('noiseLevel'), onTrouble: (why) => this.noiseTrouble(why)});
 		this.stopCapture('mic');
 		this.captures.set('mic', capture);
 		capture.onEnded = () => {
@@ -279,6 +282,7 @@ export class Room {
 		};
 		this.shareCapture('mic', capture);
 		this.onChange();
+		this.wantAdvanced();
 		return capture;
 	}
 
@@ -307,13 +311,52 @@ export class Room {
 		this.onChange();
 	}
 
-	// Whether the microphone's noise is cancelled; remembered. A microphone shared now switches
-	// in place, without a new share (capture.js's `denoise`).
-	async setNoiseCancel(on) {
+	// Whether the microphone's noise is cancelled, and how hard (`level`, one of
+	// engine/denoise.js's LEVELS); both remembered. A microphone shared now switches in place,
+	// without a new share (capture.js's `denoise`).
+	async setNoiseCancel(on, level = settings.get('noiseLevel')) {
 		settings.set('noiseCancel', !!on);
+		settings.set('noiseLevel', level);
 		this.onChange();
+		this.wantAdvanced();
 		const capture = this.captures.get('mic');
-		if (capture) await capture.denoise(!!on);
+		if (capture) await capture.denoise(!!on, level, true);
+		this.onChange();
+	}
+
+	// Advanced needs its files: downloaded the first time it is chosen, and read from the
+	// browser's store after that (engine/deepfilter.js). Until they are in, the microphone keeps
+	// Standard, and moves over once they are. Nothing is loaded while it is not chosen, and a
+	// download that fails leaves Standard chosen.
+	wantAdvanced() {
+		const wanted = () => settings.get('noiseCancel') && settings.get('noiseLevel') === 'advanced';
+		if (!wanted()) return;
+		if (!canDenoise(audioContext())) {
+			settings.set('noiseLevel', 'standard');
+			this.onNotice('This browser cannot run Advanced noise cancelling.');
+			this.onChange();
+			return;
+		}
+		loadAdvanced().then(() => {
+			const capture = this.captures.get('mic');
+			if (capture && wanted()) capture.denoise(true, 'advanced').then(() => this.onChange());
+			this.onChange();
+		}, () => {
+			if (!wanted()) return;
+			settings.set('noiseLevel', 'standard');
+			this.onNotice('Advanced noise cancelling could not be downloaded, so Standard is on. '
+				+ 'Try again in a moment.');
+			this.onChange();
+		});
+	}
+
+	// Advanced broke while running, or this computer could not keep up with it: the microphone
+	// is already back on Standard, and Standard is what is remembered.
+	noiseTrouble(why) {
+		settings.set('noiseLevel', 'standard');
+		this.onNotice(why === 'slow'
+			? 'This computer is too busy for Advanced noise cancelling, so Standard is on.'
+			: 'Advanced noise cancelling stopped working, so Standard is on.');
 		this.onChange();
 	}
 
