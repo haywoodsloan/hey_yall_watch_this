@@ -502,9 +502,10 @@ scene('noise cancelling takes the hiss out of a microphone, and switches while i
 	const code = await create(ana.page, 'Ana');
 	const ben = await visit({hash: code, init: fakeNoisyMic});
 	await join(ben.page, 'Ben');
-	// It is on to start with, and says what it does.
+	// It is on to start with, and says what it does in a line.
 	assert.equal(await ben.page.getAttribute('#tool-noise', 'aria-pressed'), 'true');
-	assert.match(await ben.page.getAttribute('#tool-noise', 'title'), /is on/);
+	assert.equal(await ben.page.getAttribute('#tool-noise', 'title'),
+		'Removes background noise like fans and typing from your mic. Turn it off for music.');
 	await ben.page.click('#tool-mic');
 	await watches(ana.page, 'Ben', 'mic');
 	// RNNoise runs in his page, so the browser is asked for no suppression of its own, and the
@@ -517,7 +518,6 @@ scene('noise cancelling takes the hiss out of a microphone, and switches while i
 	await markMicShare(ben.page);
 	await ben.page.click('#tool-noise');
 	assert.equal(await ben.page.getAttribute('#tool-noise', 'aria-pressed'), 'false');
-	assert.match(await ben.page.getAttribute('#tool-noise', 'title'), /is off/);
 	await micFilled(ben.page, '', 0.6, 0.95);
 	await micFilled(ana.page, 'Ben', 0.6, 0.95);
 	assert.deepEqual(await suppressing(ben.page), {on: false, rnnoise: true});

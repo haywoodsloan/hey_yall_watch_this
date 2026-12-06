@@ -33,10 +33,6 @@ const SHARE_TOOLS = [
 	['tool-self', 'Show your own screen as a tile here'],
 ];
 const NEEDS_SHARE = 'Available while you share your screen';
-const NOISE_ON = 'Noise cancelling is on: your browser filters steady noise such as fans and '
-	+ 'typing out of your mic. Turn it off for music or an instrument.';
-const NOISE_OFF = 'Noise cancelling is off: your mic sends every sound around you. Turn it on '
-	+ 'to filter out background noise.';
 const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
 	+ 'turn on "Also share audio" in the browser\'s picker.';
 
@@ -251,7 +247,6 @@ export class RoomView {
 		const quiet = settings.get('noiseCancel');
 		$('tool-noise').setAttribute('aria-pressed', String(quiet));
 		swap($('tool-noise-icon'), quiet ? 'denoise' : 'denoise-off');
-		set($('tool-noise'), 'title', quiet ? NOISE_ON : NOISE_OFF);
 		const self = settings.get('selfView');
 		$('tool-self').setAttribute('aria-pressed', String(self));
 		swap($('tool-self-icon'), self ? 'eye' : 'eye-off');
