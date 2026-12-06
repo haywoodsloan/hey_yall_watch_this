@@ -14,6 +14,8 @@ const DEFAULTS = {
 	quality: DEFAULT,
 	// Whether the people panel is open.
 	people: true,
+	// Whether the browser suppresses the noise around this person's microphone.
+	noiseCancel: true,
 };
 
 const read = () => {
@@ -34,6 +36,8 @@ export const settings = (() => {
 			: DEFAULTS.streamAudio,
 		quality: validRung(stored.quality),
 		people: typeof stored.people === 'boolean' ? stored.people : DEFAULTS.people,
+		noiseCancel: typeof stored.noiseCancel === 'boolean' ? stored.noiseCancel
+			: DEFAULTS.noiseCancel,
 	};
 	return {
 		get: (name) => values[name],

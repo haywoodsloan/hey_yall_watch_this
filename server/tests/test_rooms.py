@@ -241,11 +241,67 @@ class RosterTest(RoomsTestCase):
         self.assertEqual(ann.last("member_left")["id"], 3)
         self.assertEqual(list(self.rooms.room("HYWT22").members), [1])
 
-    def test_the_room_ends_with_its_last_member(self) -> None:
+    def test_an_empty_room_waits_then_ends(self) -> None:
         ann = self.create()
         ann.send({"type": "leave"})
+        self.assertEqual(self.rooms.room("HYWT22").members, {})
+        self.assertTrue(self.rooms.needs_ticking())
+        self.clock.now_ms += protocol.EMPTY_ROOM_MS - 1
+        self.rooms.tick()
+        self.assertIsNotNone(self.rooms.room("HYWT22"))
+        self.clock.now_ms += 1
+        self.rooms.tick()
         self.assertIsNone(self.rooms.room("HYWT22"))
         self.assertEqual(self.rooms.stats()["rooms"], 0)
+        self.assertFalse(self.rooms.needs_ticking())
+        self.assertEqual(self.join().last("error")["reason"], "room_not_found")
+
+    def test_someone_back_in_an_empty_room_finds_its_password_and_owns_it(self) -> None:
+        ann = self.create()
+        ann.send({"type": "set_password", "auth": AUTH})
+        ann.send({"type": "leave"})
+        self.clock.now_ms += protocol.EMPTY_ROOM_MS - 1
+        self.rooms.tick()
+        self.assertEqual(self.join().last("error")["reason"], "password_required")
+        bo = self.join(auth=AUTH, key=pub("B"))
+        welcome = bo.last("welcome")
+        self.assertEqual((welcome["id"], welcome["owner"], welcome["locked"]), (2, 2, True))
+        self.assertEqual(welcome["members"], [{"id": 2, "name": "Bo", "pub": pub("B")}])
+        # Back in use, it no longer runs out.
+        self.clock.now_ms += protocol.EMPTY_ROOM_MS
+        bo.send({"type": "ping"})
+        self.rooms.tick()
+        self.assertIsNotNone(self.rooms.room("HYWT22"))
+        # Emptied again, it waits again from then.
+        bo.send({"type": "leave"})
+        self.clock.now_ms += protocol.EMPTY_ROOM_MS - 1
+        self.rooms.tick()
+        self.assertIsNotNone(self.rooms.room("HYWT22"))
+        self.clock.now_ms += 1
+        self.rooms.tick()
+        self.assertIsNone(self.rooms.room("HYWT22"))
+
+    def test_a_full_server_ends_the_room_empty_longest_for_a_new_one(self) -> None:
+        first = self.create()
+        second = self.create()
+        self.create()
+        self.create()
+        second.send({"type": "leave"})
+        self.clock.now_ms += 1
+        first.send({"type": "leave"})
+        self.assertEqual(self.create().last("welcome")["room"], "HYWT66")
+        self.assertIsNone(self.rooms.room("HYWT33"))
+        self.assertIsNotNone(self.rooms.room("HYWT22"))
+
+    def test_a_room_whose_last_member_dropped_waits_after_its_hold(self) -> None:
+        ann = self.create()
+        ann.drop()
+        self.clock.now_ms += protocol.RESUME_GRACE_MS
+        self.rooms.tick()
+        self.assertEqual(self.rooms.room("HYWT22").members, {})
+        self.clock.now_ms += protocol.EMPTY_ROOM_MS
+        self.rooms.tick()
+        self.assertIsNone(self.rooms.room("HYWT22"))
 
     def test_a_dropped_member_is_held_then_resumes_with_its_id(self) -> None:
         ann = self.create()
@@ -694,6 +750,11 @@ class VisitorLimitsTest(unittest.TestCase):
         self.rooms._rooms.pop("HYWT33")
         self.assertEqual(self.create(b"ann").last("welcome")["room"], "HYWT55")
         self.assertEqual(self.limits.stats()["refused_new_rooms"], 3)
+        # A room she left empty, which waits for its people to come back, holds nothing of hers.
+        ann = self.rooms.room("HYWT55").members[1]  # type: ignore[union-attr]
+        self.rooms.receive(ann.connection_id, protocol.encode({"type": "leave"}))
+        self.assertIsNotNone(self.rooms.room("HYWT55"))
+        self.assertEqual(self.create(b"ann").last("welcome")["room"], "HYWT66")
 
     def test_guessing_rooms_or_passwords_runs_out_of_failed_joins(self) -> None:
         self.serve(failed_joins=Allowance(3, 1 / 10))

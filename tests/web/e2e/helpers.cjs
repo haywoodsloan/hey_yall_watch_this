@@ -200,6 +200,29 @@ const fakeMic = () => {
 
 // Stands in for a browser that is not Chromium: it gives Firefox's name and no list of
 // brands. Underneath it is still Chromium, so it can watch, as a current Firefox can.
+// Stands in for the microphone with a steady hiss, the kind of noise noise cancelling takes
+// out, and notes what each opening of it asked for in `__hywtAsked`. A test sets how loud the
+// latest opening's hiss is through `__hywtVoice` (a quarter of full scale to start with).
+const fakeNoisyMic = () => {
+	window.__hywtAsked = [];
+	navigator.mediaDevices.getUserMedia = async (constraints) => {
+		window.__hywtAsked.push(constraints.audio);
+		const sound = new AudioContext({sampleRate: 48000});
+		const hiss = sound.createBuffer(1, sound.sampleRate, sound.sampleRate);
+		const samples = hiss.getChannelData(0);
+		for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+		const noise = sound.createBufferSource(), level = sound.createGain();
+		noise.buffer = hiss;
+		noise.loop = true;
+		const out = sound.createMediaStreamDestination();
+		level.gain.value = 0.25;
+		window.__hywtVoice = level.gain;
+		noise.connect(level).connect(out);
+		noise.start();
+		return out.stream;
+	};
+};
+
 const asFirefox = () => {
 	const browser = Object.getPrototypeOf(navigator);
 	Object.defineProperty(browser, 'userAgentData', {get: () => undefined});
@@ -210,5 +233,5 @@ const asFirefox = () => {
 const room = (page, read) => page.evaluate(read);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-module.exports = {WAIT_MS, asFirefox, create, fakeMic, fakeTabWithSound, join, launch, loudness,
-	person, pictured, room, sleep, startServer, watches, watching};
+module.exports = {WAIT_MS, asFirefox, create, fakeMic, fakeNoisyMic, fakeTabWithSound, join,
+	launch, loudness, person, pictured, room, sleep, startServer, watches, watching};

@@ -21,15 +21,18 @@ CONTENT_TYPES: dict[str, str] = {
     ".ico": "image/x-icon",
     ".webmanifest": "application/manifest+json",
     ".txt": "text/plain; charset=utf-8",
+    ".wasm": "application/wasm",
 }
 MAX_FILE_BYTES: int = 4 << 20
 
 # Scripts, workers and worklets load only from the site itself; a page can reach any WebSocket
-# origin so the same build also runs against a separately hosted server.
+# origin so the same build also runs against a separately hosted server. WebAssembly may be
+# compiled (the microphone's noise suppressor, web/js/engine/denoise.js), which lets in no
+# JavaScript that is not a file of the site.
 CONTENT_SECURITY_POLICY: str = "; ".join(
     (
         "default-src 'self'",
-        "script-src 'self'",
+        "script-src 'self' 'wasm-unsafe-eval'",
         "worker-src 'self'",
         "style-src 'self'",
         "img-src 'self' data:",

@@ -4,7 +4,11 @@ Transport-free and clock-injected, like the media relay. The transport hands eve
 WebSocket to ``open``, each of its messages to ``receive`` and its end to ``closed``; ``tick``
 runs the deadlines.
 
-A room is created by its first member and lives while it has members. Each member has an id
+A room is created by its first member and lives while it has members, and for EMPTY_ROOM_MS
+after its last one goes, so people can come back to it (a reload, or everyone stepping out at
+once): whoever joins it then finds its password as it was. An empty room holds nothing, so it
+counts against no visitor's rooms, and a full server ends the one empty longest to make space
+for a new room. Each member has an id
 unique in its room, a display name and an ECDH public key the others use to hand it the room's
 media keys (the server only passes those sealed boxes along). The owner is the present member
 with the lowest id, usually the creator: it sets the password and hands out the keys.
@@ -110,6 +114,8 @@ class Room:
     # SHA-256 of the password's verifier, or None for an open room.
     auth_digest: bytes | None = None
     wrong_passwords: deque[int] = field(default_factory=deque)
+    # When its last member went, or -1 while it has any.
+    empty_since_ms: int = -1
 
     def owner(self) -> int:
         """The present member with the lowest id, else the lowest held one, else 0."""
@@ -142,6 +148,7 @@ class Rooms:
         self.max_sockets = max_rooms * max_members + SPARE_SOCKETS
         self.limits = limits or Limits(clock)
         self.resume_grace_ms = protocol.RESUME_GRACE_MS
+        self.empty_room_ms = protocol.EMPTY_ROOM_MS
         self.media_hold_ms = protocol.MEDIA_HOLD_MS
         self.media = MediaRelay(clock, self._on_stream, self.limits)
         self.signals = MediaSignals()
@@ -261,7 +268,7 @@ class Rooms:
         handler(self, room, member, message)
 
     def tick(self) -> None:
-        """Runs the deadlines: silent sockets, held members and their media."""
+        """Runs the deadlines: silent sockets, held members and their media, empty rooms."""
         self.limits.tick()
         now_ms = self.clock()
         for connection_id, connection in list(self._connections.items()):
@@ -271,6 +278,10 @@ class Rooms:
                 connection.socket.close(CLOSE_TIMEOUT)
                 self.closed(connection_id)
         for room in list(self._rooms.values()):
+            if not room.members:
+                if now_ms - room.empty_since_ms >= self.empty_room_ms:
+                    del self._rooms[room.code]
+                continue
             for member in list(room.members.values()):
                 if not member.away:
                     continue
@@ -301,11 +312,12 @@ class Rooms:
             return
         visitor = self._connections[connection_id].visitor
         most = self.limits.policy.rooms
-        if 0 < most <= sum(1 for room in self._rooms.values() if room.creator == visitor):
+        held = sum(1 for room in self._rooms.values() if room.creator == visitor and room.members)
+        if 0 < most <= held:
             self.limits.refuse(NEW_ROOMS, visitor)
             self._refuse(connection_id, "slow_down")
             return
-        if len(self._rooms) >= self.max_rooms:
+        if len(self._rooms) >= self.max_rooms and not self._end_an_empty_room():
             self._refuse(connection_id, "server_full")
             return
         if not self.limits.take(NEW_ROOMS, visitor):
@@ -393,6 +405,7 @@ class Rooms:
         )
         room.next_id += 1
         room.members[member.id] = member
+        room.empty_since_ms = -1
         connection.room = room.code
         connection.member_id = member.id
         self._broadcast(room, {"type": "member_joined", "member": member.public()}, member.id)
@@ -572,13 +585,22 @@ class Rooms:
         room.members.pop(member.id, None)
         self._drop_media(room, member.id)
         if not room.members:
-            del self._rooms[room.code]
+            # Kept for a while for its people to come back to; nothing in it to relay.
+            room.empty_since_ms = self.clock()
             self.media.close_room(room.code)
             self.signals.close_room(room.code)
             self.peers.close_room(room.code)
             return
         self._broadcast(room, {"type": "member_left", "id": member.id})
         self._announce_room(room, owner_before)
+
+    def _end_an_empty_room(self) -> bool:
+        """Ends the room that has been empty longest, if any is, to make space for another."""
+        empty = [room for room in self._rooms.values() if not room.members]
+        if not empty:
+            return False
+        del self._rooms[min(empty, key=lambda room: room.empty_since_ms).code]
+        return True
 
     def _drop_media(self, room: Room, member_id: int) -> None:
         self.media.drop_member(room.code, member_id)

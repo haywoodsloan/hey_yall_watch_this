@@ -33,6 +33,10 @@ const SHARE_TOOLS = [
 	['tool-self', 'Show your own screen as a tile here'],
 ];
 const NEEDS_SHARE = 'Available while you share your screen';
+const NOISE_ON = 'Noise cancelling is on: your browser filters steady noise such as fans and '
+	+ 'typing out of your mic. Turn it off for music or an instrument.';
+const NOISE_OFF = 'Noise cancelling is off: your mic sends every sound around you. Turn it on '
+	+ 'to filter out background noise.';
 const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
 	+ 'turn on "Also share audio" in the browser\'s picker.';
 
@@ -91,6 +95,9 @@ export class RoomView {
 		NARROW.addEventListener('change', () => this.render());
 		$('tool-screen').addEventListener('click', () => this.toggleScreen());
 		$('tool-mic').addEventListener('click', () => this.toggleMic());
+		$('tool-noise').addEventListener('click', () => {
+			if (this.room) this.room.setNoiseCancel(!settings.get('noiseCancel'));
+		});
 		$('tool-audio').addEventListener('click', () => {
 			if (!this.room || !mayShareScreen) return;
 			this.room.setStreamAudio(!settings.get('streamAudio'));
@@ -146,6 +153,7 @@ export class RoomView {
 		$('room-code').textContent = room.code;
 		$('tool-quality').value = String(settings.get('quality'));
 		$('tool-mic').disabled = !canShareMic();
+		$('tool-noise').disabled = !canShareMic();
 		if (!mayShareScreen) this.screenSharingOff();
 		else {
 			$('tool-screen').disabled = !canShareScreen();
@@ -239,6 +247,11 @@ export class RoomView {
 		const mic = room.captures.has('mic');
 		$('tool-mic').setAttribute('aria-pressed', String(mic));
 		swap($('tool-mic-icon'), mic ? 'mic' : 'mic-off');
+		// Set before the microphone is on, or while it is: it switches in place.
+		const quiet = settings.get('noiseCancel');
+		$('tool-noise').setAttribute('aria-pressed', String(quiet));
+		swap($('tool-noise-icon'), quiet ? 'denoise' : 'denoise-off');
+		set($('tool-noise'), 'title', quiet ? NOISE_ON : NOISE_OFF);
 		const self = settings.get('selfView');
 		$('tool-self').setAttribute('aria-pressed', String(self));
 		swap($('tool-self-icon'), self ? 'eye' : 'eye-off');

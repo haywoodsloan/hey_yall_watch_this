@@ -4,8 +4,8 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
-	asFirefox, create, fakeMic, fakeTabWithSound, join, launch, loudness, person, pictured, room,
-	sleep, startServer, watches, watching,
+	asFirefox, create, fakeMic, fakeNoisyMic, fakeTabWithSound, join, launch, loudness, person,
+	pictured, room, sleep, startServer, watches, watching,
 } = require('./helpers.cjs');
 
 let server, browser;
@@ -85,6 +85,18 @@ scene('a room is created, joined from its invite link, and lists both people', a
 	await ben.page.click('#room-leave');
 	await ben.page.waitForSelector('#lobby:not([hidden])');
 	await ana.page.waitForFunction(() => document.querySelectorAll('.person').length === 1);
+});
+
+scene('a room everyone left stays open for a while, for them to come back to', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	await ana.page.click('#room-leave');
+	await ana.page.waitForSelector('#lobby:not([hidden])');
+	// Its invite link still works, and whoever comes back first runs the room.
+	const ben = await visit({hash: code});
+	assert.equal(await join(ben.page, 'Ben'), '');
+	assert.equal(await ben.page.textContent('#room-people-count'), 'Just you');
+	assert.ok(await ben.page.isVisible('#room-lock'));
 });
 
 scene('a page back in the lobby becomes the version now deployed, and only then', async () => {
@@ -426,6 +438,8 @@ scene('a microphone\'s icons fill with how loud it is, for its owner and for the
 	// A microphone that is off has an empty icon in the toolbar and none in the people panel.
 	assert.equal(await micFilled(ben.page, '', 0, 0), 0);
 	assert.equal(await ben.page.locator('.person .mic-fill').count(), 0);
+	// His microphone holds a steady note, which noise cancelling would treat as noise.
+	await ben.page.click('#tool-noise');
 	await ben.page.click('#tool-mic');
 	await watches(ana.page, 'Ben', 'mic');
 	const everywhere = [[ben.page, ''], [ben.page, 'Ben'], [ana.page, 'Ben']];
@@ -458,6 +472,94 @@ scene('a microphone\'s icons fill with how loud it is, for its owner and for the
 	assert.equal(await micFilled(ben.page, '', 0, 0), 0);
 	await ana.page.waitForFunction(() => !document.querySelector('.person .mic-fill'));
 	assert.equal(await ben.page.locator('.person .mic-fill').count(), 0);
+});
+
+// The share a page sends its microphone on, marked so a test can tell it is still the same one.
+const markMicShare = (page) => page.evaluate(() => {
+	globalThis.__hywtTest.room().streams.shares.get('mic').__hywtMarked = true;
+});
+const sameMicShare = (page) => page.evaluate(() => {
+	const share = globalThis.__hywtTest.room().streams.shares.get('mic');
+	return !!share && share.__hywtMarked === true;
+});
+const asked = (page) => page.evaluate(() => window.__hywtAsked.map((each) => each.noiseSuppression));
+// The microphone as this page shares it: who suppresses its noise now.
+const suppressing = (page) => page.evaluate(() => {
+	const capture = globalThis.__hywtTest.room().captures.get('mic');
+	return capture ? {on: capture.noiseCancel, rnnoise: capture.rnnoise} : null;
+});
+// Waits until the icon stays empty: the hiss is out.
+const staysEmpty = async (page, who) => {
+	await micFilled(page, who, 0, 0);
+	for (let check = 0; check < 5; check++) {
+		await sleep(100);
+		assert.equal(await page.evaluate(micFill, who), 0, `${who || 'the toolbar'} hears hiss`);
+	}
+};
+
+scene('noise cancelling takes the hiss out of a microphone, and switches while it talks', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code, init: fakeNoisyMic});
+	await join(ben.page, 'Ben');
+	// It is on to start with, and says what it does.
+	assert.equal(await ben.page.getAttribute('#tool-noise', 'aria-pressed'), 'true');
+	assert.match(await ben.page.getAttribute('#tool-noise', 'title'), /is on/);
+	await ben.page.click('#tool-mic');
+	await watches(ana.page, 'Ben', 'mic');
+	// RNNoise runs in his page, so the browser is asked for no suppression of its own, and the
+	// hiss never reaches the room: neither his icon nor Ana's fills.
+	assert.deepEqual(await suppressing(ben.page), {on: true, rnnoise: true});
+	assert.deepEqual(await asked(ben.page), [false]);
+	await staysEmpty(ben.page, '');
+	await staysEmpty(ana.page, 'Ben');
+	// Switched off, the hiss goes out as it is, on the same share and the same microphone.
+	await markMicShare(ben.page);
+	await ben.page.click('#tool-noise');
+	assert.equal(await ben.page.getAttribute('#tool-noise', 'aria-pressed'), 'false');
+	assert.match(await ben.page.getAttribute('#tool-noise', 'title'), /is off/);
+	await micFilled(ben.page, '', 0.6, 0.95);
+	await micFilled(ana.page, 'Ben', 0.6, 0.95);
+	assert.deepEqual(await suppressing(ben.page), {on: false, rnnoise: true});
+	// And on again.
+	await ben.page.click('#tool-noise');
+	await staysEmpty(ben.page, '');
+	await staysEmpty(ana.page, 'Ben');
+	assert.ok(await sameMicShare(ben.page));
+	assert.deepEqual(await asked(ben.page), [false]);
+	await watches(ana.page, 'Ben', 'mic');
+	// The choice is remembered, and can be made before the microphone is on.
+	await ben.page.click('#tool-mic');
+	await ben.page.click('#tool-noise');
+	await ben.page.reload();
+	await join(ben.page, 'Ben');
+	assert.equal(await ben.page.getAttribute('#tool-noise', 'aria-pressed'), 'false');
+	await ben.page.click('#tool-mic');
+	await watches(ana.page, 'Ben', 'mic');
+	await micFilled(ana.page, 'Ben', 0.6, 0.95);
+	assert.deepEqual(await suppressing(ben.page), {on: false, rnnoise: true});
+});
+
+scene('where noise cancelling cannot load, the browser\'s own stands in', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code, init: fakeNoisyMic});
+	await ben.page.route('**/rnnoise.wasm', (route) => route.fulfill({status: 404}));
+	await join(ben.page, 'Ben');
+	await ben.page.click('#tool-mic');
+	await watches(ana.page, 'Ben', 'mic');
+	// The microphone was opened for RNNoise, then again with the browser's suppression.
+	assert.deepEqual(await suppressing(ben.page), {on: true, rnnoise: false});
+	assert.deepEqual(await asked(ben.page), [false, true]);
+	// Switching it opens the microphone once more, under the same share.
+	await markMicShare(ben.page);
+	await ben.page.click('#tool-noise');
+	await ben.page.waitForFunction(() => window.__hywtAsked.length === 3);
+	assert.deepEqual(await asked(ben.page), [false, true, false]);
+	assert.deepEqual(await suppressing(ben.page), {on: false, rnnoise: false});
+	assert.ok(await sameMicShare(ben.page));
+	await micFilled(ana.page, 'Ben', 0.6, 0.95);
+	assert.equal(await ben.page.getAttribute('#tool-mic', 'aria-pressed'), 'true');
 });
 
 scene('several screens tile the stage, and each can be hidden and shown', async () => {
@@ -572,12 +674,13 @@ scene('a share\'s sound and preview controls wait for a share, beside its button
 	const ana = await visit();
 	await create(ana.page, 'Ana');
 	const {page} = ana;
-	// One group holds what belongs to the screen share; the microphone stands apart.
-	assert.deepEqual(await page.evaluate(() =>
-		[...document.querySelectorAll('.tool-group :is(button, select)')].map((tool) => tool.id)),
-	['tool-screen', 'tool-quality', 'tool-audio', 'tool-self']);
-	assert.equal(await page.evaluate(() =>
-		document.getElementById('tool-mic').closest('.tool-group')), null);
+	// One group holds what belongs to the screen share, and another the microphone with its
+	// noise cancelling beside it.
+	assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.tool-group')].map(
+		(group) => [group.getAttribute('aria-label'),
+			...[...group.querySelectorAll(':is(button, select)')].map((tool) => tool.id)])),
+	[['Your screen', 'tool-screen', 'tool-quality', 'tool-audio', 'tool-self'],
+		['Your microphone', 'tool-mic', 'tool-noise']]);
 	// Nothing is shared, so there is no sound to send and no preview to show: neither takes a
 	// click, and each still shows what the next share starts with.
 	const waiting = async (off) => {

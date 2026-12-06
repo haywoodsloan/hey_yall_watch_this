@@ -15,9 +15,13 @@ talk, and share a screen of their own.
 - **Sound, separately.** A sharer chooses whether the sound of what they share goes out with
   the picture, and separately whether their microphone is on. Viewers can talk too. A
   microphone's icon fills with how loud it is, so you can see who is talking and that your
-  own is being sent.
+  own is being sent. **Noise cancelling**, beside the microphone, takes out fans, typing
+  and other background noise with RNNoise, the suppressor OBS and Jitsi Meet use; turn it
+  off for music or an instrument. The choice is remembered.
 - **Your own mix.** Mute anyone, or set each screen's and each microphone's volume from 0% to
   500%.
+- **Rooms wait for you.** A room stays open for 30 seconds after the last person leaves,
+  password and all, so a reload or everyone stepping out at once does not lose it.
 - **See your own screen, or don't.** A sharer chooses whether their own screen shows as a
   tile; the choice is remembered between rooms and visits.
 - **Quality you can change.** Pick the resolution and frame rate, from 540p at 30 frames a

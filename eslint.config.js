@@ -10,12 +10,12 @@ const browser = Object.fromEntries([
 	'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
 	'queueMicrotask', 'atob', 'btoa', 'globalThis', 'ResizeObserver', 'HTMLElement', 'Event',
 	'CustomEvent', 'EventTarget', 'AbortController', 'structuredClone', 'getComputedStyle',
-	'matchMedia',
+	'matchMedia', 'WebAssembly',
 ].map((name) => [name, 'readonly']));
 const worker = {postMessage: 'readonly', close: 'readonly', onmessage: 'writable', self: 'readonly'};
 const worklet = {
 	AudioWorkletProcessor: 'readonly', registerProcessor: 'readonly', currentFrame: 'readonly',
-	sampleRate: 'readonly',
+	sampleRate: 'readonly', WebAssembly: 'readonly',
 };
 const rules = {
 	'no-undef': 'error',

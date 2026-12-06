@@ -87,6 +87,11 @@ can share one of each.
 A socket that drops without a goodbye keeps its place for 30 seconds; the page reconnects
 with its resume token and carries on with the same id and streams.
 
+A room outlives its last member by 30 seconds (`EMPTY_ROOM_MS`), password and all, so a
+reload or everyone stepping out at once does not lose it; whoever comes back first owns it.
+An empty room holds nothing, so it counts against nobody's [rooms](#holding-one-visitor-back),
+and a server with every room taken ends the one empty longest to make space for a new one.
+
 ### Passwords
 
 The password never leaves the browser. The page stretches it with PBKDF2-SHA256 (200,000
@@ -119,8 +124,10 @@ them if it tried. What it sends a viewer is counted against that viewer's
 
 ## The page (`web/js`)
 
-Plain ES modules, loaded as they are. A strict CSP (`script-src 'self'`, no inline script or
-style) is why workers and the audio worklet are separate files.
+Plain ES modules, loaded as they are. A strict CSP (`script-src 'self' 'wasm-unsafe-eval'`,
+no inline script or style) is why workers and the audio worklets are separate files. The
+WebAssembly it allows is the microphone's noise suppressor, a file of the site like any other
+([Noise cancelling](#noise-cancelling)); no JavaScript can be made from a string.
 
 | Module | What it does |
 | --- | --- |
@@ -132,9 +139,9 @@ style) is why workers and the audio worklet are separate files.
 | `streams.js` | A share link per capture and a watch link per stream others share. |
 | `return.js` | Trying the direct route again after falling back to the relay. |
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
-| `capture.js` | The browser's screen picker and the microphone. |
+| `capture.js` | The browser's screen picker and the microphone, with its noise cancelling. |
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen and talk. |
-| `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality. |
+| `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality, noise cancelling. |
 | `version.js` | Whether the site was deployed again since the page loaded (below). |
 | `engine/` | The streaming engine (below). |
 | `ui/` | The lobby, the stage and its tiles, the people panel, the toolbar, full screen. |
@@ -274,8 +281,36 @@ The toolbar keeps what belongs to one thing together. The first group is the scr
 See my screen act on a running share, so they are disabled until this person shares a
 screen, and while they wait each still shows the remembered choice the next share starts
 with. Quality stays usable: chosen ahead it is what a share starts at, and changed during a
-share it takes effect at once ([above](#the-engine-webjsengine)). The microphone and full
-screen stand apart from the group.
+share it takes effect at once ([above](#the-engine-webjsengine)). The second group is the
+microphone: **Mic**, and **Noise cancelling** beside it, which can be set before the
+microphone is on and switches while it is. Full screen stands apart.
+
+### Noise cancelling
+
+While **Noise cancelling** is on (the default, remembered in `settings.js`), the microphone
+runs through RNNoise, Xiph.Org's recurrent network noise suppressor, which OBS, Jitsi Meet
+and Mumble use: it takes out fans, hum, typing and voices in the background, and leaves
+speech. The page runs Jitsi's own WebAssembly build of release 0.2, the one Jitsi Meet runs
+in its audio worklet ([`web/vendor/rnnoise`](../web/vendor/rnnoise/README.md)), so nothing
+of the algorithm is ours.
+
+- `engine/denoise.js` loads it the first time a microphone wants it: the 1.4 MB module is
+  fetched and compiled on the page, while the browser asks for the microphone, and handed
+  to the worklet (`engine/denoise.worklet.js`), which runs it on the audio thread.
+- RNNoise takes 10 ms frames of 480 samples at 48 kHz, and the audio thread brings 128 at a
+  time, so the voice goes out one frame (10 ms) later. Switched off, the worklet passes the
+  sound through just as late, so switching never skips or repeats any, and costs no new
+  connection: the capture's `source` stays the same node, and the share and its icon hang
+  off it. RNNoise costs about 6% of one core while on.
+- With RNNoise doing the work, the microphone is opened without the browser's own noise
+  suppression (its echo cancelling and gain control stay on: the room plays on the same
+  computer). Off sends every sound, for music or an instrument.
+- Where RNNoise cannot run (no worklet or WebAssembly, a clock that is not 48 kHz, its file
+  not loading, or a failure while running), the browser's own suppression stands in. A
+  browser keeps a microphone's processing for as long as any track of it is live, and
+  changing a track's constraints does not change it (Chromium 158 resolves and changes
+  nothing), so switching that one closes the microphone and opens it again under the same
+  share: the sound pauses for as long as opening takes.
 
 ### Microphone icons
 
@@ -432,15 +467,15 @@ carries on. An allowance saves up to a burst and comes back steadily:
 
 | What | Saved up | Comes back | Past it |
 | --- | --- | --- | --- |
-| Requests and WebSocket handshakes | 1200 | 20 a second | `429` |
-| The site's files (a `304` is free) | 24 MB | 8 KB a second | `429` |
+| Requests and WebSocket handshakes | 2000 | 25 a second | `429` |
+| The site's files (a `304` is free) | 64 MB | 24 KB a second | `429` |
 | Signaling: a message's bytes plus every byte sent on because of it | 4 MB | 8 KB a second | Closed: "too many messages" |
 | Joins that fail (no such room, wrong password, lost place) | 20 | One in 10 seconds | Refused: `slow_down` |
 | Rooms created | 30 | One in 20 seconds | Refused: `slow_down` |
 | Relayed stream data received | 15 GB | 5 GB a day | Not relayed until 5% is back |
 | Stream data received through TURN | 15 GB | All of it, three days after the first byte | Dropped; the page goes on over the relay |
 
-A visitor also holds at most 6 rooms, 32 signaling sockets and 128 relay sockets at once,
+A visitor also holds at most 6 rooms with people in them, 32 signaling sockets and 128 relay sockets at once,
 and the server holds a signaling socket for every place in every room plus 64.
 
 - **Signaling is charged to whoever caused it.** A message the server passes on, or tells
@@ -501,7 +536,7 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay, the limits and the real listener (184 tests with
+- `server/tests` drive rooms, the relay, the limits and the real listener (187 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's. `test_privacy.py` holds the logs
   to [what they may say](#privacy).
@@ -518,8 +553,10 @@ code. None of the game's UI came across.
   streams between two people on one connection, a viewer cut off from the sharer watching
   through another viewer, silence costing next to nothing, passwords
   (typed and generated, in fields a browser does not offer to save), sound on and off,
-  volume, a microphone's icons filling with how loud it is for its owner and a listener, a
-  page reloading to a newly deployed version between rooms, the
+  volume, a microphone's icons filling with how loud it is for its owner and a listener,
+  noise cancelling taking a microphone's hiss out and switching while it is shared (and the
+  browser's own standing in where RNNoise does not load), a room everyone left staying
+  open, a page reloading to a newly deployed version between rooms, the
   grid, hiding, self view, the quality changed up and down during a share, the
   share's controls waiting for a share, key changes when someone leaves, an owner leaving, a
   dropped connection resuming, full screen with its floating panels (by pointer, touch and

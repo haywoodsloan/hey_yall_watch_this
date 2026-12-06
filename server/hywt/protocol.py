@@ -82,6 +82,8 @@ SOCKET_TIMEOUT_MS: int = 10_000
 # plays on meanwhile.
 RESUME_GRACE_MS: int = 30_000
 MEDIA_HOLD_MS: int = 15_000
+# How long a room stays once nobody is in it, password and all, for its people to come back to.
+EMPTY_ROOM_MS: int = 30_000
 # A member who chose to leave closes with this code and is held for nothing.
 LEAVE_CLOSE_CODE: int = 4001
 # Wrong passwords a room takes in WRONG_PASSWORD_WINDOW_MS before it answers `try_later`.

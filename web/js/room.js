@@ -268,7 +268,7 @@ export class Room {
 
 	async startMic() {
 		await resumeAudio();
-		const capture = await captureMic();
+		const capture = await captureMic(settings.get('noiseCancel'));
 		this.stopCapture('mic');
 		this.captures.set('mic', capture);
 		capture.onEnded = () => {
@@ -304,6 +304,16 @@ export class Room {
 		settings.set('streamAudio', !!on);
 		const share = this.streams && this.streams.shares.get('screen');
 		if (share) share.muted = !on;
+		this.onChange();
+	}
+
+	// Whether the microphone's noise is cancelled; remembered. A microphone shared now switches
+	// in place, without a new share (capture.js's `denoise`).
+	async setNoiseCancel(on) {
+		settings.set('noiseCancel', !!on);
+		this.onChange();
+		const capture = this.captures.get('mic');
+		if (capture) await capture.denoise(!!on);
 		this.onChange();
 	}
 
