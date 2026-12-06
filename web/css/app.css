@@ -556,7 +556,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tool.select:hover { background: var(--raised); }
 .tool.select select { width: auto; border: 0; background: transparent; padding: 6px 4px; font-weight: 550; cursor: pointer; }
 .tool.select option { background: var(--raised); color: var(--text); }
-.divider { width: 1px; height: 24px; background: var(--border); margin: 0 4px; }
+.divider { width: 1px; height: 32px; background: #4a5263; margin: 0 4px; }
 
 /* A sharing control this browser cannot use: it looks switched off, but can still be pointed
    at and focused so its note (ui/tip.js) can say why. */
