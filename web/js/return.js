@@ -1,7 +1,8 @@
 // When a watch that fell back to the relay tries the direct route again, and the probe it
 // tries with. The watch stays on the relay for at least DWELL_MS first. A probe that fails,
 // and a return that falls back to the relay within STAY_MS, double that dwell, up to
-// MAX_DWELL_MS; a return that lasted starts afresh. Probes go on for as long as the share
+// MAX_DWELL_MS: Sloan's rule is a try at least once a minute, so nobody is left on the
+// relay for good. A return that lasted starts afresh. Probes go on for as long as the share
 // does: the relay is the server's bandwidth, a probe is four small signals, and the server's
 // budget for a pair's signals comes back faster than the longest dwell spends it. A sharer
 // that turns one away (it sent this viewer to the relay for falling behind, and takes it back
@@ -19,7 +20,7 @@
 
 import {engine} from './engine/index.js';
 
-export const DWELL_MS = 10000, STAY_MS = 60000, MAX_DWELL_MS = 160000;
+export const DWELL_MS = 10000, STAY_MS = 60000, MAX_DWELL_MS = 60000;
 export const REFUSED_MS = 60000;
 // How long the sharer may hold a probe's ask, unanswered, until a slot frees (the sharer's
 // page forgets it after its RETURN_MS, 35 s).

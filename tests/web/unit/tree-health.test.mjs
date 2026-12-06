@@ -179,7 +179,7 @@ test('a rescue goes to the sharer itself when it has a free place and nobody els
 	assert.deepEqual(sent, [{to: 43, signal: 'forward', payload: {via: [41]}}]);
 });
 
-test('a viewer sent to the relay is taken back later, and later still each time', () => {
+test('a viewer sent to the relay is taken back after a minute, every time', () => {
 	const share = link('share');
 	direct.refuse(share, 51);
 	assert.equal(direct.refusing(share, 51), true);
@@ -187,8 +187,8 @@ test('a viewer sent to the relay is taken back later, and later still each time'
 	clock += REFUSE_MS;
 	assert.equal(direct.refusing(share, 51), false);
 	direct.refuse(share, 51);
-	clock += REFUSE_MS;
-	assert.equal(direct.refusing(share, 51), true, 'twice as long the second time');
-	clock += REFUSE_MS;
-	assert.equal(direct.refusing(share, 51), false);
+	clock += REFUSE_MS - 1;
+	assert.equal(direct.refusing(share, 51), true);
+	clock += 1;
+	assert.equal(direct.refusing(share, 51), false, 'no longer the second time');
 });

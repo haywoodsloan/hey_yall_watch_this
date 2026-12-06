@@ -138,14 +138,12 @@ export const dropPeer = (link, id, delay) => {
 	if (delay) setTimeout(() => release(peer.dc), delay);
 	else release(peer.dc);
 };
-// A viewer this link sent to the relay is not taken back for REFUSE_MS, twice as long each
-// time it happens again, up to MAX_REFUSE_MS: a connection that was bad for a while gets
-// another go, and one that is always bad is seldom tried.
-export const REFUSE_MS = 60000, MAX_REFUSE_MS = 960000;
+// A viewer this link sent to the relay is not taken back for REFUSE_MS, however often it
+// happens: Sloan's rule is that a viewer on the relay tries the direct route again once a
+// minute, so it is never stuck there.
+export const REFUSE_MS = 60000;
 export const refuse = (link, id) => {
-	const last = link.refused.get(id), now = performance.now();
-	const wait = last ? Math.min(last.wait * 2, MAX_REFUSE_MS) : REFUSE_MS;
-	link.refused.set(id, {until: now + wait, wait});
+	link.refused.set(id, {until: performance.now() + REFUSE_MS});
 };
 export const refusing = (link, id) => {
 	const last = link.refused.get(id);

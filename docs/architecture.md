@@ -195,7 +195,7 @@ between rooms.
   another, which takes its turn message by message (hence the 16 KB messages: a voice
   never waits long behind a picture). The member with the lower id offers; the other asks
   it to. A pair whose connection does not form in seven seconds is not tried again for 15
-  seconds, doubling up to four minutes, so every stream between them goes another way at
+  seconds, doubling up to a minute, so every stream between them goes another way at
   once instead of each finding out for itself. A connection nothing has used for 30
   seconds is closed, and one that loses its route has three seconds to find it again before
   it is closed and made anew: left alone, a browser takes half a minute to call it failed.
@@ -229,7 +229,11 @@ between rooms.
   watching, but no newcomer is sent to it, no planned move puts anyone under it, and the
   sharer moves the viewers it already has, with theirs, to a healthy place (a rescue, one
   every five seconds). A viewer sent to the relay for falling behind is taken back after a
-  minute, twice as long each time it happens again, instead of never.
+  minute, every time.
+- **Back from the relay** (`return.js`). Sloan's rule: nobody stays on the server relay for
+  good. A viewer on it tries the direct route again after ten seconds, then twice as long
+  after each try that fails, but never more than a minute apart, for as long as the share
+  lasts. A try costs a handful of small signals.
 - **Live first.** Sloan's rule: a viewer that falls behind jumps to what is live, and
   nothing it missed is replayed. A source stops sending pictures to a viewer that is behind
   until its channel holds under an eighth of that mark, then starts again at a keyframe

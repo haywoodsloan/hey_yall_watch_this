@@ -26,7 +26,7 @@
 // has a `relay` candidate at either end. What was last seen of a member is remembered while
 // they stay, connection or no connection.
 
-export const CONNECT_MS = 7000, IDLE_MS = 30000, BLOCK_MS = 15000, MAX_BLOCK_MS = 240000;
+export const CONNECT_MS = 7000, IDLE_MS = 30000, BLOCK_MS = 15000, MAX_BLOCK_MS = 60000;
 export const LOST_MS = 3000, LOOK_MS = 10000;
 // The channel the offerer makes so that its offer has something to carry.
 export const CONTROL = 'hywt';
