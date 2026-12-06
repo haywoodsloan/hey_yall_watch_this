@@ -277,11 +277,11 @@ that is full screen so that it still shows there.
 ### The toolbar
 
 The toolbar keeps what belongs to one thing together. The first group is the screen share:
-**Share screen**, **Quality**, **Stream audio** and **See my screen**. Stream audio and
-See my screen act on a running share, so they are disabled until this person shares a
-screen, and while they wait each still shows the remembered choice the next share starts
-with. Quality stays usable: chosen ahead it is what a share starts at, and changed during a
-share it takes effect at once ([above](#the-engine-webjsengine)). The second group is the
+**Share screen**, **Quality**, **Stream audio** and **See my screen**. Each is usable
+whether or not this person shares: chosen ahead it is what the next share starts with, and
+changed during a share it takes effect at once ([quality](#the-engine-webjsengine)). Stream
+audio, See my screen, Quality and Noise cancelling are remembered between rooms and visits
+(`settings.js`). The second group is the
 microphone: **Mic**, and **Noise cancelling** beside it, which can be set before the
 microphone is on and switches while it is. Full screen stands apart.
 
@@ -558,7 +558,7 @@ code. None of the game's UI came across.
   browser's own standing in where RNNoise does not load), a room everyone left staying
   open, a page reloading to a newly deployed version between rooms, the
   grid, hiding, self view, the quality changed up and down during a share, the
-  share's controls waiting for a share, key changes when someone leaves, an owner leaving, a
+  share's sound and preview set before a share and remembered, key changes when someone leaves, an owner leaving, a
   dropped connection resuming, full screen with its floating panels (by pointer, touch and
   keyboard), and a page that gives Firefox's name being kept from sharing a screen while it
   still watches and talks. That page is still Chromium underneath, so the tests show what

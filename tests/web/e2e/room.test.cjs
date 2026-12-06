@@ -670,7 +670,7 @@ scene('a sharer changes the resolution and frame rate while sharing', async () =
 		JSON.parse(localStorage.getItem('hywt.settings.v1')).quality), 4);
 });
 
-scene('a share\'s sound and preview controls wait for a share, beside its button', async () => {
+scene('a share\'s sound and preview are set before or during a share, and remembered', async () => {
 	const ana = await visit();
 	await create(ana.page, 'Ana');
 	const {page} = ana;
@@ -681,43 +681,57 @@ scene('a share\'s sound and preview controls wait for a share, beside its button
 			...[...group.querySelectorAll(':is(button, select)')].map((tool) => tool.id)])),
 	[['Your screen', 'tool-screen', 'tool-quality', 'tool-audio', 'tool-self'],
 		['Your microphone', 'tool-mic', 'tool-noise']]);
-	// Nothing is shared, so there is no sound to send and no preview to show: neither takes a
-	// click, and each still shows what the next share starts with.
-	const waiting = async (off) => {
-		for (const tool of ['#tool-audio', '#tool-self']) {
-			assert.equal(await page.isDisabled(tool), off, tool);
-			assert.equal(await page.getAttribute(tool, 'aria-pressed'), 'true');
-		}
-	};
-	await waiting(true);
-	assert.match(await page.getAttribute('#tool-audio', 'title'), /while you share/);
-	// The quality can be chosen ahead, and the microphone is its own thing.
-	assert.ok(await page.isEnabled('#tool-quality'));
-	assert.ok(await page.isEnabled('#tool-mic'));
-	await page.click('#tool-screen');
-	await page.waitForSelector('.tile.mine');
-	await waiting(false);
+	const pressed = (tool) => page.getAttribute(tool, 'aria-pressed');
+	const muted = () => room(page, () => window.__hywtTest.room().streams.shares.get('screen').muted);
+	// Nothing is shared yet, and every control takes a click: what is set now is what the
+	// next share starts with.
+	for (const tool of ['#tool-screen', '#tool-quality', '#tool-audio', '#tool-self', '#tool-mic',
+		'#tool-noise']) assert.ok(await page.isEnabled(tool), tool);
 	assert.match(await page.getAttribute('#tool-audio', 'title'), /sound/);
+	assert.match(await page.getAttribute('#tool-self', 'title'), /tile/);
+	await page.click('#tool-audio');
 	await page.click('#tool-self');
-	await page.waitForFunction(() => !document.querySelector('.tile.mine'));
+	assert.equal(await pressed('#tool-audio'), 'false');
+	assert.equal(await pressed('#tool-self'), 'false');
+	// So the share starts without its sound and without a tile of its own here.
+	await page.click('#tool-screen');
+	await page.waitForFunction(() =>
+		document.getElementById('tool-screen-text').textContent === 'Stop sharing');
+	assert.equal(await muted(), true);
+	assert.equal(await page.locator('.tile.mine').count(), 0);
+	// During the share each changes at once.
 	await page.click('#tool-self');
 	await page.waitForSelector('.tile.mine');
-	// The share ends from outside the page, as with the browser's own "Stop sharing", while
-	// the keyboard is on one of them: they wait again, and focus goes to what starts a share.
-	await page.focus('#tool-audio');
+	await page.click('#tool-audio');
+	assert.equal(await muted(), false);
+	// The share ends from outside the page, as with the browser's own "Stop sharing": the
+	// controls stay as they were, and still take clicks.
 	await room(page, () => window.__hywtTest.room().stopCapture('screen'));
-	await page.waitForFunction(() => document.getElementById('tool-audio').disabled);
-	await waiting(true);
-	assert.equal(await page.evaluate(() => document.activeElement.id), 'tool-screen');
+	await page.waitForFunction(() =>
+		document.getElementById('tool-screen-text').textContent === 'Share screen');
+	for (const tool of ['#tool-audio', '#tool-self']) {
+		assert.ok(await page.isEnabled(tool), tool);
+		assert.equal(await pressed(tool), 'true');
+	}
 	// The floating toolbar in full screen is the same one.
 	await page.click('#tool-full');
 	await page.mouse.move(640, 790);
 	await page.waitForFunction(() =>
 		document.getElementById('room').classList.contains('show-tools'));
-	await waiting(true);
-	await page.click('#tool-screen');
-	await page.waitForFunction(() => !document.getElementById('tool-audio').disabled);
-	await waiting(false);
+	await page.click('#tool-audio');
+	assert.equal(await pressed('#tool-audio'), 'false');
+	await page.click('#tool-full');
+	await page.waitForFunction(() => !document.getElementById('room').classList.contains('immersive'));
+	// Another visit, another room: stream audio, self view and noise cancelling are as left.
+	await page.click('#tool-self');
+	await page.click('#tool-noise');
+	const storage = await ana.context.storageState();
+	const again = await visit({storage});
+	await again.page.click('#lobby-create');
+	await again.page.waitForSelector('#room:not([hidden])');
+	for (const tool of ['#tool-audio', '#tool-self', '#tool-noise']) {
+		assert.equal(await again.page.getAttribute(tool, 'aria-pressed'), 'false', tool);
+	}
 });
 
 scene('when someone leaves, the keys change and the stream carries on', async () => {

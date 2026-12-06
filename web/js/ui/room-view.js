@@ -26,13 +26,6 @@ const HOVERS = window.matchMedia('(hover: hover)');
 // The controls for sharing a screen (with its quality), which a browser that may not share
 // one shows switched off. The microphone is every browser's to use.
 const SCREEN_TOOLS = ['tool-screen', 'tool-audio', 'tool-self'];
-// What belongs to a shared screen, with what each does: they wait, switched off, until this
-// person shares one.
-const SHARE_TOOLS = [
-	['tool-audio', 'Send the sound of what you share along with the picture'],
-	['tool-self', 'Show your own screen as a tile here'],
-];
-const NEEDS_SHARE = 'Available while you share your screen';
 const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
 	+ 'turn on "Also share audio" in the browser\'s picker.';
 
@@ -227,16 +220,8 @@ export class RoomView {
 		screen.classList.toggle('sharing', sharing);
 		swap($('tool-screen-icon'), sharing ? 'screen-off' : 'screen');
 		set($('tool-screen-text'), 'textContent', sharing ? 'Stop sharing' : 'Share screen');
-		// A share's sound and its preview here are set on the share: without one they keep
-		// showing what the next share starts with, and take no clicks. (A browser that may not
-		// share a screen has its own way of switching them off: screenSharingOff.)
-		for (const [id, title] of mayShareScreen ? SHARE_TOOLS : []) {
-			const tool = $(id);
-			// Focus on a control that is going away moves to the one that brings it back.
-			if (!sharing && !tool.disabled && document.activeElement === tool) screen.focus();
-			set(tool, 'disabled', !sharing);
-			set(tool, 'title', sharing ? title : NEEDS_SHARE);
-		}
+		// A share's sound and its preview here are remembered choices, set before a share (the
+		// next one starts with them) or during one (it changes at once).
 		const audio = settings.get('streamAudio');
 		$('tool-audio').setAttribute('aria-pressed', String(audio));
 		swap($('tool-audio-icon'), audio ? 'sound' : 'sound-off');

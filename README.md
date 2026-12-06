@@ -13,7 +13,8 @@ talk, and share a screen of their own.
   looks like the sharer's own monitor. Move the pointer to the bottom edge for the controls
   or to the right side for the people; on a touch screen, tap.
 - **Sound, separately.** A sharer chooses whether the sound of what they share goes out with
-  the picture, and separately whether their microphone is on. Viewers can talk too. A
+  the picture (before sharing or during, and it is remembered), and separately whether their
+  microphone is on. Viewers can talk too. A
   microphone's icon fills with how loud it is, so you can see who is talking and that your
   own is being sent. **Noise cancelling**, beside the microphone, takes out fans, typing
   and other background noise with RNNoise, the suppressor OBS and Jitsi Meet use; turn it
