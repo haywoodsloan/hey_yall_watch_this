@@ -21,7 +21,7 @@ test('Advanced\'s files are the ones the page checks a download against', () => 
 	assert.equal(DOWNLOAD_BYTES, FILES.wasm.bytes + FILES.model.bytes);
 	// The menu says how much it downloads.
 	const page = readFileSync(new URL('../../../web/index.html', import.meta.url), 'utf8');
-	assert.match(page, new RegExp(`Downloads ${Math.round(DOWNLOAD_BYTES / 1e6)} MB the first time`));
+	assert.match(page, new RegExp(`one-time ${Math.round(DOWNLOAD_BYTES / 1e6)} MB download`));
 });
 
 test('a new build of Advanced is kept under a new name, so browsers download it once', () => {

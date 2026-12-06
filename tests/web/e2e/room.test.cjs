@@ -700,6 +700,18 @@ scene('noise cancelling asks how hard when turned on; Advanced downloads once an
 	await noiseOn(page, 'advanced');
 	await suppressedBy(page, 'advanced');
 	await staysEmpty(ana.page, 'Ben');
+	// Off, another visit leaves Advanced unloaded, and its menu finds it in the browser's store,
+	// so it says nothing about a download.
+	await page.click('#tool-noise');
+	await page.reload();
+	await join(page, 'Ben');
+	await page.click('#tool-noise');
+	await page.waitForSelector('#noise-menu:not([hidden])');
+	assert.equal(await page.evaluate(async () =>
+		(await import('/js/engine/deepfilter.js')).advancedReady()), false);
+	await sleep(500);
+	assert.ok(await page.isHidden('#noise-download'));
+	assert.deepEqual(fetched, []);
 });
 
 scene('where Advanced cannot be downloaded, Standard stays on', async () => {

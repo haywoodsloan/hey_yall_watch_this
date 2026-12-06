@@ -19,9 +19,9 @@ talk, and share a screen of their own.
   own is being sent. **Noise cancelling**, beside the microphone, asks how hard to work when
   you turn it on. **Standard** takes out fans, typing and other background noise with
   RNNoise, the suppressor OBS and Jitsi Meet use. **Advanced** is DeepFilterNet 3, for loud
-  places like a TV, a crowd or traffic: much stronger, at some cost to your voice and more of
-  your computer's time, and a 19 MB download the first time you choose it, which the browser
-  keeps. One click turns it off, for music or an instrument. Both choices are remembered.
+  places like a TV, a crowd or traffic: much stronger, at some cost to your voice and more
+  CPU, and a 19 MB download the first time you choose it, which the browser keeps. One click
+  turns it off, for music or an instrument. Both choices are remembered.
 - **Your own mix.** Mute anyone, or set each screen's and each microphone's volume from 0% to
   500%.
 - **Rooms wait for you.** A room stays open for 30 seconds after the last person leaves,

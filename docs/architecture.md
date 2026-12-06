@@ -326,10 +326,10 @@ Chromium).
   fetched only when someone chooses Advanced (`engine/deepfilter.js`'s `loadAdvanced`, which
   `room.js` starts, even with the microphone off), checked against their SHA-256, and kept in
   the browser's Cache Storage under a name made of those hashes; every later room and visit
-  reads them from there, and a new build is downloaded once and the old one let go. The
-  menu says it downloads until both are kept. Until the files are in, the microphone keeps
-  Standard and moves over when they are. A download that fails leaves Standard on and chosen,
-  and says so.
+  reads them from there, and a new build is downloaded once and the old one let go. Until
+  both are kept, a smaller, dimmer line under Advanced in the menu says it needs a one-time
+  download. Until the files are in, the microphone keeps Standard and moves over when they
+  are. A download that fails leaves Standard on and chosen, and says so.
 - **Off the audio thread.** The network runs in a worker (`engine/deepfilter.worker.js`):
   building it takes most of a second, and each 10 ms frame about 2.5 ms of a 2.3 GHz server
   core, which the audio thread, playing everyone else in the room, must never wait for. The
