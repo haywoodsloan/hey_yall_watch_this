@@ -31,7 +31,7 @@ const SCREEN_TOOLS = ['tool-screen', 'tool-audio', 'tool-self'];
 const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
 	+ 'turn on "Also share audio" in the browser\'s picker.';
 
-// The level noise cancelling is on at, as the toolbar shows it beside its name.
+// The level noise cancelling is on at, as the toolbar shows it under its name.
 const noiseLevelText = () => {
 	if (settings.get('noiseLevel') !== 'advanced') return 'Standard';
 	const loading = advancedStatus();
@@ -256,8 +256,8 @@ export class RoomView {
 		const mic = room.captures.has('mic');
 		$('tool-mic').setAttribute('aria-pressed', String(mic));
 		swap($('tool-mic-icon'), mic ? 'mic' : 'mic-off');
-		// Set before the microphone is on, or while it is: it switches in place. On, it says at
-		// which level, and how far Advanced has downloaded the first time.
+		// Set before the microphone is on, or while it is: it switches in place. On, a line under
+		// its name says at which level, and how far Advanced has downloaded the first time.
 		const quiet = settings.get('noiseCancel'), noise = $('tool-noise');
 		noise.setAttribute('aria-pressed', String(quiet));
 		if (noise.hasAttribute('aria-haspopup') === quiet) {
@@ -266,6 +266,7 @@ export class RoomView {
 		}
 		swap($('tool-noise-icon'), quiet ? 'denoise' : 'denoise-off');
 		set($('tool-noise-level'), 'hidden', !quiet);
+		noise.classList.toggle('two-lines', quiet);
 		set($('tool-noise-level'), 'textContent', noiseLevelText());
 		const self = settings.get('selfView');
 		$('tool-self').setAttribute('aria-pressed', String(self));

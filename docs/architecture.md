@@ -293,8 +293,8 @@ microphone is on and switches while it is. Full screen stands apart.
 
 **Noise cancelling** has two levels. While it is on (the default, at Standard), one click
 turns it off. While it is off, a click opens a menu above it (`ui/noise-menu.js`) to turn it
-on at **Standard** or **Advanced**, with the last one chosen marked. On, the button says which
-level, and how far Advanced has downloaded the first time. Whether it is on and its level are
+on at **Standard** or **Advanced**, with the last one chosen marked. On, a smaller line under its
+name says which level, and how far Advanced has downloaded the first time. Whether it is on and its level are
 both remembered in `settings.js`. Turned off and on again, the level is chosen each time, so
 the voice goes out unfiltered for a moment between the two.
 

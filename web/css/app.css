@@ -557,8 +557,12 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tool.select select { width: auto; border: 0; background: transparent; padding: 6px 4px; font-weight: 550; cursor: pointer; }
 .tool.select option { background: var(--raised); color: var(--text); }
 .divider { width: 1px; height: 32px; background: #4a5263; margin: 0 4px; }
-/* Which level noise cancelling is on at, beside its name. */
-.tool-level { color: #7fcfa0; font-size: 13px; font-weight: 500; }
+/* A second, smaller line under a button's name (which level noise cancelling is on at). The
+   button keeps the height of the others: two tighter lines in less padding. */
+.tool-lines { display: flex; flex-direction: column; align-items: flex-start; }
+.tool.two-lines { padding-top: 5px; padding-bottom: 5px; }
+.tool.two-lines .tool-lines { line-height: 1.18; }
+.tool-sub { color: #7fcfa0; font-size: 12px; font-weight: 500; }
 
 /* The menu a toolbar button opens (ui/noise-menu.js): above the button, inside the toolbar, so
    in full screen it floats with it. */
