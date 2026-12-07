@@ -36,11 +36,9 @@ export class NoiseMenu {
 		return !this.menu.hidden;
 	}
 
-	// Opens it with `level` marked as the one last chosen, its focus on that one.
+	// Opens it with its focus on `level`, the one last chosen. Nothing in it is marked: it opens
+	// only while noise cancelling is off, so neither level is on.
 	show(level) {
-		for (const item of this.items) {
-			item.setAttribute('aria-checked', String(item.dataset.level === level));
-		}
 		this.menu.hidden = false;
 		this.button.setAttribute('aria-expanded', 'true');
 		this.place();

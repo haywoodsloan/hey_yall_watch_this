@@ -95,7 +95,7 @@ export class RoomView {
 		$('tool-screen').addEventListener('click', () => this.toggleScreen());
 		$('tool-mic').addEventListener('click', () => this.toggleMic());
 		// Noise cancelling: on, one click turns it off; off, a click asks at which level to turn it
-		// on, and the last one chosen is marked.
+		// on, starting at the last one chosen.
 		this.noiseMenu = new NoiseMenu($('tool-noise'), $('noise-menu'), (level) => {
 			if (this.room) this.room.setNoiseCancel(true, level);
 		});

@@ -493,6 +493,11 @@ const suppressedBy = (page, by) => page.waitForFunction((wanted) => {
 	const capture = globalThis.__hywtTest.room().captures.get('mic');
 	return capture && capture.suppression === wanted;
 }, by);
+// The levels the noise cancelling menu shows as on: checked, or drawn with a mark before them.
+const menuMarks = (page) => page.$$eval('#noise-menu [data-level]', (items) => items
+	.filter((item) => item.hasAttribute('aria-checked')
+		|| getComputedStyle(item, '::before').content !== 'none')
+	.map((item) => item.dataset.level));
 // Turns noise cancelling on from its menu, at `level`.
 const noiseOn = async (page, level) => {
 	assert.equal(await page.getAttribute('#tool-noise', 'aria-pressed'), 'false');
@@ -608,14 +613,13 @@ scene('noise cancelling asks how hard when turned on; Advanced downloads once an
 	assert.equal(await page.getAttribute('#tool-noise', 'aria-pressed'), 'false');
 	assert.ok(await page.isHidden('#noise-menu'));
 	assert.ok(await page.isHidden('#tool-noise-level'));
-	// Off, a click asks at which level to turn it on, the last one chosen marked and in focus,
-	// and Advanced says it downloads.
+	// Off, a click asks at which level to turn it on, with neither marked (neither is on), the
+	// last one chosen in focus, and Advanced saying it downloads.
 	assert.equal(await page.getAttribute('#tool-noise', 'aria-haspopup'), 'menu');
 	await page.click('#tool-noise');
 	await page.waitForSelector('#noise-menu:not([hidden])');
 	assert.equal(await page.getAttribute('#tool-noise', 'aria-expanded'), 'true');
-	assert.equal(await page.getAttribute('[data-level="standard"]', 'aria-checked'), 'true');
-	assert.equal(await page.getAttribute('[data-level="advanced"]', 'aria-checked'), 'false');
+	assert.deepEqual(await menuMarks(page), []);
 	assert.equal(await page.evaluate(() => document.activeElement.dataset.level), 'standard');
 	await page.waitForSelector('#noise-download:not([hidden])');
 	// Escape, a second click on the button or a click elsewhere closes it, with nothing chosen.
@@ -656,7 +660,8 @@ scene('noise cancelling asks how hard when turned on; Advanced downloads once an
 	assert.deepEqual(await suppressing(page), {on: false, by: 'off'});
 	await page.click('#tool-noise');
 	await page.waitForSelector('#noise-menu:not([hidden])');
-	assert.equal(await page.getAttribute('[data-level="advanced"]', 'aria-checked'), 'true');
+	assert.deepEqual(await menuMarks(page), []);
+	assert.equal(await page.evaluate(() => document.activeElement.dataset.level), 'advanced');
 	// It is kept now, so it no longer says it downloads.
 	assert.ok(await page.isHidden('#noise-download'));
 	await page.click('[data-level="advanced"]');
