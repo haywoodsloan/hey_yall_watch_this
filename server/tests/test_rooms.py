@@ -83,9 +83,9 @@ class RoomsTestCase(unittest.TestCase):
         codes = iter(["HYWT22", "HYWT33", "HYWT44", "HYWT55", "HYWT66"])
         self.rooms.generate_code = lambda: next(codes)
 
-    def create(self, name: str = "Ann", key: str = PUB) -> Member:
+    def create(self, name: str = "Ann", key: str = PUB, **extra: Any) -> Member:
         return Member(self.rooms).send(
-            {"type": "create", "v": protocol.VERSION, "name": name, "pub": key}
+            {"type": "create", "v": protocol.VERSION, "name": name, "pub": key, **extra}
         )
 
     def join(self, room: str = "HYWT22", name: str = "Bo", key: str = PUB, **extra: Any) -> Member:
@@ -145,6 +145,35 @@ class JoiningTest(RoomsTestCase):
             error = member.last("error")
             self.assertEqual((error["reason"], error["fatal"]), (reason, True), reason)
             self.assertEqual(member.socket.closed, 1, reason)
+        self.assertEqual(len(self.rooms.room("HYWT22").members), 1)
+
+    def test_a_hello_may_say_its_browser_cannot_decode_av1(self) -> None:
+        ann = self.create(no_av1=True)
+        self.assertEqual(
+            ann.last("welcome")["members"], [{"id": 1, "name": "Ann", "pub": PUB, "no_av1": True}]
+        )
+        bo = self.join(key=pub("B"), no_av1=True)
+        self.assertEqual(
+            ann.last("member_joined")["member"],
+            {"id": 2, "name": "Bo", "pub": pub("B"), "no_av1": True},
+        )
+        cy = self.join(name="Cy", key=pub("C"))
+        self.assertEqual(
+            bo.last("member_joined")["member"], {"id": 3, "name": "Cy", "pub": pub("C")}
+        )
+        self.assertEqual(
+            [entry.get("no_av1", False) for entry in cy.last("welcome")["members"]],
+            [True, True, False],
+        )
+        self.assertNotIn("no_av1", cy.last("welcome")["members"][2])
+
+    def test_no_av1_is_only_ever_true(self) -> None:
+        self.create()
+        for value in (False, 1, "true", None):
+            joiner = self.join(key=pub("B"), no_av1=value)
+            self.assertEqual(joiner.last("error")["reason"], "invalid_join", value)
+            refused = self.create(no_av1=value)
+            self.assertEqual(refused.last("error")["reason"], "invalid_join", value)
         self.assertEqual(len(self.rooms.room("HYWT22").members), 1)
 
     def test_a_room_and_the_server_have_a_size(self) -> None:
@@ -408,6 +437,19 @@ class RosterTest(RoomsTestCase):
         self.assertEqual(
             self.join(key=pub("B"), resume=token).last("error")["reason"], "resume_expired"
         )
+
+    def test_a_resume_saying_no_av1_is_welcomed_and_keeps_the_entry(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"), no_av1=True)
+        token = bo.last("welcome")["resume"]
+        bo.drop()
+        back = self.join(key=pub("B"), resume=token, no_av1=True)
+        welcome = back.last("welcome")
+        self.assertEqual((welcome["id"], welcome["resumed"]), (2, True))
+        self.assertEqual(
+            welcome["members"][1], {"id": 2, "name": "Bo", "pub": pub("B"), "no_av1": True}
+        )
+        self.assertEqual(ann.last("member_away")["away"], False)
 
     def test_a_resume_needs_the_same_key_and_ignores_the_password(self) -> None:
         ann = self.create()

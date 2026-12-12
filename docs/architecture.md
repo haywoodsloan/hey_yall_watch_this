@@ -68,8 +68,8 @@ Python on the `websockets` library, one process, one port.
 
 | From the page | Meaning |
 | --- | --- |
-| `create {v, name, pub}` | Start a room. `pub` is the member's ECDH public key. |
-| `join {v, room, name, pub, auth?, resume?}` | Join one; `auth` proves the password, `resume` takes a held place back. |
+| `create {v, name, pub, no_av1?}` | Start a room. `pub` is the member's ECDH public key; `no_av1: true` says this browser cannot decode AV1, and the member's roster entry carries it. |
+| `join {v, room, name, pub, auth?, resume?, no_av1?}` | Join one; `auth` proves the password, `resume` takes a held place back (keeping the entry's `no_av1`), `no_av1` as for `create`. |
 | `set_password {auth \| null}` | Owner only: set, change or remove the password. |
 | `rename {name}` | Take another display name; the same name again does nothing. One that cannot be a name, or one name too many in a short while, is answered `error` with `invalid_name` or `too_many_renames`, and nothing changes. |
 | `key {to, box}` / `key_request` | A sealed key box for one member; a member asking the owner for one. |
@@ -359,27 +359,29 @@ sends are what they are without it.
   `engine.decodesStrong()`), and a join straight from a link, which skips the lobby's form, says
   it in a toast in the room instead: watching large, it costs everyone about twice the bitrate
   (measured at 720p30 on this code path, H.264 took 83% more than AV1 on moving pictures and
-  141% more on text). A source that does not offer FORMS (an older page) is asked at most for 1, and
-  a watch at form 2 or 3 goes straight to the world layer there. A watch at form 2 or 3 that
-  asked for it and is still sent AV1 five seconds later (an older sharer) goes to form 0 for a
-  rest; a forwarder that asked only for a viewer keeps its own form and the AV1 it decodes. The
-  viewer is told when it reaches 3 or 0 by falling behind, once a watch each; 2 looks the same.
+  141% more on text). Its join says so too (`no_av1`), so the roster tells a sharer who it is.
+  A source that does not offer FORMS (an older page) is asked at most for 1, and a watch at
+  form 2 or 3 goes straight to the world layer there. A watch at form 2 or 3 that asked for it
+  and is still sent AV1 five seconds later (an older sharer) goes to form 0 for a rest; a
+  forwarder that asked only for a viewer keeps its own form and the AV1 it decodes. The viewer
+  is told when it reaches 3 or 0 by falling behind, once a watch each; 2 looks the same.
 - **The holds.** While any viewer asks for 2 or 3 (the relay's and the direct counts), and for
   ten seconds after the last stops, the worker plans the full layer as without the setting:
   H.264 for every viewer, and back to AV1 by itself once the hold runs out. The sharer is told
   once a share (`plan.plain`), and for as long as it lasts is shown an amber "H.264" badge
   (`ui/plain-badge.js`, from `Room.plainSent`) in the corner of their own tile and by their
-  name in the people panel, whose note says what it costs and that it ends by itself; nobody
-  else is shown it. While any asks for 3, and as long after, an H.264 plan is encoded
-  with two temporal layers (`scalabilityMode: 'L1T2'`), its configuration says `layers: 2`, and
-  each picture of the upper layer goes out with `FLAG_DROPPABLE`; a viewer at form 3 drops
-  those before decoding, which halves its decoding. It is layered only where the browser can,
-  and not where the GPU encodes the plan but not with the mode (`layerable` in `ladder.js`):
-  Chromium would then encode in software, and the sharer's CPU must not pay for a viewer's
-  step. With no viewer asking 2 or 3, every encoder configuration and every byte is as without
-  them, but for `FLAG_STRONG` on a strong plan's configuration. Measured on Chromium's software
-  decoders, a 1080p60 game costs 535 CPU-ms a second in AV1, 202 in H.264 and 110 in H.264 at
-  half rate.
+  name in the people panel, whose note lists the present members whose entries carry `no_av1`
+  (`Room.plainFor`) and says what it costs, or, when none does, says a viewer's computer
+  cannot keep up with AV1; nobody else is shown it. While any asks for 3, and as long after,
+  an H.264 plan is encoded with two temporal layers (`scalabilityMode: 'L1T2'`), its
+  configuration says `layers: 2`, and each picture of the upper layer goes out with
+  `FLAG_DROPPABLE`; a viewer at form 3 drops those before decoding, which halves its decoding.
+  It is layered only where the browser can, and not where the GPU encodes the plan but not with
+  the mode (`layerable` in `ladder.js`): Chromium would then encode in software, and the
+  sharer's CPU must not pay for a viewer's step. With no viewer asking 2 or 3, every encoder
+  configuration and every byte is as without them, but for `FLAG_STRONG` on a strong plan's
+  configuration. Measured on Chromium's software decoders, a 1080p60 game costs 535 CPU-ms a
+  second in AV1, 202 in H.264 and 110 in H.264 at half rate.
 
 Its limits: only the full layer is ever AV1. The 540p30 rung, and any source no larger than the
 world layer's picture, repeat the world layer, so they send H.264 whatever the setting. AV1 is
@@ -808,7 +810,7 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay, the limits and the real listener (204 tests with
+- `server/tests` drive rooms, the relay, the limits and the real listener (207 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's, or the two would not take the
   same names (`tests/names.json`, which the page's unit tests read too). `test_privacy.py`

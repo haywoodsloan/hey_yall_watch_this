@@ -120,8 +120,9 @@ export class SelfTile extends Tile {
 
 	sized() { /* nothing to ask for: the picture is already here */ }
 
-	update(viewers, sound, plain) {
-		this.plain.show(!!plain);
+	// `plain` while the share goes out as H.264; `plainFor` names who cannot play AV1.
+	update(viewers, sound, plain, plainFor) {
+		this.plain.show(!!plain, plainFor);
 		this.frame.classList.toggle('plain', !!plain);
 		const watching = viewers === 1 ? '1 person watching' : `${viewers} people watching`;
 		set(this.note, 'textContent', `${watching}${sound ? '' : ' · no sound sent'}`);

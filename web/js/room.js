@@ -40,7 +40,7 @@ export class Room {
 		this.ice = [];
 		this.mediaUrl = MEDIA_URL;
 		this.maxMembers = 0;
-		// id -> {id, name, pub, away}
+		// id -> {id, name, pub, away, no_av1}
 		this.members = new Map();
 		this.connection = 'idle';
 		// kind -> the capture being shared.
@@ -84,6 +84,8 @@ export class Room {
 		const hello = {name, pub: this.identity.pub};
 		if (room) hello.room = room;
 		if (secret) hello.auth = secret.auth;
+		// The roster tells a sharer who cannot play AV1 (`plainFor`, ui/plain-badge.js).
+		if (!await engine.decodesStrong()) hello.noAv1 = true;
 		this.keys = new RoomKeys(this.identity, (message) => this.net.send(message));
 		const self = this;
 		this.streams = new Streams({
@@ -118,6 +120,13 @@ export class Room {
 	get plainSent() {
 		const screen = this.streams.shares.get('screen');
 		return !!(screen && screen.stats && screen.stats.quality.plain);
+	}
+
+	// The names of the other members here whose browsers cannot play AV1 (their join said
+	// `no_av1`), in roster order: whom the badge's note names.
+	get plainFor() {
+		return this.others().filter((member) => !member.away && member.no_av1)
+			.map((member) => member.name);
 	}
 
 	others() {

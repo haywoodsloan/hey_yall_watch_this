@@ -242,6 +242,19 @@ const PLAIN_NOTE = 'Someone watching cannot play AV1 video, so your screen is go
 // The sharer's amber "H.264" badges a page shows now: on her own tile and in her people row.
 const plainBadges = (page) => page.$$eval('.plain-badge:not([hidden])', (nodes) =>
 	nodes.map((node) => node.classList.contains('tile-plain') ? 'tile' : 'person'));
+// Opens the note of the sharer's badge in her people row: its paragraphs and list items.
+const plainNote = async (page) => {
+	await page.hover('.person-plain');
+	await page.waitForSelector('#tip:not([hidden])');
+	const shown = {
+		lines: await page.$$eval('#tip p', (nodes) => nodes.map((node) => node.textContent)),
+		names: await page.$$eval('#tip li', (nodes) => nodes.map((node) => node.textContent)),
+	};
+	await page.mouse.move(0, 0);
+	return shown;
+};
+const PLAIN_COST = 'All streams in this room will automatically use H.264 instead, which '
+	+ 'requires about twice as much bandwidth.';
 
 for (const path of ['relay', 'direct']) {
 	scene(`a viewer that cannot decode AV1 gets H.264 for everyone while it watches (${path})`,
@@ -266,11 +279,16 @@ for (const path of ['relay', 'direct']) {
 			await ana.page.waitForFunction(() =>
 				document.querySelectorAll('.plain-badge:not([hidden])').length === 2);
 			assert.deepEqual((await plainBadges(ana.page)).sort(), ['person', 'tile']);
-			await ana.page.hover('.person-plain');
-			await ana.page.waitForSelector('#tip:not([hidden])');
-			assert.equal(await ana.page.textContent('#tip strong'),
-				'Your screen is going out as H.264');
-			await ana.page.mouse.move(0, 0);
+			// It names Ben, whose join said his browser cannot play AV1, and not Cy.
+			assert.deepEqual(await plainNote(ana.page), {lines: ['The following member is using '
+				+ 'a browser that doesn\'t support AV1:', PLAIN_COST], names: ['Ben']});
+			assert.deepEqual(await room(ana.page, () => window.__hywtTest.room().plainFor),
+				['Ben']);
+			assert.deepEqual(await room(cy.page, () => {
+				const room = window.__hywtTest.room();
+				return [room.plainFor, [...room.members.values()].map((member) =>
+					[member.name, !!member.no_av1])];
+			}), [['Ben'], [['Ana', false], ['Ben', true], ['Cy', false]]]);
 			assert.deepEqual(await plainBadges(ben.page), []);
 			assert.deepEqual(await plainBadges(cy.page), []);
 			await showing(ben.page, 'avc1', 30000);
@@ -334,8 +352,8 @@ scene('a forwarded viewer that cannot decode AV1 gets H.264 only while its branc
 		assert.equal((await sent(ana.page)).codec, 'av01');
 	});
 
-const NO_AV1 = 'This browser cannot play AV1 video. While you watch someone\'s screen, '
-	+ 'everyone gets it as H.264 instead, which uses about twice the bandwidth.';
+const NO_AV1 = 'This browser cannot play AV1 video. While you are in a room, everyone '
+	+ 'automatically uses H.264 instead, which requires about twice the bandwidth.';
 // The page's answer to whether it decodes AV1, once the lobby has had it too.
 const decodes = (page) => page.evaluate(async () =>
 	(await import('/js/engine/index.js')).engine.decodesStrong());
@@ -398,6 +416,12 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 		await strain(ben.page, 2);
 		await planned(ana.page, 'avc1', true, 30000);
 		await showing(ben.page, 'avc1', 30000);
+		// Ben's browser plays AV1, so the sharer's badge names nobody and says why instead.
+		await ana.page.waitForSelector('.person-plain:not([hidden])');
+		assert.deepEqual(await plainNote(ana.page), {names: [], lines: [
+			'A member\'s computer can\'t keep up with AV1 video.',
+			'Your stream will automatically use H.264 instead while they watch, which requires '
+				+ 'about twice as much bandwidth.']});
 		assert.equal((await sent(ana.page)).layers, 1);
 		// Behind on H.264: two temporal layers, and the viewer skips every other picture.
 		await strain(ben.page, 3);
