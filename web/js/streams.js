@@ -169,6 +169,11 @@ export class Watcher {
 		return (quality && quality.lowered) || null;
 	}
 
+	// Tries the screen at its best again at once, after this computer fell behind on it.
+	restore() {
+		if (this.link) engine.restore(this.link);
+	}
+
 	// How loud a voice is as it arrives here, before this person's volume for it: its RMS, 0 to 1
 	// of full scale. 0 for a screen, and for a voice that is not received (a muted one is not).
 	get loudness() {

@@ -19,7 +19,9 @@ import {qualityStatus} from './quality.js';
 import {clock, mute, regrab, requalify, share, stopShare, strengthen} from './share.js';
 import {CONFIG, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
-import {ask, decoders, opened, pictureOff, present, reclock, setPlainOnly, watch} from './watch.js';
+import {
+	ask, decoders, opened, pictureOff, present, reclock, restore, setPlainOnly, watch,
+} from './watch.js';
 
 const rtc = peers.rtc;
 let strongAsked = null, strongHardAsked = null;
@@ -134,6 +136,13 @@ export const engine = {
 		report(link);
 		if (sharing) balance(link);
 		return stats(link);
+	},
+	// The person's "Try again now": a watch that stepped down for falling behind goes back to the
+	// best form it may take at once (watch.js's `restore`), which its next `tick` asks for.
+	// Nothing for a share or a link that is gone.
+	restore(id) {
+		const link = links.get(id);
+		return !!link && link.role === 'watch' && restore(link, performance.now());
 	},
 	// Draws a watch's due picture; call once a display frame.
 	show(id) {

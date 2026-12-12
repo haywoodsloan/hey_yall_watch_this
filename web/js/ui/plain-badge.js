@@ -2,11 +2,12 @@
 // while it goes out to everyone as H.264 instead of AV1. That happens while someone watching
 // cannot play AV1 video, or their computer cannot keep up with it (engine/quality.js,
 // `quality.plain`), and it costs about twice the bandwidth, so the badge says so and its note
-// (hover, focus or tap) names the members whose browsers cannot play AV1 (their join said so:
+// (hover, focus, or tap) names the members whose browsers cannot play AV1 (their join said so:
 // `Room.plainFor`), or, when none is here, says a viewer's computer cannot keep up.
 //
-// Only the person sharing is told. It is their upload that grows; the viewers see the same
-// picture either way.
+// Only the person sharing is told, on the tile of their own screen. It is their upload that
+// grows; the viewers see the same picture either way. Its note has no button: nothing on the
+// sharer's page can make a viewer's browser or computer decode AV1.
 
 import {el, icon, set} from './dom.js';
 import {closeTip, tip} from './tip.js';

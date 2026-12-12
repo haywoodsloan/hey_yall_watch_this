@@ -220,9 +220,11 @@ between rooms.
   decoder cannot keep up with (three full-layer pictures within ten seconds that find more
   than eight waiting to be decoded) is taken in a lighter form instead, one step at a time
   ([what viewers get](#stronger-compression)), and climbs back one form every 30 seconds
-  (`slowDecode` and `rested` in `watch.js`; the waits are below). A page nobody is looking at
-  is not judged: slow pictures while it is hidden, or in the three seconds after it is shown
-  again, do not count (a browser may give a hidden page less of the processor).
+  (`slowDecode` and `rested` in `watch.js`; the waits are below). Only a page someone is
+  watching is judged: one that is visible and whose window has focus. Slow pictures while it is
+  hidden or its window is in the background, or in the three seconds after it is watched again,
+  do not count (a browser saves its processor for such a page, which says nothing of the
+  stream).
 - **One connection per pair** (`peers.js`). Two members share a single WebRTC connection
   (direct, or through the server's TURN server when no direct route is found), whatever
   passes between them: each stream one takes from the other,
@@ -374,29 +376,42 @@ sends are what they are without it.
   held for longer before it fell starts again at 30 seconds. What one form learned is kept
   while the watch slides further, so a slide from 1 to 0 in one busy moment is back at the top
   in about a minute and a half, while a form that keeps failing is tried only every few
-  minutes. A page that is hidden is not judged (slow pictures then, or within
-  `SHOWN_GRACE_MS`, three seconds, of being shown again, do not count), but it does climb.
+  minutes. A page that is not watched (hidden, or visible with its window out of focus) is not
+  judged (slow pictures then, or within `WATCHED_GRACE_MS`, three seconds, of being watched
+  again, do not count), but it does climb. Whether a retry failed within `HELD_MS` is measured
+  on a clock that runs only while the page is watched (`watchedFor`), so a form climbed into
+  while nobody watched that falls soon after the person comes back counts as a failed retry;
+  `tryAt` and `upAt` stay on the wall clock. Playwright's Chromium tells every page it has
+  focus, so the browser tests are watched throughout.
 
   The viewer is told when it reaches 3 or 0 by falling behind, once a watch each, in a toast;
   2 looks the same. For as long as its page wants the full layer and gets less of it than it
   could, it is also shown an amber badge (`ui/lowered-badge.js`, from `lowered` in `watch.js`
   through `quality.lowered` and `Watcher.lowered`) in the corner of the sharer's tile, left of
-  any "Relayed" badge, and beside the sharer's name in the people panel: "H.264" while the
+  any "Relayed" badge, and nowhere else (a screen the person cannot see on the stage is no
+  concern of theirs): "H.264" while the
   share goes out to everyone in H.264 because of this page (its form is 2 or 3 and the
   configuration says `plain`), "Half rate" at form 3 on a layered full layer, and "540p" at
   form 0 or with the full layer refused. Its note says why (this browser cannot decode it, or
   this computer could not keep up, in which case it will try again by itself) and, for H.264,
-  that it costs about twice the bandwidth. A watch at form 2 on a share that is H.264 anyway
+  that it costs about twice the bandwidth. When the cause is this computer, the note ends with
+  a "Try again now" button (`Watcher.restore`, `engine.restore`, `restore` in `watch.js`): the
+  watch goes straight to its top form (1, or 2 on a page that cannot decode AV1) with every
+  form's retry due at once and its slow pictures forgotten, and its next `ask` sends the new
+  request. That counts as a climb, so falling again within `HELD_MS` doubles the top form's
+  wait as usual; the waits themselves are kept. A full layer refused for good is not tried. A
+  watch at form 2 on a share that is H.264 anyway
   costs nobody anything and shows nothing; the sharer, and everyone else watching, are shown
   no viewer's badge.
 - **The holds.** While any viewer asks for 2 or 3 (the relay's and the direct counts), and for
   ten seconds after the last stops, the worker plans the full layer as without the setting:
   H.264 for every viewer, and back to AV1 by itself once the hold runs out. The sharer is told
   once a share (`plan.plain`), and for as long as it lasts is shown an amber "H.264" badge
-  (`ui/plain-badge.js`, from `Room.plainSent`) in the corner of their own tile and by their
-  name in the people panel, whose note lists the present members whose entries carry `no_av1`
+  (`ui/plain-badge.js`, from `Room.plainSent`) in the corner of their own tile (not in the
+  people panel), whose note lists the present members whose entries carry `no_av1`
   (`Room.plainFor`) and says what it costs, or, when none does, says a viewer's computer
-  cannot keep up with AV1; nobody else is shown it. While any asks for 3, and as long after,
+  cannot keep up with AV1; nobody else is shown it. Its note has no button: nothing on the
+  sharer's page can make a viewer decode AV1. While any asks for 3, and as long after,
   an H.264 plan is encoded with two temporal layers (`scalabilityMode: 'L1T2'`), its
   configuration says `layers: 2` (and a plan held to H.264 where the strong plan would have
   run says `plain: true`, which tells the viewer that asked that it is the one paying for it:
@@ -442,6 +457,16 @@ note (`ui/tip.js`) that says what being relayed means, why it happens and what t
 words come from `ui/relay-help.js`, and differ for a browser that has no WebRTC at all. The
 note is one floating element placed by script inside the window, and it moves into a tile
 that is full screen so that it still shows there.
+
+A note is only read, letting the pointer through and closing as the pointer leaves the badge,
+unless it holds a button (the viewer's "Try again now"). Such a note takes the pointer, which
+has a quarter of a second to cross the gap from the badge into it (and out of it, back to the
+badge), and a press inside it leaves it open; a tap on the badge pins it open, so on a touch
+screen the button can then be tapped. From the keyboard, Tab on the badge moves focus to the
+note's button (the note lives elsewhere in the page), Shift+Tab goes back to the badge, Tab
+from the button closes the note and goes on to whatever follows the badge, and Escape closes
+it and puts focus back on the badge. The badge then names the note with `aria-controls` and
+the note is a `group`, where a plain note is the badge's `tooltip` (`aria-describedby`).
 
 ### The toolbar
 
@@ -855,8 +880,9 @@ code. None of the game's UI came across.
   moves that rescue theirs, the cryptography, generated passwords, the grid, quality
   stepping and what made it step, the ladder's AV1 plans and what each layer is counted as
   sending, the content look's flat blocks and its verdicts, the forms a viewer whose decoder
-  cannot keep up steps through, their per-form waits and climb back, a hidden page not being
-  judged, what the viewer's badge says of each (`lowered`), the requests a watch makes and the ones a
+  cannot keep up steps through, their per-form waits and climb back, a page that is hidden or
+  out of focus not being judged and the watched clock a failed retry is measured on, "Try again
+  now" taking a watch to its top form, what the viewer's badge says of each (`lowered`), the requests a watch makes and the ones a
   share counts and moves its viewers by, when a plan may be layered, the playback timing maths, the relay badge's words, how full a loudness draws a
   microphone's icon, what names a deployed version and which browsers count as Chromium, and
   Advanced noise cancelling's files against the sizes and hashes the page checks and the
@@ -905,9 +931,10 @@ code. None of the game's UI came across.
   of text hinted as text and then as motion once it turns busy, a viewer that cannot decode
   AV1 (on the relay and direct) turning the share to H.264 for everyone while it watches large
   and back to AV1 after, a viewer that cannot keep up stepping to H.264, to half the frame rate
-  and to 540p with a notice for each it should hear and its badge on the sharer's tile and row
-  saying each (the badge on the H.264 viewer only, never the sharer or another viewer), then
-  climbing back to AV1 by itself once its decoder is free (about a minute and a half), a sharer that cannot encode it sharing as before with its
+  and to 540p with a notice for each it should hear and its badge on the sharer's tile saying
+  each (the badge on the H.264 viewer only, never the sharer, another viewer, or the people
+  panel), its note's "Try again now" reached by keyboard and then clicked to go back to AV1 at
+  once (a browser that cannot decode AV1 is offered no button), a sharer that cannot encode it sharing as before with its
   switch out of use, a browser that may not share a screen having it out of use too, a
   browser whose GPU has an AV1 encoder sharing in AV1 with nothing
   chosen until its switch is turned off, and one without starting off beside the warning,

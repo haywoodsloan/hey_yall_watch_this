@@ -2,17 +2,18 @@
 // it could (engine/watch.js's `lowered`): "H.264" while the share goes out to everyone in H.264
 // because of this page, "Half rate" at half the frame rate, "540p" with only the world layer.
 // Its note (hover, focus, or tap) says why: this browser cannot play the stream as sent, or this
-// computer could not keep up, in which case the page tries the better form again by itself.
+// computer could not keep up, in which case the page tries the better form again by itself, and
+// a "Try again now" button in the note tries it at once (`Watcher.restore`).
 //
-// Only this page's viewer is told, of the streams it watches: it is their browser or computer
-// that the stream was lowered for.
+// Only this page's viewer is told, on the stream's own tile: it is their browser or computer
+// that the stream was lowered for, and a stream they cannot see is no concern of theirs.
 
 import {el, icon, set} from './dom.js';
 import {closeTip, tip} from './tip.js';
 
 const LABELS = {plain: 'H.264', half: 'Half rate', small: '540p'};
 
-const note = (name, lowered) => {
+const note = (name, lowered, restore) => {
 	const {what, cause} = lowered;
 	const lines = [];
 	if (what === 'plain') {
@@ -32,16 +33,27 @@ const note = (name, lowered) => {
 		lines.push(`This computer couldn't keep up with ${name}'s stream, so it is showing at 540p.`);
 		lines.push('It will automatically try a higher quality again every few minutes.');
 	}
-	return lines.map((text) => el('p', {text}));
+	const nodes = lines.map((text) => el('p', {text}));
+	if (cause === 'behind' && restore) {
+		const again = el('button', {className: 'button tip-action', type: 'button',
+			text: 'Try again now'});
+		again.addEventListener('click', () => {
+			restore();
+			closeTip();
+		});
+		nodes.push(again);
+	}
+	return nodes;
 };
 
-// A badge that stays hidden until `show` is given what was lowered.
-export const loweredBadge = (className) => {
+// A badge that stays hidden until `show` is given what was lowered. `restore` tries the stream
+// at its best again at once, for a computer that fell behind.
+export const loweredBadge = (className, restore) => {
 	let who = '', now = null;
 	const label = el('span');
 	const node = el('span', {className: `lowered-badge ${className}`, hidden: true},
 		icon('warning'), label);
-	tip(node, () => note(who, now));
+	tip(node, () => note(who, now, restore));
 	return {
 		node,
 		// `name`'s screen as this page gets it: `lowered` is {what, cause}, or null for nothing

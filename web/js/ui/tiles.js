@@ -69,8 +69,12 @@ export class ScreenTile extends Tile {
 			changed();
 		});
 		this.frame.prepend(watcher.canvas);
-		// The corner badge, while this page gets the screen in less than it could.
-		this.lowered = loweredBadge('tile-lowered');
+		// The corner badge, while this page gets the screen in less than it could; its note can
+		// try the screen at its best again at once.
+		this.lowered = loweredBadge('tile-lowered', () => {
+			watcher.restore();
+			changed();
+		});
 		this.badges.prepend(this.lowered.node);
 		this.bar.append(this.volume.node, el('span', {className: 'spacer'}), this.hide, this.expand);
 		this.update(name);

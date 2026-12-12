@@ -23,9 +23,10 @@ const TOOLS_EDGE = 96, PEOPLE_SHARE = 0.75, MARGIN = 24;
 // long is at rest.
 const DWELL_MS = 100, LINGER_MS = 350, IDLE_MS = 2500;
 // What lies over the pictures and answers the pointer: a badge on a tile, a chip on the
-// stage. The pointer on one of these (or its note pinned open, ui/tip.js) is not at rest, and
-// is not asking for an edge's panel, which would slide in over the very thing reached for.
-const OVERLAY = '.chip, .tile-frame > :not(canvas, video)';
+// stage, or a note with a button in it (ui/tip.js). The pointer on one of these (or a note
+// pinned open) is not at rest, and is not asking for an edge's panel, which would slide in over
+// the very thing reached for.
+const OVERLAY = '.chip, .tile-frame > :not(canvas, video), .tip.acts';
 
 export class Immersive {
 	// `panels` is {tools, people}, the two elements that float; `changed` runs when the mode
