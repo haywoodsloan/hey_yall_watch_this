@@ -240,7 +240,10 @@ export class RoomView {
 		// full screen it is always there, floating out of sight until the pointer calls it.
 		const open = this.immersive.on || (NARROW.matches ? this.peopleOver : settings.get('people'));
 		set($('people'), 'hidden', !open);
-		$('room-people-toggle').setAttribute('aria-expanded', String(open));
+		const toggle = $('room-people-toggle');
+		toggle.setAttribute('aria-expanded', String(open));
+		swap($('room-people-icon'), open ? 'panel-hide' : 'panel-show');
+		set(toggle, 'title', open ? 'Hide the list of people' : 'Show the list of people');
 		const count = room.members.size;
 		set($('room-people-count'), 'textContent', count > 1 ? `People · ${count}` : 'Just you');
 	}

@@ -87,6 +87,38 @@ scene('a room is created, joined from its invite link, and lists both people', a
 	await ana.page.waitForFunction(() => document.querySelectorAll('.person').length === 1);
 });
 
+scene('the people switch says which way it moves the panel, and the choice is kept', async () => {
+	// What the switch shows and whether the panel is out.
+	const people = (page) => page.evaluate(() => {
+		const toggle = document.getElementById('room-people-toggle');
+		return {out: !document.getElementById('people').hidden,
+			expanded: toggle.getAttribute('aria-expanded'), title: toggle.title,
+			icon: document.getElementById('room-people-icon').getAttribute('href')};
+	});
+	const out = {out: true, expanded: 'true', title: 'Hide the list of people',
+		icon: '#i-panel-hide'};
+	const away = {out: false, expanded: 'false', title: 'Show the list of people',
+		icon: '#i-panel-show'};
+	const ana = await visit();
+	await create(ana.page, 'Ana');
+	assert.deepEqual(await people(ana.page), out);
+	await ana.page.click('#room-people-toggle');
+	assert.deepEqual(await people(ana.page), away);
+	// The next room opens the way the last was left.
+	await ana.page.click('#room-leave');
+	await ana.page.waitForSelector('#lobby:not([hidden])');
+	await create(ana.page, 'Ana');
+	assert.deepEqual(await people(ana.page), away);
+	await ana.page.click('#room-people-toggle');
+	assert.deepEqual(await people(ana.page), out);
+	// A narrow screen, where the panel would cover the pictures, starts with it away.
+	const ben = await visit({viewport: {width: 700, height: 700}});
+	await create(ben.page, 'Ben');
+	assert.deepEqual(await people(ben.page), away);
+	await ben.page.click('#room-people-toggle');
+	assert.deepEqual(await people(ben.page), out);
+});
+
 scene('a room everyone left stays open for a while, for them to come back to', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');

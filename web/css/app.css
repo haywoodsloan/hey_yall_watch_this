@@ -241,6 +241,11 @@ input[type="text"]:focus, select:focus {
 }
 .topbar .button { padding: 7px 10px; font-size: 14px; }
 .button.locked { color: var(--on); }
+/* The people panel's switch is framed, so that it reads as a button, and filled while the panel
+   is out; its arrow points the way the panel will go. */
+.button.panel-toggle { background: transparent; color: var(--text); }
+.button.panel-toggle[aria-expanded="true"] { background: var(--raised); }
+.button.panel-toggle:hover { background: var(--hover); }
 .pill {
 	padding: 4px 10px;
 	border-radius: 999px;

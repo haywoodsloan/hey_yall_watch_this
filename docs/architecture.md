@@ -164,7 +164,7 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
 | `capture.js` | The browser's screen picker and the microphone, with its noise cancelling. |
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen, and talk. |
-| `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
+| `settings.js` | What is remembered in `localStorage`: name, whether the people panel is out, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
 | `devices.js` | The microphones and speakers for Settings, and the speakers the page's sound plays on ([below](#devices-and-the-bandwidth-saver)). |
 | `version.js` | Whether the site was deployed again since the page loaded (below). |
 | `engine/` | The streaming engine (below). |
@@ -427,6 +427,12 @@ audio, See my screen, Quality and Noise cancelling are remembered between rooms 
 (`settings.js`). The second group is the
 microphone: **Mic**, and **Noise cancelling** beside it, which can be set before the
 microphone is on and switches while it is. Full screen stands apart.
+
+The top bar's **People** button hides and shows the people panel. So that it reads as a
+switch, it is framed, filled while the panel is out, and its icon is a window with a panel
+on its right and an arrow that points the way a click moves the panel; its tip says the same.
+The choice is remembered (`settings.js`), except on a narrow screen, where the panel would
+cover the pictures and so starts away in every room.
 
 ### Settings
 
