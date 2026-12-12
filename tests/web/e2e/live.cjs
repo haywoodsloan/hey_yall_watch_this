@@ -2,9 +2,11 @@
 //
 //     node tests/web/e2e/live.cjs https://example.org
 //
-// Two pages share a screen twice: as any two visitors would, and then with only relayed
-// routes allowed, which a site with a TURN server carries through it. It prints what it saw
-// and exits 1 when a stream did not arrive or the TURN server did not carry the second one.
+// Two pages share a screen three times: as any two visitors would, then with only relayed
+// routes allowed, which a site with a TURN server carries through it, and then with Stronger
+// compression switched on in Settings, which a viewer with a large window must be shown in
+// AV1. It prints what it saw and exits 1 when a stream did not arrive, the TURN server did
+// not carry the second one, or the third one was not AV1.
 // It needs `npm install` and `npx playwright install chromium`, as the browser tests do.
 
 const {create, join, launch, person, pictured, watches} = require('./helpers.cjs');
@@ -74,17 +76,64 @@ const look = async (browser, url, relayOnly) => {
 	}
 };
 
+// The Stronger compression switch as Settings shows it in the lobby: whether it is on and in
+// use, its note, and its warning when it shows one. Null where the page has no such switch.
+const strongSwitch = (page) => page.evaluate(() => {
+	const button = document.getElementById('settings-strong');
+	const warning = document.getElementById('settings-strong-warning');
+	return button ? {on: button.getAttribute('aria-checked') === 'true', disabled: button.disabled,
+		note: document.getElementById('settings-strong-note').textContent,
+		warning: warning && !warning.parentElement.hidden ? warning.textContent : ''} : null;
+});
+// A share with Stronger compression on, switched on in Settings where it was not already: the
+// codec of the full layer its viewer is shown, on a window large enough to ask for that layer.
+// `skipped` where this browser cannot encode AV1, whose switch is out of use.
+const strong = async (browser, url) => {
+	const init = `(${visitor})(false)`;
+	const ana = await person(browser, url, {init});
+	const ben = await person(browser, url, {init, viewport: {width: 1920, height: 1200}});
+	try {
+		await ana.page.click('#lobby-settings');
+		// The switch settles once the browser has said what it can encode.
+		await ana.page.waitForTimeout(1000);
+		const found = await strongSwitch(ana.page);
+		if (!found || found.disabled) return {switch: found, skipped: true, errors: ana.errors};
+		if (!found.on) await ana.page.click('#settings-strong');
+		await ana.page.click('#settings-done');
+		const code = await create(ana.page, 'Ana');
+		const refused = await join(ben.page, 'Ben', {code});
+		if (refused) throw new Error(`Ben could not join: ${refused}`);
+		await ana.page.click('#tool-screen');
+		await watches(ben.page, 'Ana', 'screen');
+		const codec = await ben.page.waitForFunction(() => {
+			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+			return watcher && watcher.live && watcher.stats.layer === 1 ? watcher.stats.codec : '';
+		}, null, {timeout: 30000}).then((handle) => handle.jsonValue(), () => '');
+		return {switch: found, codec, picture: await pictured(ben.page, 'Ana'),
+			errors: [...ana.errors, ...ben.errors]};
+	} finally {
+		await ana.close();
+		await ben.close();
+	}
+};
+
 const main = async (url) => {
 	const browser = await launch();
 	try {
 		const open = await look(browser, url, false);
 		const relayed = await look(browser, url, true);
-		console.log(JSON.stringify({open, relayed}, null, 2));
+		const compressed = await strong(browser, url);
+		console.log(JSON.stringify({open, relayed, strong: compressed}, null, 2));
 		const turn = relayed.servers.some((each) => each.includes('turn'));
 		const carried = relayed.path === 'direct' && relayed.routes.join() === 'relay-relay';
 		if (turn && !carried) throw new Error('The TURN server did not carry the relay-only stream.');
+		if (!compressed.skipped && compressed.codec !== 'av01') {
+			throw new Error('A share with Stronger compression on did not arrive in AV1.');
+		}
 		console.log(turn ? 'OK: streams arrive, and the TURN server carries a pair with no direct route.'
 			: 'OK: streams arrive. This site names no TURN server.');
+		console.log(compressed.skipped ? 'Stronger compression was not tried: this browser cannot '
+			+ 'encode AV1.' : 'OK: a share with Stronger compression on arrives in AV1.');
 	} finally {
 		await browser.close();
 	}

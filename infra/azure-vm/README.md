@@ -118,8 +118,9 @@ packages and Caddy gets its certificate; later runs take two or three.
 - **Remove everything:** `python infra/azure-vm/deploy.py --destroy`.
 
 To check a deployment from your own computer, `node tests/web/e2e/live.cjs https://<the page>`
-opens two browser pages on it and shares a screen between them, once as any visitors would
-and once with only relayed routes allowed, which the TURN server has to carry.
+opens two browser pages on it and shares a screen between them: once as any visitors would,
+once with only relayed routes allowed, which the TURN server has to carry, and once with
+Stronger compression switched on, which has to arrive in AV1.
 
 ## A custom domain
 
