@@ -27,9 +27,27 @@ test('a share\'s quality says its codec, whether it is strong, its hint and its 
 		alias: false, bitrate: 3000000, codec: 'av01', strong: true, hint: 'text'}),
 	{fullLost: 4, directLost: 1, fullSlow: 3, strongBroken: false});
 	assert.deepEqual(qualityStatus(link), {rung: 2, width: 1920, height: 1080, rate: 60, lost: 5,
-		codec: 'av01', strong: true, hint: 'text', slow: 3, broken: false});
+		codec: 'av01', strong: true, hint: 'text', slow: 3, broken: false, plain: false,
+		layers: 1});
 	link.plan = null;
 	link.strongBroken = true;
 	assert.deepEqual(qualityStatus(link), {rung: -1, width: 0, height: 0, rate: 0, lost: 5,
-		codec: '', strong: false, hint: '', slow: 3, broken: true});
+		codec: '', strong: false, hint: '', slow: 3, broken: true, plain: false, layers: 1});
+});
+
+test('a watch\'s quality says its form, and half the frame rate while it skips pictures', () => {
+	const link = {role: 'watch', rate: 60, form: 3, layer: 1, layered: true, behind: [3], skipped: 9};
+	const seen = () => {
+		const {rate, form, behind, skipped} = qualityStatus(link);
+		return {rate, form, behind, skipped};
+	};
+	assert.deepEqual(seen(), {rate: 30, form: 3, behind: [3], skipped: 9});
+	// A forwarded watch resting at form 0 skips them too while it is sent the layer.
+	link.form = 0;
+	assert.equal(seen().rate, 30);
+	// At the full rate: on the world layer, at a form that skips nothing, or with nothing to skip.
+	for (const more of [{layer: 0}, {layer: 1, form: 2}, {form: 3, layered: false}]) {
+		Object.assign(link, more);
+		assert.equal(seen().rate, 60);
+	}
 });

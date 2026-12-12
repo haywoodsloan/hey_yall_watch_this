@@ -58,6 +58,14 @@ export const STRONG_SHARE = 0.5;
 export const ladder = () => ({rungs: RUNGS.map(({width, height, framerate, bitrate, codecs,
 	av1}) => ({width, height, framerate, bitrate, codecs: [...codecs],
 	strong: {codec: av1, bitrate: Math.round(bitrate * STRONG_SHARE)}}))});
+// Whether a plan may be encoded with two temporal layers (`scalabilityMode: 'L1T2'`), so a
+// viewer that cannot keep up skips every other picture: the browser encodes it so
+// (`withModes`), and not at the price of a GPU encoder, which Chromium would trade for its
+// software one when the GPU's lacks the mode: it is not the case that the GPU encodes the plan
+// (`hardware`) but not with the mode (`hardwareModes`). The sharer's computer never pays for a
+// viewer's step.
+export const layerable = (withModes, hardware, hardwareModes) =>
+	!!withModes && !(hardware && !hardwareModes);
 // The size and rate a screen is captured at for rung `index`.
 export const pickBox = (index) => {
 	const rung = rungOf(index);

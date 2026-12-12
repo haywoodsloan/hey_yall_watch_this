@@ -9,20 +9,28 @@ import {FULL, START, VIDEO, WIRE} from './state.js';
 export const readLadder = (ladder) =>
 	(ladder && Array.isArray(ladder.rungs) && ladder.rungs.length ? ladder : null);
 // A share's full layer as its worker last reported it (rung -1 without one) or a watch's shown
-// layer's frame rate, then the full-layer pictures a share lost (auto-quality.js's strain): its
-// worker's and the direct viewers' (`fanned`). Also the plan's codec, whether it is the strong
-// plan and its content hint, how many of the lost pictures the encoder was too slow for
-// (`slow`), and whether stronger compression broke for this share.
+// layer's frame rate (half while it skips droppable pictures), then the full-layer pictures a
+// share lost (auto-quality.js's strain): its worker's and the direct viewers' (`fanned`). Also
+// the plan's codec, whether it is the strong plan and its content hint, how many of the lost
+// pictures the encoder was too slow for (`slow`), whether stronger compression broke for this
+// share, whether the plan is plain only for a viewer that asked (`plain`) and its temporal
+// `layers`. A watch adds its `form` (watch.js), the forms it fell to (`behind`) and the
+// pictures it skipped.
 export const qualityStatus = (link) => {
 	const sharing = link.role === 'share', plan = sharing ? link.plan : null;
 	const lost = sharing ? (link.fullLost || 0) + (link.directLost || 0) : 0;
 	const slow = sharing ? link.fullSlow || 0 : 0, broken = !!link.strongBroken;
 	if (plan) {
 		return {rung: plan.rung, width: plan.width, height: plan.height, rate: plan.framerate, lost,
-			codec: plan.codec || '', strong: !!plan.strong, hint: plan.hint || '', slow, broken};
+			codec: plan.codec || '', strong: !!plan.strong, hint: plan.hint || '', slow, broken,
+			plain: !!plan.plain, layers: plan.layers || 1};
 	}
-	return {rung: -1, width: 0, height: 0, rate: link.role === 'watch' ? link.rate || 0 : 0, lost,
-		codec: '', strong: false, hint: '', slow, broken};
+	const status = {rung: -1, width: 0, height: 0, rate: 0, lost, codec: '', strong: false,
+		hint: '', slow, broken, plain: false, layers: 1};
+	if (link.role !== 'watch') return status;
+	const halved = (link.form === 3 || !link.form) && link.layer === 1 && link.layered;
+	return Object.assign(status, {rate: halved ? Math.round((link.rate || 0) / 2) : link.rate || 0,
+		form: link.form, behind: [...(link.behind || [])], skipped: link.skipped || 0});
 };
 // Hands a worker's relay-wire message to the direct viewers (direct.js's `fanout`), then
 // counts a share's full-layer picture that every direct full-screen viewer fell behind for: the

@@ -105,14 +105,32 @@ def test_the_page_and_the_relay_speak_the_same_media_wire() -> None:
         "AUDIO": media_relay.KIND_AUDIO,
         "LAYER": media_relay.KIND_LAYER,
     }
-    flags = {
-        name: int(value) for name, value in re.findall(r"\b(KEY|START|END|FULL) = (\d+)", state)
-    }
-    assert flags == {
+    expected = {
         "KEY": media_relay.FLAG_KEY,
         "START": media_relay.FLAG_START,
         "END": media_relay.FLAG_END,
         "FULL": media_relay.FLAG_FULL,
+        "STRONG": media_relay.FLAG_STRONG,
+        "DROPPABLE": media_relay.FLAG_DROPPABLE,
+    }
+    # The share's worker keeps its own copy of the flags it sends.
+    worker = (WEB / "engine" / "encoder.worker.js").read_text()
+    pattern = r"\b(KEY|START|END|FULL|STRONG|DROPPABLE) = (\d+)"
+    for source in (state, worker):
+        flags = {name: int(value) for name, value in re.findall(pattern, source)}
+        assert flags == expected
+    assert re.search(r"\bVIEWERS = (\d+)", worker).group(1) == str(media_relay.KIND_VIEWERS)
+    caps = dict(re.findall(r"\b(LAYERS|FORMS) = (\d+)", state))
+    assert caps == {"LAYERS": str(media_relay.CAP_LAYERS), "FORMS": str(media_relay.CAP_FORMS)}
+    asks = {
+        name: int(value)
+        for name, value in re.findall(r"\bASK_(WORLD|FULL|PLAIN|STEPPED) = (\d+)", state)
+    }
+    assert asks == {
+        "WORLD": media_relay.LAYER_WORLD,
+        "FULL": media_relay.LAYER_FULL,
+        "PLAIN": media_relay.LAYER_PLAIN,
+        "STEPPED": media_relay.LAYER_STEPPED,
     }
     # The closes that end a watch for good rather than ask it to try again.
     ending = re.search(r"\bENDING = \[([^\]]+)\]", state).group(1)

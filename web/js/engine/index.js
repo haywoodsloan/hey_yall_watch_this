@@ -10,8 +10,8 @@
 
 import {loudness} from './audio.js';
 import {
-	attach, balance, becomeLeaf, closeDirect, direct, inbound, reattach, report, serving, signals,
-	upkeep, wantsFull, watchDirect,
+	attach, balance, becomeLeaf, closeDirect, direct, inbound, namedBelow, reattach, report,
+	serving, signals, upkeep, wantsFull, watchDirect,
 } from './direct.js';
 import * as peers from './peers.js';
 import {DEFAULT, ladder} from './ladder.js';
@@ -19,10 +19,16 @@ import {qualityStatus} from './quality.js';
 import {clock, mute, regrab, requalify, share, stopShare, strengthen} from './share.js';
 import {CONFIG, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
-import {ask, decoders, opened, pictureOff, present, reclock, watch} from './watch.js';
+import {ask, decoders, opened, pictureOff, present, reclock, setPlainOnly, watch} from './watch.js';
 
 const rtc = peers.rtc;
 let strongAsked = null, strongHardAsked = null;
+// A browser that cannot decode AV1 takes every full layer in H.264 (watch.js's forms), asked
+// once as the page loads.
+if (supported && typeof VideoDecoder.isConfigSupported === 'function') {
+	VideoDecoder.isConfigSupported({codec: 'av01.0.08M.08', codedWidth: 1920, codedHeight: 1080})
+		.then((result) => { if (!result.supported) setPlainOnly(true); }, () => setPlainOnly(true));
+}
 // Whether this browser encodes the default rung's strong plan at all, or with `hardware` on a
 // GPU's encoder alone.
 const strongCheck = async (hardware) => {
@@ -109,7 +115,7 @@ export const engine = {
 			pictureOff(link, videoOff);
 			if (link.state === 'live') {
 				reclock(link);
-				ask(link, link.fullScreen || wantsFull(link));
+				ask(link, link.fullScreen, wantsFull(link), namedBelow(link));
 			}
 		}
 		if (sharing && Number.isInteger(quality)

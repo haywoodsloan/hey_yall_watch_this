@@ -12,7 +12,8 @@ import {
 import {route} from './joins.js';
 import {ensure, open, reachable, rtc} from './peers.js';
 import {
-	ACCEPTED, AUDIO, CONFIG, FULL, KEY, LAYER, LAYERS, START, VIDEO, WIRE, fail, links, supported,
+	ACCEPTED, ASK_IF, ASK_PLAIN, ASK_STEPPED, AUDIO, CONFIG, FORMS, FULL, KEY, LAYER, LAYERS, START,
+	STRONG, VIDEO, WIRE, fail, links, supported,
 } from './state.js';
 import {rescueMove} from './rescue.js';
 import {heardAbove, heardBelow, lagging, syncCaps} from './timing.js';
@@ -42,7 +43,8 @@ export const TREE = 6, TREE_ENTRY = 10, TREE_MAX = 32, TREE_MS = 1000, TREE_GAP 
 // reaches this viewer late (its own word, `lagging`) or in fits and starts (its source's word,
 // `weak`, set on the entry as the report passes up), so nobody should watch through it. A
 // source offers BALANCE (4, after LAYERS and SYNC) in ACCEPTED, a sharer MOVES (8) too, and a
-// report to a source that did not carries bit 0 alone, or no bit 6.
+// report to a source that did not carries bit 0 alone, or no bit 6. A source that offers
+// LAYERS offers FORMS (16, state.js) too.
 export const BALANCE = 4, MOVES = 8, TAKES = 1, OWN_FULL = 2, MOVABLE = 4, DIRECT_MOVE = 64;
 export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // A viewer stays weak in its source's eyes for WEAK_MS after its channel last fell behind.
@@ -101,7 +103,8 @@ export const release = (dc) => {
 	try { dc.close(); } catch (e) { /* already closed */ }
 };
 
-export const layerState = () => ({config: null, cache: [], bytes: 0, keyed: false});
+// A layer's configuration and cache, and whether that configuration carried STRONG.
+export const layerState = () => ({config: null, cache: [], bytes: 0, keyed: false, strong: false});
 export const clearLayer = (layer) => {
 	layer.cache = [];
 	layer.bytes = 0;
@@ -117,16 +120,20 @@ export const cacheIn = (layer, bytes) => {
 export const serving = (link) => link.peers ? [...link.peers.values()].filter((peer) => peer.open) : [];
 // The worker hands the page the stream only while direct viewers watch, so without any the
 // caches would go stale: they clear, as the full layer's does when nobody wants it. A
-// forwarder's own channel never stops, so its caches stay current.
+// forwarder's own channel never stops, so its caches stay current. The worker hears how many
+// direct viewers there are and how many ask for the full layer at all, in a plain codec, and
+// stepped, whenever one of those changes.
 export const refresh = (link) => {
 	if (link.role !== 'share') return;
-	const open = serving(link);
-	const viewers = open.length, full = open.filter((peer) => peer.want === 1).length;
+	const open = serving(link), count = (test) => open.filter((peer) => test(peer.want)).length;
+	const told = [open.length, count((want) => want > 0), count((want) => want >= ASK_PLAIN),
+		count((want) => want === ASK_STEPPED)];
+	const [viewers, full, plain, stepped] = told;
 	if (viewers === 0) clearLayer(link.layers[0]);
 	if (full === 0) clearLayer(link.layers[1]);
-	if (!link.worker || (viewers === link.told[0] && full === link.told[1])) return;
-	link.told = [viewers, full];
-	link.worker.postMessage({type: 'direct', viewers, full});
+	if (!link.worker || told.every((value, at) => value === link.told[at])) return;
+	link.told = told;
+	link.worker.postMessage({type: 'direct', viewers, full, plain, stepped});
 };
 // Closes a viewer's channel now, or after `delay` ms (a LEAVE on its way).
 export const dropPeer = (link, id, delay) => {
@@ -180,7 +187,7 @@ export const admit = (link, peer) => {
 	const world = link.layers[index];
 	peer.layer = peer.want = index;
 	let burst = 0;
-	const caps = (sharing || link.tree ? LAYERS | BALANCE : 0) | (sharing ? MOVES : 0)
+	const caps = (sharing || link.tree ? LAYERS | FORMS | BALANCE : 0) | (sharing ? MOVES : 0)
 		| syncCaps(link);
 	peer.caps = caps;
 	for (const bytes of [new Uint8Array([WIRE, ACCEPTED, 0, caps]), world.config,
@@ -193,15 +200,22 @@ export const admit = (link, peer) => {
 	peer.burst = burst;
 	refresh(link);
 };
-// Moves a viewer to the layer it asked for, between chunks, once that layer's cache starts at a
-// keyframe. The world cache's sound already reached it.
+// Whether a share turns a viewer away from its full layer as it is: one that asked for a plain
+// codec, while that layer is strong. A forwarder's viewers follow the layer it receives.
+export const refuses = (link, peer) => link.role === 'share' && peer.want >= ASK_PLAIN
+	&& link.layers[1].strong;
+// The layer a viewer's request puts it on, as the relay's `_target`.
+export const targetLayer = (link, peer) => (refuses(link, peer) ? 0 : peer.want ? 1 : 0);
+// Moves a viewer to the layer its request puts it on, between chunks, once that layer's cache
+// starts at a keyframe. The world cache's sound already reached it.
 export const switchPeer = (link, peer) => {
-	if (peer.want === peer.layer) return;
-	const layer = link.layers[peer.want];
+	const index = targetLayer(link, peer);
+	if (index === peer.layer) return;
+	const layer = link.layers[index];
 	if (!layer.config || !layer.keyed) return;
 	const sent = [layer.config, ...layer.cache.filter((bytes) => bytes[1] === VIDEO)];
 	for (const bytes of sent) if (!deliver(link, peer, bytes)) return;
-	peer.layer = peer.want;
+	peer.layer = index;
 	peer.waitingKey = peer.skip = false;
 	peer.burst = sent.reduce((total, bytes) => total + bytes.length, 0);
 };
@@ -212,11 +226,13 @@ export const fanout = (link, bytes) => {
 	const layer = link.layers[index];
 	if (kind === CONFIG) {
 		layer.config = bytes;
+		layer.strong = !!(flags & STRONG);
 		clearLayer(layer);
 		for (const peer of serving(link)) {
 			if (peer.layer !== index) continue;
 			peer.waitingKey = peer.skip = true;
-			deliver(link, peer, bytes);
+			// One that asked for a plain codec leaves at the next chunk instead.
+			if (!index || !refuses(link, peer)) deliver(link, peer, bytes);
 		}
 		return;
 	}
@@ -242,6 +258,11 @@ export const fanout = (link, bytes) => {
 	const most = start ? behindBytes(link, index) : 0;
 	for (const peer of serving(link)) {
 		if (peer.layer !== index) continue;
+		if (index && refuses(link, peer)) {
+			// Still on a full layer that turned strong, until it moves at a chunk's start.
+			peer.waitingKey = peer.skip = true;
+			continue;
+		}
 		if (start) {
 			const backlog = peer.dc.bufferedAmount;
 			if (backlog <= most) peer.burst = 0;
@@ -300,7 +321,9 @@ export const accepting = (link) => !link.leaf && link.reached && link.state === 
 // streams.js follows a planned move (`_on_move`), a direct watch's too, so every page
 // viewer is MOVABLE and DIRECT_MOVE.
 export const treeBytes = (link) => {
-	const own = (accepting(link) ? TAKES : 0) | (link.fullScreen ? OWN_FULL : 0) | MOVABLE
+	// Full screen counts only while the watch takes the full layer (watch.js's forms).
+	const full = link.fullScreen && link.form > 0 && !link.fullRefused;
+	const own = (accepting(link) ? TAKES : 0) | (full ? OWN_FULL : 0) | MOVABLE
 		| DIRECT_MOVE | bucket(uploadFor(link)) << UPLOAD | (lagging(link) ? WEAK : 0);
 	const bits = (link.caps & BALANCE ? BALANCE_BITS : TAKES)
 		| (link.caps & MOVES ? DIRECT_MOVE : 0);
@@ -345,11 +368,19 @@ export const report = (link) => {
 	link.reported = key;
 	link.reportedAt = now;
 };
-// A forwarder asks its own source for the full layer while any of its viewers does, so a
-// request climbs the tree; its viewers follow the layer it receives.
-export const wantsFull = (link) => !!link.tree && serving(link).some((peer) => peer.asked === 1);
-// A viewer's messages: `[WIRE, LAYER, 0, 0|1]` at most LAYER_RATE a second and its subtree
-// report at most TREE_RATE a second. Anything else sends it to the relay.
+// The highest request among the viewers a tree room's watch serves that ask for the full layer
+// (0 with none): a forwarder asks its own source for at least that, so a request climbs the
+// tree; its viewers follow the layer it receives.
+export const wantsFull = (link) => (link.tree
+	? serving(link).reduce((most, peer) => Math.max(most, peer.asked), 0) : 0);
+// The highest form any of those viewers named, asking for the layer or not (ASK_IF): what the
+// forwarder's own request is raised to while something wants the layer.
+export const namedBelow = (link) => (link.tree
+	? serving(link).reduce((most, peer) => Math.max(most, peer.named), 0) : 0);
+// A viewer's messages: `[WIRE, LAYER, 0, request]` (state.js's ASK_*; with ASK_IF it names a
+// form and asks for nothing) at most LAYER_RATE a second and its subtree report at most
+// TREE_RATE a second. Anything else sends it to the relay.
+const REQUESTS = [0, 1, ASK_PLAIN, ASK_STEPPED, ASK_IF | ASK_PLAIN, ASK_IF | ASK_STEPPED];
 export const fromViewer = (link, peer, data) => {
 	if (!peer.open) return;
 	const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : null;
@@ -370,10 +401,11 @@ export const fromViewer = (link, peer, data) => {
 		return;
 	}
 	if (!bytes || bytes.length !== 4 || bytes[0] !== WIRE || bytes[1] !== LAYER || bytes[2] !== 0
-		|| bytes[3] > 1 || ++peer.asks > LAYER_RATE) return demote(link, peer);
-	peer.asked = bytes[3];
-	if (bytes[3] === peer.want || link.role !== 'share') return;
-	peer.want = bytes[3];
+		|| !REQUESTS.includes(bytes[3]) || ++peer.asks > LAYER_RATE) return demote(link, peer);
+	peer.named = bytes[3] & ~ASK_IF;
+	peer.asked = bytes[3] & ASK_IF ? 0 : peer.named;
+	if (peer.asked === peer.want || link.role !== 'share') return;
+	peer.want = peer.asked;
 	refresh(link);
 };
 // The world layer's and the full layer's bits a second, sound included, as the sharer's worker
@@ -644,7 +676,7 @@ export const asked = (link, from, blind, held) => {
 	}
 	link.peers.set(from, {id: from, dc: null, open: false, demoted: false, want: 0, layer: 0,
 		waitingKey: true, skip: true, draining: false, burst: 0, slow: 0, window: 0, asks: 0, reports: 0,
-		asked: 0, tree: null, since: performance.now()});
+		asked: 0, named: 0, tree: null, since: performance.now()});
 	ensure(from);
 	outgoing(link, from, 'accept', {});
 };
@@ -781,7 +813,7 @@ export const direct = (sharer, forwarded, options) => {
 	Object.assign(link, {direct: true, sharer, stream: String((options && options.stream) || ''),
 		outbox: [], dc: null, attempt: 0, blind: false, answered: false, reached: false,
 		peers: new Map(), refused: new Map(),
-		layers: [layerState(), layerState()], told: [0, 0], directBytes: 0, upstream: 0,
+		layers: [layerState(), layerState()], told: [0, 0, 0, 0], directBytes: 0, upstream: 0,
 		tree: false, leaf: false, reported: '', reportedAt: -Infinity, forwarded: !!forwarded,
 		orphan: '', heardAt: now, tickedAt: now, holdSince: 0, heldAt: -Infinity, beats: false,
 		heard: -Infinity, shownStamp: -Infinity, replay: null});
@@ -872,6 +904,7 @@ export const reattach = (id, peer, forwarded) => {
 	const dc = link.dc;
 	Object.assign(link, {dc: null, sharer: peer, forwarded: !!forwarded, reached: false,
 		parts: null, accepted: false, caps: 0, asked: 0, askedAt: -1e9, holdSince: 0, beats: false,
+		strongIn: false, plainAt: 0,
 		reported: '', reportedAt: -Infinity, heardAt: performance.now(), orphan: 'moving'});
 	release(dc);
 	guard(link);

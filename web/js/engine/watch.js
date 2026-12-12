@@ -5,10 +5,11 @@ import {gauge, output} from './audio.js';
 import {replayed} from './direct.js';
 import {sealKit} from './seal.js';
 import {
-	ACCEPTED, ASK_MS, AUDIO, BAND, BUDGET, CONFIG, END, ENDING, FULL, FULL_QUEUE, KEY, LAYER,
-	LAYERS, LEAD, LEAD_MIN, MAX_BODY, OWN_HOLD, OWN_SPARE, OWN_START, OWN_STEP, OWN_WARMUP,
-	OWN_WINDOW, QUEUE, START, TRIM, VIDEO, VOICE_START, WIRE, audible, create, fail, links, running,
-	supported,
+	AAD_BITS, ACCEPTED, ASK_FULL, ASK_IF, ASK_MS, ASK_PLAIN, ASK_STEPPED, AUDIO, BAND, BUDGET,
+	CONFIG, DROPPABLE, END, ENDING, FORMS, FULL, FULL_QUEUE, KEY, LAYER, LAYERS, LEAD, LEAD_MIN,
+	MAX_BODY,
+	OWN_HOLD, OWN_SPARE, OWN_START, OWN_STEP, OWN_WARMUP, OWN_WINDOW, QUEUE, START, STRONG, TRIM,
+	VIDEO, VOICE_START, WIRE, audible, create, fail, links, running, supported,
 } from './state.js';
 import {SYNC_GIVE_UP, SYNC_STALE, SYNC_TOL} from './sync.js';
 import {syncPicture, syncSlot} from './timing.js';
@@ -18,32 +19,109 @@ import {syncPicture, syncSlot} from './timing.js';
 // that stays that late for SYNC_GIVE_UP seconds, or pictures for STALE_MS, are a slower path
 // instead, and play.
 export const STALE_MS = 3000;
-// A viewer whose decoder cannot keep up with the full layer (a strong plan's AV1 on a weak
-// computer): SLOW_TIMES full-layer pictures within SLOW_MS that find the decoder's queue full
-// refuse the layer for a rest, REST_MS the first time and twice as long each time after, up to
-// REST_MOST_MS. The watch goes back to the world layer meanwhile, and tries again after.
+// A watch takes the full layer in one of four forms, the best its computer manages: 1, as sent
+// (AV1 on a strong plan); 2, in H.264 (ASK_PLAIN); 3, in H.264 skipping every DROPPABLE
+// picture, half the frame rate (ASK_STEPPED); 0, not at all, the world layer for a rest.
+// A decoder that cannot keep up with the full layer (SLOW_TIMES full-layer pictures within
+// SLOW_MS that find its queue full) steps down: from a strong layer in AV1 to 2, else to 3, and
+// from 3 to 0, or straight to 0 from a source that does not offer FORMS. Each step down starts a
+// rest, REST_MS the first time and twice as long each time after, up to REST_MOST_MS; once it has
+// passed the watch steps up one form (0, 3, 2, 1), and again after another rest. A step up that
+// holds until the next is due halves the rest, down to REST_MS.
 export const SLOW_TIMES = 3, SLOW_MS = 10000, REST_MS = 60000, REST_MOST_MS = 480000;
-// Counts a full-layer picture the decoder had no room for at `now`; true when it refused the
-// layer.
+// A watch that asked for a plain codec and still gets a strong full layer PLAIN_WAIT_MS later has
+// a source that cannot give one (an older sharer): it goes to form 0 for a rest.
+export const PLAIN_WAIT_MS = 5000;
+// This page cannot decode AV1, asked once at load (engine/index.js) or found after two of its
+// watches fell behind on AV1 (`strikes`): no watch then asks for the full layer as sent.
+let plainOnly = false, strikes = 0;
+export const isPlainOnly = () => plainOnly;
+// The form a watch starts at, and the best it may step up to.
+const topForm = () => (plainOnly ? 2 : 1);
+export const setPlainOnly = (on) => {
+	plainOnly = !!on;
+	if (!plainOnly) return;
+	for (const link of links.values()) if (link.role === 'watch' && link.form === 1) link.form = 2;
+};
+// For tests: the page as it loaded.
+export const resetForms = () => {
+	plainOnly = false;
+	strikes = 0;
+};
+// Whether the full layer this watch decodes now is AV1, which not every browser decodes.
+const strongCodec = (link) => link.layer === 1 && link.codec === 'av01';
+// Steps a watch's form down to `form` at `now`, starting a rest; one that fell behind
+// (`behind`) notes the form it reached, for the person to be told.
+export const stepDown = (link, form, now, behind) => {
+	link.form = form;
+	link.upAt = now + link.rest;
+	link.rest = Math.min(link.rest * 2, REST_MOST_MS);
+	link.climbed = false;
+	link.slowAt = [];
+	if (behind && !link.behind.includes(form)) link.behind.push(form);
+};
+// Counts a full-layer picture the decoder had no room for at `now`; true when the watch stepped
+// down for it.
 export const slowDecode = (link, now) => {
 	const times = (link.slowAt || []).filter((at) => now - at < SLOW_MS);
 	times.push(now);
 	link.slowAt = times;
-	if (times.length < SLOW_TIMES || link.fullRefused) return false;
-	const rest = link.rest || REST_MS;
-	link.slowAt = [];
-	link.fullRefused = true;
-	link.restUntil = now + rest;
-	link.rest = Math.min(rest * 2, REST_MOST_MS);
+	if (times.length < SLOW_TIMES || link.fullRefused || !link.form) return false;
+	const forms = !!(link.caps & FORMS);
+	if (link.form === 1 && forms && strongCodec(link)) {
+		if (++strikes >= 2) setPlainOnly(true);
+		stepDown(link, 2, now, true);
+	} else stepDown(link, forms && link.form !== 3 ? 3 : 0, now, true);
 	return true;
 };
-// Lifts a rest that has passed by `now`. A layer this browser cannot decode at all
-// (`configure`) has no rest, and stays refused.
+// Steps a watch up one form once its rest has passed by `now`: 0 to 3 (to 1 from a source
+// without FORMS), 3 to 2, 2 to 1, never past `topForm`. Nothing is due at the top.
 export const rested = (link, now) => {
-	if (link.fullRefused && link.restUntil && now >= link.restUntil) {
-		link.fullRefused = false;
-		link.restUntil = 0;
+	const top = topForm();
+	if (link.form === top || !link.upAt || now < link.upAt) return;
+	if (link.climbed) link.rest = Math.max(REST_MS, link.rest / 2);
+	const next = link.form === 0 ? (link.caps & FORMS ? 3 : 1) : link.form - 1;
+	link.form = Math.max(next, top);
+	link.climbed = true;
+	link.upAt = link.form === top ? 0 : now + link.rest;
+};
+// A watch that takes the full layer only in a plain codec, asked for one at `plainAt` and still
+// gets a strong full layer PLAIN_WAIT_MS later goes to form 0. One that asked only for its
+// viewers keeps its own form.
+export const plainWait = (link, now) => {
+	if (link.form >= ASK_PLAIN && link.strongIn && link.plainAt
+		&& now - link.plainAt >= PLAIN_WAIT_MS) stepDown(link, 0, now, false);
+};
+// Whether a watch turns away a strong full layer: its own form is all that counts, so a
+// forwarder that asked for a plain codec for a viewer decodes AV1 until the plain layer comes.
+export const plainWanted = (link) => link.form !== 1;
+// Whether a watch lets go the full layer it is sent: one it refuses for good, one it rests from,
+// or a strong one while it takes the layer only in a plain codec. A forwarded watch is sent
+// whatever layer its source receives and has nothing else to show, so at form 0 it decodes that
+// as at form 3 instead.
+export const declines = (link) => !!link.fullRefused || (!link.form && !link.forwarded)
+	|| (!!link.strongIn && plainWanted(link));
+// The request a watch makes (state.js's ASK_*). `wanted` is whether its page wants the full
+// layer, `below` the highest request among the viewers it serves that ask for the layer, and
+// `named` the highest form any of them takes it in, asking for it or not. A watch that takes
+// the layer (not resting at form 0, refusing it for good, or with a full layer that stopped)
+// asks, when it or a viewer wants it, for the highest of its own form and theirs; a source
+// without FORMS is asked at most for the full layer as sent, and by a watch taking a plain codec
+// not at all. Any other watch asks for the world layer, but a forwarded one, which is sent the
+// full layer whenever another in its branch wants it, names the form it and its viewers could
+// take (ASK_IF; 3 while it rests) without asking for the layer: its source turns its own
+// request to that form only while something wants the layer, so nothing is kept up for it.
+export const request = (link, wanted, below, named = below) => {
+	const forms = !!(link.caps & FORMS), least = Math.max(below || 0, named || 0);
+	if (link.form && !link.fullRefused && !(link.noFull && link.layer) && (wanted || below)) {
+		const most = Math.max(link.form, least);
+		return forms ? most : link.form >= ASK_PLAIN ? 0 : Math.min(most, ASK_FULL);
 	}
+	if (!link.forwarded || !forms) return 0;
+	const own = link.fullRefused ? 0 : !link.form ? ASK_STEPPED
+		: link.form >= ASK_PLAIN ? link.form : 0;
+	const form = Math.max(own, least);
+	return form >= ASK_PLAIN ? ASK_IF | form : 0;
 };
 // Drops the sound a watch scheduled to play from `at` on: it is moving up to what is live.
 export const cut = (link, at) => {
@@ -252,12 +330,14 @@ export const decoders = (link) => {
 };
 // A configuration for `layer` (0 world, 1 full). Moving between layers keeps the sound, and
 // with it the clock the picture follows; a full layer without video has stopped until the
-// sharer restores it, and one this browser cannot decode (a 1440p60 rung on a weaker device)
-// is refused for good: the watch keeps its picture and asks for the world layer again. A full
-// layer's configuration that arrives while it is refused is let go, so the decoder stays on the
-// world layer; asking for the full layer again brings it back.
-export const configure = (link, body, layer) => {
-	if (layer && link.fullRefused) return;
+// sharer restores it. One this browser cannot decode is in AV1 (STRONG, or an older sharer's
+// that does not say so), and from a source that offers FORMS the page then takes the full layer
+// only in H.264; any other (a 1440p60 rung on a weaker device) is refused for good. Either way
+// the watch keeps its picture and asks again. A full layer's configuration that arrives while
+// the watch `declines` the layer is let go, so the decoder stays where it is; asking again
+// brings the layer back.
+// `strongIn` says the layer last configured is the full layer in AV1.
+export const configure = (link, body, layer, flags = 0) => {
 	let config;
 	try {
 		config = JSON.parse(new TextDecoder().decode(body));
@@ -267,6 +347,11 @@ export const configure = (link, body, layer) => {
 	const video = config.video && typeof config.video.codec === 'string'
 		? {codec: config.video.codec, codedWidth: config.video.width,
 			codedHeight: config.video.height, optimizeForLatency: true} : null;
+	if (layer || video) {
+		link.strongIn = !!layer && !!video
+			&& (!!(flags & STRONG) || video.codec.startsWith('av01'));
+	}
+	if (layer && declines(link)) return;
 	if (!layer || !video || typeof VideoDecoder.isConfigSupported !== 'function') {
 		return reconfigure(link, config, layer, video);
 	}
@@ -274,10 +359,8 @@ export const configure = (link, body, layer) => {
 		() => false).then((decodable) => {
 		if (links.get(link.id) !== link) return;
 		if (decodable) reconfigure(link, config, layer, video);
-		else {
-			link.fullRefused = true;
-			link.restUntil = 0;
-		}
+		else if (link.strongIn && link.caps & FORMS) setPlainOnly(true);
+		else link.fullRefused = true;
 	});
 };
 export const reconfigure = (link, config, layer, setup) => {
@@ -292,6 +375,8 @@ export const reconfigure = (link, config, layer, setup) => {
 	link.state = 'live';
 	const rate = setup ? Number(config.video.framerate) : 0;
 	link.rate = rate > 0 && rate <= 240 ? Math.round(rate) : 0;
+	// A full layer encoded with two temporal layers marks every other picture DROPPABLE.
+	link.layered = !!setup && layer === 1 && config.video.layers === 2;
 	if (setup) {
 		link.codec = setup.codec.split('.')[0];
 		const decoder = new VideoDecoder({
@@ -322,7 +407,7 @@ export const reconfigure = (link, config, layer, setup) => {
 };
 // An opened body: a configuration, or a sound packet or video chunk after its f64 LE stamp.
 export const handle = (link, kind, flags, plain) => {
-	if (kind === CONFIG) return configure(link, plain, flags & FULL ? 1 : 0);
+	if (kind === CONFIG) return configure(link, plain, flags & FULL ? 1 : 0, flags);
 	if (plain.length <= 8) return;
 	const stamp = new DataView(plain.buffer, plain.byteOffset, 8).getFloat64(0, true);
 	const data = plain.subarray(8);
@@ -335,10 +420,22 @@ export const handle = (link, kind, flags, plain) => {
 		return;
 	}
 	const key = !!(flags & KEY), decoder = link.videoDecoder;
-	// A refused full layer's pictures, until the relay moves the watch back.
-	if (link.fullRefused && (flags & FULL)) return;
+	// A full layer this watch does not take, until its source moves it back; a strong one it
+	// turned away leaves the next picture it decodes to start at a keyframe.
+	if (flags & FULL && declines(link)) {
+		link.needKey = true;
+		return;
+	}
 	if (!decoder || decoder.state !== 'configured' || (link.needKey && !key)) return;
-	if (decoder.decodeQueueSize > 8) {
+	// At form 3 (and at form 0, for a forwarded watch sent the full layer all the same) a
+	// picture nothing refers to is skipped before it costs the decoder anything.
+	if (flags & DROPPABLE && link.layer && (link.form === ASK_STEPPED || !link.form)) {
+		link.skipped++;
+		return;
+	}
+	// A test makes the decoder look busier than it is by `__hywtMediaDecodeQueue` pictures.
+	const queued = decoder.decodeQueueSize + (Number(globalThis.__hywtMediaDecodeQueue) || 0);
+	if (queued > 8) {
 		link.needKey = true;
 		if (flags & FULL) slowDecode(link, performance.now());
 		return;
@@ -356,7 +453,7 @@ export const opened = (link, kind, flags, body) => {
 		return;
 	}
 	if (kind === CONFIG) link.stash[flags & FULL ? 1 : 0] = null;
-	const aad = new Uint8Array([WIRE, kind, flags]);
+	const aad = new Uint8Array([WIRE, kind, flags & AAD_BITS]);
 	link.opening = link.opening.then(() => link.kit.open(body, aad)).then((plain) => {
 		if (links.get(link.id) !== link || (link.state !== 'connecting' && link.state !== 'live')) {
 			return;
@@ -380,7 +477,7 @@ export const receive = (link, bytes) => {
 		link.parts = [bytes.subarray(3)];
 		link.partBytes = bytes.length - 3;
 		link.partKind = kind;
-		link.partFlags = flags & (KEY | FULL);
+		link.partFlags = flags & (AAD_BITS | STRONG | DROPPABLE);
 	} else if (link.parts && kind === link.partKind
 		&& link.partBytes + bytes.length - 3 <= MAX_BODY) {
 		link.parts.push(bytes.subarray(3));
@@ -409,9 +506,9 @@ export const watcher = (options) => {
 		kit: sealKit(), stash: [null, null], opening: Promise.resolve(),
 		needKey: true, videoDecoder: null, audioDecoder: null, anchor: null, next: null,
 		gain: null, gauge: null, canvas: null, context: null, clock: '', uploaded: 0, caps: 0,
-		asked: 0,
-		askedAt: -1e9, noFull: false, fullRefused: false, slowAt: [], rest: REST_MS, restUntil: 0,
-		audioKey: '', epoch: null,
+		asked: 0, askedAt: -1e9, noFull: false, fullRefused: false, slowAt: [], rest: REST_MS,
+		form: topForm(), upAt: 0, climbed: false, behind: [], plainAt: 0,
+		strongIn: false, layered: false, skipped: 0, forwarded: false, audioKey: '', epoch: null,
 		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false,
 		sounds: [], missed: null, staleAt: null});
 	return link;
@@ -441,19 +538,28 @@ export const watch = (url, ticket, options) => {
 	};
 	return link.id;
 };
-// Asks the sharer for the layer the page wants, over the relay or a direct channel, at most
-// every ASK_MS, and only one that has layers. A full layer that stopped sending pictures is
-// left for the world layer, then asked for again: the relay moves the watch back only once
-// the sharer restores it (a new keyframe). One this browser cannot decode stays refused; one
-// its decoder could not keep up with is asked for again once its rest is over.
-export const ask = (link, layer) => {
-	const now = performance.now();
+// Asks the source for the `request` this watch makes (`wanted`, whether the page wants the full
+// layer, `below`, its viewers' highest request, and `named`, the highest form they take), over
+// the relay or a direct channel, at
+// most every ASK_MS, and only a source that has layers. A full layer that stopped sending
+// pictures is left for the world layer, then asked for again: the relay moves the watch back
+// only once the sharer restores it (a new keyframe). One this browser cannot decode stays
+// refused; one its decoder could not keep up with is asked for again in a lower form, and in a
+// higher one after each rest.
+export const ask = (link, wanted, below, named = below, now = performance.now()) => {
 	rested(link, now);
-	const want = layer && !link.fullRefused && !(link.noFull && link.layer) ? 1 : 0;
+	plainWait(link, now);
 	const out = link.ws && link.ws.readyState === 1 ? link.ws
 		: link.dc && link.dc.readyState === 'open' ? link.dc : null;
+	// The relay takes no ASK_IF: only a forwarder is ever sent one.
+	const made = request(link, wanted, below, named);
+	const want = out === link.ws && made & ASK_IF ? 0 : made;
 	if (want === link.asked || now - link.askedAt < ASK_MS || !link.accepted
 		|| !(link.caps & LAYERS) || !out) return;
+	// `plainAt` is when the watch began asking for the layer in a plain codec, for `plainWait`.
+	const plain = (value) => value >= ASK_PLAIN && !(value & ASK_IF);
+	if (!plain(want)) link.plainAt = 0;
+	else if (!plain(link.asked)) link.plainAt = now;
 	link.asked = want;
 	link.askedAt = now;
 	try {

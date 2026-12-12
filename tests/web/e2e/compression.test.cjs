@@ -5,8 +5,9 @@
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
-const {asFirefox, create, join, launch, person, pictured, room, sleep, startServer, watches} =
-	require('./helpers.cjs');
+const {
+	asFirefox, create, join, launch, person, pictured, room, sleep, startServer, watches, watching,
+} = require('./helpers.cjs');
 
 let server, browser;
 const open = [];
@@ -145,14 +146,6 @@ const sharing = async ({sharerInit = '', viewerInit, ready} = {}) => {
 // Turns stronger compression on or off, as the switch in Settings does.
 const strongly = (page, on) => page.evaluate((value) =>
 	window.__hywtTest.room().setStrongCompression(value), on);
-// Waits until `read` (run in the page, and may be async) gives true. Playwright's own wait
-// takes a promise for a true answer, so an async check needs this.
-const until = async (page, read) => {
-	for (const end = Date.now() + 30000; Date.now() < end; await sleep(50)) {
-		if (await page.evaluate(read)) return;
-	}
-	assert.fail('timed out waiting in the page');
-};
 const NOTE = 'Sends your screen as AV1 at about half the bitrate.';
 const WARNING = 'No GPU encoder for AV1 on this computer, so the CPU will encode it. '
 	+ 'Expect high CPU use at 1080p and up.';
@@ -221,33 +214,161 @@ scene('a page of text is hinted as text, and as motion once it turns busy', asyn
 	assert.ok(await pictured(ben.page, 'Ana'));
 });
 
-scene('a viewer that cannot decode AV1 keeps the world layer', async () => {
-	const {ana, ben} = await sharing({
-		ready: (page) => strongly(page, true),
-		viewerInit: () => {
-			const real = VideoDecoder.isConfigSupported.bind(VideoDecoder);
-			VideoDecoder.isConfigSupported = (config) => (String(config.codec).startsWith('av01')
-				? Promise.resolve({supported: false, config}) : real(config));
-		},
-	});
-	await ana.page.waitForFunction(() => {
-		const share = window.__hywtTest.room().streams.shares.get('screen');
-		return !!share.stats && share.stats.quality.codec === 'av01';
-	});
-	await until(ben.page, async () => {
-		const {links} = await import('/js/engine/state.js');
-		const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
-		const link = links.get(watcher.link);
-		return !!link && link.fullRefused && watcher.stats.layer === 0
-			&& watcher.canvas.width === 960;
-	});
-	const then = await seen(ben.page);
-	await sleep(2000);
-	const now = await seen(ben.page);
-	assert.deepEqual([now.codec, now.layer, now.width, now.refused], ['avc1', 0, 960, true]);
-	assert.ok(now.frames > then.frames + 20, 'the world layer keeps playing');
-	assert.ok(await pictured(ben.page, 'Ana'));
+// A viewer's browser that cannot decode AV1, as the page asks it (engine/index.js) and as a
+// watch asks of each configuration.
+const noAv1 = () => {
+	const real = VideoDecoder.isConfigSupported.bind(VideoDecoder);
+	VideoDecoder.isConfigSupported = (config) => (String(config.codec).startsWith('av01')
+		? Promise.resolve({supported: false, config}) : real(config));
+};
+// Notes every notice the room gives this page in `__hywtNotes`, from now on.
+const noting = (page) => page.evaluate(() => {
+	const room = window.__hywtTest.room(), told = room.onNotice;
+	window.__hywtNotes = [];
+	room.onNotice = (text) => {
+		window.__hywtNotes.push(text);
+		told(text);
+	};
 });
+const notes = (page) => page.evaluate(() => window.__hywtNotes);
+// Waits until the sharer's full layer is planned in `codec`, with `plain` as given.
+const planned = (page, codec, plain, timeout) => page.waitForFunction(([wanted, held]) => {
+	const share = window.__hywtTest.room().streams.shares.get('screen');
+	return !!share.stats && share.stats.quality.codec === wanted
+		&& share.stats.quality.plain === held;
+}, [codec, plain], {timeout});
+const PLAIN_NOTE = 'A viewer cannot play AV1, so your screen is going out as H.264 while they '
+	+ 'watch it large.';
+
+for (const path of ['relay', 'direct']) {
+	scene(`a viewer that cannot decode AV1 gets H.264 for everyone while it watches (${path})`,
+		async () => {
+			const {ana, ben} = await sharing({
+				ready: async (page) => {
+					await noting(page);
+					await strongly(page, true);
+				},
+				viewerInit: path === 'relay'
+					? `delete window.RTCPeerConnection;\n(${noAv1})();` : noAv1,
+			});
+			const cy = await visit({hash: await room(ana.page, () =>
+				window.__hywtTest.room().code), viewport: {width: 1920, height: 1200}});
+			await join(cy.page, 'Cy');
+			await watches(cy.page, 'Ana');
+			assert.equal((await watching(ben.page, 'Ana')).path, path);
+			// Both large, both on the full layer in H.264, and the sharer told once why.
+			await planned(ana.page, 'avc1', true, 30000);
+			await showing(ben.page, 'avc1', 30000);
+			await showing(cy.page, 'avc1', 30000);
+			assert.ok(await pictured(ben.page, 'Ana'));
+			assert.ok(await pictured(cy.page, 'Ana'));
+			const before = await sent(ana.page);
+			assert.deepEqual([before.strong, before.plain, before.width], [false, true, 1280]);
+			// Its tile shrinks to the world layer's size: AV1 again within the hold.
+			await ben.page.setViewportSize({width: 640, height: 480});
+			await planned(ana.page, 'av01', false, 30000);
+			await showing(cy.page, 'av01', 30000);
+			assert.ok(await pictured(cy.page, 'Ana'));
+			assert.equal((await notes(ana.page)).filter((text) => text === PLAIN_NOTE).length, 1);
+		});
+}
+
+scene('a forwarded viewer that cannot decode AV1 gets H.264 only while its branch watches large',
+	async () => {
+		// One direct viewer each, so Cy watches Ana through Ben and is sent whatever Ben is.
+		const limit = 'window.__hywtMediaDirectLimit = 1;', small = {width: 640, height: 480};
+		const ana = await visit({init: `(${fakeScreen})();\n${limit}`});
+		const code = await create(ana.page, 'Ana');
+		await ana.page.selectOption('#tool-quality', {label: '720p · 30 fps'});
+		await strongly(ana.page, true);
+		await ana.page.click('#tool-screen');
+		const ben = await visit({hash: code, viewport: small, init: limit});
+		await join(ben.page, 'Ben');
+		await watches(ben.page, 'Ana', 'screen', 'direct');
+		const cy = await visit({hash: code, viewport: small, init: `${limit}\n(${noAv1})();`});
+		await join(cy.page, 'Cy');
+		await watches(cy.page, 'Ana', 'screen', 'forwarded');
+		// Nobody watches large: Cy only names the form it could take, and the plan stays AV1.
+		await sleep(3000);
+		const idle = await sent(ana.page);
+		assert.deepEqual([idle.codec, idle.plain], ['av01', false]);
+		// Ben watches large: his request is raised to the form Cy named, so both get H.264 and
+		// Cy never sees AV1 it cannot decode.
+		await ben.page.setViewportSize({width: 1920, height: 1200});
+		await planned(ana.page, 'avc1', true, 30000);
+		await showing(ben.page, 'avc1', 30000);
+		await showing(cy.page, 'avc1', 30000);
+		assert.ok(await pictured(cy.page, 'Ana'));
+		// Ben's tile shrinks: nothing keeps the large picture up for Cy, and it is AV1 again
+		// once the hold runs out, with Cy back on the world layer.
+		await ben.page.setViewportSize(small);
+		await planned(ana.page, 'av01', false, 30000);
+		await cy.page.waitForFunction(() => {
+			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+			return watcher.live && watcher.stats.layer === 0;
+		}, null, {timeout: 30000});
+		const then = await watching(cy.page, 'Ana');
+		await sleep(2000);
+		const now = await watching(cy.page, 'Ana');
+		assert.ok(now.frames > then.frames + 10, 'its picture keeps moving');
+		assert.equal((await sent(ana.page)).codec, 'av01');
+	});
+
+// The watch's form on a viewer's page, the pictures it skipped and how many it showed.
+const form = (page) => page.evaluate(() => {
+	const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+	const quality = watcher && watcher.stats && watcher.stats.quality;
+	return quality ? {form: quality.form, skipped: quality.skipped, rate: quality.rate,
+		frames: watcher.stats.frames, layer: watcher.stats.layer, codec: watcher.stats.codec} : null;
+});
+// Makes the viewer's decoder look busy until its watch reaches `wanted`, then lets it be.
+const strain = async (page, wanted) => {
+	await page.evaluate(() => { window.__hywtMediaDecodeQueue = 100; });
+	await page.waitForFunction((goal) => {
+		const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+		return !!watcher && !!watcher.stats && watcher.stats.quality.form === goal;
+	}, wanted, {timeout: 30000});
+	await page.evaluate(() => { window.__hywtMediaDecodeQueue = 0; });
+};
+
+scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then to 540p',
+	async () => {
+		const {ana, ben} = await sharing({ready: (page) => strongly(page, true)});
+		await showing(ben.page, 'av01', 30000);
+		await noting(ben.page);
+		// Behind on AV1: H.264 at the same size and rate, which the sharer sends at once.
+		await strain(ben.page, 2);
+		await planned(ana.page, 'avc1', true, 30000);
+		await showing(ben.page, 'avc1', 30000);
+		assert.equal((await sent(ana.page)).layers, 1);
+		// Behind on H.264: two temporal layers, and the viewer skips every other picture.
+		await strain(ben.page, 3);
+		await ana.page.waitForFunction(() => window.__hywtTest.room().streams.shares.get('screen')
+			.stats.quality.layers === 2, null, {timeout: 30000});
+		await ben.page.waitForFunction(() => {
+			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+			return watcher.stats.quality.skipped > 20;
+		}, null, {timeout: 30000});
+		const then = await form(ben.page);
+		await sleep(2000);
+		const now = await form(ben.page);
+		assert.deepEqual([now.form, now.layer, now.codec, now.rate], [3, 1, 'avc1', 15]);
+		assert.ok(now.skipped > then.skipped + 10, 'it keeps skipping');
+		assert.ok(now.frames > then.frames + 10, 'its picture keeps moving');
+		assert.ok(await pictured(ben.page, 'Ana'));
+		// Behind at half the rate: the world layer for a rest.
+		await strain(ben.page, 0);
+		await ben.page.waitForFunction(() => {
+			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+			return watcher.stats.layer === 0 && watcher.canvas.width === 960;
+		}, null, {timeout: 30000});
+		assert.ok(await pictured(ben.page, 'Ana'));
+		const told = await notes(ben.page);
+		assert.deepEqual(told.filter((text) => text.startsWith('This computer could not keep up')),
+			['This computer could not keep up with Ana\'s screen, so it is showing at half the '
+				+ 'frame rate.',
+			'This computer could not keep up with Ana\'s screen, so it is showing at 540p.']);
+	});
 
 scene('a sharer whose browser cannot encode AV1 shares as before with the setting on', async () => {
 	const {ana, ben} = await sharing({sharerInit: `

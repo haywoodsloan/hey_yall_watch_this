@@ -4,11 +4,15 @@
 // Ported from Untitled Friends Game (scripts/media/web_media_worker_js.gd).
 
 import {ContentSense, flatBlocks} from './content.js';
+import {layerable} from './ladder.js';
 import {sealKit} from './seal.js';
 
 const kit = sealKit();
 const WIRE = 2, ACCEPTED = 0, CONFIG = 1, VIDEO = 2, AUDIO = 3, VIEWERS = 4;
-const KEY = 1, START = 2, END = 4, FULL = 8;
+// STRONG goes on a strong plan's full configuration and DROPPABLE on every message of a
+// full-layer picture no other refers to; the additional data sealed with a body is the KEY and
+// FULL bits alone, so a viewer that knows neither still opens it.
+const KEY = 1, START = 2, END = 4, FULL = 8, STRONG = 16, DROPPABLE = 32;
 // A chunk goes out in messages of at most MAX bytes: small enough that a voice on the same
 // connection, which takes its turn between messages, never waits long behind a big picture
 // (the relay takes up to 64 KB a message).
@@ -26,8 +30,34 @@ const ENDING_CODES = [1000, 1001, 4106, 4107];
 let ws = null, state = 'connecting', error = '', code = 0, viewers = 0, live = false;
 // `viewers` watch through the relay, `peers` over the page's direct channels; the relay gets
 // a body only while it has viewers, the page only while it has peers, and both every
-// configuration. `worldConfig` is the world layer's last, as sent.
-let peers = 0, relayFull = 0, peersFull = 0, worldConfig = null;
+// configuration. `relayCounts` and `peerCounts` are each path's requests: {full, plain,
+// stepped}. `worldConfig` is the world layer's last, as sent.
+let peers = 0, worldConfig = null;
+let relayCounts = {full: 0, plain: 0, stepped: 0}, peerCounts = {full: 0, plain: 0, stepped: 0};
+// While any viewer asks for the full layer in a plain codec (`plain`), and for FORM_HOLD_MS
+// after the last stops, the full layer is planned without AV1, so every viewer can decode it;
+// while any asks for it stepped (`stepped`), and as long after, a plan that is not AV1 is
+// encoded with two temporal layers where it can be (`temporal`). The plan is made again when
+// the first asks and when a hold runs out. `until` is when a hold ends once nobody asks.
+const FORM_HOLD_MS = 10000;
+const holds = {plain: {count: 0, until: 0, timer: 0}, stepped: {count: 0, until: 0, timer: 0}};
+const holding = (name) => holds[name].count > 0 || performance.now() < holds[name].until;
+const hold = (name, count) => {
+	const form = holds[name], was = form.count;
+	form.count = count;
+	if (count > 0 && was === 0) {
+		clearTimeout(form.timer);
+		form.until = 0;
+		choose(asked);
+	} else if (count === 0 && was > 0) {
+		form.until = performance.now() + FORM_HOLD_MS;
+		// The timer ends the hold itself: one that fires a moment early must not find it held.
+		form.timer = setTimeout(() => {
+			form.until = 0;
+			choose(asked);
+		}, FORM_HOLD_MS);
+	}
+};
 let video = null, audio = null, videoSetup = null, audioSetup = null, codec = '';
 let videoName = '', frames = 0, packets = 0, sent = 0, sinceKey = 0, wantKey = true;
 let quiet = 0;
@@ -76,13 +106,15 @@ const REFRESH_MS = 500;
 const making = [0, 0], nextAt = [-Infinity, -Infinity];
 // The full layer's plan as the page reads it: the rung, the size sent, the frame rate now,
 // and whether it repeats the world layer.
-// Also its bits a second and codec (the world layer's when it repeats that layer), and whether
-// it is the strong plan, with that plan's content hint.
+// Also its bits a second and codec (the world layer's when it repeats that layer), whether
+// it is the strong plan, with that plan's content hint, and whether it would have been strong
+// but for a viewer asking for a plain codec.
 const plan = () => (fullSetup && fullState !== 'broken' ? {rung: fullSetup.rung,
 	width: fullSetup.width, height: fullSetup.height, framerate: rates(FULL)[1],
 	alias: fullSetup.alias, bitrate: rates(FULL)[0],
 	codec: ((fullState === 'ready' ? fullName : fullSetup.codecs[0]) || '').split('.')[0],
-	strong: !!fullSetup.strong, hint: fullSetup.hint || ''} : null);
+	strong: !!fullSetup.strong, hint: fullSetup.hint || '', plain: !!fullSetup.plain,
+	layers: fullSetup.layers || 1} : null);
 const report = () => postMessage({type: 'status', state, error, code, viewers, frames,
 	audio: packets, bytes: sent, codec, full: fullState === 'ready' && fullViewers > 0,
 	fullFrames, fullLost, fullSlow, strongBroken, plan: plan()});
@@ -93,6 +125,7 @@ const finish = (last, reason) => {
 	live = false;
 	clearInterval(timer);
 	clearTimeout(switching);
+	for (const form of Object.values(holds)) clearTimeout(form.timer);
 	if (trackReader) trackReader.cancel().catch(() => {});
 	if (held) held.close();
 	held = null;
@@ -125,7 +158,7 @@ const post = (kind, flags, plain) => {
 			const out = new Uint8Array(3 + length);
 			out[0] = WIRE;
 			out[1] = kind;
-			out[2] = (flags & FULL) | (offset === 0 ? START | (flags & KEY) : 0)
+			out[2] = (flags & (FULL | STRONG | DROPPABLE)) | (offset === 0 ? START | (flags & KEY) : 0)
 				| (offset + length >= body.length ? END : 0);
 			out.set(body.subarray(offset, offset + length), 3);
 			if (kind === CONFIG && !(flags & FULL)) worldConfig = out;
@@ -138,11 +171,11 @@ const post = (kind, flags, plain) => {
 		} while (offset < body.length);
 	}, () => { sealing -= plain.length; });
 };
-// Who watches: `relay` viewers (`relayWanting` of them the full layer) and `direct` peers
-// (`directWanting`). A new viewer on either path needs a keyframe, and more full-layer
-// viewers a full one, at most once a second.
-const audience = (relay, relayWanting, direct, directWanting) => {
-	const wanting = relayWanting + directWanting, now = performance.now();
+// Who watches: `relay` viewers and `direct` peers, with each path's requests (`relayAsks` and
+// `directAsks`: how many want the full layer, in a plain codec, and stepped). A new viewer on
+// either path needs a keyframe, and more full-layer viewers a full one, at most once a second.
+const audience = (relay, relayAsks, direct, directAsks) => {
+	const wanting = relayAsks.full + directAsks.full, now = performance.now();
 	if (relay > viewers || direct > peers) wantKey = true;
 	if (wanting > fullViewers && (fullViewers === 0 || now - fullAsked >= 1000)) {
 		fullWantKey = true;
@@ -155,10 +188,12 @@ const audience = (relay, relayWanting, direct, directWanting) => {
 		sent += worldConfig.byteLength;
 	}
 	viewers = relay;
-	relayFull = relayWanting;
+	relayCounts = relayAsks;
 	peers = direct;
-	peersFull = directWanting;
+	peerCounts = directAsks;
 	fullViewers = wanting;
+	hold('plain', relayAsks.plain + directAsks.plain);
+	hold('stepped', relayAsks.stepped + directAsks.stepped);
 	if (live && fullViewers > 0 && fullSetup && fullState === 'off') setupFull();
 };
 // `layer` is FULL for the full layer's video, else 0.
@@ -189,6 +224,15 @@ const encoderConfig = (name, setup) => {
 	const config = Object.assign({codec: name, latencyMode: 'realtime'}, setup);
 	if (name.startsWith('avc1')) config.avc = {format: 'annexb'};
 	return config;
+};
+// Whether `config` can be encoded with two temporal layers, and not at the price of a GPU
+// encoder (ladder.js's `layerable`). An AV1 plan is never layered: AV1 so encoded overshoots its
+// bitrate by a fifth to a half.
+const temporal = async (config) => {
+	const hardware = Object.assign({}, config, {hardwareAcceleration: 'prefer-hardware'});
+	return layerable(await supports(Object.assign({}, config, {scalabilityMode: 'L1T2'})),
+		await supports(hardware),
+		await supports(Object.assign({}, hardware, {scalabilityMode: 'L1T2'})));
 };
 // The first of `codecs` the browser encodes `setup` with, configured: [encoder, codec].
 const encoderFor = async (codecs, setup, output, failed) => {
@@ -221,12 +265,17 @@ const setupVideo = async (width, height) => {
 	codec = name.split('.')[0];
 	return !!encoder;
 };
-// A layer's configuration: its video at its nominal frame rate, the sound both layers
-// share, and the wall clock at timestamp 0.
+// A layer's configuration: its video at its nominal frame rate (and `layers: 2` when encoded
+// with two temporal layers), the sound both layers share, and the wall clock at timestamp 0. A
+// strong plan's carries STRONG.
 const sendConfig = (name, size, layer) => {
-	const framerate = layer === FULL && size && !size.alias ? size.framerate : WORLD_RATE;
-	post(CONFIG, layer, new TextEncoder().encode(JSON.stringify({
-		video: size && {codec: name, width: size.width, height: size.height, framerate},
+	const full = layer === FULL && !!size;
+	const framerate = full && !size.alias ? size.framerate : WORLD_RATE;
+	const video = size && {codec: name, width: size.width, height: size.height, framerate};
+	if (video && full && size.layers === 2) video.layers = 2;
+	const flags = layer | (full && size.strong ? STRONG : 0);
+	post(CONFIG, flags, new TextEncoder().encode(JSON.stringify({
+		video,
 		audio: audioSetup && {codec: 'opus', sampleRate: audioSetup.sampleRate,
 			numberOfChannels: 2},
 		epoch,
@@ -298,14 +347,15 @@ const whole = (size) => !!box
 // With stronger compression on, a rung that would not repeat the world layer is planned in AV1
 // at its strong bits, hinted with what the picture shows, where the browser can encode that;
 // otherwise as without it, and those plans never carry a hint (H.264 given one ignores its
-// bitrate).
+// bitrate). While a viewer asks for a plain codec (`holding`) it plans as without the setting,
+// noting `plain` where the strong plan would have run.
 const resolve = async (from, size) => {
 	const small = whole(size);
 	for (let index = Math.max(0, from); index < ladder.rungs.length; index++) {
 		const rung = ladder.rungs[index];
 		const [width, height] = fit(size.width, size.height, rung.width, rung.height);
 		const setup = {rung: index, alias: false, width, height, framerate: rung.framerate,
-			bitrate: rung.bitrate, codecs: [], strong: false, hint: ''};
+			bitrate: rung.bitrate, codecs: [], strong: false, hint: '', plain: false, layers: 1};
 		if (width <= videoSetup.width && height <= videoSetup.height
 			&& (rung.framerate <= WORLD_RATE || small)) {
 			return Object.assign(setup, {alias: true, width: videoSetup.width,
@@ -316,15 +366,19 @@ const resolve = async (from, size) => {
 			const config = encoderConfig(rung.strong.codec, {width, height,
 				bitrate: rung.strong.bitrate, framerate: rung.framerate, contentHint: hint});
 			if (await supports(config)) {
-				return Object.assign(setup, {bitrate: rung.strong.bitrate,
-					codecs: [rung.strong.codec], strong: true, hint});
+				if (holding('plain')) setup.plain = true;
+				else {
+					return Object.assign(setup, {bitrate: rung.strong.bitrate,
+						codecs: [rung.strong.codec], strong: true, hint});
+				}
 			}
 		}
 		for (let at = 0; at < rung.codecs.length; at++) {
 			const config = encoderConfig(rung.codecs[at],
 				{width, height, bitrate: rung.bitrate, framerate: rung.framerate});
 			if (await supports(config)) {
-				return Object.assign(setup, {codecs: rung.codecs.slice(at)});
+				const layers = holding('stepped') && await temporal(config) ? 2 : 1;
+				return Object.assign(setup, {codecs: rung.codecs.slice(at), layers});
 			}
 		}
 	}
@@ -380,11 +434,15 @@ const setupFull = async () => {
 	const [bitrate, framerate] = rates(FULL);
 	const config = {width: setup.width, height: setup.height, bitrate, framerate};
 	if (setup.strong) config.contentHint = setup.hint;
+	if (setup.layers === 2) config.scalabilityMode = 'L1T2';
 	const [encoder, name] = await encoderFor(setup.codecs, config,
-		(encoded) => {
+		(encoded, metadata) => {
 			if (gen !== fullGen) return;
 			fullFrames++;
-			chunk(VIDEO, encoded.type === 'key', encoded.timestamp, encoded, FULL);
+			// A layered plan's pictures above the base layer are ones no other refers to.
+			const key = encoded.type === 'key', svc = metadata && metadata.svc;
+			const droppable = setup.layers === 2 && !key && !!svc && svc.temporalLayerId > 0;
+			chunk(VIDEO, key, encoded.timestamp, encoded, FULL | (droppable ? DROPPABLE : 0));
 		}, () => {
 			if (gen === fullGen) giveWay(setup);
 		});
@@ -606,9 +664,11 @@ const connect = (url, ticket) => {
 			accepted = true;
 			begin();
 		} else if (bytes[1] === VIEWERS && bytes.length >= 5) {
-			const count = bytes[3] | (bytes[4] << 8);
-			const wanting = bytes.length >= 7 ? bytes[5] | (bytes[6] << 8) : 0;
-			audience(count, wanting, peers, peersFull);
+			// The viewers, then those asking for the full layer, in a plain codec, and stepped;
+			// a count the relay does not send is 0.
+			const count = (at) => (bytes.length >= at + 2 ? bytes[at] | (bytes[at + 1] << 8) : 0);
+			audience(count(3), {full: count(5), plain: count(7), stepped: count(9)}, peers,
+				peerCounts);
 		}
 		report();
 	};
@@ -676,7 +736,8 @@ onmessage = async (event) => {
 	} else if (message.type === 'keys') {
 		rekey(message.list, message.current);
 	} else if (message.type === 'direct') {
-		audience(viewers, relayFull, message.viewers | 0, message.full | 0);
+		audience(viewers, relayCounts, message.viewers | 0, {full: message.full | 0,
+			plain: message.plain | 0, stepped: message.stepped | 0});
 		report();
 	} else if (message.type === 'stop') {
 		finish('ended', '');

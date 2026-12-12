@@ -13,7 +13,20 @@ export const supported = !!subtle && [
 	'AudioWorkletNode', 'MessageChannel',
 ].every((name) => typeof globalThis[name] === 'function');
 export const WIRE = 2, ACCEPTED = 0, CONFIG = 1, VIDEO = 2, AUDIO = 3, LAYER = 5;
-export const KEY = 1, START = 2, END = 4, FULL = 8, LAYERS = 1;
+// STRONG marks a full layer's configuration whose video not every browser decodes (AV1), and
+// DROPPABLE every message of a full-layer picture no other refers to; neither is in a body's
+// additional data, which is the KEY and FULL bits alone (`AAD_BITS`).
+export const KEY = 1, START = 2, END = 4, FULL = 8, STRONG = 16, DROPPABLE = 32;
+export const AAD_BITS = KEY | FULL;
+// A source's capabilities in ACCEPTED: LAYERS, it sends the full layer; FORMS, it takes the
+// ASK_PLAIN and ASK_STEPPED requests.
+export const LAYERS = 1, FORMS = 16;
+// A viewer's LAYER requests: the world layer, the full layer as sent, the full layer only in a
+// codec every browser decodes, and that with pictures it may drop. To a forwarder, whose viewers
+// get whatever layer it receives, ASK_IF with ASK_PLAIN or ASK_STEPPED names the form a viewer
+// takes the full layer in without asking for the layer: it is never sent to a sharer or the
+// relay.
+export const ASK_WORLD = 0, ASK_FULL = 1, ASK_PLAIN = 2, ASK_STEPPED = 3, ASK_IF = 4;
 // Decoded frames wait out the sound's lead, or in step the room's delay of up to 0.5 s
 // (sync.js's SYNC_MAX_MS): 15 frames at 30 a second, 30 at 60, so the queues hold more.
 export const LEAD = 0.3, TRIM = 0.005, BAND = 0.08, QUEUE = 16, FULL_QUEUE = 32, ASK_MS = 300;

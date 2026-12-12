@@ -140,7 +140,7 @@ export const share = (item, url, ticket, options) => {
 	}
 	Object.assign(link, {worker, item, tap: null, frameHandle: 0, shown: -1, flight: 0,
 		fullShown: -1, fullFlight: 0, outbox: [], peers: new Map(), refused: new Map(),
-		layers: [layerState(), layerState()], told: [0, 0], directBytes: 0,
+		layers: [layerState(), layerState()], told: [0, 0, 0, 0], directBytes: 0,
 		ladder: readLadder(settings.ladder), quality: -1, choice: -1, qualityToken: 0,
 		requalified: Promise.resolve(), plan: null,
 		picture: false, voice: !!settings.voice, muted: !!settings.muted, grab: null,

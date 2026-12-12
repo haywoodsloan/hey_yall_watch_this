@@ -18,13 +18,21 @@ message, FLAG_END its last, and FLAG_KEY on the first a video keyframe). The rel
 them verbatim and reads nothing past the header: since wire version 2 their bodies are sealed
 end to end (AES-256-GCM under keys the room's members exchange among themselves), so the relay
 could not read them anyway, and a version 1 message is refused. It sends KIND_ACCEPTED, whose
-fourth byte holds CAP_* bits, once a ticket is redeemed, and KIND_VIEWERS (u16 LE viewers, then
-u16 LE of them wanting the full layer) to a sharer whenever its audience changes.
+fourth byte holds CAP_* bits, once a ticket is redeemed, and KIND_VIEWERS to a sharer whenever
+its audience changes: u16 LE viewers, then u16 LE counts of the requests of 1 or more (the full
+layer), 2 or more (in a plain codec) and exactly 3 (stepped); an older sharer reads the first
+two.
 
 Video comes in two layers: the world layer every viewer starts on, and a full layer
 (FLAG_FULL on its KIND_CONFIG and KIND_VIDEO messages) a sharer sends while anyone wants it.
-A viewer's only message is KIND_LAYER, ``[2][5][0][u8 layer]``, choosing LAYER_WORLD or
-LAYER_FULL; it moves at the next chunk once that layer's cache holds a keyframe, getting the
+A viewer's only message is KIND_LAYER, ``[2][5][0][u8 request]``: LAYER_WORLD, LAYER_FULL,
+LAYER_PLAIN (the full layer only in a codec every browser decodes) or LAYER_STEPPED (as plain,
+and with pictures it may drop). FLAG_STRONG on the full layer's KIND_CONFIG says its video is in
+a codec not every browser decodes (AV1); a viewer asking plain or stepped is not moved onto such
+a layer and leaves one that turns strong, and is moved onto it again once a plain configuration
+keys. FLAG_DROPPABLE on every message of a full-layer video chunk that is not a keyframe says no
+other picture refers to it. Neither flag is in a body's additional data, which stays the KEY and
+FULL bits. A viewer moves at the next chunk once its layer's cache holds a keyframe, getting the
 layer's configuration and cached video. Audio belongs to no layer and reaches every viewer.
 Once no viewer wants the full layer its cache is dropped, so the next request waits for the
 sharer's next full keyframe instead of starting from stale pictures.
@@ -65,11 +73,20 @@ FLAG_KEY: int = 1
 FLAG_START: int = 2
 FLAG_END: int = 4
 FLAG_FULL: int = 8
+# On the full layer's KIND_CONFIG: its video is in a codec not every browser decodes (AV1).
+FLAG_STRONG: int = 16
+# On every message of a full-layer video chunk that is not a keyframe: no picture refers to it.
+FLAG_DROPPABLE: int = 32
 FLAG_WHOLE: int = FLAG_START | FLAG_END
+# A viewer's requests. The first two are also the layers a viewer is on.
 LAYER_WORLD: int = 0
 LAYER_FULL: int = 1
-# KIND_ACCEPTED's capabilities: this relay forwards the full layer.
+LAYER_PLAIN: int = 2
+LAYER_STEPPED: int = 3
+# KIND_ACCEPTED's capabilities: this relay forwards the full layer, and takes the plain and
+# stepped requests.
 CAP_LAYERS: int = 1
+CAP_FORMS: int = 16
 HEADER_BYTES: int = 3
 MAX_MESSAGE_BYTES: int = 65536
 TICKET_TTL_MS: int = 10_000
@@ -106,7 +123,7 @@ CLOSE_STOPPING: int = 1001
 
 STATE_OPEN: int = 1
 
-_ACCEPTED = bytes((WIRE_VERSION, KIND_ACCEPTED, 0, CAP_LAYERS))
+_ACCEPTED = bytes((WIRE_VERSION, KIND_ACCEPTED, 0, CAP_LAYERS | CAP_FORMS))
 
 # Called with (room, sharer member id, kind, sharing) when a stream starts or ends.
 Sharer = Callable[[str, int, str, bool], None]
@@ -157,7 +174,7 @@ class _Client:
     ticket: Ticket | None = None
     # A viewer's forwarding state: whether it needs a keyframe, whether it is skipping the
     # current video chunk, how much of its backlog is the late-join burst, and the video layer
-    # it gets and the one it asked for.
+    # it gets and the request it made (LAYER_*).
     waiting_key: bool = True
     skipping: bool = True
     draining: bool = False
@@ -177,6 +194,7 @@ class _Layer:
     cache: list[bytes] = field(default_factory=list)
     cache_bytes: int = 0
     keyed: bool = False  # The cache starts at a keyframe.
+    strong: bool = False  # Its last configuration carried FLAG_STRONG.
 
 
 def _layers() -> list[_Layer]:
@@ -191,6 +209,7 @@ class _Channel:
     layers: list[_Layer] = field(default_factory=_layers)
     in_chunk: bool = False  # Between a video chunk's first and last message.
     chunk_layer: int = LAYER_WORLD
+    chunk_droppable: bool = False
 
 
 def _header(packet: bytes) -> tuple[int, int] | None:
@@ -200,11 +219,15 @@ def _header(packet: bytes) -> tuple[int, int] | None:
     version, kind, flags = packet[0], packet[1], packet[2]
     if version != WIRE_VERSION or kind not in (KIND_CONFIG, KIND_VIDEO, KIND_AUDIO):
         return None
-    if flags & ~(FLAG_KEY | FLAG_WHOLE | FLAG_FULL) or (
+    if flags & ~(FLAG_KEY | FLAG_WHOLE | FLAG_FULL | FLAG_STRONG | FLAG_DROPPABLE) or (
         kind != KIND_VIDEO and flags & FLAG_WHOLE != FLAG_WHOLE
     ):
         return None
     if kind == KIND_AUDIO and flags & FLAG_FULL:
+        return None
+    if flags & FLAG_STRONG and (kind != KIND_CONFIG or not flags & FLAG_FULL):
+        return None
+    if flags & FLAG_DROPPABLE and (kind != KIND_VIDEO or not flags & FLAG_FULL or flags & FLAG_KEY):
         return None
     return kind, flags
 
@@ -431,20 +454,21 @@ class MediaRelay:
         self._notify_viewers(channel)
 
     def _notify_viewers(self, channel: _Channel) -> None:
-        count = min(len(channel.viewers), 0xFFFF)
-        full = sum(
-            1
+        wants = [
+            self._clients[viewer_id].want
             for viewer_id in channel.viewers
-            if viewer_id in self._clients and self._clients[viewer_id].want == LAYER_FULL
-        )
+            if viewer_id in self._clients
+        ]
+        full = sum(1 for want in wants if want >= LAYER_FULL)
+        plain = sum(1 for want in wants if want >= LAYER_PLAIN)
+        stepped = sum(1 for want in wants if want == LAYER_STEPPED)
         if full == 0:
             # The sharer stops that layer: a later request waits for its next keyframe rather
             # than starting from pictures that are minutes old.
             self._clear_cache(channel.layers[LAYER_FULL])
-        message = (
-            bytes((WIRE_VERSION, KIND_VIEWERS, 0))
-            + count.to_bytes(2, "little")
-            + min(full, 0xFFFF).to_bytes(2, "little")
+        counts = (len(channel.viewers), full, plain, stepped)
+        message = bytes((WIRE_VERSION, KIND_VIEWERS, 0)) + b"".join(
+            min(value, 0xFFFF).to_bytes(2, "little") for value in counts
         )
         self._send(channel.sharer, message)
 
@@ -454,7 +478,7 @@ class MediaRelay:
         if (
             len(packet) != HEADER_BYTES + 1
             or packet[:HEADER_BYTES] != bytes((WIRE_VERSION, KIND_LAYER, 0))
-            or packet[HEADER_BYTES] not in (LAYER_WORLD, LAYER_FULL)
+            or packet[HEADER_BYTES] > LAYER_STEPPED
         ):
             self._close(client_id, CLOSE_INVALID)
             return
@@ -471,13 +495,29 @@ class MediaRelay:
         if channel is not None:
             self._notify_viewers(channel)
 
+    @staticmethod
+    def _target(channel: _Channel, viewer: _Client) -> int:
+        """The layer a viewer's request puts it on: a plain or stepped request takes the full
+        layer only while it is not strong."""
+        if viewer.want >= LAYER_PLAIN:
+            return LAYER_WORLD if channel.layers[LAYER_FULL].strong else LAYER_FULL
+        return viewer.want
+
+    @staticmethod
+    def _refuses(viewer: _Client, layer: _Layer) -> bool:
+        """Whether a viewer's request turns away this layer's strong configuration and video."""
+        return layer.strong and viewer.want >= LAYER_PLAIN
+
     def _switch(self, viewer_id: int, channel: _Channel) -> None:
-        """Moves a viewer to the layer it asked for, between chunks, once that layer's cache
-        starts at a keyframe."""
+        """Moves a viewer to the layer its request puts it on, between chunks, once that layer's
+        cache starts at a keyframe."""
         viewer = self._clients.get(viewer_id)
-        if viewer is None or viewer.want == viewer.layer:
+        if viewer is None:
             return
-        layer = channel.layers[viewer.want]
+        target = self._target(channel, viewer)
+        if target == viewer.layer:
+            return
+        layer = channel.layers[target]
         if not layer.config or not layer.keyed:
             return
         # The world cache's audio already reached every viewer.
@@ -485,7 +525,7 @@ class MediaRelay:
         for packet in packets:
             if not self._send(viewer_id, packet):
                 return
-        viewer.layer = viewer.want
+        viewer.layer = target
         viewer.waiting_key = viewer.skipping = False
         viewer.join_burst = sum(len(packet) for packet in packets)
 
@@ -516,12 +556,15 @@ class MediaRelay:
             index = _layer_of(flags)
             layer = channel.layers[index]
             layer.config = packet
+            layer.strong = bool(flags & FLAG_STRONG)
             self._clear_cache(layer)
             for viewer_id in list(channel.viewers):
                 viewer = self._clients.get(viewer_id)
                 if viewer is not None and viewer.layer == index:
                     viewer.waiting_key = viewer.skipping = True
-                    self._send(viewer_id, packet)
+                    # One that asked for a plain codec leaves at the next chunk instead.
+                    if not self._refuses(viewer, layer):
+                        self._send(viewer_id, packet)
         else:
             self._cache(channel.layers[LAYER_WORLD], packet)
             for viewer_id in list(channel.viewers):
@@ -530,12 +573,17 @@ class MediaRelay:
     def _share_video(self, client_id: int, channel: _Channel, packet: bytes, flags: int) -> None:
         start = bool(flags & FLAG_START)
         index = _layer_of(flags)
-        if start == channel.in_chunk or (not start and index != channel.chunk_layer):
-            # A chunk starts only between chunks, and continues only inside one of its layer.
+        droppable = bool(flags & FLAG_DROPPABLE)
+        if start == channel.in_chunk or (
+            not start and (index != channel.chunk_layer or droppable != channel.chunk_droppable)
+        ):
+            # A chunk starts only between chunks, and continues only inside one of its layer,
+            # every message flagged droppable or none.
             self._close(client_id, CLOSE_INVALID)
             return
         channel.in_chunk = not flags & FLAG_END
         channel.chunk_layer = index
+        channel.chunk_droppable = droppable
         layer = channel.layers[index]
         key = start and bool(flags & FLAG_KEY)
         if key:
@@ -548,6 +596,10 @@ class MediaRelay:
         for viewer_id in list(channel.viewers):
             viewer = self._clients.get(viewer_id)
             if viewer is None or viewer.layer != index:
+                continue
+            if self._refuses(viewer, layer):
+                # Still on a full layer that turned strong, until it moves at a chunk's start.
+                viewer.waiting_key = viewer.skipping = True
                 continue
             if start:
                 backlog = viewer.socket.pending_bytes()

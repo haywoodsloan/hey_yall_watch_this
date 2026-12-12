@@ -38,8 +38,10 @@ talk, and share a screen of their own.
   as sharp on half the data. It is on by default where the GPU has an AV1 encoder to do the
   work; elsewhere it is off, with a warning that the CPU would encode it at about three times
   the cost. It is tuned to whether the screen shows a desktop or a video, switches during a
-  share, and the choice is remembered. Its switch is in Settings, under Streaming. A viewer whose browser cannot play AV1 gets the smaller picture,
-  and a computer that cannot keep up steps down and says so.
+  share, and the choice is remembered. Its switch is in Settings, under Streaming. While a
+  viewer whose browser cannot play AV1 watches large, the large picture goes out in H.264, and
+  a viewer's computer that cannot keep up steps down (H.264, then half the frame rate, then the
+  smaller picture) and says so.
 - **Private.** Pictures and sound are encrypted in the browser. The server passes sealed
   bytes along and cannot watch or listen.
 

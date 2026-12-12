@@ -17,10 +17,12 @@ from hywt.media_relay import (
     CLOSE_RATE,
     CLOSE_REPLACED,
     CLOSE_TICKET,
+    FLAG_DROPPABLE,
     FLAG_END,
     FLAG_FULL,
     FLAG_KEY,
     FLAG_START,
+    FLAG_STRONG,
     FLAG_WHOLE,
     KIND_ACCEPTED,
     KIND_AUDIO,
@@ -28,6 +30,10 @@ from hywt.media_relay import (
     KIND_LAYER,
     KIND_VIDEO,
     KIND_VIEWERS,
+    LAYER_FULL,
+    LAYER_PLAIN,
+    LAYER_STEPPED,
+    LAYER_WORLD,
     MAX_LAYER_REQUESTS_PER_SECOND,
     MAX_MESSAGE_BYTES,
     REDEEM_TIMEOUT_MS,
@@ -40,7 +46,7 @@ from hywt.media_relay import (
 from .support import Clock, FakeSocket
 
 ROOM = "ABCDE"
-ACCEPTED = bytes((WIRE_VERSION, KIND_ACCEPTED, 0, media_relay.CAP_LAYERS))
+ACCEPTED = bytes((WIRE_VERSION, KIND_ACCEPTED, 0, media_relay.CAP_LAYERS | media_relay.CAP_FORMS))
 
 
 def message(kind: int, flags: int, body: bytes = b"") -> bytes:
@@ -67,8 +73,9 @@ def audio(body: bytes = b"a") -> bytes:
     return message(KIND_AUDIO, FLAG_WHOLE | FLAG_KEY, body)
 
 
-def viewers(count: int, full: int = 0) -> bytes:
-    return message(KIND_VIEWERS, 0, count.to_bytes(2, "little") + full.to_bytes(2, "little"))
+def viewers(count: int, full: int = 0, plain: int = 0, stepped: int = 0) -> bytes:
+    counts = (count, full, plain, stepped)
+    return message(KIND_VIEWERS, 0, b"".join(value.to_bytes(2, "little") for value in counts))
 
 
 def full_config(tag: bytes = b"fc") -> bytes:
@@ -81,6 +88,10 @@ def full_key(body: bytes = b"fk") -> bytes:
 
 def full_delta(body: bytes = b"fd") -> bytes:
     return video(FLAG_WHOLE | FLAG_FULL, body)
+
+
+def strong_config(tag: bytes = b"sc") -> bytes:
+    return message(KIND_CONFIG, FLAG_WHOLE | FLAG_FULL | FLAG_STRONG, tag)
 
 
 def layer(value: int) -> bytes:
@@ -328,6 +339,15 @@ class MisuseTest(RelayCase):
             message(9, FLAG_WHOLE),
             message(KIND_ACCEPTED, FLAG_WHOLE),
             message(KIND_VIDEO, 16 | FLAG_WHOLE),
+            message(KIND_VIDEO, 64 | FLAG_WHOLE),
+            # A strong flag anywhere but the full layer's configuration, and a droppable one
+            # anywhere but a full-layer picture that is not a keyframe.
+            message(KIND_CONFIG, FLAG_WHOLE | FLAG_STRONG),
+            video(FLAG_WHOLE | FLAG_FULL | FLAG_STRONG),
+            message(KIND_AUDIO, FLAG_WHOLE | FLAG_STRONG),
+            message(KIND_CONFIG, FLAG_WHOLE | FLAG_FULL | FLAG_DROPPABLE),
+            video(FLAG_WHOLE | FLAG_DROPPABLE),
+            video(FLAG_WHOLE | FLAG_FULL | FLAG_KEY | FLAG_DROPPABLE),
             message(KIND_AUDIO, FLAG_FULL | FLAG_WHOLE),
             message(KIND_AUDIO, FLAG_START),
             message(KIND_CONFIG, 0),
@@ -343,10 +363,19 @@ class MisuseTest(RelayCase):
             sharer = self.open(50, "share", room="SPLIT")
             self.share(video(FLAG_START), follow, sock=sharer)
             self.assertEqual(sharer.sent_close_code, CLOSE_INVALID, follow)
+        # A droppable chunk is flagged on every message, or on none.
+        both = FLAG_FULL | FLAG_DROPPABLE
+        for first, follow in ((both, FLAG_FULL | FLAG_END), (FLAG_FULL, both | FLAG_END)):
+            sharer = self.open(51, "share", room="SPLIT")
+            self.share(video(FLAG_START | first), video(follow), sock=sharer)
+            self.assertEqual(sharer.sent_close_code, CLOSE_INVALID, (first, follow))
+        sharer = self.open(52, "share", room="SPLIT")
+        self.share(video(FLAG_START | both), video(FLAG_END | both), sock=sharer)
+        self.assertIsNone(sharer.sent_close_code)
 
     def test_a_viewer_sending_anything_but_a_layer_request_is_closed(self) -> None:
         sharer = self.open(1, "share")
-        bad = [audio(), layer(2), message(KIND_LAYER, 1, b"\x01"), layer(1) + b"x", layer(0)[:3]]
+        bad = [audio(), layer(4), message(KIND_LAYER, 1, b"\x01"), layer(1) + b"x", layer(0)[:3]]
         for index, packet in enumerate(bad):
             viewer = self.open(index + 2, "watch")
             self.share(layer(0), packet, sock=viewer)
@@ -472,6 +501,83 @@ class LayerTest(RelayCase):
         self.assertEqual(
             viewer.sent[-4:], [config(b"c2"), key(b"k2"), full_config(b"f2"), full_key(b"g2")]
         )
+
+
+class FormTest(RelayCase):
+    """Requests for the full layer in a plain codec (2) or with droppable pictures (3)."""
+
+    def test_the_relay_offers_forms_and_counts_each_request(self) -> None:
+        sharer = self.open(1, "share")
+        self.assertEqual(sharer.sent, [ACCEPTED])
+        socks = [self.open(member, "watch") for member in (2, 3, 4, 5)]
+        requests = (LAYER_WORLD, LAYER_FULL, LAYER_PLAIN, LAYER_STEPPED)
+        for sock, request in zip(socks, requests, strict=True):
+            self.share(layer(request), sock=sock)
+        self.assertEqual(sharer.sent[-1], viewers(4, 3, 2, 1))
+        self.share(layer(LAYER_PLAIN), sock=socks[3])
+        self.assertEqual(sharer.sent[-1], viewers(4, 3, 2, 0))
+        self.share(layer(LAYER_WORLD), sock=socks[2])
+        self.assertEqual(sharer.sent[-1], viewers(4, 2, 1, 0))
+        for sock in socks:
+            self.assertIsNone(sock.sent_close_code)
+
+    def test_a_plain_request_takes_a_plain_full_layer_at_its_keyframe(self) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        self.share(config(), key(), full_config(), full_key(), sock=sharer)
+        self.share(layer(LAYER_PLAIN), sock=viewer)
+        self.share(full_delta(b"fd1"), sock=sharer)
+        self.assertEqual(viewer.sent[-3:], [full_config(), full_key(), full_delta(b"fd1")])
+
+    def test_a_plain_request_is_not_moved_onto_a_strong_full_layer(self) -> None:
+        sharer = self.open(1, "share")
+        plain = self.open(2, "watch")
+        full = self.open(3, "watch")
+        self.share(layer(LAYER_PLAIN), sock=plain)
+        self.share(layer(LAYER_FULL), sock=full)
+        self.share(config(), key(), strong_config(), full_key(), full_delta(), sock=sharer)
+        self.assertEqual(full.sent[-3:], [strong_config(), full_key(), full_delta()])
+        self.assertEqual(plain.sent, [ACCEPTED, config(), key()])
+        self.share(delta(b"d1"), sock=sharer)
+        self.assertEqual(plain.sent[-1], delta(b"d1"))
+
+    def test_a_plain_viewer_leaves_a_full_layer_that_turns_strong_and_returns_when_plain(
+        self,
+    ) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        self.share(layer(LAYER_STEPPED), sock=viewer)
+        self.share(config(), key(b"k1"), full_config(), full_key(), sock=sharer)
+        self.assertEqual(viewer.sent[-2:], [full_config(), full_key()])
+        # The strong configuration is not sent to it, nor the strong pictures, and at the next
+        # chunk it is back on the world layer from its cache.
+        mark = len(viewer.sent)
+        self.share(strong_config(), full_key(b"sk"), delta(b"d1"), sock=sharer)
+        self.assertEqual(viewer.sent[mark:], [config(), key(b"k1"), delta(b"d1")])
+        # A plain configuration again: it moves at that layer's keyframe.
+        mark = len(viewer.sent)
+        self.share(full_config(b"fc2"), full_delta(), delta(b"d2"), sock=sharer)
+        self.assertEqual(viewer.sent[mark:], [delta(b"d2")])
+        self.share(full_key(b"fk2"), sock=sharer)
+        self.assertEqual(viewer.sent[mark + 1 :], [full_config(b"fc2"), full_key(b"fk2")])
+
+    def test_a_sharers_newer_socket_starts_with_a_plain_full_layer(self) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        self.share(layer(LAYER_PLAIN), sock=viewer)
+        self.share(config(), key(), strong_config(), full_key(), sock=sharer)
+        again = self.open(1, "share")
+        self.share(config(b"c2"), key(b"k2"), full_config(), full_key(b"fk2"), sock=again)
+        self.share(full_delta(), sock=again)
+        self.assertEqual(viewer.sent[-3:], [full_config(), full_key(b"fk2"), full_delta()])
+
+    def test_droppable_pictures_reach_full_viewers_unchanged(self) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        self.share(layer(LAYER_STEPPED), sock=viewer)
+        dropped = video(FLAG_WHOLE | FLAG_FULL | FLAG_DROPPABLE, b"fd")
+        self.share(config(), key(), full_config(), full_key(), dropped, sock=sharer)
+        self.assertEqual(viewer.sent[-1], dropped)
 
 
 class LifecycleTest(RelayCase):

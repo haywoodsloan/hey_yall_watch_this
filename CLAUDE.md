@@ -39,12 +39,15 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   came from and how to replace it, and ESLint skips it. New DeepFilterNet files need their
   sizes and hashes in `FILES` (`web/js/engine/deepfilter.js`), which the unit tests check.
 - **Stronger compression.** With it off (`strongOn` in `settings.js`: the person's
-  `strongChoice`, or with none made, whether the GPU has an AV1 encoder), every `VideoEncoder`
-  configuration and every byte a share sends must stay exactly as without the setting; only a strong plan
-  carries a `contentHint` (H.264 given one ignores its bitrate). Only the full layer is ever
-  AV1: the world layer stays H.264 for every browser, and a full layer that repeats it
-  (`alias`) does too. Leave `hardwareAcceleration` unset: Chromium then uses the GPU's encoder
-  where it has one and falls back to software by itself.
+  `strongChoice`, or with none made, whether the GPU has an AV1 encoder) and no viewer asking
+  for the full layer plain or stepped (requests 2 and 3), every `VideoEncoder` configuration and
+  every byte a share sends must stay exactly as without the setting; only a strong plan carries
+  a `contentHint` (H.264 given one ignores its bitrate). Only the full layer is ever AV1: the
+  world layer stays H.264 for every browser, and a full layer that repeats it (`alias`) does
+  too. AV1 is never layered (`scalabilityMode`): it overshoots its bitrate so. Never set
+  `hardwareAcceleration` on an encoder: Chromium then uses the GPU's encoder where it has one
+  and falls back to software by itself (`prefer-hardware` is only ever asked of
+  `isConfigSupported`).
 - **Logs.** A log line is a fixed sentence with only numbers filled in, from
   `logging.getLogger("hywt")`: never an address, name, room code, password, message or an
   error's text (`logs.py`; `test_privacy.py` reads the source and a real run for it). Do not

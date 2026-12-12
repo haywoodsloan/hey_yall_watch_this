@@ -133,6 +133,18 @@ it picks the stream up live. Bodies are sealed, so it could not read
 them if it tried. What it sends a viewer is counted against that viewer's
 [allowance](#holding-one-visitor-back).
 
+A viewer's one message asks for a layer: 0 the world layer, 1 the full layer as sent, 2 the
+full layer only in a codec every browser decodes (`LAYER_PLAIN`), 3 that with pictures it may
+drop (`LAYER_STEPPED`). The relay says it takes 2 and 3 with `CAP_FORMS` in its accepted
+message, and tells the sharer how many viewers ask for each (`KIND_VIEWERS`: viewers, then
+requests of 1 or more, 2 or more, and exactly 3). Two header flags tell it what the sharer
+sends: `FLAG_STRONG` on the full layer's configuration (its video is AV1), and
+`FLAG_DROPPABLE` on every message of a full-layer picture nothing else refers to. A viewer that
+asked for 2 or 3 is never moved onto a strong full layer: it leaves one that turns strong at
+the next chunk, without its configuration, and joins one that turns plain at its first
+keyframe. Neither flag is in a body's additional data, so a page that knows neither still
+opens every body ([Stronger compression](#stronger-compression)).
+
 ## The page (`web/js`)
 
 Plain ES modules, loaded as they are. A strict CSP (`script-src 'self' 'wasm-unsafe-eval'`,
@@ -204,11 +216,13 @@ between rooms.
   sound clock says it is due, so picture and sound stay together. Viewers of one screen
   play in step with each other: they measure their clock offset to the sharer and agree on
   a shared delay between 150 and 500 ms. A full layer this browser cannot decode at all is
-  refused for good, and the watch keeps the world layer. One its decoder cannot keep up with
-  (three full-layer pictures within ten seconds that find more than eight waiting to be
-  decoded) is refused for a rest: a minute the first time, twice as long each time after, up
-  to eight minutes. The watch shows the world layer meanwhile and asks for the full one again
-  after (`slowDecode` and `rested` in `watch.js`).
+  refused for good, and the watch keeps the world layer, unless it is AV1 (below). One its
+  decoder cannot keep up with (three full-layer pictures within ten seconds that find more
+  than eight waiting to be decoded) is taken in a lighter form instead, one step at a time
+  ([what viewers get](#stronger-compression)): a step down rests for a minute the first time,
+  twice as long each time after, up to eight minutes, and then the watch steps up one form;
+  a step up that holds until the next is due halves the rest again (`slowDecode` and `rested`
+  in `watch.js`).
 - **One connection per pair** (`peers.js`). Two members share a single WebRTC connection
   (direct, or through the server's TURN server when no direct route is found), whatever
   passes between them: each stream one takes from the other,
@@ -233,7 +247,17 @@ between rooms.
   another and keeps its picture. A viewer that cannot connect to the sharer says so, and
   is named forwarders it may be able to reach instead, so the server's relay is only for
   someone who can reach nobody that has the stream. A watch that is a leaf (a return probe,
-  a voice, or any watch while the bandwidth saver is on) forwards to nobody.
+  a voice, or any watch while the bandwidth saver is on) forwards to nobody. A forwarder's
+  viewers get whatever layer it receives, so a forwarder asks its source for the highest
+  request among them (`wantsFull`), and a viewer's report says it watches full screen only
+  while it takes the full layer. A forwarded watch cannot be moved to another layer by its own
+  request, so it also names the form it could take without asking for the layer (`ASK_IF` with
+  2 or 3, to a forwarder only; `request` in `watch.js`): its forwarder raises its own request to
+  the highest form named (`namedBelow`), but only while it or a viewer wants the layer, so a
+  viewer that cannot decode AV1 is sent H.264 the moment its branch carries the large picture,
+  and nothing is kept up once nobody watches it. One resting at form 0 names 3 and decodes what
+  it is sent as at form 3 rather than show nothing new; it is never moved for its form, which
+  is the tree's to plan (a watch moving itself would circle the forwarders).
 - **One upload per person** (`capacity.js`). Everything a page sends leaves by one uplink:
   its own screen and voice, and each stream it passes on. So the upload is measured once,
   for the page, as what all its links sent together in a second when the viewers of one of
@@ -318,13 +342,42 @@ sends are what they are without it.
   asking for a keyframe (a keyframe after every dropped picture would push a busy encoder
   further behind). Those pictures are counted as slow, which is how
   [quality](#the-engine-webjsengine) tells the sharer the computer could not keep up.
-- **What viewers get.** The full layer's configuration names AV1, and a viewer decodes it with
-  no description. A browser that cannot decode it keeps the world layer, which is always
-  H.264; one that decodes it too slowly rests on the world layer and tries again (Watching,
-  above).
+- **What viewers get.** The full layer's configuration names AV1 (and carries `FLAG_STRONG`),
+  and a viewer decodes it with no description. There is one full layer for everyone, and each
+  watch takes it in a form, the best its computer manages (`form` in `watch.js`):
+
+  | Form | The full layer it gets | Taken when |
+  | --- | --- | --- |
+  | 1 | As sent | The start |
+  | 2 | H.264, same size and rate (asks 2) | The browser cannot decode AV1, or its decoder fell behind on it |
+  | 3 | H.264 at half the frame rate (asks 3) | Its decoder fell behind in H.264 |
+  | 0 | None: the world layer, for a rest | It fell behind at form 3, or a source cannot give H.264 |
+
+  The page asks once at load whether the browser decodes AV1 (`engine/index.js`); one that
+  does not, or whose watches fell behind on AV1 twice, never asks for form 1 again
+  (`plainOnly`). A source that does not offer FORMS (an older page) is asked at most for 1, and
+  a watch at form 2 or 3 goes straight to the world layer there. A watch at form 2 or 3 that
+  asked for it and is still sent AV1 five seconds later (an older sharer) goes to form 0 for a
+  rest; a forwarder that asked only for a viewer keeps its own form and the AV1 it decodes. The
+  viewer is told when it reaches 3 or 0 by falling behind, once a watch each; 2 looks the same.
+- **The holds.** While any viewer asks for 2 or 3 (the relay's and the direct counts), and for
+  ten seconds after the last stops, the worker plans the full layer as without the setting:
+  H.264 for every viewer, and back to AV1 by itself once the hold runs out. The sharer is told
+  once a share (`plan.plain`). While any asks for 3, and as long after, an H.264 plan is encoded
+  with two temporal layers (`scalabilityMode: 'L1T2'`), its configuration says `layers: 2`, and
+  each picture of the upper layer goes out with `FLAG_DROPPABLE`; a viewer at form 3 drops
+  those before decoding, which halves its decoding. It is layered only where the browser can,
+  and not where the GPU encodes the plan but not with the mode (`layerable` in `ladder.js`):
+  Chromium would then encode in software, and the sharer's CPU must not pay for a viewer's
+  step. With no viewer asking 2 or 3, every encoder configuration and every byte is as without
+  them, but for `FLAG_STRONG` on a strong plan's configuration. Measured on Chromium's software
+  decoders, a 1080p60 game costs 535 CPU-ms a second in AV1, 202 in H.264 and 110 in H.264 at
+  half rate.
 
 Its limits: only the full layer is ever AV1. The 540p30 rung, and any source no larger than the
-world layer's picture, repeat the world layer, so they send H.264 whatever the setting.
+world layer's picture, repeat the world layer, so they send H.264 whatever the setting. AV1 is
+never layered: with temporal layers it overshot its bitrate by 20 to 54%. Nor is the world
+layer, or a full layer that repeats it.
 
 ### What the stage does
 
@@ -748,7 +801,7 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay, the limits and the real listener (198 tests with
+- `server/tests` drive rooms, the relay, the limits and the real listener (204 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's, or the two would not take the
   same names (`tests/names.json`, which the page's unit tests read too). `test_privacy.py`
@@ -759,8 +812,9 @@ code. None of the game's UI came across.
   way over a stand-in for WebRTC, the page's one upload measure, weak viewers and the
   moves that rescue theirs, the cryptography, generated passwords, the grid, quality
   stepping and what made it step, the ladder's AV1 plans and what each layer is counted as
-  sending, the content look's flat blocks and its verdicts, the rests a viewer whose decoder
-  cannot keep up takes, the playback timing maths, the relay badge's words, how full a loudness draws a
+  sending, the content look's flat blocks and its verdicts, the forms a viewer whose decoder
+  cannot keep up steps through and their rests, the requests a watch makes and the ones a
+  share counts and moves its viewers by, when a plan may be layered, the playback timing maths, the relay badge's words, how full a loudness draws a
   microphone's icon, what names a deployed version and which browsers count as Chromium, and
   Advanced noise cancelling's files against the sizes and hashes the page checks and the
   delay its worklet copies from the model.
@@ -806,7 +860,9 @@ code. None of the game's UI came across.
   `compression.test.cjs`, with its own server, covers stronger compression: a busy 720p30
   screen sending half as much in AV1 as in H.264 and switching both ways while shared, a page
   of text hinted as text and then as motion once it turns busy, a viewer that cannot decode
-  AV1 keeping the world layer, a sharer that cannot encode it sharing as before with its
+  AV1 (on the relay and direct) turning the share to H.264 for everyone while it watches large
+  and back to AV1 after, a viewer that cannot keep up stepping to H.264, to half the frame rate
+  and to 540p with a notice for each it should hear, a sharer that cannot encode it sharing as before with its
   switch out of use, a browser that may not share a screen having it out of use too, a
   browser whose GPU has an AV1 encoder sharing in AV1 with nothing
   chosen until its switch is turned off, and one without starting off beside the warning,
