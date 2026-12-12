@@ -113,6 +113,13 @@ export class Room {
 		return this.me !== 0 && this.owner === this.me;
 	}
 
+	// Whether this page's own screen goes out as H.264 instead of AV1 now, because someone
+	// watching needs it (engine/quality.js): the sharer's badge (ui/plain-badge.js).
+	get plainSent() {
+		const screen = this.streams.shares.get('screen');
+		return !!(screen && screen.stats && screen.stats.quality.plain);
+	}
+
 	others() {
 		return [...this.members.values()].filter((member) => member.id !== this.me);
 	}
@@ -528,10 +535,10 @@ export class Room {
 			this.onNotice('Stronger compression stopped working, so your screen is going out '
 				+ 'without it.');
 		}
-		if (screen && screen.stats && screen.stats.quality.plain && !this.plainTold.has(screen)) {
+		if (this.plainSent && !this.plainTold.has(screen)) {
 			this.plainTold.add(screen);
-			this.onNotice('A viewer cannot play AV1, so your screen is going out as H.264 while '
-				+ 'they watch it large.');
+			this.onNotice('Someone watching cannot play AV1 video, so your screen is going out to '
+				+ 'everyone as H.264 for now.');
 		}
 		this.tellForms();
 	}

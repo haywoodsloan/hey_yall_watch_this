@@ -367,7 +367,10 @@ sends are what they are without it.
 - **The holds.** While any viewer asks for 2 or 3 (the relay's and the direct counts), and for
   ten seconds after the last stops, the worker plans the full layer as without the setting:
   H.264 for every viewer, and back to AV1 by itself once the hold runs out. The sharer is told
-  once a share (`plan.plain`). While any asks for 3, and as long after, an H.264 plan is encoded
+  once a share (`plan.plain`), and for as long as it lasts is shown an amber "H.264" badge
+  (`ui/plain-badge.js`, from `Room.plainSent`) in the corner of their own tile and by their
+  name in the people panel, whose note says what it costs and that it ends by itself; nobody
+  else is shown it. While any asks for 3, and as long after, an H.264 plan is encoded
   with two temporal layers (`scalabilityMode: 'L1T2'`), its configuration says `layers: 2`, and
   each picture of the upper layer goes out with `FLAG_DROPPABLE`; a viewer at form 3 drops
   those before decoding, which halves its decoding. It is layered only where the browser can,

@@ -237,8 +237,11 @@ const planned = (page, codec, plain, timeout) => page.waitForFunction(([wanted, 
 	return !!share.stats && share.stats.quality.codec === wanted
 		&& share.stats.quality.plain === held;
 }, [codec, plain], {timeout});
-const PLAIN_NOTE = 'A viewer cannot play AV1, so your screen is going out as H.264 while they '
-	+ 'watch it large.';
+const PLAIN_NOTE = 'Someone watching cannot play AV1 video, so your screen is going out to '
+	+ 'everyone as H.264 for now.';
+// The sharer's amber "H.264" badges a page shows now: on her own tile and in her people row.
+const plainBadges = (page) => page.$$eval('.plain-badge:not([hidden])', (nodes) =>
+	nodes.map((node) => node.classList.contains('tile-plain') ? 'tile' : 'person'));
 
 for (const path of ['relay', 'direct']) {
 	scene(`a viewer that cannot decode AV1 gets H.264 for everyone while it watches (${path})`,
@@ -256,8 +259,20 @@ for (const path of ['relay', 'direct']) {
 			await join(cy.page, 'Cy');
 			await watches(cy.page, 'Ana');
 			assert.equal((await watching(ben.page, 'Ana')).path, path);
-			// Both large, both on the full layer in H.264, and the sharer told once why.
+			// Both large, both on the full layer in H.264, and the sharer told once why. Her
+			// badge shows on her own tile and her row, and its note says what it means; nobody
+			// watching is shown one.
 			await planned(ana.page, 'avc1', true, 30000);
+			await ana.page.waitForFunction(() =>
+				document.querySelectorAll('.plain-badge:not([hidden])').length === 2);
+			assert.deepEqual((await plainBadges(ana.page)).sort(), ['person', 'tile']);
+			await ana.page.hover('.person-plain');
+			await ana.page.waitForSelector('#tip:not([hidden])');
+			assert.equal(await ana.page.textContent('#tip strong'),
+				'Your screen is going out as H.264');
+			await ana.page.mouse.move(0, 0);
+			assert.deepEqual(await plainBadges(ben.page), []);
+			assert.deepEqual(await plainBadges(cy.page), []);
 			await showing(ben.page, 'avc1', 30000);
 			await showing(cy.page, 'avc1', 30000);
 			assert.ok(await pictured(ben.page, 'Ana'));
@@ -267,6 +282,8 @@ for (const path of ['relay', 'direct']) {
 			// Its tile shrinks to the world layer's size: AV1 again within the hold.
 			await ben.page.setViewportSize({width: 640, height: 480});
 			await planned(ana.page, 'av01', false, 30000);
+			await ana.page.waitForFunction(() =>
+				!document.querySelector('.plain-badge:not([hidden])'));
 			await showing(cy.page, 'av01', 30000);
 			assert.ok(await pictured(cy.page, 'Ana'));
 			assert.equal((await notes(ana.page)).filter((text) => text === PLAIN_NOTE).length, 1);
@@ -292,6 +309,9 @@ scene('a forwarded viewer that cannot decode AV1 gets H.264 only while its branc
 		await sleep(3000);
 		const idle = await sent(ana.page);
 		assert.deepEqual([idle.codec, idle.plain], ['av01', false]);
+		// So the sharer is shown no H.264 badge either.
+		assert.ok(await ana.page.isVisible('.tile.mine'));
+		assert.deepEqual(await plainBadges(ana.page), []);
 		// Ben watches large: his request is raised to the form Cy named, so both get H.264 and
 		// Cy never sees AV1 it cannot decode.
 		await ben.page.setViewportSize({width: 1920, height: 1200});
@@ -314,9 +334,8 @@ scene('a forwarded viewer that cannot decode AV1 gets H.264 only while its branc
 		assert.equal((await sent(ana.page)).codec, 'av01');
 	});
 
-const NO_AV1 = 'This browser cannot decode AV1. While you watch a screen large, a share that '
-	+ 'uses Stronger compression is sent to everyone as H.264 instead, at about twice the '
-	+ 'bitrate.';
+const NO_AV1 = 'This browser cannot play AV1 video. While you watch someone\'s screen, '
+	+ 'everyone gets it as H.264 instead, which uses about twice the bandwidth.';
 // The page's answer to whether it decodes AV1, once the lobby has had it too.
 const decodes = (page) => page.evaluate(async () =>
 	(await import('/js/engine/index.js')).engine.decodesStrong());

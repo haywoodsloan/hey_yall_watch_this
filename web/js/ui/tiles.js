@@ -4,6 +4,7 @@
 import {WORLD_HEIGHT, WORLD_WIDTH} from '../engine/ladder.js';
 import {el, icon, iconButton, set} from './dom.js';
 import {DEFAULT_ASPECT, contain} from './grid.js';
+import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
 import {volumeControl} from './volume.js';
 
@@ -105,6 +106,9 @@ export class SelfTile extends Tile {
 		this.frame.prepend(capture.el);
 		set(this.label, 'textContent', 'Your screen');
 		this.note = el('span', {className: 'tile-badge'});
+		// The corner badge, while this screen goes out as H.264 because someone watching needs it.
+		this.plain = plainBadge('tile-plain');
+		this.frame.append(this.plain.node);
 		this.bar.append(icon('screen'), this.note, el('span', {className: 'spacer'}),
 			iconButton('eye-off', 'Stop showing my own screen here', hide), this.expand);
 	}
@@ -116,10 +120,17 @@ export class SelfTile extends Tile {
 
 	sized() { /* nothing to ask for: the picture is already here */ }
 
-	update(viewers, sound) {
+	update(viewers, sound, plain) {
+		this.plain.show(!!plain);
+		this.frame.classList.toggle('plain', !!plain);
 		const watching = viewers === 1 ? '1 person watching' : `${viewers} people watching`;
 		set(this.note, 'textContent', `${watching}${sound ? '' : ' · no sound sent'}`);
 		// The preview stops playing when it is moved between the stage and the parking spot.
 		if (this.capture.el.paused && !this.capture.stopped) this.capture.el.play().catch(() => {});
+	}
+
+	remove() {
+		this.plain.show(false);
+		super.remove();
 	}
 }
