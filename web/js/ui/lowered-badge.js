@@ -1,7 +1,7 @@
 // The amber badge a viewer sees on someone else's screen while this page gets less of it than
 // it could (engine/watch.js's `lowered`): "H.264" while the share goes out to everyone in H.264
 // because of this page, "Half rate" at half the frame rate, "540p" with only the world layer.
-// Its note (hover, focus or tap) says why: this browser cannot play the stream as sent, or this
+// Its note (hover, focus, or tap) says why: this browser cannot play the stream as sent, or this
 // computer could not keep up, in which case the page tries the better form again by itself.
 //
 // Only this page's viewer is told, of the streams it watches: it is their browser or computer

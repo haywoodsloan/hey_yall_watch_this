@@ -134,7 +134,7 @@ export const declines = (link) => !!link.fullRefused || (!link.form && !link.for
 	|| (!!link.strongIn && plainWanted(link));
 // What this page's watch gets of a full layer its page wants (`fullScreen`) that is less than it
 // could: null, or {what, cause}. `what` is 'plain' (H.264 for everyone, where the sharer would
-// send AV1), 'half' (half the frame rate) or 'small' (the 540p world layer); `cause` is
+// send AV1), 'half' (half the frame rate), or 'small' (the 540p world layer); `cause` is
 // 'browser' (this browser cannot decode it) or 'behind' (this computer could not keep up). Form
 // 2 on a share in H.264 anyway costs nobody anything, and says nothing.
 export const lowered = (link) => {
