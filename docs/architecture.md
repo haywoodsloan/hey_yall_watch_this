@@ -265,7 +265,8 @@ between rooms.
 
 ### Stronger compression
 
-A switch under Streaming in Settings, in browsers that share screens. What is remembered is
+A switch under Streaming in Settings. In a browser that may not share a screen it is off and
+out of use, and says that sharing needs a Chromium browser. What is remembered is
 the person's choice, `strongChoice`: 'on', 'off', or '' while they have made none. With none
 made it is on where the computer's GPU has an AV1 encoder and off where the CPU would have to
 encode (`strongOn` in `settings.js`, from `engine.strongHardware()`); there the switch shows a
@@ -362,7 +363,7 @@ Leave, and from the gear in the lobby card's corner: one `<dialog>` for both, wh
 the room while there is one and closes when the room does. Its sections are **You** (the name,
 and "Always ask for my name before joining"), **Sound** (the microphone, and the speakers with
 a Test tone, hidden where the browser cannot choose them) and **Streaming** (the bandwidth
-saver, and [stronger compression](#stronger-compression) in browsers that share screens).
+saver and [stronger compression](#stronger-compression)).
 Everything applies at once: a switch or a list when it changes, the name on Enter, on
 leaving its field, and on Done or a close. In a room a new name goes to everyone
 (`room.rename`); outside one it is only remembered. An empty name is not taken, and one the
@@ -756,7 +757,8 @@ code. None of the game's UI came across.
   screen sending half as much in AV1 as in H.264 and switching both ways while shared, a page
   of text hinted as text and then as motion once it turns busy, a viewer that cannot decode
   AV1 keeping the world layer, a sharer that cannot encode it sharing as before with its
-  switch out of use, a browser whose GPU has an AV1 encoder sharing in AV1 with nothing
+  switch out of use, a browser that may not share a screen having it out of use too, a
+  browser whose GPU has an AV1 encoder sharing in AV1 with nothing
   chosen until its switch is turned off, and one without starting off beside the warning,
   its switch turning it on for a screen shared now and staying on for the next visit.
 

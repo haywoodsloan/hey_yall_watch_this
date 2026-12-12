@@ -5,7 +5,7 @@
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
-const {create, join, launch, person, pictured, room, sleep, startServer, watches} =
+const {asFirefox, create, join, launch, person, pictured, room, sleep, startServer, watches} =
 	require('./helpers.cjs');
 
 let server, browser;
@@ -273,6 +273,17 @@ scene('a sharer whose browser cannot encode AV1 shares as before with the settin
 	assert.equal(await ana.page.textContent('#settings-strong-note'),
 		'This browser cannot encode AV1.');
 	assert.equal(await ana.page.isHidden('#settings-strong-warning'), true);
+});
+
+scene('a browser that may not share a screen has the switch out of use, with why', async () => {
+	const fox = await visit({init: asFirefox});
+	await fox.page.click('#lobby-settings');
+	assert.equal(await fox.page.isDisabled('#settings-strong'), true);
+	assert.equal(await fox.page.getAttribute('#settings-strong', 'aria-checked'), 'false');
+	assert.equal(await fox.page.textContent('#settings-strong-note'), 'Applies to a screen you '
+		+ 'share. Screen sharing is only available on Chrome, Edge, or other Chromium based '
+		+ 'browsers.');
+	assert.equal(await fox.page.isHidden('#settings-strong-warning'), true);
 });
 
 scene('where the GPU has an AV1 encoder it is on until turned off, with no warning', async () => {

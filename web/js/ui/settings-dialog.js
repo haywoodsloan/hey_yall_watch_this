@@ -9,7 +9,7 @@
 // lobby. `note` may be a function, read as often, for words that change, and `warning` is a
 // second line, marked as one, shown while it has words.
 
-import {mayShareScreen} from '../browser.js';
+import {SCREEN_SHARING_ONLY, mayShareScreen} from '../browser.js';
 import {
 	allowDevices, canPickSpeaker, listDevices, onDevicesChanged, setSpeaker, testSpeaker,
 } from '../devices.js';
@@ -26,6 +26,7 @@ const STRONG_GPU = `${STRONG} Encoded by this computer's GPU.`;
 const STRONG_CPU = 'No GPU encoder for AV1 on this computer, so the CPU will encode it. '
 	+ 'Expect high CPU use at 1080p and up.';
 const NO_AV1 = 'This browser cannot encode AV1.';
+const STRONG_NO_SHARE = `Applies to a screen you share. ${SCREEN_SHARING_ONLY}`;
 const BLOCKED = 'The microphone is blocked for this site. Allow it in the browser\'s address bar '
 	+ 'and try again.';
 
@@ -122,23 +123,26 @@ export class SettingsDialog {
 			set: (on, current) => (current ? current.setBandwidthSaver(on)
 				: settings.set('bandwidthSaver', on)),
 		});
-		// Stronger compression is for a browser that shares screens. One that cannot encode AV1
-		// (engine.strongSupported) keeps the switch, off and out of use, with why. Where the GPU
-		// has an AV1 encoder (engine.strongHardware) it is on until the person says otherwise;
-		// where the browser's own encoder would do the work on the CPU it is off until they
-		// turn it on, beside a warning of what that costs (settings.js's `strongOn`).
-		this.strongAble = true;
+		// Stronger compression is how this browser sends a screen it shares. A browser that may
+		// not share one (browser.js), or cannot encode AV1 (engine.strongSupported), keeps the
+		// switch, off and out of use, with why. Where the GPU has an AV1 encoder
+		// (engine.strongHardware) it is on until the person says otherwise; where the browser's
+		// own encoder would do the work on the CPU it is off until they turn it on, beside a
+		// warning of what that costs (settings.js's `strongOn`).
+		this.strongAble = mayShareScreen;
 		this.strongGpu = false;
+		const strong = addSwitch($('settings-section-streaming'), {
+			id: 'settings-strong',
+			label: 'Stronger compression',
+			note: () => (!mayShareScreen ? STRONG_NO_SHARE : !this.strongAble ? NO_AV1
+				: this.strongGpu ? STRONG_GPU : STRONG),
+			warning: () => (this.strongAble && !this.strongGpu ? STRONG_CPU : ''),
+			get: () => this.strongAble && strongOn(this.strongGpu),
+			set: (on, current) => (current ? current.setStrongCompression(on)
+				: settings.set('strongChoice', on ? 'on' : 'off')),
+		});
+		strong.button.disabled = !mayShareScreen;
 		if (mayShareScreen) {
-			const strong = addSwitch($('settings-section-streaming'), {
-				id: 'settings-strong',
-				label: 'Stronger compression',
-				note: () => (!this.strongAble ? NO_AV1 : this.strongGpu ? STRONG_GPU : STRONG),
-				warning: () => (this.strongAble && !this.strongGpu ? STRONG_CPU : ''),
-				get: () => this.strongAble && strongOn(this.strongGpu),
-				set: (on, current) => (current ? current.setStrongCompression(on)
-					: settings.set('strongChoice', on ? 'on' : 'off')),
-			});
 			Promise.all([engine.strongSupported(), engine.strongHardware()]).then(([able, gpu]) => {
 				this.strongAble = able;
 				this.strongGpu = able && gpu;
