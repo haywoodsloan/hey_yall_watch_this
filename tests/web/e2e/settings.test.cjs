@@ -157,6 +157,50 @@ scene('a name changed in Settings reaches the room and the next visit, and an em
 	assert.equal(await again.page.inputValue('#lobby-name'), 'Benjamin');
 });
 
+scene('a name the server does not take stays typed, with why, until one is taken', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	assert.equal(await join(ben.page, 'Ben'), '');
+	const {page} = ben;
+	const REFUSED = 'The server did not take that name. Try another.';
+	// The page only sends names the server takes, so each is spoiled on its way out.
+	const spoil = (on) => page.evaluate((spoiling) => {
+		const net = window.__hywtTest.room().net;
+		net.realSend = net.realSend || net.send;
+		net.send = !spoiling ? net.realSend : (message) => net.realSend(message.type === 'rename'
+			? {...message, name: ` ${message.name}`} : message);
+	}, on);
+	await spoil(true);
+	await page.click('#room-settings');
+	await page.fill('#settings-name', 'Benjamin');
+	await page.press('#settings-name', 'Enter');
+	await page.waitForFunction((text) =>
+		document.getElementById('settings-name-error').textContent === text, REFUSED);
+	assert.ok(await page.isVisible('#settings-name-error'));
+	assert.equal(await page.inputValue('#settings-name'), 'Benjamin');
+	assert.equal(await remembered(page, 'name'), 'Ben');
+	assert.deepEqual((await names(ana.page)).sort(), ['Ana (you)', 'Ben']);
+	// Asked again once the server will take it: the line goes and the name is theirs.
+	await spoil(false);
+	await page.press('#settings-name', 'Enter');
+	await toasted(ana.page, 'Ben is now Benjamin.');
+	await page.waitForFunction(() => document.getElementById('settings-name-error').hidden);
+	await until(page, async () =>
+		(await import('/js/settings.js')).settings.get('name') === 'Benjamin');
+	// With Settings already closed, a toast says it instead.
+	await spoil(true);
+	await page.fill('#settings-name', 'Benny');
+	await page.click('#settings-done');
+	assert.ok(!(await isOpen(page)));
+	await toasted(page, REFUSED);
+	assert.equal(await remembered(page, 'name'), 'Benjamin');
+	// Settings opens on the name they still have.
+	await page.click('#room-settings');
+	assert.equal(await page.inputValue('#settings-name'), 'Benjamin');
+	assert.deepEqual((await names(ana.page)).sort(), ['Ana (you)', 'Benjamin']);
+});
+
 scene('an invite link with a remembered name joins straight away, unless asked not to', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
@@ -172,7 +216,24 @@ scene('an invite link with a remembered name joins straight away, unless asked n
 	assert.ok(await page.isVisible('#lobby-form'));
 	assert.ok(await page.isHidden('#lobby-joining'));
 	assert.equal(await page.evaluate(() => location.hash), '');
-	// A link opened in the lobby joins too.
+	// A link opened in the lobby with another name typed waits for Join, and goes in under it.
+	await page.fill('#lobby-name', 'Benedict');
+	await page.evaluate((which) => { location.hash = which; }, code);
+	await page.waitForFunction((label) =>
+		document.getElementById('lobby-join').textContent === label, `Join room ${code}`);
+	await sleep(500);
+	assert.ok(await page.isVisible('#lobby-form'));
+	assert.equal(await page.inputValue('#lobby-name'), 'Benedict');
+	await page.click('#lobby-join');
+	await inRoom(page);
+	assert.equal(await remembered(page, 'name'), 'Benedict');
+	await page.click('#room-leave');
+	await page.waitForSelector('#lobby:not([hidden])');
+	// A link opened in the lobby with the remembered name in the form joins straight away.
+	await page.fill('#lobby-name', 'Ben');
+	await page.click('#lobby-settings');
+	await page.fill('#settings-name', 'Ben');
+	await page.click('#settings-done');
 	await page.evaluate((which) => { location.hash = which; }, code);
 	await inRoom(page);
 	await toasted(page, 'Joined as Ben. Change your name in Settings.');

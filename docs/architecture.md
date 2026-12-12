@@ -71,7 +71,7 @@ Python on the `websockets` library, one process, one port.
 | `create {v, name, pub}` | Start a room. `pub` is the member's ECDH public key. |
 | `join {v, room, name, pub, auth?, resume?}` | Join one; `auth` proves the password, `resume` takes a held place back. |
 | `set_password {auth \| null}` | Owner only: set, change or remove the password. |
-| `rename {name}` | Take another display name; the same name again does nothing. |
+| `rename {name}` | Take another display name; the same name again does nothing. One that cannot be a name, or one name too many in a short while, is answered `error` with `invalid_name` or `too_many_renames`, and nothing changes. |
 | `key {to, box}` / `key_request` | A sealed key box for one member; a member asking the owner for one. |
 | `media_ticket {sharer, kind, role}` | Ask for a one-use relay ticket to share or watch a stream. |
 | `media_signal {sharer, kind, to, signal, …}` | A viewer asking a source for a stream (`ask`), and the source's answer: `accept`, `relay`, `forward` (try these members), `end`. |
@@ -84,6 +84,16 @@ and whether it is locked) and `stream` (someone started or stopped sharing).
 
 A stream is named by **who shares it and what kind it is**: `screen` or `mic`. Each member
 can share one of each.
+
+**Names.** A display name is 1 to 32 characters with something to see among them, and no
+space at either end. `protocol.py` lists what it may not hold (`NAME_DROPPED`: controls, the
+zero-width space and its kin, marks that turn the text's direction, private-use characters),
+the spaces that are not the plain one (`NAME_SPACES`) and what shows nothing by itself
+(`NAME_UNSEEN`), as code points and not as Unicode's classes, because a browser and Python
+carry different versions of Unicode's tables. The page mirrors the three lists and cleans
+what is typed with them (`cleanName`: dropped, turned into a plain space, cut to length), so a
+name it sends is one the server takes. Emoji keep the joiners they are spelled with.
+`tests/names.json` holds names both sides are tested against.
 
 A socket that drops without a goodbye keeps its place for 30 seconds; the page reconnects
 with its resume token and carries on with the same id and streams.
@@ -365,8 +375,13 @@ and "Always ask for my name before joining"), **Sound** (the microphone, and the
 a Test tone, hidden where the browser cannot choose them: Safari) and **Streaming** (the bandwidth
 saver and [stronger compression](#stronger-compression)).
 Everything applies at once: a switch or a list when it changes, the name on Enter, on
-leaving its field, and on Done or a close. In a room a new name goes to everyone
-(`room.rename`); outside one it is only remembered. An empty name is not taken, and one the
+leaving its field, and on Done or a close. In a room a new name is asked of the server
+(`room.rename`) and is this person's, here and for everyone, once the server says so
+(`member_renamed`): only then is it remembered for the next room and for a rejoin. One the
+server does not take changes nothing, and the reason shows under the field with what was
+typed left to change, or in a toast when the dialog has already closed. A rename asked for
+as the socket dropped is asked again on the way back. Outside a room a name is only
+remembered. An empty name is not taken, and one the
 server cannot be told keeps the dialog open with the reason. The lists show the device in use,
 and before the browser names its devices, System default alone with an **Allow** button. What
 the devices and the saver do underneath is in
@@ -377,9 +392,10 @@ joins at once (`ui/lobby.js`'s `straight`): the card says "Joining room CODE as 
 place of the form, and the room opens with a toast saying how to change the name. A room with
 a password shows the form asking for it; any other refusal shows the form with the reason.
 It happens only when a link is opened: when the page loads with no message carried over from
-a room it lost (`main.js`), and on a `hashchange` to a room code while the lobby waits. Never
-on the way back from a room, so a failing one cannot loop. A reload on a room's link is a link
-opened, so it joins again.
+a room it lost (`main.js`), and on a `hashchange` to a room code while the lobby waits with
+the remembered name in its form (with another name typed there, the link only fills the
+form in). Never on the way back from a room, so a failing one cannot loop. A reload on a
+room's link is a link opened, so it joins again.
 
 A switch is one call: `addSwitch(section, {id, label, note, get, set})` adds a row at the end
 of a section (`settings-section-you`, `-sound`, `-streaming`); `set(on, room)` is given the
@@ -663,10 +679,11 @@ carries on. An allowance saves up to a burst and comes back steadily:
 | What | Saved up | Comes back | Past it |
 | --- | --- | --- | --- |
 | Requests and WebSocket handshakes | 2000 | 25 a second | `429` |
-| The site's files (a `304` is free) | 64 MB | 24 KB a second | `429` |
+| The site's files (a `304` is free) | 128 MB | 32 KB a second | `429` |
 | Signaling: a message's bytes plus every byte sent on because of it | 4 MB | 8 KB a second | Closed: "too many messages" |
 | Joins that fail (no such room, wrong password, lost place) | 20 | One in 10 seconds | Refused: `slow_down` |
 | Rooms created | 30 | One in 20 seconds | Refused: `slow_down` |
+| Changes of name, each told to the whole room | 30 | One in 10 seconds | Not taken: `too_many_renames` |
 | Relayed stream data received | 15 GB | 5 GB a day | Not relayed until 5% is back |
 | Stream data received through TURN | 15 GB | All of it, three days after the first byte | Dropped; the page goes on over the relay |
 
@@ -731,9 +748,11 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay, the limits and the real listener (187 tests with
+- `server/tests` drive rooms, the relay, the limits and the real listener (198 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
-  constants or the media wire differs from the server's. `test_privacy.py` holds the logs
+  constants or the media wire differs from the server's, or the two would not take the
+  same names (`tests/names.json`, which the page's unit tests read too). `test_privacy.py`
+  holds the logs
   to [what they may say](#privacy).
 - `tests/web/unit` cover the pure modules with `node --test`: the key exchange played
   between pages over a message hub, the one connection two members share played the same
@@ -764,11 +783,15 @@ code. None of the game's UI came across.
   keyboard), and a page that gives Firefox's name being kept from sharing a screen while it
   still watches and talks. That page is still Chromium underneath, so the tests show what
   the site decides, not that Firefox itself can decode a stream or send a microphone.
-  `settings-plumbing.test.cjs` drives what Settings calls (a rename reaching the room, the
+  `settings-plumbing.test.cjs` drives what Settings calls (a rename reaching the room once
+  the server has taken it, one it does not take changing nothing, one lost with the socket
+  asked again, the
   devices listed by name, the speakers moved and falling back, a shared microphone moved in
   place, the bandwidth saver letting viewers go), and `settings.test.cjs` the dialog itself:
-  opening and closing it every way, a new name reaching the room and the next visit, joining
-  straight from a link (and not after Leave, nor with "Always ask" on, nor looping on a room
+  opening and closing it every way, a new name reaching the room and the next visit, a name
+  the server refuses staying typed with the reason, joining
+  straight from a link (and not after Leave, nor with "Always ask" on, nor with another name
+  typed in the form, nor looping on a room
   that does not exist, a password room asking for its password), the device lists, the Test
   tone, the saver reaching the watches, and the dialog on a short window. The browser those
   run in gives every page load new device ids, so the one test of a microphone and speakers

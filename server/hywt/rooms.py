@@ -25,7 +25,7 @@ Its relayed media plays on for MEDIA_HOLD_MS of that, so a short network cut cos
 Each connection belongs to a visitor (``visitors.py``), and what it does is counted against
 that visitor's allowances (``limits.py``): a message costs its own bytes plus every byte the
 server sends on because of it, so nobody can use the room's broadcasts to multiply what they
-send; rooms created and joins that fail are counted too.
+send; rooms created, joins that fail and changes of name are counted too.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from . import protocol
-from .limits import FAILED_JOINS, NEW_ROOMS, SIGNALING, Limits
+from .limits import FAILED_JOINS, NEW_ROOMS, RENAMES, SIGNALING, Limits
 from .media_relay import MediaRelay
 from .media_signal import MediaSignals
 from .peer_signal import PeerSignals
@@ -487,14 +487,23 @@ class Rooms:
         self._broadcast(room, self._room_message(room))
 
     def _rename(self, room: Room, member: Member, message: Message) -> None:
-        """A member takes another display name; everyone, the member too, is told."""
+        """A member takes another display name; everyone, the member too, is told. A name
+        that is not taken is answered with why (`protocol.RENAME_ERRORS`), so the page can say
+        so and keep the old one."""
         name = message.get("name")
-        if not protocol.only_keys(message, ["type", "name"]) or not protocol.valid_name(name):
+        if not protocol.only_keys(message, ["type", "name"]) or not isinstance(name, str):
             self._error(member.connection_id, "invalid_message")
+            return
+        if not protocol.valid_name(name):
+            self._error(member.connection_id, "invalid_name")
             return
         if name == member.name:
             return
-        member.name = str(name)
+        connection = self._connections.get(member.connection_id)
+        if connection is None or not self.limits.take(RENAMES, connection.visitor):
+            self._error(member.connection_id, "too_many_renames")
+            return
+        member.name = name
         self._broadcast(room, {"type": "member_renamed", "id": member.id, "name": member.name})
 
     def _key(self, room: Room, member: Member, message: Message) -> None:

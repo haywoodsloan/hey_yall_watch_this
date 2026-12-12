@@ -64,7 +64,13 @@ scene('a new name reaches everyone in the room, and whoever joins later', async 
 	const ben = await visit({hash: code});
 	await join(ben.page, 'Ben');
 	assert.equal(await room(ben.page, () => window.__hywtTest.room().rename('')), false);
-	assert.equal(await room(ben.page, () => window.__hywtTest.room().rename('  Benjamin ')), true);
+	// Asked of the server, the name is not this person's until the server says so.
+	assert.deepEqual(await room(ben.page, () => {
+		const here = window.__hywtTest.room();
+		const asked = here.rename('  Benjamin ');
+		return {asked, renaming: here.renaming, hello: here.net.hello.name,
+			name: here.members.get(here.me).name};
+	}), {asked: true, renaming: 'Benjamin', hello: 'Ben', name: 'Ben'});
 	await ana.page.waitForFunction(() => [...window.__hywtTest.room().members.values()]
 		.some((member) => member.name === 'Benjamin'));
 	assert.deepEqual(await names(ana.page), ['Ana', 'Benjamin']);
@@ -76,13 +82,62 @@ scene('a new name reaches everyone in the room, and whoever joins later', async 
 	assert.ok(!(await toasts(ben.page)).some((text) => text.includes('is now')));
 	assert.equal(await remembered(ben.page, 'name'), 'Benjamin');
 	assert.equal(await room(ben.page, () => window.__hywtTest.room().net.hello.name), 'Benjamin');
+	assert.equal(await room(ben.page, () => window.__hywtTest.room().renaming), null);
 	// The same name again sends nothing.
 	assert.equal(await room(ben.page, () => window.__hywtTest.room().rename('Benjamin')), true);
+	assert.equal(await room(ben.page, () => window.__hywtTest.room().renaming), null);
 	const cy = await visit({hash: code});
 	await join(cy.page, 'Cy');
 	assert.deepEqual(await names(cy.page), ['Ana', 'Benjamin', 'Cy']);
 	await sleep(300);
 	assert.equal((await toasts(ana.page)).filter((text) => text.includes('is now')).length, 1);
+});
+
+scene('a name the server does not take changes nothing, here or for anyone', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	// The page only sends names the server takes, so this one goes around `rename`.
+	await room(ben.page, () => {
+		const here = window.__hywtTest.room();
+		here.renaming = ' Benjamin';
+		here.net.send({type: 'rename', name: ' Benjamin'});
+	});
+	await ben.page.waitForFunction(() => [...document.querySelectorAll('.toast.bad')]
+		.some((node) => node.textContent === 'The server did not take that name. Try another.'));
+	assert.deepEqual(await room(ben.page, () => {
+		const here = window.__hywtTest.room();
+		return {renaming: here.renaming, hello: here.net.hello.name,
+			name: here.members.get(here.me).name};
+	}), {renaming: null, hello: 'Ben', name: 'Ben'});
+	assert.equal(await remembered(ben.page, 'name'), 'Ben');
+	assert.deepEqual(await names(ana.page), ['Ana', 'Ben']);
+	assert.ok(!(await toasts(ana.page)).some((text) => text.includes('is now')));
+	// Changing names too often is answered the same way.
+	await room(ben.page, () => window.__hywtTest.room().receive(
+		{type: 'error', reason: 'too_many_renames'}));
+	await ben.page.waitForFunction(() => [...document.querySelectorAll('.toast.bad')]
+		.some((node) => node.textContent === 'Too many name changes. Wait a minute and try again.'));
+});
+
+scene('a name asked for as the connection dropped is asked for again', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	// As if the rename left the page and the socket died before the server read it.
+	await room(ben.page, () => {
+		const here = window.__hywtTest.room();
+		here.renaming = 'Benjamin';
+		here.net.socket.close();
+	});
+	await ana.page.waitForFunction(() => [...window.__hywtTest.room().members.values()]
+		.some((member) => member.name === 'Benjamin'));
+	await ben.page.waitForFunction(() => window.__hywtTest.room().renaming === null
+		&& window.__hywtTest.room().net.hello.name === 'Benjamin');
+	assert.equal(await remembered(ben.page, 'name'), 'Benjamin');
+	assert.deepEqual(await names(ben.page), ['Ana', 'Benjamin']);
 });
 
 scene('devices are listed by name, and the speakers move the sound or fall back', async () => {

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 from hywt import media_relay, protocol
 
 WEB = Path(__file__).resolve().parents[2] / "web" / "js"
+# Names both sides are held to: see the file's own note.
+NAMES = Path(__file__).resolve().parents[2] / "tests" / "names.json"
 MIRRORED = (
     "VERSION",
     "SIGNAL_PATH",
@@ -17,6 +20,9 @@ MIRRORED = (
     "MAX_ROOM_CODE_LENGTH",
     "ROOM_CODE_ALPHABET",
     "MAX_NAME_LENGTH",
+    "NAME_DROPPED",
+    "NAME_SPACES",
+    "NAME_UNSEEN",
     "PUBLIC_KEY_LENGTH",
     "AUTH_LENGTH",
     "MAX_KEY_BOX_LENGTH",
@@ -24,17 +30,19 @@ MIRRORED = (
     "SOCKET_TIMEOUT_MS",
     "RESUME_GRACE_MS",
     "LEAVE_CLOSE_CODE",
+    "RENAME_ERRORS",
 )
 
 
 def _constants(path: Path) -> dict[str, object]:
-    """Every `export const NAME = <number, string or list of strings>;` in a module."""
+    """Every `export const NAME = <number, string, strings added up or list of strings>;` in a
+    module."""
     found: dict[str, object] = {}
     for name, value in re.findall(r"^export const ([A-Z_]+) = ([^;]+);$", path.read_text(), re.M):
         if re.fullmatch(r"\d+", value):
             found[name] = int(value)
-        elif re.fullmatch(r"'[^']*'", value):
-            found[name] = value[1:-1]
+        elif re.fullmatch(r"'[^']*'(\s*\+ '[^']*')*", value):
+            found[name] = "".join(re.findall(r"'([^']*)'", value))
         elif re.fullmatch(r"\[('[^']*'(, )?)*\]", value):
             found[name] = tuple(re.findall(r"'([^']*)'", value))
     return found
@@ -47,12 +55,39 @@ def test_the_page_mirrors_the_servers_protocol_constants() -> None:
         assert page[name] == getattr(protocol, name), name
 
 
-def test_every_reason_a_join_can_be_refused_for_has_words_for_the_person() -> None:
+def test_every_reason_a_join_or_a_rename_can_be_refused_for_has_words_for_the_person() -> None:
     text = (WEB / "net" / "protocol.js").read_text()
     table = text[text.index("export const ERROR_TEXT = {") :]
     worded = set(re.findall(r"^\t([a-z_]+): ", table, re.M))
     assert set(protocol.JOIN_ERRORS) <= worded
+    assert set(protocol.RENAME_ERRORS) <= worded
     assert {"rate", "unreachable"} <= worded
+
+
+def test_the_server_takes_every_name_the_page_would_send_and_no_other() -> None:
+    listed = json.loads(NAMES.read_text())
+    assert len(listed["names"]) > 20
+    for case in listed["names"]:
+        typed, clean = case["typed"], case["clean"]
+        assert protocol.valid_name(clean) == (clean != ""), case["why"]
+        assert protocol.valid_name(typed) == (typed == clean != ""), case["why"]
+    for name in (*listed["refused"], None, 7, ["Ann"], b"Ann"):
+        assert not protocol.valid_name(name), repr(name)
+
+
+def test_a_name_is_judged_by_the_lists_and_not_by_this_pythons_unicode_tables() -> None:
+    # Every character but the listed ones makes a name, assigned in this Python's tables or not.
+    def listed(ranges: str) -> set[int]:
+        spans = [[int(end, 16) for end in span.split("-")] for span in ranges.split()]
+        return {point for span in spans for point in range(span[0], span[-1] + 1)}
+
+    barred = listed(protocol.NAME_DROPPED) | listed(protocol.NAME_SPACES)
+    blank = barred | listed(protocol.NAME_UNSEEN) | {0x20}
+    assert len(blank) == len(barred) + len(listed(protocol.NAME_UNSEEN)) + 1
+    alone = {point for point in range(0x110000) if protocol.valid_name(chr(point))}
+    beside = {point for point in range(0x110000) if protocol.valid_name("a" + chr(point))}
+    assert alone == set(range(0x110000)) - blank
+    assert beside == set(range(0x110000)) - barred - {0x20}
 
 
 def test_the_page_and_the_relay_speak_the_same_media_wire() -> None:

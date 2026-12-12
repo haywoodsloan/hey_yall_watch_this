@@ -27,6 +27,11 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
 - **Protocol mirror.** `web/js/net/protocol.js` and `web/js/engine/state.js` copy constants
   from `server/hywt/protocol.py` and `media_relay.py`; `test_protocol_drift.py` compares
   them. Change both sides together.
+- **Names.** What a name may hold is three lists of code points (`NAME_DROPPED`,
+  `NAME_SPACES`, `NAME_UNSEEN`), mirrored like the rest: never a Unicode class
+  (`isprintable`, `\p{...}`), which a browser and Python answer differently. The page's
+  `cleanName` must only ever give a name `valid_name` takes; `tests/names.json` holds both
+  to the same names. A name is the person's once the server says so (`member_renamed`).
 - **Hidden tabs.** Room upkeep runs from `ticker.worker.js` because a hidden page's own
   timers are throttled, and the sharer is usually looking at another window.
 - **Vendored builds.** `web/vendor/` holds other projects' code as they built it (RNNoise
@@ -48,9 +53,9 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   visitor's address.
 - **Limits.** Everything a visitor can make the server do is counted against that visitor's
   allowance in `limits.py`. A new request, message or socket needs one too, and a new join
-  refusal needs its words in `ERROR_TEXT`. The visitor is the last `X-Forwarded-For` entry
-  (`HYWT_PROXY_HOPS=1` on Azure); the browser tests all come from one address, so a tighter
-  default can fail them.
+  or rename refusal needs its words in `ERROR_TEXT`. The visitor is the last
+  `X-Forwarded-For` entry (`HYWT_PROXY_HOPS=1` on Azure); the browser tests all come from one
+  address, so a tighter default can fail them.
 - **Browser test waits.** `page.waitForFunction` takes a returned promise for a yes, so its
   function must not be `async`: load what it needs in a `page.evaluate` first. The headless
   browser gives every page load new device ids; a test of remembered devices runs Chromium on

@@ -3,7 +3,8 @@
 //
 // An invite link opened with a name remembered, and Settings' "Always ask" off, joins at once
 // without the form (`straight`): when the page loads on one, and when the address changes to
-// one while the lobby waits. Never on the way back from a room, so one that fails cannot loop.
+// one while the lobby waits with that name in the form. Never on the way back from a room, so
+// one that fails cannot loop.
 
 import {canWatch, mayShareScreen} from '../browser.js';
 import {cleanName, cleanRoomCode, validRoomCode} from '../net/protocol.js';
@@ -29,7 +30,7 @@ export class Lobby {
 		this.create = $('lobby-create');
 		this.busy = false;
 		this.invited = '';
-		this.name.value = settings.get('name');
+		this.name.value = cleanName(settings.get('name'));
 		this.form.addEventListener('submit', (event) => {
 			event.preventDefault();
 			this.submit(true);
@@ -40,11 +41,13 @@ export class Lobby {
 			this.askPassword(false);
 			this.say('');
 		});
-		// An invite link opened in this tab while the lobby waits is opened as a link is.
+		// An invite link opened in this tab while the lobby waits is opened as a link is. With
+		// another name typed in the form than the one remembered, the person is in the middle
+		// of saying who they are: the link fills the form in and they press Join.
 		window.addEventListener('hashchange', () => {
 			if (this.root.hidden || this.busy) return;
 			this.invite(cleanRoomCode(location.hash));
-			this.straight();
+			if (cleanName(this.name.value) === cleanName(settings.get('name'))) this.straight();
 		});
 		// A browser that cannot even watch is turned away; one that can do everything but share
 		// a screen is told so before it joins.

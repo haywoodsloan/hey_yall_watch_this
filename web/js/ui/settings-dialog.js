@@ -15,7 +15,7 @@ import {
 } from '../devices.js';
 import {outputId} from '../engine/audio.js';
 import {engine} from '../engine/index.js';
-import {cleanName} from '../net/protocol.js';
+import {ERROR_TEXT, cleanName} from '../net/protocol.js';
 import {settings, strongOn} from '../settings.js';
 import {$, el, icon} from './dom.js';
 import {toast} from './toast.js';
@@ -108,6 +108,8 @@ export class SettingsDialog {
 		// The name as last applied, so leaving the field and then Done send it once.
 		this.applied = '';
 		this.pressedOutside = false;
+		// Whether Done or the close button is being pressed (see `bind`).
+		this.finishing = false;
 		addSwitch($('settings-section-you'), {
 			id: 'settings-ask-name',
 			label: 'Always ask for my name before joining',
@@ -184,13 +186,20 @@ export class SettingsDialog {
 			event.preventDefault();
 			this.applyName();
 		});
-		this.name.addEventListener('blur', (event) => {
-			// Done and the close button apply the name themselves. Applying it here first can
-			// take the error line away, which on a short window moves them from under the
-			// pointer before the click lands.
-			const next = event.relatedTarget;
-			if (next && (next.id === 'settings-done' || next.id === 'settings-close')) return;
-			if (dialog.open) this.applyName();
+		// Done and the close button apply the name themselves. Applying it as the field loses
+		// the focus to a press on one of them can take the error line away, which on a short
+		// window moves the button from under the pointer before the click lands. The press
+		// comes before the blur in every browser; what the focus moves to (`relatedTarget`) is
+		// not told in Safari.
+		for (const id of ['settings-done', 'settings-close']) {
+			$(id).addEventListener('pointerdown', () => {
+				this.finishing = document.activeElement === this.name;
+			});
+		}
+		this.name.addEventListener('blur', () => {
+			const finishing = this.finishing;
+			this.finishing = false;
+			if (!finishing && dialog.open) this.applyName();
 		});
 		this.name.addEventListener('input', () => this.refreshSwitches());
 		this.mic.addEventListener('change', () => this.pickMic(this.mic.value));
@@ -208,6 +217,7 @@ export class SettingsDialog {
 
 	open() {
 		if (this.dialog.open) return;
+		this.finishing = false;
 		this.opener = document.activeElement;
 		this.applied = this.currentName();
 		this.name.value = this.applied;
@@ -227,6 +237,7 @@ export class SettingsDialog {
 	// Done, the close button, Esc or a click outside: the name is applied, and the dialog
 	// closes unless the name could not be sent.
 	finish() {
+		this.finishing = false;
 		if (this.applyName()) this.dialog.close();
 	}
 
@@ -271,7 +282,9 @@ export class SettingsDialog {
 	}
 
 	// Applies the name typed. An empty one is not taken: the field goes back to the name in
-	// use. Returns false only when the room could not be told, keeping what was typed.
+	// use. Returns false only when the room could not be asked, keeping what was typed. In a
+	// room the name changes once the server has taken it; one it does not take comes back to
+	// `refused`.
 	applyName() {
 		const typed = cleanName(this.name.value);
 		if (!typed) {
@@ -293,13 +306,36 @@ export class SettingsDialog {
 			}
 		} else {
 			settings.set('name', typed);
+			this.renamed(typed);
 		}
 		this.applied = typed;
 		this.name.value = typed;
 		this.say('');
 		this.refreshSwitches();
-		this.renamed(typed);
 		return true;
+	}
+
+	// The server took a name for this person. While that is the one typed, nothing is wrong
+	// with it any more.
+	named(name) {
+		if (!this.dialog.open || cleanName(this.name.value) !== name) return;
+		this.applied = name;
+		this.say('');
+		this.refreshSwitches();
+	}
+
+	// The server did not take the name asked for: the person keeps the one they had. The line
+	// under the field says why and what was typed stays, to change and send again; with the
+	// dialog already closed a toast says it.
+	refused(reason) {
+		const text = ERROR_TEXT[reason] || ERROR_TEXT.invalid_name;
+		if (!this.dialog.open) {
+			toast(text, true);
+			return;
+		}
+		this.applied = this.currentName();
+		this.say(text);
+		this.refreshSwitches();
 	}
 
 	// The device lists, read again from the browser.

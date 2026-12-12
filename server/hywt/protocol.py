@@ -53,6 +53,8 @@ JOIN_ERRORS: tuple[str, ...] = (
     "resume_expired",
     "slow_down",
 )
+# Why a rename was refused. The member stays in the room under the name it had.
+RENAME_ERRORS: tuple[str, ...] = ("invalid_name", "too_many_renames")
 
 DEFAULT_MAX_ROOMS: int = 64
 DEFAULT_MAX_MEMBERS: int = 16
@@ -63,6 +65,22 @@ GENERATED_ROOM_CODE_LENGTH: int = 6
 # No 0/O or 1/I/L: a code is read aloud and typed by hand.
 ROOM_CODE_ALPHABET: str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 MAX_NAME_LENGTH: int = 32
+# What a display name may not hold, as hexadecimal code points and ranges of them. They are
+# spelled out, not read from Unicode's tables, because a browser and Python carry different
+# versions of those: the page mirrors these lists, takes NAME_DROPPED out of what is typed and
+# turns NAME_SPACES into a plain space (`cleanName`), so a name it sends is one `valid_name`
+# takes. Dropped: controls, the soft hyphen, the zero-width space and its kin, marks that
+# turn the text's direction, line and paragraph separators, lone surrogates, private-use
+# characters and non-characters. The zero-width joiner and non-joiner, variation selectors
+# and a flag's tag characters stay: emoji and some scripts are spelled with them.
+NAME_DROPPED: str = (
+    "0-1f 7f-9f ad 61c 180e 200b 200e-200f 2028-202e 2060-206f d800-dfff e000-f8ff"
+    " fdd0-fdef feff fff9-fffb fffe-ffff e0000-e001f f0000-10ffff"
+)
+NAME_SPACES: str = "a0 1680 2000-200a 202f 205f 3000"
+# Characters that show nothing by themselves (those joiners, selectors and tags, and the
+# blank letters): a name holds at least one character that is none of these.
+NAME_UNSEEN: str = "34f 115f-1160 200c-200d 2800 3164 fe00-fe0f ffa0 e0020-e007f e0100-e01ef"
 # A member's ECDH P-256 public key, raw (65 bytes), base64url without padding.
 PUBLIC_KEY_LENGTH: int = 87
 # A password's verifier: 32 bytes the browser derives from it, base64url without padding.
@@ -139,13 +157,28 @@ def generate_room_code() -> str:
     return code
 
 
+def _characters(*lists: str) -> re.Pattern[str]:
+    """Matches any one character of lists like NAME_DROPPED."""
+    spans = (span.split("-") for listed in lists for span in listed.split())
+    return re.compile(
+        "[" + "".join("-".join(f"\\U{int(end, 16):08x}" for end in span) for span in spans) + "]"
+    )
+
+
+_NOT_IN_A_NAME = _characters(NAME_DROPPED, NAME_SPACES)
+_UNSEEN = _characters(NAME_UNSEEN)
+
+
 def valid_name(value: object) -> bool:
-    """A display name: 1 to MAX_NAME_LENGTH printable characters, no edge whitespace."""
+    """A display name: 1 to MAX_NAME_LENGTH characters, none of NAME_DROPPED or NAME_SPACES,
+    no space at either end, and something to see (not all spaces and NAME_UNSEEN)."""
     return (
         isinstance(value, str)
         and 1 <= len(value) <= MAX_NAME_LENGTH
-        and value == value.strip()
-        and all(char.isprintable() for char in value)
+        and value[0] != " "
+        and value[-1] != " "
+        and _NOT_IN_A_NAME.search(value) is None
+        and _UNSEEN.sub("", value).strip(" ") != ""
     )
 
 

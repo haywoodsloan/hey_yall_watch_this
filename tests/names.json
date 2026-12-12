@@ -1,0 +1,178 @@
+{
+	"about": "Names as typed and as the page cleans them (cleanName, web/js/net/protocol.js). The server (valid_name, server/hywt/protocol.py) takes every cleaned name that is not empty, and takes a typed one only when cleaning leaves it as it is. Read by server/tests/test_protocol_drift.py and tests/web/unit/protocol.test.mjs.",
+	"names": [
+		{
+			"typed": "Ann",
+			"clean": "Ann",
+			"why": "a plain name"
+		},
+		{
+			"typed": "  Ana\u0007 \n",
+			"clean": "Ana",
+			"why": "spaces at the ends and controls"
+		},
+		{
+			"typed": "Jos\u00e9 \u00c5ngstr\u00f6m",
+			"clean": "Jos\u00e9 \u00c5ngstr\u00f6m",
+			"why": "accents and a space inside"
+		},
+		{
+			"typed": "Ann  Lee",
+			"clean": "Ann  Lee",
+			"why": "two spaces inside stay"
+		},
+		{
+			"typed": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+			"clean": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+			"why": "cut to the longest"
+		},
+		{
+			"typed": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+			"clean": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+			"why": "cut by character, not through one"
+		},
+		{
+			"typed": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yz",
+			"clean": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+			"why": "a cut that ends on a space loses it"
+		},
+		{
+			"typed": "\ud83d\udc69\u200d\ud83d\udcbb",
+			"clean": "\ud83d\udc69\u200d\ud83d\udcbb",
+			"why": "an emoji spelled with a joiner"
+		},
+		{
+			"typed": "\ud83c\udff3\ufe0f\u200d\ud83c\udf08",
+			"clean": "\ud83c\udff3\ufe0f\u200d\ud83c\udf08",
+			"why": "a variation selector and a joiner"
+		},
+		{
+			"typed": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+			"clean": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+			"why": "a flag spelled with tags"
+		},
+		{
+			"typed": "\u0639\u0644\u06cc\u200c\u0631\u0636\u0627",
+			"clean": "\u0639\u0644\u06cc\u200c\u0631\u0636\u0627",
+			"why": "a zero-width non-joiner a script spells with"
+		},
+		{
+			"typed": "\ud83e\udee9 Ann",
+			"clean": "\ud83e\udee9 Ann",
+			"why": "an emoji newer than an old Unicode table"
+		},
+		{
+			"typed": "Jean\u00a0Luc",
+			"clean": "Jean Luc",
+			"why": "a no-break space becomes a plain one"
+		},
+		{
+			"typed": "\u5c71\u7530\u3000\u592a\u90ce",
+			"clean": "\u5c71\u7530 \u592a\u90ce",
+			"why": "an ideographic space too"
+		},
+		{
+			"typed": "\u00a0Ann\u2003",
+			"clean": "Ann",
+			"why": "other spaces at the ends go"
+		},
+		{
+			"typed": "A\u200bnn",
+			"clean": "Ann",
+			"why": "a zero-width space"
+		},
+		{
+			"typed": "A\u00adnn",
+			"clean": "Ann",
+			"why": "a soft hyphen"
+		},
+		{
+			"typed": "A\ufeffn\u2060n",
+			"clean": "Ann",
+			"why": "a byte-order mark and a word joiner"
+		},
+		{
+			"typed": "\u202eAnn",
+			"clean": "Ann",
+			"why": "a direction override"
+		},
+		{
+			"typed": "A\u2066n\u2069n\u200e\u200f\u061c",
+			"clean": "Ann",
+			"why": "direction isolates and marks"
+		},
+		{
+			"typed": "A\u2028n\u2029n",
+			"clean": "Ann",
+			"why": "line and paragraph separators"
+		},
+		{
+			"typed": "A\tn\rn\u0085",
+			"clean": "Ann",
+			"why": "a tab, a return and a C1 control"
+		},
+		{
+			"typed": "A\ud800nn",
+			"clean": "Ann",
+			"why": "a lone surrogate"
+		},
+		{
+			"typed": "\uf8ffAnn\udb80\udc00",
+			"clean": "Ann",
+			"why": "private-use characters"
+		},
+		{
+			"typed": "A\ufdd0n\uffffn",
+			"clean": "Ann",
+			"why": "non-characters"
+		},
+		{
+			"typed": "A\udb40\udc01nn",
+			"clean": "Ann",
+			"why": "the language tag"
+		},
+		{
+			"typed": "",
+			"clean": "",
+			"why": "nothing"
+		},
+		{
+			"typed": "   ",
+			"clean": "",
+			"why": "only spaces"
+		},
+		{
+			"typed": "\u200b\u00ad",
+			"clean": "",
+			"why": "only characters a name may not hold"
+		},
+		{
+			"typed": "\u200d",
+			"clean": "",
+			"why": "only a joiner: nothing to see"
+		},
+		{
+			"typed": "\u3164\u3164",
+			"clean": "",
+			"why": "only blank letters: nothing to see"
+		},
+		{
+			"typed": "\ufe0f \u200c",
+			"clean": "",
+			"why": "only a selector, a space and a non-joiner"
+		},
+		{
+			"typed": "\u3164Ann",
+			"clean": "\u3164Ann",
+			"why": "a blank letter beside something to see stays"
+		}
+	],
+	"refused": [
+		" Ann",
+		"Ann ",
+		"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+		"A\u00a0B",
+		"A\u200bB",
+		"\u200d"
+	]
+}

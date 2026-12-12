@@ -37,6 +37,11 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	resumeAudio();
 	const next = new Room();
 	next.onNotice = (text) => toast(text);
+	next.onNamed = (named) => {
+		lobby.rename(named);
+		settingsDialog.named(named);
+	};
+	next.onRenameRefused = (reason) => settingsDialog.refused(reason);
 	await next.join({name, room: code, password});
 	room = next;
 	next.onChange = () => view.render();
@@ -68,6 +73,8 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 });
 
 // One Settings dialog for the lobby and the room: it acts on the room while there is one.
+// It tells the lobby of a name changed outside a room; one changed in a room is the room's to
+// tell, once the server has taken it (`onNamed`).
 const settingsDialog = new SettingsDialog({room: () => room, renamed: (name) => lobby.rename(name)});
 $('room-settings').addEventListener('click', () => settingsDialog.open());
 $('lobby-settings').addEventListener('click', () => settingsDialog.open());

@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import Any
 
 from hywt import media_relay, peer_signal, protocol, rooms
-from hywt.limits import FAILED_JOINS, SIGNALING, UNLIMITED, Allowance, Limits
+from hywt.limits import FAILED_JOINS, RENAMES, SIGNALING, UNLIMITED, Allowance, Limits
 from hywt.media_signal import MAX_SIGNALS_PER_PAIR, SIGNAL_REFILL_MS
 from hywt.rooms import Rooms
 
@@ -258,12 +258,6 @@ class RenameTest(RoomsTestCase):
         for message in (
             {"type": "rename", "name": "Ann2", "extra": 1},
             {"type": "rename"},
-            {"type": "rename", "name": ""},
-            {"type": "rename", "name": "x" * (protocol.MAX_NAME_LENGTH + 1)},
-            {"type": "rename", "name": " Ann"},
-            {"type": "rename", "name": "Ann "},
-            {"type": "rename", "name": "A\nn"},
-            {"type": "rename", "name": "A\x00n"},
             {"type": "rename", "name": 7},
             {"type": "rename", "name": None},
             {"type": "rename", "name": ["Ann"]},
@@ -276,6 +270,37 @@ class RenameTest(RoomsTestCase):
             self.assertEqual(ann.socket.closed, 0)
         self.assertEqual(self.rooms.room("HYWT22").members[1].name, "Ann")
         self.assertEqual(bo.count("member_renamed"), 0)
+
+    def test_a_name_that_cannot_be_one_is_answered_so_and_changes_nothing(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        for name in (
+            "",
+            "x" * (protocol.MAX_NAME_LENGTH + 1),
+            " Ann",
+            "Ann ",
+            "A\nn",
+            "A\x00n",
+            "A\u00a0n",
+            "A\u200bn",
+            "\u202eAnn",
+            "\u200d",
+        ):
+            ann.clear()
+            ann.send({"type": "rename", "name": name})
+            self.assertEqual(
+                ann.socket.messages(), [{"type": "error", "reason": "invalid_name"}], repr(name)
+            )
+            self.assertEqual(ann.socket.closed, 0)
+        self.assertEqual(self.rooms.room("HYWT22").members[1].name, "Ann")
+        self.assertEqual(bo.count("member_renamed"), 0)
+
+    def test_an_emoji_spelled_with_a_joiner_is_a_name(self) -> None:
+        ann = self.create()
+        coder = "\U0001f469\u200d\U0001f4bb Ann"
+        ann.send({"type": "rename", "name": coder})
+        self.assertEqual(ann.last("member_renamed")["name"], coder)
+        self.assertEqual(self.join(name=coder).last("welcome")["members"][1]["name"], coder)
 
     def test_a_name_at_the_longest_is_taken(self) -> None:
         ann = self.create()
@@ -791,6 +816,40 @@ class VisitorLimitsTest(unittest.TestCase):
         # Those who were only told pay nothing for it.
         self.assertEqual(self.balance(b"ann"), before[b"ann"])
         self.assertEqual(self.balance(b"cy"), before[b"cy"])
+
+    def test_a_visitor_changes_names_only_so_often_and_is_told_when_it_is_too_often(self) -> None:
+        self.serve(renames=Allowance(2, 1 / 60))
+        ann = self.create(b"ann")
+        bo = self.join(b"bo")
+        twin = self.join(b"ann")
+        ann.send({"type": "rename", "name": "Ann2"})
+        # The name it has costs nothing, and nor does one that cannot be a name.
+        ann.send({"type": "rename", "name": "Ann2"})
+        ann.send({"type": "rename", "name": " Ann"})
+        twin.send({"type": "rename", "name": "Twin"})
+        self.assertEqual(bo.count("member_renamed"), 2)
+        for member in (ann, bo, twin):
+            member.clear()
+        # Past the allowance, on any of its sockets: told why, kept in the room, nobody else told.
+        for member, name in ((ann, "Ann3"), (twin, "Twin2")):
+            member.send({"type": "rename", "name": name})
+            self.assertEqual(
+                member.socket.messages(), [{"type": "error", "reason": "too_many_renames"}]
+            )
+            self.assertEqual(member.socket.closed, 0)
+        self.assertEqual(bo.socket.sent, [])
+        names = [member.name for member in self.rooms.room("HYWT22").members.values()]
+        self.assertEqual(names, ["Ann2", "Bo", "Twin"])
+        self.assertEqual(self.limits.stats()["refused_renames"], 2)
+        # Someone else's allowance is their own, and hers comes back.
+        bo.send({"type": "rename", "name": "Bobby"})
+        self.assertEqual(ann.last("member_renamed")["name"], "Bobby")
+        self.clock.now_ms += 60_000
+        ann.send({"type": "rename", "name": "Ann3"})
+        self.assertEqual(
+            bo.last("member_renamed"), {"type": "member_renamed", "id": 1, "name": "Ann3"}
+        )
+        self.assertFalse(self.limits.has(RENAMES, b"ann"))
 
     def test_a_visitor_that_floods_a_room_is_cut_off_on_every_socket_it_has(self) -> None:
         self.serve(signaling=Allowance(20_000, 0))

@@ -36,6 +36,7 @@ from .limits import (
     NEW_ROOMS,
     PAGE_BYTES,
     RELAY,
+    RENAMES,
     REQUESTS,
     SIGNAL_SOCKETS,
     SIGNALING,
@@ -434,13 +435,14 @@ class Transport:
         refused, visitors = report
         _ERRORS.warning(
             "visitors held back by a limit in the last minute: %d (requests %d, page files %d,"
-            " signaling %d, joins %d, new rooms %d, relayed streams %d, sockets %d)",
+            " signaling %d, joins %d, new rooms %d, renames %d, relayed streams %d, sockets %d)",
             visitors,
             refused[REQUESTS],
             refused[PAGE_BYTES],
             refused[SIGNALING],
             refused[FAILED_JOINS],
             refused[NEW_ROOMS],
+            refused[RENAMES],
             refused[RELAY],
             refused[SIGNAL_SOCKETS] + refused[MEDIA_SOCKETS],
         )

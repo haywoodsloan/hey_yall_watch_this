@@ -13,7 +13,7 @@ import {loadAdvanced} from './engine/deepfilter.js';
 import {canDenoise} from './engine/denoise.js';
 import {engine} from './engine/index.js';
 import {RUNGS} from './engine/ladder.js';
-import {ERROR_TEXT, cleanName} from './net/protocol.js';
+import {ERROR_TEXT, RENAME_ERRORS, cleanName} from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
 import {RoomKeys} from './room-keys.js';
 import {settings, strongOn} from './settings.js';
@@ -49,6 +49,8 @@ export class Room {
 		this.joinedPending = [];
 		this.rosterAt = 0;
 		this.told = new Map();
+		// The name asked of the server and not yet answered; null when none is.
+		this.renaming = null;
 		// Whether this browser can encode stronger compression (true until it is found not to),
 		// and whether the computer's GPU does the encoding, which is what turns it on for someone
 		// who has not chosen. Both are asked once, and a screen shared meanwhile follows the
@@ -65,6 +67,10 @@ export class Room {
 		this.onChange = () => {};
 		this.onNotice = () => {};
 		this.onClosed = () => {};
+		// The server gave this person a name other than the one they had (`name`), or did not
+		// take the one asked for (`reason`, of protocol.RENAME_ERRORS).
+		this.onNamed = () => {};
+		this.onRenameRefused = () => {};
 	}
 
 	// Creates a room (no `room`) or joins one. Resolves once in; rejects with an Error whose
@@ -182,7 +188,25 @@ export class Room {
 			// Whoever stood in as owner hands the secrets back first.
 			this.rosterAt = performance.now() + HANDOVER_MS;
 		}
+		// The roster's name for this person is the one that counts. A rename asked for as the
+		// socket dropped may not have reached the server: one that did not is asked again.
+		const me = this.members.get(this.me);
+		if (me && me.name !== this.net.hello.name) this.named(me.name);
+		if (me && this.renaming && this.renaming !== me.name) {
+			this.net.send({type: 'rename', name: this.renaming});
+		} else {
+			this.renaming = null;
+		}
 		this.onChange();
+	}
+
+	// The server's name for this person: the one a rejoin after a lost place uses, and the next
+	// room.
+	named(name) {
+		this.net.hello.name = name;
+		settings.set('name', name);
+		if (this.renaming === name) this.renaming = null;
+		this.onNamed(name);
 	}
 
 	// Tells the keys who is in the room now, once the server has named a present owner.
@@ -218,10 +242,16 @@ export class Room {
 			if (!member || typeof message.name !== 'string') return;
 			const old = member.name;
 			member.name = message.name;
-			if (message.id !== this.me && old !== member.name) {
+			if (message.id === this.me) {
+				this.named(member.name);
+			} else if (old !== member.name) {
 				this.onNotice(`${old} is now ${member.name}.`);
 			}
 			this.onChange();
+		} else if (type === 'error' && RENAME_ERRORS.includes(message.reason)) {
+			// The name asked for was not taken: this person keeps the one they have.
+			this.renaming = null;
+			this.onRenameRefused(message.reason);
 		} else if (type === 'member_away') {
 			const member = this.members.get(message.id);
 			if (member) member.away = !!message.away;
@@ -268,21 +298,22 @@ export class Room {
 		this.net.send(message);
 	}
 
-	// Changes this person's name in the room. False for a name that is empty once cleaned, or
-	// while the socket is down; true once sent, or when it is the name already. The roster
-	// changes when the server says so to everyone (`member_renamed`); a rejoin after a lost
-	// place uses the new one, and so does the next room.
+	// Asks the server for another name in the room. False for a name that is empty once
+	// cleaned, or while the socket is down; true once asked, or when it is the name already.
+	// The name changes, here and for everyone, when the server says so (`member_renamed`), and
+	// only then is it remembered for a rejoin and for the next room (`named`). A name the
+	// server does not take reaches `onRenameRefused`, and nothing changes.
 	rename(name) {
 		const clean = cleanName(name);
 		if (!clean) return false;
 		const me = this.members.get(this.me);
-		if (me && me.name === clean) {
+		if (this.renaming === null && me && me.name === clean) {
 			settings.set('name', clean);
 			return true;
 		}
+		if (this.renaming === clean) return true;
 		if (!this.net.send({type: 'rename', name: clean})) return false;
-		this.net.hello.name = clean;
-		settings.set('name', clean);
+		this.renaming = clean;
 		return true;
 	}
 
