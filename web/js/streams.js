@@ -598,6 +598,7 @@ export class Share {
 		this.choice = validRung(options && options.quality);
 		this.muted = !!(options && options.muted);
 		this.auto = new AutoQuality();
+		this.strongOn = !this.voice && !!(options && options.strong);
 		this.link = 0;
 		this.stats = null;
 		this.phase = NONE;
@@ -614,6 +615,20 @@ export class Share {
 		return !!this.stats && this.stats.state === 'live';
 	}
 
+	// Whether a screen's full layer goes out with stronger compression (engine/ladder.js's
+	// `strong`). Switching starts the stepping down afresh: the rung it stepped down to was found
+	// for the other codec's load.
+	get strong() {
+		return this.strongOn;
+	}
+
+	set strong(on) {
+		const next = !this.voice && !!on;
+		if (next === this.strongOn) return;
+		this.strongOn = next;
+		this.auto.reset();
+	}
+
 	// The rung sent now: the choice, or below it while the share steps down.
 	get rung() {
 		return Math.max(this.choice, this.auto.cap);
@@ -625,7 +640,9 @@ export class Share {
 		if (this.link) {
 			const quality = this.voice ? undefined
 				: this.auto.tick(delta, this.choice, this.stats);
-			this.stats = engine.tick(this.link, {tree: !this.voice, quality, choice: this.choice});
+			const options = {tree: !this.voice, quality, choice: this.choice};
+			if (!this.voice) options.strong = this.strong;
+			this.stats = engine.tick(this.link, options);
 			engine.mute(this.link, this.muted);
 		}
 		if (this.phase === NONE) {
@@ -673,7 +690,8 @@ export class Share {
 		if (this.phase !== REQUESTED) return;
 		if (!ticket) return this.again(performance.now(), reason || 'capacity', FAILED_RETRY_MS);
 		this.link = engine.share(this.item, this.env.mediaUrl, ticket,
-			{voice: this.voice, muted: this.muted, ladder: this.voice ? null : ladder()});
+			{voice: this.voice, muted: this.muted, ladder: this.voice ? null : ladder(),
+				strong: this.strong});
 		this.stats = null;
 		this.keysFor = '';
 		this.phase = LINKED;

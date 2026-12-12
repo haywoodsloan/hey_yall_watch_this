@@ -14,13 +14,29 @@ import {
 	upkeep, wantsFull, watchDirect,
 } from './direct.js';
 import * as peers from './peers.js';
+import {DEFAULT, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
-import {clock, mute, regrab, requalify, share, stopShare} from './share.js';
+import {clock, mute, regrab, requalify, share, stopShare, strengthen} from './share.js';
 import {CONFIG, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
 import {ask, decoders, opened, pictureOff, present, reclock, watch} from './watch.js';
 
 const rtc = peers.rtc;
+let strongAsked = null, strongHardAsked = null;
+// Whether this browser encodes the default rung's strong plan at all, or with `hardware` on a
+// GPU's encoder alone.
+const strongCheck = async (hardware) => {
+	if (typeof VideoEncoder !== 'function' || !VideoEncoder.isConfigSupported) return false;
+	const rung = ladder().rungs[DEFAULT];
+	const config = {codec: rung.strong.codec, width: rung.width, height: rung.height,
+		bitrate: rung.strong.bitrate, framerate: rung.framerate, latencyMode: 'realtime'};
+	if (hardware) config.hardwareAcceleration = 'prefer-hardware';
+	try {
+		return !!(await VideoEncoder.isConfigSupported(config)).supported;
+	} catch (e) {
+		return false;
+	}
+};
 
 // What a link is doing, for the page: `state` is connecting, live, ended or failed (then
 // `error` says why), `frames` the pictures sent or shown, `audio` the sound packets sent or
@@ -75,7 +91,8 @@ export const engine = {
 	// picture is turned off; `tree` whether the room forwards (a voice's does not) and `leaf`
 	// whether this watch takes no viewers of its own (one that becomes a leaf lets those it has
 	// go); `quality` the rung a share sends, and `choice` the rung its sharer picked, which its
-	// capture is held to (`quality` itself when not given).
+	// capture is held to (`quality` itself when not given); `strong` whether a share's full
+	// layer uses stronger compression.
 	tick(id, options) {
 		const link = links.get(id);
 		if (!link) return null;
@@ -98,6 +115,9 @@ export const engine = {
 		if (sharing && Number.isInteger(quality)
 			&& (quality !== link.quality || choice !== link.choice)) {
 			requalify(link, quality, choice);
+		}
+		if (sharing && options && typeof options.strong === 'boolean') {
+			strengthen(link, options.strong);
 		}
 		if (sharing && link.clone) clock(link, false);
 		if (sharing) regrab(link);
@@ -131,6 +151,19 @@ export const engine = {
 	mute(id, on) {
 		const link = links.get(id);
 		if (link && link.role === 'share') mute(link, on);
+	},
+	// Whether this browser can encode the default rung's full layer with stronger compression
+	// (ladder.js's `strong`), asked once: false where it has no VideoEncoder.
+	strongSupported() {
+		if (!strongAsked) strongAsked = strongCheck(false);
+		return strongAsked;
+	},
+	// Whether this computer's GPU has an encoder for it, asked once. The share's worker never
+	// names one: left to itself, the browser encodes on the GPU where it can and on the CPU
+	// where it cannot, so this only says which to expect.
+	strongHardware() {
+		if (!strongHardAsked) strongHardAsked = strongCheck(true);
+		return strongHardAsked;
 	},
 	// The room's keys for this link, derived for its stream, as [[id, base64 key], ...]: a
 	// share seals with `current`, and a watch opens whatever it holds, a stashed configuration

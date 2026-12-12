@@ -27,6 +27,9 @@ const DEFAULTS = {
 	speakerId: '',
 	// Whether this page never passes the streams it watches on to other viewers.
 	bandwidthSaver: false,
+	// Whether a shared screen's full layer goes out in AV1 at half the bits, for more of this
+	// computer's time (engine/ladder.js's `strong`).
+	strongCompression: false,
 };
 
 // A remembered string is kept only while it is a string of at most 256 characters, and a
@@ -60,6 +63,7 @@ export const settings = (() => {
 		micId: text(stored.micId, DEFAULTS.micId),
 		speakerId: text(stored.speakerId, DEFAULTS.speakerId),
 		bandwidthSaver: flag(stored.bandwidthSaver, DEFAULTS.bandwidthSaver),
+		strongCompression: flag(stored.strongCompression, DEFAULTS.strongCompression),
 	};
 	return {
 		get: (name) => values[name],

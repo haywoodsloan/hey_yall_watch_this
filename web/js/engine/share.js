@@ -98,6 +98,13 @@ export const requalify = (link, index, choice) => {
 		link.worker.postMessage(message);
 	}).catch(() => { /* the next move still runs */ });
 };
+// Turns stronger compression on or off for a share's full layer (ladder.js's `strong`): the
+// worker plans the layer again, in AV1 or back in H.264.
+export const strengthen = (link, on) => {
+	if (link.strong === !!on || !link.worker) return;
+	link.strong = !!on;
+	link.worker.postMessage({type: 'strong', on: link.strong});
+};
 // Silences a share's sound, or lets it through again, without a gap in what is encoded.
 export const mute = (link, on) => {
 	if (link.muted === !!on) return;
@@ -113,7 +120,8 @@ export const regrab = (link) => {
 };
 
 // Shares `item` ({kind, el, source, stream, box} from capture.js): a screen's picture and
-// sound, or with `options.voice` a microphone. `options.ladder` is the full layer's ladder.
+// sound, or with `options.voice` a microphone. `options.ladder` is the full layer's ladder, and
+// `options.strong` whether it starts with stronger compression.
 export const share = (item, url, ticket, options) => {
 	const link = create('share');
 	const settings = options || {};
@@ -136,7 +144,7 @@ export const share = (item, url, ticket, options) => {
 		ladder: readLadder(settings.ladder), quality: -1, choice: -1, qualityToken: 0,
 		requalified: Promise.resolve(), plan: null,
 		picture: false, voice: !!settings.voice, muted: !!settings.muted, grab: null,
-		grabbedAt: 0});
+		grabbedAt: 0, strong: !!settings.strong, fullSlow: 0, strongBroken: false});
 	worker.onmessage = (event) => {
 		const data = event.data;
 		if (links.get(link.id) !== link) return;
@@ -144,7 +152,7 @@ export const share = (item, url, ticket, options) => {
 		if (data.type !== 'status') return;
 		const settled = link.state === 'failed' || link.state === 'ended';
 		for (const name of ['state', 'error', 'code', 'viewers', 'frames', 'audio', 'bytes',
-			'codec', 'fullFrames', 'fullLost']) {
+			'codec', 'fullFrames', 'fullLost', 'fullSlow', 'strongBroken']) {
 			if (!settled || (name !== 'state' && name !== 'error')) link[name] = data[name];
 		}
 		link.layer = data.full ? 1 : 0;
@@ -221,7 +229,7 @@ export const share = (item, url, ticket, options) => {
 	if (!audio && !video) fail(link, 'unsupported');
 	else {
 		worker.postMessage({type: 'start', url, ticket, video, audio, ladder: link.ladder,
-			epoch, onDemand: true});
+			epoch, onDemand: true, strong: link.strong});
 	}
 	return link.id;
 };

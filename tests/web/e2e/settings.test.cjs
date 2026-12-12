@@ -71,7 +71,7 @@ scene('Settings opens from the lobby and the room, and closes every way', async 
 	assert.deepEqual(await page.locator('.settings-title').allTextContents(),
 		['You', 'Sound', 'Streaming']);
 	assert.deepEqual(await page.locator('.switch-label').allTextContents(),
-		['Always ask for my name before joining', 'Bandwidth saver']);
+		['Always ask for my name before joining', 'Bandwidth saver', 'Stronger compression']);
 	// With no name remembered, the note says so.
 	assert.equal(await page.textContent('#settings-ask-name-note'),
 		'When off, an invite link takes you straight into the room under the last name you used.');

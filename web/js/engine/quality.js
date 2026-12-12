@@ -10,14 +10,19 @@ export const readLadder = (ladder) =>
 	(ladder && Array.isArray(ladder.rungs) && ladder.rungs.length ? ladder : null);
 // A share's full layer as its worker last reported it (rung -1 without one) or a watch's shown
 // layer's frame rate, then the full-layer pictures a share lost (auto-quality.js's strain): its
-// worker's and the direct viewers' (`fanned`).
+// worker's and the direct viewers' (`fanned`). Also the plan's codec, whether it is the strong
+// plan and its content hint, how many of the lost pictures the encoder was too slow for
+// (`slow`), and whether stronger compression broke for this share.
 export const qualityStatus = (link) => {
-	const plan = link.role === 'share' ? link.plan : null;
-	const lost = link.role === 'share' ? (link.fullLost || 0) + (link.directLost || 0) : 0;
+	const sharing = link.role === 'share', plan = sharing ? link.plan : null;
+	const lost = sharing ? (link.fullLost || 0) + (link.directLost || 0) : 0;
+	const slow = sharing ? link.fullSlow || 0 : 0, broken = !!link.strongBroken;
 	if (plan) {
-		return {rung: plan.rung, width: plan.width, height: plan.height, rate: plan.framerate, lost};
+		return {rung: plan.rung, width: plan.width, height: plan.height, rate: plan.framerate, lost,
+			codec: plan.codec || '', strong: !!plan.strong, hint: plan.hint || '', slow, broken};
 	}
-	return {rung: -1, width: 0, height: 0, rate: link.role === 'watch' ? link.rate || 0 : 0, lost};
+	return {rung: -1, width: 0, height: 0, rate: link.role === 'watch' ? link.rate || 0 : 0, lost,
+		codec: '', strong: false, hint: '', slow, broken};
 };
 // Hands a worker's relay-wire message to the direct viewers (direct.js's `fanout`), then
 // counts a share's full-layer picture that every direct full-screen viewer fell behind for: the

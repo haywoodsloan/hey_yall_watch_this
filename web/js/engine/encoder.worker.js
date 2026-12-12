@@ -3,6 +3,7 @@
 // to the direct viewers. Runs as a module worker.
 // Ported from Untitled Friends Game (scripts/media/web_media_worker_js.gd).
 
+import {ContentSense, flatBlocks} from './content.js';
 import {sealKit} from './seal.js';
 
 const kit = sealKit();
@@ -51,8 +52,16 @@ let using = 0, pending = 0, switching = 0, sealing = 0, chain = Promise.resolve(
 let fullEncoder = null, fullSetup = null, fullName = '', fullState = 'off', fullViewers = 0;
 let fullFrames = 0, fullSinceKey = 0, fullWantKey = true, fullAsked = 0, fullGen = 0;
 // Full-layer pictures dropped while a viewer watched because the encoder's queue was full or
-// the relay socket backed up: auto-quality.js's strain.
-let fullLost = 0;
+// the relay socket backed up: auto-quality.js's strain. `fullSlow` counts those the encoder's
+// queue alone turned away, which say this computer is the trouble rather than its upload.
+let fullLost = 0, fullSlow = 0;
+// Stronger compression: whether the page asked for it, and whether an AV1 encoder failed this
+// share, which then plans in H.264 for the rest of its life. `sense` says whether the picture
+// is a desktop or video (content.js), from a look at the held frame at most every LOOK_MS;
+// a look that throws stops the looking, and the hint stays motion.
+let strong = false, strongBroken = false, looking = true, lookedAt = -Infinity, lens = null;
+const sense = new ContentSense();
+const LOOK_MS = 1000, TILE = 256;
 // The ladder, the rung the page asked for (-1 before it names one), the box the capture is
 // held to, and the newest `choose` running. `source` is the size the pictures come at: a
 // track's own frames say it (null from a new track until its first), else the page does.
@@ -67,12 +76,16 @@ const REFRESH_MS = 500;
 const making = [0, 0], nextAt = [-Infinity, -Infinity];
 // The full layer's plan as the page reads it: the rung, the size sent, the frame rate now,
 // and whether it repeats the world layer.
+// Also its bits a second and codec (the world layer's when it repeats that layer), and whether
+// it is the strong plan, with that plan's content hint.
 const plan = () => (fullSetup && fullState !== 'broken' ? {rung: fullSetup.rung,
 	width: fullSetup.width, height: fullSetup.height, framerate: rates(FULL)[1],
-	alias: fullSetup.alias} : null);
+	alias: fullSetup.alias, bitrate: rates(FULL)[0],
+	codec: ((fullState === 'ready' ? fullName : fullSetup.codecs[0]) || '').split('.')[0],
+	strong: !!fullSetup.strong, hint: fullSetup.hint || ''} : null);
 const report = () => postMessage({type: 'status', state, error, code, viewers, frames,
 	audio: packets, bytes: sent, codec, full: fullState === 'ready' && fullViewers > 0,
-	fullFrames, fullLost, plan: plan()});
+	fullFrames, fullLost, fullSlow, strongBroken, plan: plan()});
 const finish = (last, reason) => {
 	if (state === 'ended' || state === 'failed') return;
 	state = last;
@@ -157,13 +170,14 @@ const chunk = (kind, key, stamp, encoded, layer) => {
 	encoded.copyTo(plain.subarray(8));
 	post(kind, layer | (key ? KEY : 0), plain);
 };
-// A layer's bitrate and frame rate: the world layer's, or the full layer's rung's (as the
+// A layer's bitrate and frame rate: the world layer's, or the full layer's plan's (as the
 // world layer's when it repeats that layer). The world layer has a keyframe every two
-// seconds, the full one every second.
+// seconds, the full one every second, or every two on the strong plan: an AV1 keyframe costs
+// a software encoder far more than the pictures between.
 const rates = (layer) => (layer === FULL && fullSetup && !fullSetup.alias
 	? [fullSetup.bitrate, fullSetup.framerate] : [1200000, WORLD_RATE]);
 const keyEvery = () => KEY_EVERY;
-const fullKeyEvery = () => rates(FULL)[1];
+const fullKeyEvery = () => rates(FULL)[1] * (fullSetup && fullSetup.strong ? 2 : 1);
 const supports = async (config) => {
 	try {
 		return !!(await VideoEncoder.isConfigSupported(config)).supported;
@@ -281,17 +295,30 @@ const whole = (size) => !!box
 // pictures of `size` and never scaled up, with its codecs from the first supported one; null
 // when none can run. A rung no larger and no faster than the world layer, or any rung for a
 // source no larger than it (`whole`), repeats the world layer rather than encoding it twice.
+// With stronger compression on, a rung that would not repeat the world layer is planned in AV1
+// at its strong bits, hinted with what the picture shows, where the browser can encode that;
+// otherwise as without it, and those plans never carry a hint (H.264 given one ignores its
+// bitrate).
 const resolve = async (from, size) => {
 	const small = whole(size);
 	for (let index = Math.max(0, from); index < ladder.rungs.length; index++) {
 		const rung = ladder.rungs[index];
 		const [width, height] = fit(size.width, size.height, rung.width, rung.height);
 		const setup = {rung: index, alias: false, width, height, framerate: rung.framerate,
-			bitrate: rung.bitrate, codecs: []};
+			bitrate: rung.bitrate, codecs: [], strong: false, hint: ''};
 		if (width <= videoSetup.width && height <= videoSetup.height
 			&& (rung.framerate <= WORLD_RATE || small)) {
 			return Object.assign(setup, {alias: true, width: videoSetup.width,
 				height: videoSetup.height, framerate: WORLD_RATE, codecs: [videoName]});
+		}
+		if (strong && !strongBroken && rung.strong) {
+			const hint = sense.hint();
+			const config = encoderConfig(rung.strong.codec, {width, height,
+				bitrate: rung.strong.bitrate, framerate: rung.framerate, contentHint: hint});
+			if (await supports(config)) {
+				return Object.assign(setup, {bitrate: rung.strong.bitrate,
+					codecs: [rung.strong.codec], strong: true, hint});
+			}
 		}
 		for (let at = 0; at < rung.codecs.length; at++) {
 			const config = encoderConfig(rung.codecs[at],
@@ -311,8 +338,15 @@ const choose = async (from) => {
 	const next = await resolve(from, source);
 	if (token === choosing && state !== 'ended' && state !== 'failed') requality(next);
 };
-// A rung whose encoder cannot start, or fails, gives way to the next one down.
+// A rung whose encoder cannot start, or fails, gives way to the next one down. A strong plan's
+// gives way to the same rung in H.264, and stronger compression stays off for this share.
 const fallBack = () => (fullSetup ? choose(fullSetup.rung + 1) : breakFull());
+const giveWay = (setup) => {
+	if (!setup.strong) return fallBack();
+	strongBroken = true;
+	report();
+	return choose(setup.rung);
+};
 // Moves the full layer to plan `next`: the old encoder stops, and the new one starts once a
 // viewer wants it (at once when one does), sending its configuration and a keyframe, where
 // the relay switches its viewers. Null stops the full layer.
@@ -344,20 +378,21 @@ const setupFull = async () => {
 		return report();
 	}
 	const [bitrate, framerate] = rates(FULL);
-	const [encoder, name] = await encoderFor(setup.codecs,
-		{width: setup.width, height: setup.height, bitrate, framerate},
+	const config = {width: setup.width, height: setup.height, bitrate, framerate};
+	if (setup.strong) config.contentHint = setup.hint;
+	const [encoder, name] = await encoderFor(setup.codecs, config,
 		(encoded) => {
 			if (gen !== fullGen) return;
 			fullFrames++;
 			chunk(VIDEO, encoded.type === 'key', encoded.timestamp, encoded, FULL);
 		}, () => {
-			if (gen === fullGen) fallBack();
+			if (gen === fullGen) giveWay(setup);
 		});
 	if (!live || gen !== fullGen) {
 		if (encoder) encoder.close();
 		return;
 	}
-	if (!encoder) return fallBack();
+	if (!encoder) return giveWay(setup);
 	fullEncoder = encoder;
 	fullName = name;
 	fullState = 'ready';
@@ -391,16 +426,20 @@ const takeVideo = (bitmap, timestamp) => {
 	encode(video, bitmap, timestamp, key);
 };
 // The world layer's viewers come first: this layer yields at half the backlog. A picture
-// made for an older plan's size is dropped.
+// made for an older plan's size is dropped. On the strong plan, a picture dropped only because
+// the encoder's queue is full asks for no keyframe: a software AV1 encoder near its limit would
+// otherwise be handed one after every picture it could not take, and fall further behind.
 const takeFull = (bitmap, timestamp) => {
 	if (!fullSetup || fullSetup.alias) return bitmap.close();
 	const running = live && fullState === 'ready' && fullViewers > 0 && fullEncoder
 		&& fullEncoder.state === 'configured' && bitmap.width === fullSetup.width
 		&& bitmap.height === fullSetup.height;
-	if (!running || fullEncoder.encodeQueueSize > 2 || backlog() > BACKLOG / 2) {
+	const slow = running && fullEncoder.encodeQueueSize > 2, backed = backlog() > BACKLOG / 2;
+	if (!running || slow || backed) {
 		if (running) fullLost++;
+		if (slow) fullSlow++;
 		bitmap.close();
-		fullWantKey = true;
+		if (!slow || backed || !fullSetup.strong) fullWantKey = true;
 		return;
 	}
 	const key = fullWantKey || ++fullSinceKey >= fullKeyEvery();
@@ -447,6 +486,41 @@ const refresh = () => {
 	if (fullSetup && !fullSetup.alias && fullState === 'ready' && fullViewers > 0
 		&& making[1] < 2) make(held, fullSetup, 1, takeFull, stamp);
 	if (making[0] < 2) make(held, videoSetup, 0, takeVideo, stamp);
+};
+// Reads the flat share of a frame (content.js): drawn once at its own size, then a 4 by 3 grid
+// of TILE-pixel tiles spread over it, or all of it when it is smaller than a tile.
+const flatShare = (frame) => {
+	const width = frame.displayWidth, height = frame.displayHeight;
+	if (!lens || lens.canvas.width !== width || lens.canvas.height !== height) {
+		const canvas = new globalThis.OffscreenCanvas(width, height);
+		lens = canvas.getContext('2d', {willReadFrequently: true});
+	}
+	lens.drawImage(frame, 0, 0, width, height);
+	const tiles = width < TILE || height < TILE ? [[0, 0, width, height]]
+		: Array.from({length: 12}, (_, at) => [Math.round((width - TILE) * (at % 4) / 3),
+			Math.round((height - TILE) * Math.floor(at / 4) / 2), TILE, TILE]);
+	let flat = 0, total = 0;
+	for (const [x, y, wide, tall] of tiles) {
+		const pixels = new Uint32Array(lens.getImageData(x, y, wide, tall).data.buffer);
+		const counted = flatBlocks(pixels, wide, tall);
+		flat += counted.flat;
+		total += counted.total;
+	}
+	return total ? flat / total : 0;
+};
+// While stronger compression is on and someone watches, a look at the held frame at most
+// every LOOK_MS; a changed verdict plans the full layer again, which restarts its encoder with
+// the new hint.
+const lookAt = () => {
+	const now = performance.now();
+	if (!strong || strongBroken || !looking || !held || !live || unwatched()
+		|| now - lookedAt < LOOK_MS) return;
+	lookedAt = now;
+	try {
+		if (sense.look(flatShare(held), now)) choose(asked);
+	} catch (e) {
+		looking = false;
+	}
 };
 // Reads a captured track's frames, as the page's frame callbacks would have: the world
 // layer at up to 30 a second, the full layer at up to its rung's rate while wanted. Each is
@@ -521,6 +595,7 @@ const connect = (url, ticket) => {
 	// The counters move with every chunk; the page reads them a few times a second.
 	timer = setInterval(() => {
 		refresh();
+		lookAt();
 		report();
 	}, 250);
 	ws.onmessage = (event) => {
@@ -550,6 +625,7 @@ onmessage = async (event) => {
 		audioSetup = message.audio;
 		ladder = message.ladder && Array.isArray(message.ladder.rungs) ? message.ladder : null;
 		onDemand = !!message.onDemand;
+		strong = !!message.strong;
 		epoch = typeof message.epoch === 'number' && isFinite(message.epoch)
 			? message.epoch : null;
 		if (videoSetup && !(await setupVideo(videoSetup.width, videoSetup.height))) {
@@ -568,6 +644,10 @@ onmessage = async (event) => {
 		asked = message.rung;
 		box = sized(message.box);
 		source = sized(message.source) || source;
+		choose(asked);
+	} else if (message.type === 'strong') {
+		// Stronger compression turned on or off: the full layer is planned again.
+		strong = !!message.on;
 		choose(asked);
 	} else if (message.type === 'video') {
 		takeVideo(message.bitmap, message.timestamp);

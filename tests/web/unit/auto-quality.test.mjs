@@ -6,19 +6,21 @@ import {
 } from '../../../web/js/auto-quality.js';
 import {WORLD} from '../../../web/js/engine/ladder.js';
 
-// A share whose full layer makes `made` pictures and loses `lost` every second.
+// A share whose full layer makes `made` pictures and loses `lost` every second, `slow` of them
+// because its encoder could not take them.
 const share = (width = 1920, height = 1080, rate = 60) => {
-	const stats = {fullFrames: 0, quality: {lost: 0, width, height, rate}};
-	return {stats, second(made, lost) {
+	const stats = {fullFrames: 0, quality: {lost: 0, slow: 0, width, height, rate}};
+	return {stats, second(made, lost, slow = 0) {
 		stats.fullFrames += made;
 		stats.quality.lost += lost;
+		stats.quality.slow += slow;
 	}};
 };
 // Runs `seconds` of looks and returns the rung after the last.
-const run = (auto, feed, choice, seconds, made, lost) => {
+const run = (auto, feed, choice, seconds, made, lost, slow = 0) => {
 	let rung = choice;
 	for (let second = 0; second < seconds; second++) {
-		feed.second(made, lost);
+		feed.second(made, lost, slow);
 		rung = auto.tick(LOOK_SECONDS, choice, feed.stats);
 	}
 	return rung;
@@ -66,4 +68,28 @@ test('choosing another quality starts over from that choice', () => {
 	assert.equal(auto.tick(LOOK_SECONDS, 4, feed.stats), 4);
 	assert.equal(auto.cap, -1);
 	assert.equal(auto.tick(LOOK_SECONDS, 4, null), 4);
+});
+
+test('a drop says whether the computer or the connection could not keep up', () => {
+	const lowered = (slowEach) => {
+		const auto = new AutoQuality(), feed = share(), causes = [];
+		auto.onLowered = (rung, cause) => causes.push([rung, cause]);
+		run(auto, feed, 2, SETTLE_SECONDS, 60, 0);
+		for (const slow of slowEach) run(auto, feed, 2, 1, 40, 20, slow);
+		return causes;
+	};
+	// Most of what was lost over the strained looks, the encoder had no room for.
+	assert.deepEqual(lowered([20, 20, 20]), [[3, 'computer']]);
+	assert.deepEqual(lowered([0, 15, 20]), [[3, 'computer']]);
+	// Half or less is the connection's doing, as is loss the encoder played no part in.
+	assert.deepEqual(lowered([10, 10, 10]), [[3, 'connection']]);
+	assert.deepEqual(lowered([0, 0, 0]), [[3, 'connection']]);
+	// Only the looks that led to the drop count: slow ones before a calm look are forgotten.
+	const auto = new AutoQuality(), feed = share(), causes = [];
+	auto.onLowered = (rung, cause) => causes.push(cause);
+	run(auto, feed, 2, SETTLE_SECONDS, 60, 0);
+	run(auto, feed, 2, STRAIN_LOOKS - 1, 40, 20, 20);
+	run(auto, feed, 2, 1, 60, 0);
+	run(auto, feed, 2, STRAIN_LOOKS, 40, 20, 0);
+	assert.deepEqual(causes, ['connection']);
 });

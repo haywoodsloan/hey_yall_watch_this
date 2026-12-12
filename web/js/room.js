@@ -49,6 +49,16 @@ export class Room {
 		this.joinedPending = [];
 		this.rosterAt = 0;
 		this.told = new Map();
+		// Whether this browser can encode stronger compression; true until it is found not to,
+		// which also stops it on a screen shared meanwhile. The shares already told that it broke.
+		this.strongAvailable = true;
+		this.strongTold = new WeakSet();
+		engine.strongSupported().then((able) => {
+			if (able) return;
+			this.strongAvailable = false;
+			const share = this.streams && this.streams.shares.get('screen');
+			if (share) share.strong = false;
+		});
 		this.onChange = () => {};
 		this.onNotice = () => {};
 		this.onClosed = () => {};
@@ -320,9 +330,23 @@ export class Room {
 
 	shareCapture(kind, capture) {
 		const share = this.streams.share(kind, capture, {quality: settings.get('quality'),
-			muted: kind === 'screen' && !settings.get('streamAudio')});
-		share.auto.onLowered = (rung) => this.onNotice(
-			`Your connection could not keep up, so your screen is going out at ${RUNGS[rung].id}.`);
+			muted: kind === 'screen' && !settings.get('streamAudio'),
+			strong: kind === 'screen' && this.strongWanted()});
+		share.auto.onLowered = (rung, cause) => {
+			const id = RUNGS[rung].id;
+			if (cause !== 'computer') {
+				return this.onNotice(
+					`Your connection could not keep up, so your screen is going out at ${id}.`);
+			}
+			const strong = !!share.stats && share.stats.quality.strong;
+			this.onNotice(`This computer could not keep up${strong ? ' with stronger compression'
+				: ''}, so your screen is going out at ${id}.`);
+		};
+	}
+
+	// Whether a screen shared now should use stronger compression: chosen, and possible here.
+	strongWanted() {
+		return settings.get('strongCompression') && this.strongAvailable;
 	}
 
 	stopCapture(kind) {
@@ -430,6 +454,15 @@ export class Room {
 		if (share) share.choice = settings.get('quality');
 	}
 
+	// Whether a shared screen's full layer goes out in AV1 at half the bits (engine/ladder.js's
+	// `strong`); remembered. A screen shared now switches at once.
+	setStrongCompression(on) {
+		settings.set('strongCompression', !!on);
+		const share = this.streams && this.streams.shares.get('screen');
+		if (share) share.strong = this.strongWanted();
+		this.onChange();
+	}
+
 	// Each tick: the keys ask for what is missing, every link runs its upkeep, and a share in
 	// trouble says so once.
 	tick(now) {
@@ -450,6 +483,12 @@ export class Room {
 				break;
 			}
 			if (SHARE_TROUBLE[trouble]) this.onNotice(SHARE_TROUBLE[trouble]);
+		}
+		const screen = this.streams.shares.get('screen');
+		if (screen && screen.stats && screen.stats.quality.broken && !this.strongTold.has(screen)) {
+			this.strongTold.add(screen);
+			this.onNotice('Stronger compression stopped working, so your screen is going out '
+				+ 'without it.');
 		}
 	}
 

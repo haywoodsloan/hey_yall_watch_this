@@ -3,26 +3,27 @@
 // it changes applies at once: a switch or a list when it is changed, the name on Enter, on
 // leaving its field, and on Done or a close.
 //
-// A switch is one call to `addSwitch`, at load, with the section it goes at the end of. For a
-// third switch under Streaming:
-//
-//   addSwitch($('settings-section-streaming'), {id: 'settings-strong', label: 'Stronger compression',
-//   	note: 'Sends your screen in fewer bits. Uses more CPU.', get: () => settings.get('strong'),
-//   	set: (on, room) => (room ? room.setStrong(on) : settings.set('strong', on))});
-//
-// `get` is read each time the dialog opens and after each click; `set` gets the room this page
-// is in, or null in the lobby. `note` may be a function, read as often, for words that change.
+// A switch is one call to `addSwitch`, at load, with the section it goes at the end of, as
+// Bandwidth saver's and Stronger compression's under Streaming are. `get` is read each time the
+// dialog opens and after each click; `set` gets the room this page is in, or null in the
+// lobby. `note` may be a function, read as often, for words that change.
 
+import {mayShareScreen} from '../browser.js';
 import {
 	allowDevices, canPickSpeaker, listDevices, onDevicesChanged, setSpeaker, testSpeaker,
 } from '../devices.js';
 import {audioContext} from '../engine/audio.js';
+import {engine} from '../engine/index.js';
 import {cleanName} from '../net/protocol.js';
 import {settings} from '../settings.js';
 import {$, el} from './dom.js';
 import {toast} from './toast.js';
 
 const SYSTEM_DEFAULT = 'System default';
+const STRONG = 'Sends your screen as AV1 at about half the bitrate.';
+const STRONG_GPU = `${STRONG} Encoded by this computer's GPU.`;
+const STRONG_CPU = `${STRONG} Uses more CPU: no GPU encoder for AV1 here.`;
+const NO_AV1 = 'This browser cannot encode AV1.';
 const BLOCKED = 'The microphone is blocked for this site. Allow it in the browser\'s address bar '
 	+ 'and try again.';
 
@@ -112,6 +113,28 @@ export class SettingsDialog {
 			set: (on, current) => (current ? current.setBandwidthSaver(on)
 				: settings.set('bandwidthSaver', on)),
 		});
+		// Stronger compression is for a browser that shares screens. One that cannot encode AV1
+		// (engine.strongSupported) keeps the switch, off and out of use, with why. One that can
+		// says what it costs here: little where the GPU has an AV1 encoder
+		// (engine.strongHardware), more CPU where the browser's own encoder does the work.
+		this.strongAble = true;
+		this.strongGpu = false;
+		if (mayShareScreen) {
+			const strong = addSwitch($('settings-section-streaming'), {
+				id: 'settings-strong',
+				label: 'Stronger compression',
+				note: () => (!this.strongAble ? NO_AV1 : this.strongGpu ? STRONG_GPU : STRONG_CPU),
+				get: () => this.strongAble && settings.get('strongCompression'),
+				set: (on, current) => (current ? current.setStrongCompression(on)
+					: settings.set('strongCompression', on)),
+			});
+			Promise.all([engine.strongSupported(), engine.strongHardware()]).then(([able, gpu]) => {
+				this.strongAble = able;
+				this.strongGpu = able && gpu;
+				strong.button.disabled = !able;
+				strong.refresh();
+			});
+		}
 		// Where the page's sound cannot be moved, there is nothing to pick or test.
 		$('settings-speaker-field').hidden = !canPickSpeaker;
 		this.bind();
@@ -146,7 +169,12 @@ export class SettingsDialog {
 			event.preventDefault();
 			this.applyName();
 		});
-		this.name.addEventListener('blur', () => {
+		this.name.addEventListener('blur', (event) => {
+			// Done and the close button apply the name themselves. Applying it here first can
+			// take the error line away, which on a short window moves them from under the
+			// pointer before the click lands.
+			const next = event.relatedTarget;
+			if (next && (next.id === 'settings-done' || next.id === 'settings-close')) return;
 			if (dialog.open) this.applyName();
 		});
 		this.name.addEventListener('input', () => this.refreshSwitches());

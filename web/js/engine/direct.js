@@ -377,12 +377,15 @@ export const fromViewer = (link, peer, data) => {
 	refresh(link);
 };
 // The world layer's and the full layer's bits a second, sound included, as the sharer's worker
-// sends them (the worker's `rates`): the full layer's at its rung's bitrate, or the world
-// layer's while it repeats that layer or has no plan yet.
+// sends them (the worker's `rates`): the full layer's at its plan's bitrate (half its rung's on
+// the strong plan), or its rung's from a plan that does not say, or the world layer's while it
+// repeats that layer or has no plan yet.
 export const layerBits = (link) => {
 	const plan = link.plan, rungs = link.ladder ? link.ladder.rungs : null;
 	const rung = plan && !plan.alias && rungs ? rungs[plan.rung] : null;
-	return [WORLD_BITS, rung ? rung.bitrate + SOUND_BITS : WORLD_BITS];
+	if (!rung) return [WORLD_BITS, WORLD_BITS];
+	const bits = plan.bitrate > 0 ? plan.bitrate : rung.bitrate;
+	return [WORLD_BITS, bits + SOUND_BITS];
 };
 // Who the sharer named lately, by forwarder: each viewer on its way to it, for PENDING_MS or
 // until a report (parents, each reported viewer's source) shows it there, and the order the

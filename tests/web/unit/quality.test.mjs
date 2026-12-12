@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import {SOUND_BITS, WORLD_BITS, layerBits} from '../../../web/js/engine/direct.js';
+import {ladder} from '../../../web/js/engine/ladder.js';
+import {qualityStatus} from '../../../web/js/engine/quality.js';
+
+// A share link at rung 2 (1080p60, 6 Mbit/s) with the plan its worker last reported.
+const sharing = (plan) => ({role: 'share', ladder: ladder(), plan});
+
+test('a full layer counts its plan\'s bits: half its rung\'s on the strong plan', () => {
+	assert.deepEqual(layerBits(sharing(null)), [WORLD_BITS, WORLD_BITS]);
+	// A plan from before plans said their bits counts its rung's.
+	assert.deepEqual(layerBits(sharing({rung: 2, alias: false})),
+		[WORLD_BITS, 6000000 + SOUND_BITS]);
+	assert.deepEqual(layerBits(sharing({rung: 2, alias: false, bitrate: 6000000})),
+		[WORLD_BITS, 6000000 + SOUND_BITS]);
+	assert.deepEqual(layerBits(sharing({rung: 2, alias: false, bitrate: 3000000, strong: true})),
+		[WORLD_BITS, 3000000 + SOUND_BITS]);
+	// A full layer that repeats the world layer costs what that layer does.
+	assert.deepEqual(layerBits(sharing({rung: 7, alias: true, bitrate: 1200000})),
+		[WORLD_BITS, WORLD_BITS]);
+});
+
+test('a share\'s quality says its codec, whether it is strong, its hint and its slow pictures', () => {
+	const link = Object.assign(sharing({rung: 2, width: 1920, height: 1080, framerate: 60,
+		alias: false, bitrate: 3000000, codec: 'av01', strong: true, hint: 'text'}),
+	{fullLost: 4, directLost: 1, fullSlow: 3, strongBroken: false});
+	assert.deepEqual(qualityStatus(link), {rung: 2, width: 1920, height: 1080, rate: 60, lost: 5,
+		codec: 'av01', strong: true, hint: 'text', slow: 3, broken: false});
+	link.plan = null;
+	link.strongBroken = true;
+	assert.deepEqual(qualityStatus(link), {rung: -1, width: 0, height: 0, rate: 0, lost: 5,
+		codec: '', strong: false, hint: '', slow: 3, broken: true});
+});

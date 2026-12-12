@@ -142,12 +142,12 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
 | `capture.js` | The browser's screen picker and the microphone, with its noise cancelling. |
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen and talk. |
-| `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver. |
+| `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
 | `devices.js` | The microphones and speakers for Settings, and the speakers the page's sound plays on ([below](#devices-and-the-bandwidth-saver)). |
 | `version.js` | Whether the site was deployed again since the page loaded (below). |
 | `engine/` | The streaming engine (below). |
 | `ui/` | The lobby, the stage and its tiles, the people panel, the toolbar, full screen. |
-| `ui/settings-dialog.js` | Settings: the name, the microphone and speakers, the bandwidth saver ([below](#settings)). |
+| `ui/settings-dialog.js` | Settings: the name, the microphone and speakers, the bandwidth saver, stronger compression ([below](#settings)). |
 
 A page keeps the version it loaded for as long as it is open, and a room ending does not
 reload it, so a tab open across a deployment would take the old page into its next room.
@@ -163,7 +163,8 @@ between rooms.
 - **Sharing** (`share.js`, `encoder.worker.js`, `tap.worklet.js`). A worker encodes the
   screen with WebCodecs (H.264, else VP8 or VP9) into two layers: a small one, at most
   960x540 at 30 frames a second, and a full one at the sharer's chosen quality (up to
-  1440p60) that is only encoded while a viewer's tile is big enough to want it. Sound is
+  1440p60) that is only encoded while a viewer's tile is big enough to want it. With
+  [stronger compression](#stronger-compression) on, the full one is AV1. Sound is
   tapped by an AudioWorklet and encoded as Opus. Where the browser can hand a track's frames
   to a worker, a hidden or minimised tab keeps sharing. Nothing is encoded while nobody
   watches, and a still screen is re-sent twice a second so a newcomer gets a picture.
@@ -183,12 +184,21 @@ between rooms.
   tab smaller than the rung goes out at its own size. A share whose upload or encoder
   cannot keep up steps down by itself and back (`auto-quality.js`); that is the worker's
   alone, scaling and pacing what is captured, and leaves the capture where the sharer put
-  it.
+  it. The sharer is told which it was: the computer, when more than half the pictures lost
+  over the looks that led to the step were ones the encoder's queue had no room for
+  (`quality.slow`), else the connection. The worker reports each plan's bits a second, and
+  the upload planning (`layerBits` in `direct.js`) counts those, so a strong plan counts as
+  half its rung.
 - **Watching** (`watch.js`, `timing.js`, `sync.js`). Decodes with WebCodecs, plays sound
   through one shared `AudioContext`, and draws each picture on the tile's canvas when the
   sound clock says it is due, so picture and sound stay together. Viewers of one screen
   play in step with each other: they measure their clock offset to the sharer and agree on
-  a shared delay between 150 and 500 ms.
+  a shared delay between 150 and 500 ms. A full layer this browser cannot decode at all is
+  refused for good, and the watch keeps the world layer. One its decoder cannot keep up with
+  (three full-layer pictures within ten seconds that find more than eight waiting to be
+  decoded) is refused for a rest: a minute the first time, twice as long each time after, up
+  to eight minutes. The watch shows the world layer meanwhile and asks for the full one again
+  after (`slowDecode` and `rested` in `watch.js`).
 - **One connection per pair** (`peers.js`). Two members share a single WebRTC connection
   (direct, or through the server's TURN server when no direct route is found), whatever
   passes between them: each stream one takes from the other,
@@ -253,6 +263,55 @@ between rooms.
   eight seconds, or whose browser has no WebRTC, watches through the server's relay, and
   tries the direct route again later.
 
+### Stronger compression
+
+A remembered setting, `strongCompression` (off by default), with a switch under Streaming in
+Settings in browsers that share screens; the switch is off and out of use, and says why, where
+the browser cannot encode AV1. `room.setStrongCompression(on)` sets it, and switches a screen
+shared at the time. While it is on, a shared screen's full layer goes out in AV1 (main profile, at the level its
+rung's size and rate need, `av1` in `ladder.js`) at half the rung's bits, with a keyframe
+every two seconds instead of every second. AV1 keeps a picture about as sharp as H.264 on
+half the data, and costs a software encoder about three times the work: a 1080p60 share took
+about 50 ms of CPU a frame on a four-core test machine, so the setting suits a strong
+computer and a weak upload. With it off, every encoder configuration and every byte a share
+sends are what they are without it.
+
+- **The plan.** The worker's `resolve` tries the rung's AV1 plan before its H.264 codecs, once
+  it knows the full layer does not repeat the world layer. A rung the browser cannot encode in
+  AV1 goes out as before. A page whose browser cannot encode the default rung in AV1
+  (`engine.strongSupported()`) never asks for it (`room.strongAvailable` is false). An AV1
+  encoder that fails to start or breaks moves the same rung to H.264 for the rest of the share,
+  and the sharer is told once.
+- **The content look.** An AV1 encoder told the picture is text (`contentHint: 'text'`) keeps a
+  desktop about 13 dB sharper on under half the data, and on video the same hint costs a fifth
+  to a third more data, so it is given only to screens. Once a second, while the setting is on
+  and someone watches, the worker draws the held frame on an `OffscreenCanvas`, reads twelve
+  256-pixel tiles spread over it, and counts the 16x16 blocks whose pixels are all equal
+  (`content.js`). Desktops measured 0.49 to 0.69 flat, games and cartoons 0.07 to 0.27, a video
+  in a page about 0.4. Half or more flat is a desktop, under a third video; three looks in a
+  row change the verdict, never within ten seconds of the last change, and each change
+  restarts the encoder with the new hint. H.264 plans never get a hint: given one, it ignores
+  its bitrate.
+- **The GPU.** The worker never sets `hardwareAcceleration`. Left at its default, Chromium
+  tries the GPU's encoder for a codec first and falls back to its own software one, so an AV1
+  plan is encoded on the GPU where it has an AV1 encoder (NVIDIA RTX 40 series, AMD RX 7000
+  series, Intel Arc and newer) and costs little CPU there; on any other computer libaom does
+  the work on the CPU. `engine.strongHardware()` asks the browser which to expect
+  (`prefer-hardware`), and the switch's note in Settings says it. No GPU encoder has been
+  measured: the half share of the bits, the content hint and the keyframe spacing were all
+  chosen on the software encoder.
+- **A slow encoder.** A picture the AV1 encoder's queue has no room for is dropped without
+  asking for a keyframe (a keyframe after every dropped picture would push a busy encoder
+  further behind). Those pictures are counted as slow, which is how
+  [quality](#the-engine-webjsengine) tells the sharer the computer could not keep up.
+- **What viewers get.** The full layer's configuration names AV1, and a viewer decodes it with
+  no description. A browser that cannot decode it keeps the world layer, which is always
+  H.264; one that decodes it too slowly rests on the world layer and tries again (Watching,
+  above).
+
+Its limits: only the full layer is ever AV1. The 540p30 rung, and any source no larger than the
+world layer's picture, repeat the world layer, so they send H.264 whatever the setting.
+
 ### What the stage does
 
 Tiles share one cell size. For every possible number of columns the page works out how
@@ -300,7 +359,8 @@ Leave, and from the gear in the lobby card's corner: one `<dialog>` for both, wh
 the room while there is one and closes when the room does. Its sections are **You** (the name,
 and "Always ask for my name before joining"), **Sound** (the microphone, and the speakers with
 a Test tone, hidden where the browser cannot choose them) and **Streaming** (the bandwidth
-saver). Everything applies at once: a switch or a list when it changes, the name on Enter, on
+saver, and [stronger compression](#stronger-compression) in browsers that share screens).
+Everything applies at once: a switch or a list when it changes, the name on Enter, on
 leaving its field, and on Done or a close. In a room a new name goes to everyone
 (`room.rename`); outside one it is only remembered. An empty name is not taken, and one the
 server cannot be told keeps the dialog open with the reason. The lists show the device in use,
@@ -655,7 +715,9 @@ code. None of the game's UI came across.
   between pages over a message hub, the one connection two members share played the same
   way over a stand-in for WebRTC, the page's one upload measure, weak viewers and the
   moves that rescue theirs, the cryptography, generated passwords, the grid, quality
-  stepping, the playback timing maths, the relay badge's words, how full a loudness draws a
+  stepping and what made it step, the ladder's AV1 plans and what each layer is counted as
+  sending, the content look's flat blocks and its verdicts, the rests a viewer whose decoder
+  cannot keep up takes, the playback timing maths, the relay badge's words, how full a loudness draws a
   microphone's icon, what names a deployed version and which browsers count as Chromium, and
   Advanced noise cancelling's files against the sizes and hashes the page checks and the
   delay its worklet copies from the model.
@@ -687,6 +749,12 @@ code. None of the game's UI came across.
   tone, the saver reaching the watches, and the dialog on a short window. The browser those
   run in gives every page load new device ids, so the one test of a microphone and speakers
   still being the ones used on the next visit runs Chromium itself on a profile folder.
+  `compression.test.cjs`, with its own server, covers stronger compression: a busy 720p30
+  screen sending half as much in AV1 as in H.264 and switching both ways while shared, a page
+  of text hinted as text and then as motion once it turns busy, a viewer that cannot decode
+  AV1 keeping the world layer, a sharer that cannot encode it sharing as before with its
+  switch out of use, the switch's note where the GPU has an AV1 encoder, and the switch in
+  Settings turning it on for a screen shared now and staying on for the next visit.
 
 The tree's reactions to a weak uplink, a slow viewer or a lost route are tested with
 stand-ins for the channels and the clock, and the browser tests run on one machine where

@@ -18,6 +18,33 @@ import {syncPicture, syncSlot} from './timing.js';
 // that stays that late for SYNC_GIVE_UP seconds, or pictures for STALE_MS, are a slower path
 // instead, and play.
 export const STALE_MS = 3000;
+// A viewer whose decoder cannot keep up with the full layer (a strong plan's AV1 on a weak
+// computer): SLOW_TIMES full-layer pictures within SLOW_MS that find the decoder's queue full
+// refuse the layer for a rest, REST_MS the first time and twice as long each time after, up to
+// REST_MOST_MS. The watch goes back to the world layer meanwhile, and tries again after.
+export const SLOW_TIMES = 3, SLOW_MS = 10000, REST_MS = 60000, REST_MOST_MS = 480000;
+// Counts a full-layer picture the decoder had no room for at `now`; true when it refused the
+// layer.
+export const slowDecode = (link, now) => {
+	const times = (link.slowAt || []).filter((at) => now - at < SLOW_MS);
+	times.push(now);
+	link.slowAt = times;
+	if (times.length < SLOW_TIMES || link.fullRefused) return false;
+	const rest = link.rest || REST_MS;
+	link.slowAt = [];
+	link.fullRefused = true;
+	link.restUntil = now + rest;
+	link.rest = Math.min(rest * 2, REST_MOST_MS);
+	return true;
+};
+// Lifts a rest that has passed by `now`. A layer this browser cannot decode at all
+// (`configure`) has no rest, and stays refused.
+export const rested = (link, now) => {
+	if (link.fullRefused && link.restUntil && now >= link.restUntil) {
+		link.fullRefused = false;
+		link.restUntil = 0;
+	}
+};
 // Drops the sound a watch scheduled to play from `at` on: it is moving up to what is live.
 export const cut = (link, at) => {
 	for (const sound of link.sounds) {
@@ -226,8 +253,11 @@ export const decoders = (link) => {
 // A configuration for `layer` (0 world, 1 full). Moving between layers keeps the sound, and
 // with it the clock the picture follows; a full layer without video has stopped until the
 // sharer restores it, and one this browser cannot decode (a 1440p60 rung on a weaker device)
-// is refused for good: the watch keeps its picture and asks for the world layer again.
+// is refused for good: the watch keeps its picture and asks for the world layer again. A full
+// layer's configuration that arrives while it is refused is let go, so the decoder stays on the
+// world layer; asking for the full layer again brings it back.
 export const configure = (link, body, layer) => {
+	if (layer && link.fullRefused) return;
 	let config;
 	try {
 		config = JSON.parse(new TextDecoder().decode(body));
@@ -244,7 +274,10 @@ export const configure = (link, body, layer) => {
 		() => false).then((decodable) => {
 		if (links.get(link.id) !== link) return;
 		if (decodable) reconfigure(link, config, layer, video);
-		else link.fullRefused = true;
+		else {
+			link.fullRefused = true;
+			link.restUntil = 0;
+		}
 	});
 };
 export const reconfigure = (link, config, layer, setup) => {
@@ -307,6 +340,7 @@ export const handle = (link, kind, flags, plain) => {
 	if (!decoder || decoder.state !== 'configured' || (link.needKey && !key)) return;
 	if (decoder.decodeQueueSize > 8) {
 		link.needKey = true;
+		if (flags & FULL) slowDecode(link, performance.now());
 		return;
 	}
 	link.needKey = false;
@@ -376,7 +410,8 @@ export const watcher = (options) => {
 		needKey: true, videoDecoder: null, audioDecoder: null, anchor: null, next: null,
 		gain: null, gauge: null, canvas: null, context: null, clock: '', uploaded: 0, caps: 0,
 		asked: 0,
-		askedAt: -1e9, noFull: false, fullRefused: false, audioKey: '', epoch: null,
+		askedAt: -1e9, noFull: false, fullRefused: false, slowAt: [], rest: REST_MS, restUntil: 0,
+		audioKey: '', epoch: null,
 		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false,
 		sounds: [], missed: null, staleAt: null});
 	return link;
@@ -409,10 +444,12 @@ export const watch = (url, ticket, options) => {
 // Asks the sharer for the layer the page wants, over the relay or a direct channel, at most
 // every ASK_MS, and only one that has layers. A full layer that stopped sending pictures is
 // left for the world layer, then asked for again: the relay moves the watch back only once
-// the sharer restores it (a new keyframe). One this browser refused stays refused.
+// the sharer restores it (a new keyframe). One this browser cannot decode stays refused; one
+// its decoder could not keep up with is asked for again once its rest is over.
 export const ask = (link, layer) => {
-	const want = layer && !link.fullRefused && !(link.noFull && link.layer) ? 1 : 0;
 	const now = performance.now();
+	rested(link, now);
+	const want = layer && !link.fullRefused && !(link.noFull && link.layer) ? 1 : 0;
 	const out = link.ws && link.ws.readyState === 1 ? link.ws
 		: link.dc && link.dc.readyState === 'open' ? link.dc : null;
 	if (want === link.asked || now - link.askedAt < ASK_MS || !link.accepted

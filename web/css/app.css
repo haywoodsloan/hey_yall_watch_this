@@ -822,5 +822,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	background: var(--muted);
 	transition: transform .12s, background-color .12s;
 }
+.switch:disabled { opacity: .45; cursor: default; }
+.switch:disabled + .switch-text .switch-label { cursor: default; }
 .switch[aria-checked="true"] { border-color: #2f6b48; background: #16301f; }
 .switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--on); }
