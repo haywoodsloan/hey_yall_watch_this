@@ -1291,7 +1291,7 @@ scene('a browser that is not Chromium cannot share a screen, and still watches a
 	// The front page says so before joining, and joining still works.
 	assert.ok(await page.isVisible('#lobby-no-screen'));
 	assert.equal((await page.textContent('#lobby-no-screen')).trim(),
-		`${reason} You can still join a room here to watch, listen and talk.`);
+		`${reason} You can still join a room here to watch, listen, and talk.`);
 	assert.ok(!(await page.isVisible('#lobby-unsupported')));
 	assert.equal(await join(page, 'Fox'), '');
 	await watches(page, 'Ana');

@@ -91,7 +91,7 @@ scene('Settings opens from the lobby and the room, and closes every way', async 
 	await page.click('#lobby-create');
 	await inRoom(page);
 	assert.equal(await page.getAttribute('#room-settings', 'title'),
-		'Your name, microphone and speakers');
+		'Your name, microphone, and speakers');
 	for (const close of [() => page.click('#settings-done'), () => page.click('#settings-close'),
 		() => page.mouse.click(20, 400), () => page.keyboard.press('Escape')]) {
 		await page.click('#room-settings');

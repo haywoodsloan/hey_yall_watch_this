@@ -48,7 +48,7 @@
 		<!-- An invite link opened with a name remembered joins without asking (ui/lobby.js). -->
 		<p id="lobby-joining" class="joining" role="status" hidden></p>
 		<p id="lobby-unsupported" class="notice" role="status" hidden>This browser cannot show or share streams. Use Chrome, Edge, or another Chromium based browser.</p>
-		<p id="lobby-no-screen" class="notice" role="status" hidden>Screen sharing is only available on Chrome, Edge, or other Chromium based browsers. You can still join a room here to watch, listen and talk.</p>
+		<p id="lobby-no-screen" class="notice" role="status" hidden>Screen sharing is only available on Chrome, Edge, or other Chromium based browsers. You can still join a room here to watch, listen, and talk.</p>
 		<p id="lobby-no-av1" class="notice" role="status" hidden>This browser cannot play AV1 video. While you are in a room, everyone automatically uses H.264 instead, which requires about twice the bandwidth.</p>
 		<form id="lobby-form" class="lobby-form" novalidate autocomplete="off">
 			<label class="field">
@@ -98,7 +98,7 @@
 		<button type="button" id="room-people-toggle" class="button quiet" aria-expanded="true" aria-controls="people">
 			<svg class="icon"><use href="#i-people"/></svg><span id="room-people-count">People</span>
 		</button>
-		<button type="button" id="room-settings" class="button quiet" aria-haspopup="dialog" title="Your name, microphone and speakers">
+		<button type="button" id="room-settings" class="button quiet" aria-haspopup="dialog" title="Your name, microphone, and speakers">
 			<svg class="icon"><use href="#i-settings"/></svg><span>Settings</span>
 		</button>
 		<button type="button" id="room-leave" class="button danger">
@@ -153,11 +153,11 @@
 				<div id="noise-menu" class="menu" role="menu" aria-label="Noise cancelling" hidden>
 					<button type="button" class="menu-item" role="menuitem" data-level="standard">
 						<span class="menu-item-name">Standard</span>
-						<span class="menu-item-note">Takes out fans, typing and hum. Uses little CPU.</span>
+						<span class="menu-item-note">Takes out fans, typing, and hum. Uses little CPU.</span>
 					</button>
 					<button type="button" class="menu-item" role="menuitem" data-level="advanced">
 						<span class="menu-item-name">Advanced</span>
-						<span class="menu-item-note">Also takes out TVs, crowds and traffic. Uses more CPU.</span>
+						<span class="menu-item-note">Also takes out TVs, crowds, and traffic. Uses more CPU.</span>
 						<span id="noise-download" class="menu-item-sub" hidden>Needs a one-time 19 MB download.</span>
 					</button>
 				</div>

@@ -8,7 +8,7 @@ talk, and share a screen of their own.
   password at any time, or have a strong one generated and copied; after that the link alone
   no longer gets anyone in. Browsers are not asked to remember room passwords.
 - **Settings.** Change your name in or out of a room, pick the microphone and speakers (with
-  a test tone; Chrome, Edge and Firefox), and turn on the bandwidth saver, which keeps your
+  a test tone; Chrome, Edge, and Firefox), and turn on the bandwidth saver, which keeps your
   page from passing streams on to other viewers. An invite link takes you straight into the room under the last name you
   used, unless you switch on "Always ask for my name before joining".
 - **Many screens at once.** Several people can share, and the stage tiles every screen as
@@ -138,7 +138,7 @@ so they need no screen, camera or microphone.
 Built for and tested in Chrome and Edge on a computer, which do everything, including
 sharing the sound of a tab or a screen. Sharing a screen is only available on Chrome, Edge
 and other Chromium based browsers. Any other browser with WebCodecs, such as a current
-Firefox or Safari, gets a notice on the front page and can join a room to watch, listen and
+Firefox or Safari, gets a notice on the front page and can join a room to watch, listen, and
 talk through its microphone, with its screen sharing controls switched off; that has not
 been tested in the real browsers. Firefox before 148 cannot use the microphone on a computer
 whose sound does not run at 48 kHz, and says so. An Android phone with Chrome can watch and

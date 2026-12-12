@@ -29,8 +29,8 @@ export const relayHelp = (who, kinds, canConnect) => {
 		title: 'Relayed through the server',
 		means,
 		why: `Your browser and ${who}'s could not connect to each other directly. A network `
-			+ 'that blocks such connections is the usual cause: a VPN, a work, school or hotel '
-			+ 'network, a strict firewall or a phone\'s hotspot.',
+			+ 'that blocks such connections is the usual cause: a VPN, a work, school, or hotel '
+			+ 'network, a strict firewall, or a phone\'s hotspot.',
 		tips: [
 			'Turn off any VPN or proxy.',
 			'Switch to another network, such as home Wi-Fi in place of a work network or a '

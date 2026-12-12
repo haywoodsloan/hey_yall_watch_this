@@ -163,7 +163,7 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `return.js` | Trying the direct route again after falling back to the relay. |
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
 | `capture.js` | The browser's screen picker and the microphone, with its noise cancelling. |
-| `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen and talk. |
+| `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen, and talk. |
 | `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
 | `devices.js` | The microphones and speakers for Settings, and the speakers the page's sound plays on ([below](#devices-and-the-bandwidth-saver)). |
 | `version.js` | Whether the site was deployed again since the page loaded (below). |
@@ -642,7 +642,7 @@ from a hidden tab, rely on it), so `browser.js` lets only Chromium browsers shar
 it reads the browser's own list of brands (`navigator.userAgentData`) and falls back to the
 user agent, where Chrome and Edge on an iPhone correctly read as Safari. Any other browser
 that passes the engine's check (`engine.supported`: WebCodecs, workers, Web Audio) may join
-to watch, listen and talk: the microphone uses only what every such browser has
+to watch, listen, and talk: the microphone uses only what every such browser has
 (`getUserMedia`, a worklet tap and `AudioEncoder`), so it is on for all of them. The front
 page tells such a browser so before it joins, and in the room every control for sharing a
 screen (screen, stream audio, self view and quality) looks switched off, does nothing when

@@ -1,6 +1,6 @@
 // Which browsers may share a screen. Screen sharing is built on, and only tested in,
 // Chromium: Chrome, Edge and the browsers made from the same engine. Any other browser that
-// can handle the streams may join a room to watch, listen and talk through its microphone,
+// can handle the streams may join a room to watch, listen, and talk through its microphone,
 // and is told why its screen sharing controls are off.
 
 import {engine} from './engine/index.js';
