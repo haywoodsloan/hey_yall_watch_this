@@ -92,13 +92,11 @@ scene('the people switch says which way it moves the panel, and the choice is ke
 	const people = (page) => page.evaluate(() => {
 		const toggle = document.getElementById('room-people-toggle');
 		return {out: !document.getElementById('people').hidden,
-			expanded: toggle.getAttribute('aria-expanded'), title: toggle.title,
+			expanded: toggle.getAttribute('aria-expanded'),
 			icon: document.getElementById('room-people-icon').getAttribute('href')};
 	});
-	const out = {out: true, expanded: 'true', title: 'Hide the list of people',
-		icon: '#i-panel-hide'};
-	const away = {out: false, expanded: 'false', title: 'Show the list of people',
-		icon: '#i-panel-show'};
+	const out = {out: true, expanded: 'true', icon: '#i-panel-hide'};
+	const away = {out: false, expanded: 'false', icon: '#i-panel-show'};
 	const ana = await visit();
 	await create(ana.page, 'Ana');
 	assert.deepEqual(await people(ana.page), out);

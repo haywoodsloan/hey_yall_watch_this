@@ -430,7 +430,8 @@ microphone is on and switches while it is. Full screen stands apart.
 
 The top bar's **People** button hides and shows the people panel. So that it reads as a
 switch, it is framed, filled while the panel is out, and its icon is a window with a panel
-on its right and an arrow that points the way a click moves the panel; its tip says the same.
+on its right and an arrow that points the way a click moves the panel. Its tip is one line,
+the same either way, like the toolbar's.
 The choice is remembered (`settings.js`), except on a narrow screen, where the panel would
 cover the pictures and so starts away in every room.
 
