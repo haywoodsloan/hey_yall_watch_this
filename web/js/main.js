@@ -2,6 +2,7 @@
 // room is lost. Settings opens over either.
 
 import {resumeAudio} from './engine/audio.js';
+import {engine} from './engine/index.js';
 import {Room, errorText} from './room.js';
 import {$} from './ui/dom.js';
 import {Lobby} from './ui/lobby.js';
@@ -70,6 +71,8 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	view.open(next);
 	if (!code) toast('Room created. Copy the invite link to bring people in.');
 	else if (straight) toast(`Joined as ${name}. Change your name in Settings.`);
+	// A join straight from a link never showed the lobby's notice about AV1, so the room says it.
+	if (straight && !await engine.decodesStrong()) toast($('lobby-no-av1').textContent, false, 12000);
 });
 
 // One Settings dialog for the lobby and the room: it acts on the room while there is one.

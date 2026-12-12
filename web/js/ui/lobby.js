@@ -7,6 +7,7 @@
 // one that fails cannot loop.
 
 import {canWatch, mayShareScreen} from '../browser.js';
+import {engine} from '../engine/index.js';
 import {cleanName, cleanRoomCode, validRoomCode} from '../net/protocol.js';
 import {errorText} from '../room.js';
 import {settings} from '../settings.js';
@@ -50,13 +51,17 @@ export class Lobby {
 			if (cleanName(this.name.value) === cleanName(settings.get('name'))) this.straight();
 		});
 		// A browser that cannot even watch is turned away; one that can do everything but share
-		// a screen is told so before it joins.
+		// a screen is told so before it joins, and one that cannot decode AV1 what its watching
+		// large costs the room.
 		if (!canWatch) {
 			$('lobby-unsupported').hidden = false;
 			this.join.disabled = true;
 			this.create.disabled = true;
 		} else if (!mayShareScreen) {
 			$('lobby-no-screen').hidden = false;
+		}
+		if (canWatch) {
+			engine.decodesStrong().then((able) => { $('lobby-no-av1').hidden = able; });
 		}
 	}
 

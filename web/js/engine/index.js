@@ -23,12 +23,13 @@ import {ask, decoders, opened, pictureOff, present, reclock, setPlainOnly, watch
 
 const rtc = peers.rtc;
 let strongAsked = null, strongHardAsked = null;
-// A browser that cannot decode AV1 takes every full layer in H.264 (watch.js's forms), asked
-// once as the page loads.
-if (supported && typeof VideoDecoder.isConfigSupported === 'function') {
-	VideoDecoder.isConfigSupported({codec: 'av01.0.08M.08', codedWidth: 1920, codedHeight: 1080})
-		.then((result) => { if (!result.supported) setPlainOnly(true); }, () => setPlainOnly(true));
-}
+// Whether this browser decodes AV1, asked once as the page loads; true where it cannot be
+// asked. One that does not takes every full layer in H.264 (watch.js's forms).
+const strongDecoded = supported && typeof VideoDecoder.isConfigSupported === 'function'
+	? VideoDecoder.isConfigSupported({codec: 'av01.0.08M.08', codedWidth: 1920, codedHeight: 1080})
+		.then((result) => !!result.supported, () => false)
+	: Promise.resolve(true);
+strongDecoded.then((able) => { if (!able) setPlainOnly(true); });
 // Whether this browser encodes the default rung's strong plan at all, or with `hardware` on a
 // GPU's encoder alone.
 const strongCheck = async (hardware) => {
@@ -170,6 +171,11 @@ export const engine = {
 	strongHardware() {
 		if (!strongHardAsked) strongHardAsked = strongCheck(true);
 		return strongHardAsked;
+	},
+	// Whether this browser decodes AV1, the stronger compression's codec: a promise, asked once
+	// as the page loads. One that does not makes a full layer it watches go out as H.264.
+	decodesStrong() {
+		return strongDecoded;
 	},
 	// The room's keys for this link, derived for its stream, as [[id, base64 key], ...]: a
 	// share seals with `current`, and a watch opens whatever it holds, a stashed configuration

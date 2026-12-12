@@ -1,10 +1,11 @@
-// Short messages along the bottom of the page: what just happened, or what went wrong.
+// Short messages along the bottom of the page: what just happened, or what went wrong. `shown`
+// is how long one stays, in ms.
 
 import {$, el} from './dom.js';
 
 const SHOWN_MS = 5000, MOST = 4;
 
-export const toast = (text, bad = false) => {
+export const toast = (text, bad = false, shown = SHOWN_MS) => {
 	// An open dialog dims and silences the page behind it, so it shows its own messages.
 	const host = document.querySelector('dialog[open] .toasts') || $('toasts');
 	if (!host || !text) return;
@@ -17,5 +18,5 @@ export const toast = (text, bad = false) => {
 	setTimeout(() => {
 		node.classList.add('leaving');
 		setTimeout(() => node.remove(), 300);
-	}, SHOWN_MS);
+	}, shown);
 };

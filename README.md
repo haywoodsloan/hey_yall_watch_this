@@ -143,4 +143,6 @@ talk through its microphone, with its screen sharing controls switched off; that
 been tested in the real browsers. Firefox before 148 cannot use the microphone on a computer
 whose sound does not run at 48 kHz, and says so. An Android phone with Chrome can watch and
 talk. Every iPhone browser is Safari underneath, so an iPhone is treated as Safari is. No
-mobile browser can share a screen.
+mobile browser can share a screen. A browser that cannot decode AV1 is told on the front page
+that watching a screen large sends a share that uses Stronger compression to everyone as
+H.264, at about twice the bitrate.

@@ -314,6 +314,45 @@ scene('a forwarded viewer that cannot decode AV1 gets H.264 only while its branc
 		assert.equal((await sent(ana.page)).codec, 'av01');
 	});
 
+const NO_AV1 = 'This browser cannot decode AV1. While you watch a screen large, a share that '
+	+ 'uses Stronger compression is sent to everyone as H.264 instead, at about twice the '
+	+ 'bitrate.';
+// The page's answer to whether it decodes AV1, once the lobby has had it too.
+const decodes = (page) => page.evaluate(async () =>
+	(await import('/js/engine/index.js')).engine.decodesStrong());
+const toasts = (page) => page.locator('#toasts .toast').allTextContents();
+
+scene('a browser that cannot decode AV1 is told in the lobby what its watching large costs',
+	async () => {
+		const ben = await visit({init: noAv1});
+		await ben.page.waitForSelector('#lobby-no-av1:not([hidden])');
+		assert.equal(await ben.page.textContent('#lobby-no-av1'), NO_AV1);
+		const ana = await visit();
+		await ana.page.waitForSelector('#lobby:not([hidden])');
+		assert.equal(await decodes(ana.page), true);
+		assert.ok(await ana.page.isHidden('#lobby-no-av1'));
+	});
+
+scene('a join straight from a link says so in the room instead', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	// Through the form the notice was on screen, so the room says nothing more.
+	const ben = await visit({init: noAv1});
+	await ben.page.waitForSelector('#lobby-no-av1:not([hidden])');
+	assert.equal(await join(ben.page, 'Ben', {code}), '');
+	assert.equal(await decodes(ben.page), false);
+	await sleep(300);
+	assert.ok(!(await toasts(ben.page)).includes(NO_AV1));
+	await ben.page.click('#room-leave');
+	await ben.page.waitForSelector('#lobby:not([hidden])');
+	// The same browser opening the link with its name remembered goes straight in, and is told.
+	const again = await visit({hash: code, init: noAv1,
+		storage: await ben.context.storageState()});
+	await again.page.waitForSelector('#room:not([hidden])');
+	await again.page.waitForFunction((words) => [...document.querySelectorAll('#toasts .toast')]
+		.some((node) => node.textContent === words), NO_AV1);
+});
+
 // The watch's form on a viewer's page, the pictures it skipped and how many it showed.
 const form = (page) => page.evaluate(() => {
 	const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];

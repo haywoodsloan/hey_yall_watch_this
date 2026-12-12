@@ -355,7 +355,11 @@ sends are what they are without it.
 
   The page asks once at load whether the browser decodes AV1 (`engine/index.js`); one that
   does not, or whose watches fell behind on AV1 twice, never asks for form 1 again
-  (`plainOnly`). A source that does not offer FORMS (an older page) is asked at most for 1, and
+  (`plainOnly`). The lobby tells a browser that does not (`#lobby-no-av1`, from
+  `engine.decodesStrong()`), and a join straight from a link, which skips the lobby's form, says
+  it in a toast in the room instead: watching large, it costs everyone about twice the bitrate
+  (measured at 720p30 on this code path, H.264 took 83% more than AV1 on moving pictures and
+  141% more on text). A source that does not offer FORMS (an older page) is asked at most for 1, and
   a watch at form 2 or 3 goes straight to the world layer there. A watch at form 2 or 3 that
   asked for it and is still sent AV1 five seconds later (an older sharer) goes to form 0 for a
   rest; a forwarder that asked only for a viewer keeps its own form and the AV1 it decodes. The
