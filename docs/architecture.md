@@ -428,16 +428,16 @@ audio, See my screen, Quality and Noise cancelling are remembered between rooms 
 microphone: **Mic**, and **Noise cancelling** beside it, which can be set before the
 microphone is on and switches while it is. Full screen stands apart.
 
-The top bar's **People** button hides and shows the people panel. So that it reads as a
-switch, it is framed, filled while the panel is out, and its icon is a window with a panel
-on its right and an arrow that points the way a click moves the panel. Its tip is one line,
-the same either way, like the toolbar's.
+The top bar's **People** button, between Settings and Leave, hides and shows the people
+panel. It is styled like the buttons beside it; what says it is a switch is its icon, a
+window with a panel on its right, shaded while the panel is out, and an arrow that points the
+way a click moves the panel. Its tip is one line, the same either way, like the toolbar's.
 The choice is remembered (`settings.js`), except on a narrow screen, where the panel would
 cover the pictures and so starts away in every room.
 
 ### Settings
 
-**Settings** (`ui/settings-dialog.js`) opens from the room's top bar, between People and
+**Settings** (`ui/settings-dialog.js`) opens from the room's top bar, before People and
 Leave, and from the gear in the lobby card's corner: one `<dialog>` for both, which acts on
 the room while there is one and closes when the room does. Its sections are **You** (the name,
 and "Always ask for my name before joining"), **Sound** (the microphone, and the speakers with
