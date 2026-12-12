@@ -35,10 +35,10 @@ talk, and share a screen of their own.
 - **Quality you can change.** Pick the resolution and frame rate, from 540p at 30 frames a
   second to 1440p at 60, before sharing or while a share is running.
 - **Stronger compression.** A sharer can send the large picture in AV1 instead of H.264: about
-  as sharp on half the data. A GPU with an AV1 encoder does the work where there is one;
-  elsewhere it takes about three times the CPU. It is tuned to whether the screen
-  shows a desktop or a video, switches during a share, and is remembered. Its switch is in
-  Settings, under Streaming. A viewer whose browser cannot play AV1 gets the smaller picture,
+  as sharp on half the data. It is on by default where the GPU has an AV1 encoder to do the
+  work; elsewhere it is off, with a warning that the CPU would encode it at about three times
+  the cost. It is tuned to whether the screen shows a desktop or a video, switches during a
+  share, and the choice is remembered. Its switch is in Settings, under Streaming. A viewer whose browser cannot play AV1 gets the smaller picture,
   and a computer that cannot keep up steps down and says so.
 - **Private.** Pictures and sound are encrypted in the browser. The server passes sealed
   bytes along and cannot watch or listen.

@@ -16,7 +16,7 @@ import {RUNGS} from './engine/ladder.js';
 import {ERROR_TEXT, cleanName} from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
 import {RoomKeys} from './room-keys.js';
-import {settings} from './settings.js';
+import {settings, strongOn} from './settings.js';
 import {Streams, streamKey} from './streams.js';
 
 // A returning owner waits this long for whoever stood in to hand the secrets back.
@@ -49,15 +49,18 @@ export class Room {
 		this.joinedPending = [];
 		this.rosterAt = 0;
 		this.told = new Map();
-		// Whether this browser can encode stronger compression; true until it is found not to,
-		// which also stops it on a screen shared meanwhile. The shares already told that it broke.
+		// Whether this browser can encode stronger compression (true until it is found not to),
+		// and whether the computer's GPU does the encoding, which is what turns it on for someone
+		// who has not chosen. Both are asked once, and a screen shared meanwhile follows the
+		// answer. The shares already told that it broke.
 		this.strongAvailable = true;
+		this.strongHard = false;
 		this.strongTold = new WeakSet();
-		engine.strongSupported().then((able) => {
-			if (able) return;
-			this.strongAvailable = false;
+		Promise.all([engine.strongSupported(), engine.strongHardware()]).then(([able, gpu]) => {
+			this.strongAvailable = able;
+			this.strongHard = able && gpu;
 			const share = this.streams && this.streams.shares.get('screen');
-			if (share) share.strong = false;
+			if (share) share.strong = this.strongWanted();
 		});
 		this.onChange = () => {};
 		this.onNotice = () => {};
@@ -344,9 +347,10 @@ export class Room {
 		};
 	}
 
-	// Whether a screen shared now should use stronger compression: chosen, and possible here.
+	// Whether a screen shared now should use stronger compression: possible here, and either
+	// chosen or, with no choice made, encoded by the GPU (settings.js's `strongOn`).
 	strongWanted() {
-		return settings.get('strongCompression') && this.strongAvailable;
+		return this.strongAvailable && strongOn(this.strongHard);
 	}
 
 	stopCapture(kind) {
@@ -455,9 +459,9 @@ export class Room {
 	}
 
 	// Whether a shared screen's full layer goes out in AV1 at half the bits (engine/ladder.js's
-	// `strong`); remembered. A screen shared now switches at once.
+	// `strong`); remembered as this person's choice. A screen shared now switches at once.
 	setStrongCompression(on) {
-		settings.set('strongCompression', !!on);
+		settings.set('strongChoice', on ? 'on' : 'off');
 		const share = this.streams && this.streams.shares.get('screen');
 		if (share) share.strong = this.strongWanted();
 		this.onChange();

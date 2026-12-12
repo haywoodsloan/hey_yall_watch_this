@@ -6,7 +6,8 @@
 // A switch is one call to `addSwitch`, at load, with the section it goes at the end of, as
 // Bandwidth saver's and Stronger compression's under Streaming are. `get` is read each time the
 // dialog opens and after each click; `set` gets the room this page is in, or null in the
-// lobby. `note` may be a function, read as often, for words that change.
+// lobby. `note` may be a function, read as often, for words that change, and `warning` is a
+// second line, marked as one, shown while it has words.
 
 import {mayShareScreen} from '../browser.js';
 import {
@@ -15,14 +16,15 @@ import {
 import {audioContext} from '../engine/audio.js';
 import {engine} from '../engine/index.js';
 import {cleanName} from '../net/protocol.js';
-import {settings} from '../settings.js';
-import {$, el} from './dom.js';
+import {settings, strongOn} from '../settings.js';
+import {$, el, icon} from './dom.js';
 import {toast} from './toast.js';
 
 const SYSTEM_DEFAULT = 'System default';
 const STRONG = 'Sends your screen as AV1 at about half the bitrate.';
 const STRONG_GPU = `${STRONG} Encoded by this computer's GPU.`;
-const STRONG_CPU = `${STRONG} Uses more CPU: no GPU encoder for AV1 here.`;
+const STRONG_CPU = 'No GPU encoder for AV1 on this computer, so the CPU will encode it. '
+	+ 'Expect high CPU use at 1080p and up.';
 const NO_AV1 = 'This browser cannot encode AV1.';
 const BLOCKED = 'The microphone is blocked for this site. Allow it in the browser\'s address bar '
 	+ 'and try again.';
@@ -32,10 +34,11 @@ const switches = [];
 let currentRoom = () => null;
 
 // Adds an on/off switch as the last row of `section`, with `label` for its name and `note`
-// (a string, or a function that returns one) for a dimmer line under it. `get()` says whether
-// it is on; `set(on, room)` turns it on or off, `room` being the one this page is in or null.
-// Returns {row, button, refresh}; `refresh()` redraws it from `get`.
-export const addSwitch = (section, {id, label, note, get, set}) => {
+// (a string, or a function that returns one) for a dimmer line under it. `warning`, the same
+// way, is a line under that with a warning sign, shown only while it has words. `get()` says
+// whether it is on; `set(on, room)` turns it on or off, `room` being the one this page is in or
+// null. Returns {row, button, refresh}; `refresh()` redraws it from `get`.
+export const addSwitch = (section, {id, label, note, warning, get, set}) => {
 	const button = el('button', {type: 'button', id, className: 'switch'});
 	button.setAttribute('role', 'switch');
 	button.setAttribute('aria-labelledby', `${id}-label`);
@@ -43,15 +46,21 @@ export const addSwitch = (section, {id, label, note, get, set}) => {
 	const text = el('div', {className: 'switch-text'},
 		el('label', {id: `${id}-label`, className: 'switch-label', htmlFor: id, text: label}));
 	const words = note ? el('span', {id: `${id}-note`, className: 'switch-note'}) : null;
-	if (words) {
-		text.append(words);
-		button.setAttribute('aria-describedby', words.id);
-	}
+	const caution = warning ? el('span', {className: 'switch-warning', hidden: true},
+		icon('warning'), el('span', {id: `${id}-warning`})) : null;
+	if (words) text.append(words);
+	if (caution) text.append(caution);
+	const described = [words && words.id, caution && `${id}-warning`].filter(Boolean).join(' ');
+	if (described) button.setAttribute('aria-describedby', described);
 	const refresh = () => {
 		const on = String(!!get());
 		if (button.getAttribute('aria-checked') !== on) button.setAttribute('aria-checked', on);
 		const line = typeof note === 'function' ? note() : note;
 		if (words && words.textContent !== line) words.textContent = line;
+		if (!caution) return;
+		const alarm = (typeof warning === 'function' ? warning() : warning) || '';
+		if (caution.lastChild.textContent !== alarm) caution.lastChild.textContent = alarm;
+		if (caution.hidden !== !alarm) caution.hidden = !alarm;
 	};
 	button.addEventListener('click', () => {
 		const done = set(!get(), currentRoom());
@@ -114,19 +123,21 @@ export class SettingsDialog {
 				: settings.set('bandwidthSaver', on)),
 		});
 		// Stronger compression is for a browser that shares screens. One that cannot encode AV1
-		// (engine.strongSupported) keeps the switch, off and out of use, with why. One that can
-		// says what it costs here: little where the GPU has an AV1 encoder
-		// (engine.strongHardware), more CPU where the browser's own encoder does the work.
+		// (engine.strongSupported) keeps the switch, off and out of use, with why. Where the GPU
+		// has an AV1 encoder (engine.strongHardware) it is on until the person says otherwise;
+		// where the browser's own encoder would do the work on the CPU it is off until they
+		// turn it on, beside a warning of what that costs (settings.js's `strongOn`).
 		this.strongAble = true;
 		this.strongGpu = false;
 		if (mayShareScreen) {
 			const strong = addSwitch($('settings-section-streaming'), {
 				id: 'settings-strong',
 				label: 'Stronger compression',
-				note: () => (!this.strongAble ? NO_AV1 : this.strongGpu ? STRONG_GPU : STRONG_CPU),
-				get: () => this.strongAble && settings.get('strongCompression'),
+				note: () => (!this.strongAble ? NO_AV1 : this.strongGpu ? STRONG_GPU : STRONG),
+				warning: () => (this.strongAble && !this.strongGpu ? STRONG_CPU : ''),
+				get: () => this.strongAble && strongOn(this.strongGpu),
 				set: (on, current) => (current ? current.setStrongCompression(on)
-					: settings.set('strongCompression', on)),
+					: settings.set('strongChoice', on ? 'on' : 'off')),
 			});
 			Promise.all([engine.strongSupported(), engine.strongHardware()]).then(([able, gpu]) => {
 				this.strongAble = able;

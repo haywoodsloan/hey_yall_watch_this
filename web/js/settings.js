@@ -27,9 +27,9 @@ const DEFAULTS = {
 	speakerId: '',
 	// Whether this page never passes the streams it watches on to other viewers.
 	bandwidthSaver: false,
-	// Whether a shared screen's full layer goes out in AV1 at half the bits, for more of this
-	// computer's time (engine/ladder.js's `strong`).
-	strongCompression: false,
+	// Stronger compression (engine/ladder.js's `strong`) as this person set it, 'on' or 'off';
+	// '' until they do, which leaves it to what the computer can do (`strongOn`).
+	strongChoice: '',
 };
 
 // A remembered string is kept only while it is a string of at most 256 characters, and a
@@ -63,7 +63,8 @@ export const settings = (() => {
 		micId: text(stored.micId, DEFAULTS.micId),
 		speakerId: text(stored.speakerId, DEFAULTS.speakerId),
 		bandwidthSaver: flag(stored.bandwidthSaver, DEFAULTS.bandwidthSaver),
-		strongCompression: flag(stored.strongCompression, DEFAULTS.strongCompression),
+		strongChoice: ['on', 'off'].includes(stored.strongChoice) ? stored.strongChoice
+			: DEFAULTS.strongChoice,
 	};
 	return {
 		get: (name) => values[name],
@@ -76,3 +77,11 @@ export const settings = (() => {
 		},
 	};
 })();
+
+// Whether a shared screen's full layer goes out in AV1 at half the bits: as this person set
+// it, and until they do, on where the computer's GPU encodes AV1 (`gpu`) and off where its CPU
+// would have to.
+export const strongOn = (gpu) => {
+	const choice = settings.get('strongChoice');
+	return choice ? choice === 'on' : !!gpu;
+};

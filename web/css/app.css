@@ -822,6 +822,18 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	background: var(--muted);
 	transition: transform .12s, background-color .12s;
 }
+/* A switch's warning (`addSwitch`): a sign and a line in the accent colour under its note. */
+.switch-warning {
+	display: flex;
+	align-items: flex-start;
+	gap: 6px;
+	margin-top: 2px;
+	color: var(--accent);
+	font-size: 13px;
+	line-height: 1.4;
+	text-wrap: pretty;
+}
+.switch-warning .icon { flex: none; width: 15px; height: 15px; margin-top: 1.5px; stroke-width: 2; }
 .switch:disabled { opacity: .45; cursor: default; }
 .switch:disabled + .switch-text .switch-label { cursor: default; }
 .switch[aria-checked="true"] { border-color: #2f6b48; background: #16301f; }

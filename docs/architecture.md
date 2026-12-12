@@ -265,12 +265,15 @@ between rooms.
 
 ### Stronger compression
 
-A remembered setting, `strongCompression` (off by default), with a switch under Streaming in
-Settings in browsers that share screens; the switch is off and out of use, and says why, where
-the browser cannot encode AV1. `room.setStrongCompression(on)` sets it, and switches a screen
-shared at the time. While it is on, a shared screen's full layer goes out in AV1 (main profile, at the level its
-rung's size and rate need, `av1` in `ladder.js`) at half the rung's bits, with a keyframe
-every two seconds instead of every second. AV1 keeps a picture about as sharp as H.264 on
+A switch under Streaming in Settings, in browsers that share screens. What is remembered is
+the person's choice, `strongChoice`: 'on', 'off', or '' while they have made none. With none
+made it is on where the computer's GPU has an AV1 encoder and off where the CPU would have to
+encode (`strongOn` in `settings.js`, from `engine.strongHardware()`); there the switch shows a
+warning that the CPU will do the work. Where the browser cannot encode AV1 at all the switch
+is off and out of use, and says why. `room.setStrongCompression(on)` records a choice, and
+switches a screen shared at the time. While it is on, a shared screen's full layer goes out
+in AV1 (main profile, at the level its rung's size and rate need, `av1` in `ladder.js`) at
+half the rung's bits, with a keyframe every two seconds instead of every second. AV1 keeps a picture about as sharp as H.264 on
 half the data, and costs a software encoder about three times the work: a 1080p60 share took
 about 50 ms of CPU a frame on a four-core test machine, so the setting suits a strong
 computer and a weak upload. With it off, every encoder configuration and every byte a share
@@ -297,8 +300,8 @@ sends are what they are without it.
   plan is encoded on the GPU where it has an AV1 encoder (NVIDIA RTX 40 series, AMD RX 7000
   series, Intel Arc and newer) and costs little CPU there; on any other computer libaom does
   the work on the CPU. `engine.strongHardware()` asks the browser which to expect
-  (`prefer-hardware`), and the switch's note in Settings says it. No GPU encoder has been
-  measured: the half share of the bits, the content hint and the keyframe spacing were all
+  (`prefer-hardware`): that answer is the default, and the switch's note or warning in
+  Settings says it. No GPU encoder has been measured: the half share of the bits, the content hint and the keyframe spacing were all
   chosen on the software encoder.
 - **A slow encoder.** A picture the AV1 encoder's queue has no room for is dropped without
   asking for a keyframe (a keyframe after every dropped picture would push a busy encoder
@@ -753,8 +756,9 @@ code. None of the game's UI came across.
   screen sending half as much in AV1 as in H.264 and switching both ways while shared, a page
   of text hinted as text and then as motion once it turns busy, a viewer that cannot decode
   AV1 keeping the world layer, a sharer that cannot encode it sharing as before with its
-  switch out of use, the switch's note where the GPU has an AV1 encoder, and the switch in
-  Settings turning it on for a screen shared now and staying on for the next visit.
+  switch out of use, a browser whose GPU has an AV1 encoder sharing in AV1 with nothing
+  chosen until its switch is turned off, and one without starting off beside the warning,
+  its switch turning it on for a screen shared now and staying on for the next visit.
 
 The tree's reactions to a weak uplink, a slow viewer or a lost route are tested with
 stand-ins for the channels and the clock, and the browser tests run on one machine where

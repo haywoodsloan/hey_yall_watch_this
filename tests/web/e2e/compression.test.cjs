@@ -154,6 +154,17 @@ const until = async (page, read) => {
 	assert.fail('timed out waiting in the page');
 };
 const NOTE = 'Sends your screen as AV1 at about half the bitrate.';
+const WARNING = 'No GPU encoder for AV1 on this computer, so the CPU will encode it. '
+	+ 'Expect high CPU use at 1080p and up.';
+// What the page remembers as this person's choice: 'on', 'off', or '' with none made.
+const choice = (page) => page.evaluate(async () =>
+	(await import('/js/settings.js')).settings.get('strongChoice'));
+// A browser that answers for a GPU encoder (`prefer-hardware`) as this one does for its own.
+const fakeGpu = `
+	const realSupport = VideoEncoder.isConfigSupported.bind(VideoEncoder);
+	VideoEncoder.isConfigSupported = (config) => realSupport(Object.assign({}, config,
+		{hardwareAcceleration: 'no-preference'}));
+`;
 
 scene('a busy screen sends less with stronger compression, switched while sharing', async () => {
 	const {ana, ben} = await sharing();
@@ -179,8 +190,7 @@ scene('a busy screen sends less with stronger compression, switched while sharin
 	assert.equal(during.rung, 5);
 	assert.equal(during.width, 1280);
 	assert.ok(await pictured(ben.page, 'Ana'));
-	assert.equal(await ana.page.evaluate(() =>
-		JSON.parse(localStorage.getItem('hywt.settings.v1')).strongCompression), true);
+	assert.equal(await choice(ana.page), 'on');
 	// Off again: H.264 comes back.
 	await strongly(ana.page, false);
 	await showing(ben.page, 'avc1', 30000);
@@ -241,7 +251,7 @@ scene('a viewer that cannot decode AV1 keeps the world layer', async () => {
 
 scene('a sharer whose browser cannot encode AV1 shares as before with the setting on', async () => {
 	const {ana, ben} = await sharing({sharerInit: `
-		localStorage.setItem('hywt.settings.v1', JSON.stringify({strongCompression: true}));
+		localStorage.setItem('hywt.settings.v1', JSON.stringify({strongChoice: 'on'}));
 		const real = VideoEncoder.isConfigSupported.bind(VideoEncoder);
 		VideoEncoder.isConfigSupported = (config) => (String(config.codec).startsWith('av01')
 			? Promise.resolve({supported: false, config}) : real(config));
@@ -253,8 +263,8 @@ scene('a sharer whose browser cannot encode AV1 shares as before with the settin
 		const room = window.__hywtTest.room(), share = room.streams.shares.get('screen');
 		return [room.strongAvailable, share.strong, share.stats.quality.strong,
 			share.stats.quality.codec,
-			JSON.parse(localStorage.getItem('hywt.settings.v1')).strongCompression];
-	}), [false, false, false, 'avc1', true]);
+			JSON.parse(localStorage.getItem('hywt.settings.v1')).strongChoice];
+	}), [false, false, false, 'avc1', 'on']);
 	assert.ok(await pictured(ben.page, 'Ana'));
 	// Its switch in Settings is off and out of use, and says why.
 	await ana.page.click('#room-settings');
@@ -262,31 +272,42 @@ scene('a sharer whose browser cannot encode AV1 shares as before with the settin
 	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'false');
 	assert.equal(await ana.page.textContent('#settings-strong-note'),
 		'This browser cannot encode AV1.');
+	assert.equal(await ana.page.isHidden('#settings-strong-warning'), true);
 });
 
-scene('where the GPU has an AV1 encoder, the switch says the GPU encodes it', async () => {
-	// A browser that answers for a GPU encoder (`prefer-hardware`) as this one does for its own.
-	const ana = await visit({init: () => {
-		const real = VideoEncoder.isConfigSupported.bind(VideoEncoder);
-		VideoEncoder.isConfigSupported = (config) => real(Object.assign({}, config,
-			{hardwareAcceleration: 'no-preference'}));
-	}});
-	await ana.page.click('#lobby-settings');
-	await ana.page.waitForFunction((words) =>
-		document.getElementById('settings-strong-note').textContent === words,
-	`${NOTE} Encoded by this computer's GPU.`);
-	assert.equal(await ana.page.isDisabled('#settings-strong'), false);
+scene('where the GPU has an AV1 encoder it is on until turned off, with no warning', async () => {
+	const {ana, ben} = await sharing({sharerInit: fakeGpu});
+	// Nobody chose anything: the screen goes out in AV1 from the start.
+	await showing(ben.page, 'av01', 30000);
+	assert.equal(await choice(ana.page), '');
+	assert.ok(await pictured(ben.page, 'Ana'));
+	await ana.page.click('#room-settings');
+	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'true');
+	assert.equal(await ana.page.textContent('#settings-strong-note'),
+		`${NOTE} Encoded by this computer's GPU.`);
+	assert.equal(await ana.page.isHidden('#settings-strong-warning'), true);
+	// Turned off, it is this person's choice: H.264 now, and still off on the next visit.
+	await ana.page.click('#settings-strong');
+	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'false');
+	assert.equal(await choice(ana.page), 'off');
+	await ana.page.click('#settings-done');
+	await showing(ben.page, 'avc1', 30000);
+	await ana.page.reload();
+	await ana.page.waitForSelector('#room:not([hidden])');
+	await ana.page.click('#room-settings');
+	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'false');
 });
 
-scene('the switch in Settings turns it on for a screen shared now, and is remembered', async () => {
+scene('with no GPU encoder it is off with a warning until turned on, and is remembered', async () => {
 	const {ana, ben} = await sharing();
 	await showing(ben.page, 'avc1', 30000);
 	await ana.page.click('#room-settings');
 	assert.equal(await ana.page.isDisabled('#settings-strong'), false);
 	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'false');
-	// This machine has no GPU encoder, so the note says the CPU does the work.
-	assert.equal(await ana.page.textContent('#settings-strong-note'),
-		`${NOTE} Uses more CPU: no GPU encoder for AV1 here.`);
+	// This machine has no GPU encoder, so the switch warns that the CPU would do the work.
+	assert.equal(await ana.page.textContent('#settings-strong-note'), NOTE);
+	assert.equal(await ana.page.isVisible('#settings-strong-warning'), true);
+	assert.equal(await ana.page.textContent('#settings-strong-warning'), WARNING);
 	await ana.page.click('#settings-strong');
 	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'true');
 	await ana.page.click('#settings-done');
@@ -304,6 +325,5 @@ scene('the switch in Settings turns it on for a screen shared now, and is rememb
 	await ana.page.click('#lobby-settings');
 	await ana.page.click('#settings-strong');
 	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'false');
-	assert.equal(await ana.page.evaluate(() =>
-		JSON.parse(localStorage.getItem('hywt.settings.v1')).strongCompression), false);
+	assert.equal(await choice(ana.page), 'off');
 });
