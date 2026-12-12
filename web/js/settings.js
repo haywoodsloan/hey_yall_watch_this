@@ -19,7 +19,21 @@ const DEFAULTS = {
 	// a level of engine/denoise.js.
 	noiseCancel: true,
 	noiseLevel: 'standard',
+	// Whether an invite link asks for a name even when one is remembered.
+	askName: false,
+	// The microphone and the speakers chosen in Settings, by the browser's device id; '' is the
+	// system default. One that is missing is kept, and the default stands in until it is back.
+	micId: '',
+	speakerId: '',
+	// Whether this page never passes the streams it watches on to other viewers.
+	bandwidthSaver: false,
 };
+
+// A remembered string is kept only while it is a string of at most 256 characters, and a
+// switch only while it is a boolean: anything else is the default.
+const text = (value, fallback) => typeof value === 'string' && value.length <= 256 ? value
+	: fallback;
+const flag = (value, fallback) => typeof value === 'boolean' ? value : fallback;
 
 const read = () => {
 	try {
@@ -42,6 +56,10 @@ export const settings = (() => {
 		noiseCancel: typeof stored.noiseCancel === 'boolean' ? stored.noiseCancel
 			: DEFAULTS.noiseCancel,
 		noiseLevel: LEVELS.includes(stored.noiseLevel) ? stored.noiseLevel : DEFAULTS.noiseLevel,
+		askName: flag(stored.askName, DEFAULTS.askName),
+		micId: text(stored.micId, DEFAULTS.micId),
+		speakerId: text(stored.speakerId, DEFAULTS.speakerId),
+		bandwidthSaver: flag(stored.bandwidthSaver, DEFAULTS.bandwidthSaver),
 	};
 	return {
 		get: (name) => values[name],

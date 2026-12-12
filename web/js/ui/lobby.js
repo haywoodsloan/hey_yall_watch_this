@@ -1,17 +1,22 @@
 // The front page: a name, then create a room or join one by its code or invite link. A room
 // that has a password asks for it once the server says so.
+//
+// An invite link opened with a name remembered, and Settings' "Always ask" off, joins at once
+// without the form (`straight`): when the page loads on one, and when the address changes to
+// one while the lobby waits. Never on the way back from a room, so one that fails cannot loop.
 
 import {canWatch, mayShareScreen} from '../browser.js';
 import {cleanName, cleanRoomCode, validRoomCode} from '../net/protocol.js';
 import {errorText} from '../room.js';
 import {settings} from '../settings.js';
-import {$} from './dom.js';
+import {$, el} from './dom.js';
 
 const NEEDS_PASSWORD = ['password_required', 'wrong_password', 'try_later'];
 
 export class Lobby {
-	// `enter({name, room, password})` joins or creates and resolves once in the room; it
-	// rejects with an Error whose message is the server's reason.
+	// `enter({name, room, password, straight})` joins or creates and resolves once in the room;
+	// it rejects with an Error whose message is the server's reason. `straight` is true for a
+	// join no one pressed a button for.
 	constructor(enter) {
 		this.enter = enter;
 		this.root = $('lobby');
@@ -35,8 +40,11 @@ export class Lobby {
 			this.askPassword(false);
 			this.say('');
 		});
+		// An invite link opened in this tab while the lobby waits is opened as a link is.
 		window.addEventListener('hashchange', () => {
-			if (!this.root.hidden) this.invite(cleanRoomCode(location.hash));
+			if (this.root.hidden || this.busy) return;
+			this.invite(cleanRoomCode(location.hash));
+			this.straight();
 		});
 		// A browser that cannot even watch is turned away; one that can do everything but share
 		// a screen is told so before it joins.
@@ -49,13 +57,44 @@ export class Lobby {
 		}
 	}
 
-	// Shows the lobby, with `message` if the person was just sent back here.
-	show(message) {
+	// Shows the lobby, with `message` if the person was just sent back here. `opened` is true
+	// when the page was opened rather than sent back: an invite link then may join at once.
+	show(message, opened = false) {
 		this.root.hidden = false;
 		this.setBusy(false);
+		this.joining(null);
 		this.invite(cleanRoomCode(location.hash));
 		this.say(message || '');
+		if (opened && this.straight()) return;
 		(this.name.value ? (this.invited ? this.join : this.code) : this.name).focus();
+	}
+
+	// The name changed in Settings.
+	rename(name) {
+		this.name.value = name;
+	}
+
+	// Joins the invited room under the remembered name, without asking, where the person has
+	// not asked to be asked. Returns whether it started.
+	straight() {
+		const name = cleanName(settings.get('name'));
+		if (!this.invited || !name || settings.get('askName') || !canWatch || this.busy) return false;
+		this.name.value = name;
+		this.attempt({name, room: this.invited, password: '', asking: false, straight: true});
+		return true;
+	}
+
+	// While joining straight from a link: one line saying where to and as whom, in place of the
+	// form. Null puts the form back.
+	joining(where) {
+		const line = $('lobby-joining');
+		line.hidden = !where;
+		this.form.hidden = !!where;
+		$('lobby-tagline').hidden = !!where;
+		if (where) {
+			line.replaceChildren('Joining room ', el('code', {text: where.room}), ' as ',
+				el('strong', {text: where.name}), '…');
+		}
 	}
 
 	hide() {
@@ -114,14 +153,24 @@ export class Lobby {
 			this.password.focus();
 			return;
 		}
+		await this.attempt({name, room, password: joining && asking ? this.password.value : '',
+			asking});
+	}
+
+	// Joins `room` (or with '' creates one) as `name`. A join straight from a link that fails
+	// shows the form, asking for what is missing.
+	async attempt({name, room, password, asking, straight = false}) {
+		const joining = !!room;
 		settings.set('name', name);
 		this.say('');
 		this.setBusy(true);
+		if (straight) this.joining({room, name});
 		try {
-			await this.enter({name, room, password: joining && asking ? this.password.value : ''});
+			await this.enter({name, room, password, straight});
 		} catch (error) {
 			const reason = error && error.message;
 			this.setBusy(false);
+			this.joining(null);
 			if (joining && NEEDS_PASSWORD.includes(reason)) {
 				this.askPassword(true);
 				this.password.focus();
@@ -130,6 +179,7 @@ export class Lobby {
 				return;
 			}
 			this.say(errorText(reason));
+			if (straight) this.join.focus();
 		}
 	}
 }

@@ -700,6 +700,23 @@ export const closeDirect = (link, ended) => {
 	link.attempt = 0;
 };
 
+// Whether a watch takes no viewers of its own (`accepting`). One that becomes a leaf (the
+// bandwidth saver) while it passes the stream on lets every viewer it serves go at once, as
+// `shed` lets one go: LEAVE, then its channel closes, and each moves to another source keeping
+// its picture, rather than waiting for the sharer to move them. One accepted whose channel has
+// not opened yet is told `relay`, which sends it on to its next forwarder at once. Its own
+// stream carries on.
+export const becomeLeaf = (link, leaf) => {
+	const was = !!link.leaf;
+	link.leaf = leaf;
+	if (!leaf || was || link.role !== 'watch' || !link.peers) return;
+	const leave = control(LEAVE, 0);
+	for (const peer of [...link.peers.values()]) {
+		if (peer.open) deliver(link, peer, leave);
+		else if (!peer.demoted) outgoing(link, peer.id, 'relay', {});
+		dropPeer(link, peer.id, peer.open ? LEAVE_MS : 0);
+	}
+};
 // The sharer closing a channel that formed ends its stream; a route that never formed is
 // `unreachable`, and a sharer that turned the viewer away says `relay`.
 export const settle = (link, outcome) => {

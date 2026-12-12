@@ -144,9 +144,10 @@ scene('a page back in the lobby becomes the version now deployed, and only then'
 	assert.equal((await ana.page.textContent('#lobby-error')).trim(),
 		'You were away too long and lost your place in the room.');
 	assert.equal((await ana.page.textContent('#lobby-invited-code')).trim(), code);
-	// The message is said once: a reload of its own shows a clean lobby.
+	// The message is said once. A reload of its own opens the room's link afresh, which with
+	// the name remembered joins straight away (Settings), saying nothing of the place lost.
 	await ana.page.reload();
-	await ana.page.waitForSelector('#lobby:not([hidden])');
+	await ana.page.waitForSelector('#room:not([hidden])');
 	assert.ok(!(await ana.page.isVisible('#lobby-error')));
 });
 
@@ -550,8 +551,9 @@ scene('noise cancelling takes the hiss out of a microphone, and switches while i
 	// The choice is remembered, and can be made before the microphone is on.
 	await ben.page.click('#tool-mic');
 	await ben.page.click('#tool-noise');
+	// Reloaded on the room's link with the name remembered, the page joins straight away.
 	await ben.page.reload();
-	await join(ben.page, 'Ben');
+	await ben.page.waitForSelector('#room:not([hidden])');
 	assert.equal(await ben.page.getAttribute('#tool-noise', 'aria-pressed'), 'false');
 	await ben.page.click('#tool-mic');
 	await watches(ana.page, 'Ben', 'mic');
@@ -676,13 +678,13 @@ scene('noise cancelling asks how hard when turned on; Advanced downloads once an
 	assert.ok(await sameMicShare(page));
 	assert.deepEqual(fetched.sort(), ['DeepFilterNet3_onnx.bin', 'df_bg.wasm']);
 	// Another visit remembers both choices, and takes Advanced from the browser's store, not
-	// the site.
+	// the site. (On the room's link with the name remembered, a reload joins straight away.)
 	await page.click('#tool-noise');
 	await noiseOn(page, 'advanced');
 	await page.click('#tool-mic');
 	fetched.length = 0;
 	await page.reload();
-	await join(page, 'Ben');
+	await page.waitForSelector('#room:not([hidden])');
 	assert.equal(await page.getAttribute('#tool-noise', 'aria-pressed'), 'true');
 	assert.equal(await page.textContent('#tool-noise-level'), 'Advanced');
 	await page.click('#tool-mic');
@@ -709,7 +711,7 @@ scene('noise cancelling asks how hard when turned on; Advanced downloads once an
 	// so it says nothing about a download.
 	await page.click('#tool-noise');
 	await page.reload();
-	await join(page, 'Ben');
+	await page.waitForSelector('#room:not([hidden])');
 	await page.click('#tool-noise');
 	await page.waitForSelector('#noise-menu:not([hidden])');
 	assert.equal(await page.evaluate(async () =>

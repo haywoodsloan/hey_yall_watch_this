@@ -5,6 +5,9 @@
 const WINDOW = 2048;
 
 let context = null, limiter = null, heard = null;
+// The speakers the page's sound goes to, by device id ('' for the system default): set from
+// Settings (devices.js), and applied to the context when it is made and whenever it changes.
+let sink = '';
 
 // The page's AudioContext, made on first use; null where the browser has none.
 export const audioContext = () => {
@@ -19,7 +22,35 @@ export const audioContext = () => {
 			context = null;
 		}
 	}
+	if (context && sink) toSink(context, sink);
 	return context;
+};
+
+// Moves `ctx`'s sound to device `id`. Resolves true once it plays there, or false where it
+// cannot (a device unplugged, or the permission to use it gone, or no way to choose in this
+// browser): the system default then plays, never nothing. `sink` may have moved on meanwhile,
+// so a late failure only falls back while it is still the one asked for.
+const toSink = async (ctx, id) => {
+	if (typeof ctx.setSinkId !== 'function') return !id;
+	try {
+		if (ctx.sinkId !== id) await ctx.setSinkId(id);
+		return true;
+	} catch (e) {
+		if (sink === id && ctx.sinkId !== '') {
+			try {
+				await ctx.setSinkId('');
+			} catch (failed) { /* the default cannot be refused */ }
+		}
+		return false;
+	}
+};
+
+// Plays the page's sound on device `deviceId` ('' for the system default) from now on: on the
+// context if it is made, else when it is. Resolves as `toSink` does, true while no context is
+// made yet.
+export const setOutput = (deviceId) => {
+	sink = typeof deviceId === 'string' ? deviceId : '';
+	return context ? toSink(context, sink) : Promise.resolve(true);
 };
 
 // Starts the clock; call from a click or a key press. True once it runs.

@@ -44,6 +44,10 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   refusal needs its words in `ERROR_TEXT`. The visitor is the last `X-Forwarded-For` entry
   (`HYWT_PROXY_HOPS=1` on Azure); the browser tests all come from one address, so a tighter
   default can fail them.
+- **Browser test waits.** `page.waitForFunction` takes a returned promise for a yes, so its
+  function must not be `async`: load what it needs in a `page.evaluate` first. The headless
+  browser gives every page load new device ids; a test of remembered devices runs Chromium on
+  a profile folder (`settings-plumbing.test.cjs`).
 - **One server.** Rooms are in memory; do not add a second machine or scaling rules.
 - **The page is on another origin.** It finds the server through `web/js/config.js`, and its
   headers come from `SECURITY_HEADERS` in `static.py`, which the deploy copies to the Static

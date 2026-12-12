@@ -183,6 +183,8 @@ export class RoomView {
 		this.clearTiles();
 		this.busy.clear();
 		if ($('password-dialog').open) $('password-dialog').close();
+		// Settings acts on the room it was opened in: with the room gone, it closes too.
+		if ($('settings-dialog').open) $('settings-dialog').close();
 		this.immersive.exit();
 		this.noiseMenu.close(false);
 		if (document.fullscreenElement) document.exitFullscreen().catch(() => {});

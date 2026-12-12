@@ -6,12 +6,14 @@
 import {captureMic, captureScreen} from './capture.js';
 import {MEDIA_URL, SIGNAL_URL} from './config.js';
 import {newIdentity, passwordKeys} from './crypto/keys.js';
+// For its side effect too: the speakers remembered in Settings play the room from the start.
+import './devices.js';
 import {audioContext, loudness, resumeAudio} from './engine/audio.js';
 import {loadAdvanced} from './engine/deepfilter.js';
 import {canDenoise} from './engine/denoise.js';
 import {engine} from './engine/index.js';
 import {RUNGS} from './engine/ladder.js';
-import {ERROR_TEXT} from './net/protocol.js';
+import {ERROR_TEXT, cleanName} from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
 import {RoomKeys} from './room-keys.js';
 import {settings} from './settings.js';
@@ -66,6 +68,8 @@ export class Room {
 			get me() { return self.me; },
 			get ice() { return self.ice; },
 			get mediaUrl() { return self.mediaUrl; },
+			// Whether every watch of this page is an end of the relay tree: read each tick.
+			get bandwidthSaver() { return settings.get('bandwidthSaver'); },
 			requestTicket: (sharer, kind, role) =>
 				this.net.send({type: 'media_ticket', sharer, kind, role}),
 			signal: (sharer, kind, to, signal, payload) =>
@@ -196,6 +200,15 @@ export class Room {
 			this.syncKeys([], true);
 			if (member) this.onNotice(`${member.name} left.`);
 			this.onChange();
+		} else if (type === 'member_renamed') {
+			const member = this.members.get(message.id);
+			if (!member || typeof message.name !== 'string') return;
+			const old = member.name;
+			member.name = message.name;
+			if (message.id !== this.me && old !== member.name) {
+				this.onNotice(`${old} is now ${member.name}.`);
+			}
+			this.onChange();
 		} else if (type === 'member_away') {
 			const member = this.members.get(message.id);
 			if (member) member.away = !!message.away;
@@ -242,6 +255,24 @@ export class Room {
 		this.net.send(message);
 	}
 
+	// Changes this person's name in the room. False for a name that is empty once cleaned, or
+	// while the socket is down; true once sent, or when it is the name already. The roster
+	// changes when the server says so to everyone (`member_renamed`); a rejoin after a lost
+	// place uses the new one, and so does the next room.
+	rename(name) {
+		const clean = cleanName(name);
+		if (!clean) return false;
+		const me = this.members.get(this.me);
+		if (me && me.name === clean) {
+			settings.set('name', clean);
+			return true;
+		}
+		if (!this.net.send({type: 'rename', name: clean})) return false;
+		this.net.hello.name = clean;
+		settings.set('name', clean);
+		return true;
+	}
+
 	// Sets the room's password, or with null or '' removes it. The owner's to do.
 	async setPassword(password) {
 		if (!this.isOwner) return false;
@@ -271,7 +302,8 @@ export class Room {
 	async startMic() {
 		await resumeAudio();
 		const capture = await captureMic({on: settings.get('noiseCancel'),
-			level: settings.get('noiseLevel'), onTrouble: (why) => this.noiseTrouble(why)});
+			level: settings.get('noiseLevel'), onTrouble: (why) => this.noiseTrouble(why)},
+		settings.get('micId'));
 		this.stopCapture('mic');
 		this.captures.set('mic', capture);
 		capture.onEnded = () => {
@@ -300,6 +332,36 @@ export class Room {
 		this.told.delete(kind);
 		if (this.streams) this.streams.unshare(kind);
 		capture.stop();
+		this.onChange();
+	}
+
+	// The microphone to use, by the browser's device id ('' for the system default);
+	// remembered. A microphone shared now moves to it in place (capture.js's `useDevice`).
+	// Resolves false when that device could not be opened: the microphone stays as it was, and
+	// so does the remembered one, so Settings never names a microphone other than the one in use.
+	async setMic(deviceId) {
+		const id = typeof deviceId === 'string' ? deviceId : '';
+		const capture = this.captures.get('mic');
+		if (!capture) {
+			settings.set('micId', id);
+			return true;
+		}
+		try {
+			await capture.useDevice(id);
+			settings.set('micId', id);
+			return true;
+		} catch (e) {
+			return false;
+		} finally {
+			this.onChange();
+		}
+	}
+
+	// Whether this page passes the streams it watches on to other viewers; remembered. While
+	// the saver is on, every watch is an end of the relay tree, and one already passing a
+	// stream on lets its viewers go to another source (engine/index.js's `tick`).
+	setBandwidthSaver(on) {
+		settings.set('bandwidthSaver', !!on);
 		this.onChange();
 	}
 

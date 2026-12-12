@@ -229,6 +229,69 @@ class PasswordTest(RoomsTestCase):
         self.assertTrue(self.join(auth=AUTH).last("welcome"))
 
 
+class RenameTest(RoomsTestCase):
+    def test_a_rename_is_told_to_everyone_and_the_sender(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        bo.send({"type": "rename", "name": "Bobby"})
+        told = {"type": "member_renamed", "id": 2, "name": "Bobby"}
+        self.assertEqual((ann.last("member_renamed"), bo.last("member_renamed")), (told, told))
+        self.assertEqual(self.rooms.room("HYWT22").members[2].name, "Bobby")
+        self.assertEqual(bo.count("error"), 0)
+
+    def test_a_newcomer_and_a_resume_see_the_new_name(self) -> None:
+        self.create()
+        bo = self.join(key=pub("B"))
+        bo.send({"type": "rename", "name": "Bobby"})
+        roster = [entry["name"] for entry in self.join(key=pub("C")).last("welcome")["members"]]
+        self.assertEqual(roster, ["Ann", "Bobby", "Bo"])
+        token = bo.last("welcome")["resume"]
+        bo.drop()
+        back = self.join(key=pub("B"), resume=token)
+        self.assertEqual(
+            back.last("welcome")["members"][1], {"id": 2, "name": "Bobby", "pub": pub("B")}
+        )
+
+    def test_a_malformed_rename_is_an_error_that_changes_nothing(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        for message in (
+            {"type": "rename", "name": "Ann2", "extra": 1},
+            {"type": "rename"},
+            {"type": "rename", "name": ""},
+            {"type": "rename", "name": "x" * (protocol.MAX_NAME_LENGTH + 1)},
+            {"type": "rename", "name": " Ann"},
+            {"type": "rename", "name": "Ann "},
+            {"type": "rename", "name": "A\nn"},
+            {"type": "rename", "name": "A\x00n"},
+            {"type": "rename", "name": 7},
+            {"type": "rename", "name": None},
+            {"type": "rename", "name": ["Ann"]},
+        ):
+            ann.clear()
+            ann.send(message)
+            self.assertEqual(
+                ann.socket.messages(), [{"type": "error", "reason": "invalid_message"}], message
+            )
+            self.assertEqual(ann.socket.closed, 0)
+        self.assertEqual(self.rooms.room("HYWT22").members[1].name, "Ann")
+        self.assertEqual(bo.count("member_renamed"), 0)
+
+    def test_a_name_at_the_longest_is_taken(self) -> None:
+        ann = self.create()
+        longest = "x" * protocol.MAX_NAME_LENGTH
+        ann.send({"type": "rename", "name": longest})
+        self.assertEqual(ann.last("member_renamed")["name"], longest)
+
+    def test_the_same_name_again_sends_nothing(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        ann.clear()
+        bo.clear()
+        ann.send({"type": "rename", "name": "Ann"})
+        self.assertEqual((ann.socket.sent, bo.socket.sent), ([], []))
+
+
 class RosterTest(RoomsTestCase):
     def test_a_goodbye_removes_the_member_at_once(self) -> None:
         ann = self.create()
@@ -701,6 +764,33 @@ class VisitorLimitsTest(unittest.TestCase):
         left -= len(protocol.encode(box)) + sum(len(data) for data in bo.socket.sent) - before
         self.assertTrue(self.limits.has(SIGNALING, b"ann", left))
         self.assertFalse(self.limits.has(SIGNALING, b"ann", left + 1))
+
+    def balance(self, visitor: bytes) -> int:
+        """What is left of `visitor`'s signaling allowance, found by asking."""
+        low, high = 0, 1 << 40
+        while low < high:
+            middle = (low + high + 1) // 2
+            low, high = (
+                (middle, high) if self.limits.has(SIGNALING, visitor, middle) else (low, middle - 1)
+            )
+        return low
+
+    def test_a_rename_costs_its_sender_every_copy_told(self) -> None:
+        self.serve(signaling=Allowance(100_000, 0))
+        ann = self.create(b"ann")
+        bo = self.join(b"bo")
+        cy = self.join(b"cy")
+        before = {visitor: self.balance(visitor) for visitor in (b"ann", b"bo", b"cy")}
+        for member in (ann, bo, cy):
+            member.clear()
+        rename = {"type": "rename", "name": "Bobby"}
+        bo.send(rename)
+        told = sum(len(data) for member in (ann, bo, cy) for data in member.socket.sent)
+        self.assertEqual(told, 3 * len(protocol.encode(bo.last("member_renamed"))))
+        self.assertEqual(self.balance(b"bo"), before[b"bo"] - len(protocol.encode(rename)) - told)
+        # Those who were only told pay nothing for it.
+        self.assertEqual(self.balance(b"ann"), before[b"ann"])
+        self.assertEqual(self.balance(b"cy"), before[b"cy"])
 
     def test_a_visitor_that_floods_a_room_is_cut_off_on_every_socket_it_has(self) -> None:
         self.serve(signaling=Allowance(20_000, 0))

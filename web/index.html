@@ -35,13 +35,17 @@
 	<symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
 	<symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
 	<symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></symbol>
+	<symbol id="i-settings" viewBox="0 0 24 24"><path d="M10.1 5.1 10.4 2.5h3.2l.3 2.6 1.6.6 2.1-1.5 2.2 2.2-1.5 2.1.6 1.6 2.6.3v3.2l-2.6.3-.6 1.6 1.5 2.1-2.2 2.2-2.1-1.5-1.6.6-.3 2.6h-3.2l-.3-2.6-1.6-.6-2.1 1.5-2.2-2.2 1.5-2.1-.6-1.6-2.6-.3v-3.2l2.6-.3.6-1.6-1.5-2.1 2.2-2.2 2.1 1.5z"/><circle cx="12" cy="12" r="3"/></symbol>
 	<symbol id="i-relay" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="6.5" rx="1.5"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5"/><path d="M7 7.25h.01M7 16.75h.01"/></symbol>
 </svg>
 
 <main id="lobby" class="lobby" hidden>
 	<div class="card">
+		<button type="button" id="lobby-settings" class="icon-button card-corner" title="Settings" aria-label="Settings" aria-haspopup="dialog"><svg class="icon"><use href="#i-settings"/></svg></button>
 		<h1 class="brand"><span class="brand-small">Hey Y'all</span> Watch This</h1>
-		<p class="tagline">Share your screen with friends in a private room. No accounts, nothing to install.</p>
+		<p id="lobby-tagline" class="tagline">Share your screen with friends in a private room. No accounts, nothing to install.</p>
+		<!-- An invite link opened with a name remembered joins without asking (ui/lobby.js). -->
+		<p id="lobby-joining" class="joining" role="status" hidden></p>
 		<p id="lobby-unsupported" class="notice" role="status" hidden>This browser cannot show or share streams. Use Chrome, Edge, or another Chromium based browser.</p>
 		<p id="lobby-no-screen" class="notice" role="status" hidden>Screen sharing is only available on Chrome, Edge, or other Chromium based browsers. You can still join a room here to watch, listen and talk.</p>
 		<form id="lobby-form" class="lobby-form" novalidate autocomplete="off">
@@ -91,6 +95,9 @@
 		<span id="room-connection" class="pill warn" hidden>Reconnecting…</span>
 		<button type="button" id="room-people-toggle" class="button quiet" aria-expanded="true" aria-controls="people">
 			<svg class="icon"><use href="#i-people"/></svg><span id="room-people-count">People</span>
+		</button>
+		<button type="button" id="room-settings" class="button quiet" aria-haspopup="dialog" title="Your name, microphone and speakers">
+			<svg class="icon"><use href="#i-settings"/></svg><span>Settings</span>
 		</button>
 		<button type="button" id="room-leave" class="button danger">
 			<svg class="icon"><use href="#i-leave"/></svg><span>Leave</span>
@@ -182,6 +189,51 @@
 		</div>
 	</form>
 	<div id="password-toasts" class="toasts" role="status" aria-live="polite"></div>
+</dialog>
+
+<!-- Built on by ui/settings-dialog.js: its switches are added there, each with one call. -->
+<dialog id="settings-dialog" class="dialog settings" aria-labelledby="settings-title">
+	<form id="settings-form" method="dialog" novalidate autocomplete="off">
+		<div class="dialog-head">
+			<h2 id="settings-title">Settings</h2>
+			<button type="button" id="settings-close" class="icon-button dialog-close" title="Close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+		</div>
+
+		<section id="settings-section-you" class="settings-section" aria-labelledby="settings-you">
+			<h3 id="settings-you" class="settings-title">You</h3>
+			<div class="field">
+				<label class="field-label" for="settings-name">Name</label>
+				<input id="settings-name" type="text" maxlength="32" autocomplete="nickname" spellcheck="false">
+				<p id="settings-name-error" class="error" role="alert" hidden></p>
+			</div>
+		</section>
+
+		<section id="settings-section-sound" class="settings-section" aria-labelledby="settings-sound">
+			<h3 id="settings-sound" class="settings-title">Sound</h3>
+			<div class="field">
+				<label class="field-label" for="settings-mic">Microphone</label>
+				<select id="settings-mic"></select>
+			</div>
+			<div class="field" id="settings-speaker-field">
+				<label class="field-label" for="settings-speaker">Speakers</label>
+				<div class="field-row">
+					<select id="settings-speaker"></select>
+					<button type="button" id="settings-speaker-test" class="button" title="Play a short sound on these speakers">Test</button>
+				</div>
+			</div>
+			<p id="settings-devices-note" class="settings-note" hidden>Devices are listed by name once the browser is allowed to use the microphone. <button type="button" id="settings-devices-allow" class="link">Allow</button></p>
+		</section>
+
+		<section id="settings-section-streaming" class="settings-section" aria-labelledby="settings-streaming">
+			<h3 id="settings-streaming" class="settings-title">Streaming</h3>
+		</section>
+
+		<div class="dialog-actions">
+			<span class="spacer"></span>
+			<button type="submit" id="settings-done" class="button primary">Done</button>
+		</div>
+	</form>
+	<div id="settings-toasts" class="toasts" role="status" aria-live="polite"></div>
 </dialog>
 
 <div id="toasts" class="toasts" role="status" aria-live="polite"></div>

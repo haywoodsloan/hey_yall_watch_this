@@ -10,8 +10,8 @@
 
 import {loudness} from './audio.js';
 import {
-	attach, balance, closeDirect, direct, inbound, reattach, report, serving, signals, upkeep,
-	wantsFull, watchDirect,
+	attach, balance, becomeLeaf, closeDirect, direct, inbound, reattach, report, serving, signals,
+	upkeep, wantsFull, watchDirect,
 } from './direct.js';
 import * as peers from './peers.js';
 import {qualityStatus} from './quality.js';
@@ -73,9 +73,9 @@ export const engine = {
 	// Runs a link's upkeep and returns its stats, or null for a link that is gone. `level` is
 	// a watch's volume (0 to 5); `full` whether it wants the full layer; `videoOff` whether its
 	// picture is turned off; `tree` whether the room forwards (a voice's does not) and `leaf`
-	// whether this watch takes no viewers of its own; `quality` the rung a share sends, and
-	// `choice` the rung its sharer picked, which its capture is held to (`quality` itself when
-	// not given).
+	// whether this watch takes no viewers of its own (one that becomes a leaf lets those it has
+	// go); `quality` the rung a share sends, and `choice` the rung its sharer picked, which its
+	// capture is held to (`quality` itself when not given).
 	tick(id, options) {
 		const link = links.get(id);
 		if (!link) return null;
@@ -87,7 +87,7 @@ export const engine = {
 		if (link.gain) link.gain.gain.value = level;
 		link.tree = !!tree; // a share holds offers for a viewer yet to report only in a tree room
 		if (!sharing) {
-			link.leaf = !!leaf || link.voice;
+			becomeLeaf(link, !!leaf || !!link.voice);
 			link.fullScreen = !!full && !videoOff;
 			pictureOff(link, videoOff);
 			if (link.state === 'live') {

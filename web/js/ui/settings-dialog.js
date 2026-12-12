@@ -1,0 +1,310 @@
+// Settings: this person's name, their microphone and speakers, and how they stream. One
+// dialog, opened from the room's top bar and from the lobby's card, in a room or not. What
+// it changes applies at once: a switch or a list when it is changed, the name on Enter, on
+// leaving its field, and on Done or a close.
+//
+// A switch is one call to `addSwitch`, at load, with the section it goes at the end of. For a
+// third switch under Streaming:
+//
+//   addSwitch($('settings-section-streaming'), {id: 'settings-strong', label: 'Stronger compression',
+//   	note: 'Sends your screen in fewer bits. Uses more CPU.', get: () => settings.get('strong'),
+//   	set: (on, room) => (room ? room.setStrong(on) : settings.set('strong', on))});
+//
+// `get` is read each time the dialog opens and after each click; `set` gets the room this page
+// is in, or null in the lobby. `note` may be a function, read as often, for words that change.
+
+import {
+	allowDevices, canPickSpeaker, listDevices, onDevicesChanged, setSpeaker, testSpeaker,
+} from '../devices.js';
+import {audioContext} from '../engine/audio.js';
+import {cleanName} from '../net/protocol.js';
+import {settings} from '../settings.js';
+import {$, el} from './dom.js';
+import {toast} from './toast.js';
+
+const SYSTEM_DEFAULT = 'System default';
+const BLOCKED = 'The microphone is blocked for this site. Allow it in the browser\'s address bar '
+	+ 'and try again.';
+
+// Every switch's redraw, and the room the dialog is opened in now (null in the lobby).
+const switches = [];
+let currentRoom = () => null;
+
+// Adds an on/off switch as the last row of `section`, with `label` for its name and `note`
+// (a string, or a function that returns one) for a dimmer line under it. `get()` says whether
+// it is on; `set(on, room)` turns it on or off, `room` being the one this page is in or null.
+// Returns {row, button, refresh}; `refresh()` redraws it from `get`.
+export const addSwitch = (section, {id, label, note, get, set}) => {
+	const button = el('button', {type: 'button', id, className: 'switch'});
+	button.setAttribute('role', 'switch');
+	button.setAttribute('aria-labelledby', `${id}-label`);
+	// A label for a button forwards its clicks, so the name works the switch too.
+	const text = el('div', {className: 'switch-text'},
+		el('label', {id: `${id}-label`, className: 'switch-label', htmlFor: id, text: label}));
+	const words = note ? el('span', {id: `${id}-note`, className: 'switch-note'}) : null;
+	if (words) {
+		text.append(words);
+		button.setAttribute('aria-describedby', words.id);
+	}
+	const refresh = () => {
+		const on = String(!!get());
+		if (button.getAttribute('aria-checked') !== on) button.setAttribute('aria-checked', on);
+		const line = typeof note === 'function' ? note() : note;
+		if (words && words.textContent !== line) words.textContent = line;
+	};
+	button.addEventListener('click', () => {
+		const done = set(!get(), currentRoom());
+		refresh();
+		if (done && typeof done.then === 'function') done.then(refresh, refresh);
+	});
+	const row = el('div', {className: 'switch-row'}, button, text);
+	section.append(row);
+	switches.push(refresh);
+	refresh();
+	return {row, button, refresh};
+};
+
+// Fills a device list with System default and `devices`, showing `chosen` where it is listed
+// and System default where it is not. Built again only when the devices changed, so a list
+// the person has open is not pulled from under them.
+const fill = (select, devices, chosen) => {
+	const stamp = devices.map((device) => `${device.id}\n${device.label}`).join('\n\n');
+	if (select.dataset.stamp !== stamp || !select.options.length) {
+		select.dataset.stamp = stamp;
+		select.replaceChildren(el('option', {value: '', text: SYSTEM_DEFAULT}),
+			...devices.map((device) => el('option', {value: device.id, text: device.label})));
+	}
+	const value = devices.some((device) => device.id === chosen) ? chosen : '';
+	if (select.value !== value) select.value = value;
+};
+
+export class SettingsDialog {
+	// `room()` is the room this page is in, or null; `renamed(name)` runs when the name is
+	// changed here, so the lobby's field shows it.
+	constructor({room, renamed}) {
+		currentRoom = room;
+		this.room = room;
+		this.renamed = renamed;
+		this.dialog = $('settings-dialog');
+		this.name = $('settings-name');
+		this.error = $('settings-name-error');
+		this.mic = $('settings-mic');
+		this.speaker = $('settings-speaker');
+		this.opener = null;
+		this.unwatch = null;
+		this.listing = 0;
+		this.found = {mics: [], speakers: [], named: false};
+		// The name as last applied, so leaving the field and then Done send it once.
+		this.applied = '';
+		this.pressedOutside = false;
+		addSwitch($('settings-section-you'), {
+			id: 'settings-ask-name',
+			label: 'Always ask for my name before joining',
+			note: () => this.askNameNote(),
+			get: () => settings.get('askName'),
+			set: (on) => settings.set('askName', on),
+		});
+		addSwitch($('settings-section-streaming'), {
+			id: 'settings-saver',
+			label: 'Bandwidth saver',
+			note: 'Never pass streams on to other viewers. Uses less upload.',
+			get: () => settings.get('bandwidthSaver'),
+			set: (on, current) => (current ? current.setBandwidthSaver(on)
+				: settings.set('bandwidthSaver', on)),
+		});
+		// Where the page's sound cannot be moved, there is nothing to pick or test.
+		$('settings-speaker-field').hidden = !canPickSpeaker;
+		this.bind();
+	}
+
+	bind() {
+		const dialog = this.dialog;
+		$('settings-form').addEventListener('submit', (event) => {
+			event.preventDefault();
+			this.finish();
+		});
+		$('settings-close').addEventListener('click', () => this.finish());
+		// Esc: the name is applied first, and a name that could not be sent keeps it open.
+		dialog.addEventListener('cancel', (event) => {
+			event.preventDefault();
+			this.finish();
+		});
+		// A click on the dimmed page around it closes it; one that started inside (selecting the
+		// name, say) does not.
+		dialog.addEventListener('pointerdown', (event) => {
+			this.pressedOutside = event.target === dialog && this.outside(event);
+		});
+		dialog.addEventListener('click', (event) => {
+			const outside = this.pressedOutside && event.target === dialog && this.outside(event);
+			this.pressedOutside = false;
+			if (outside) this.finish();
+		});
+		dialog.addEventListener('close', () => this.closed());
+		this.name.addEventListener('keydown', (event) => {
+			if (event.key !== 'Enter') return;
+			// Enter applies the name and leaves the dialog open.
+			event.preventDefault();
+			this.applyName();
+		});
+		this.name.addEventListener('blur', () => {
+			if (dialog.open) this.applyName();
+		});
+		this.name.addEventListener('input', () => this.refreshSwitches());
+		this.mic.addEventListener('change', () => this.pickMic(this.mic.value));
+		this.speaker.addEventListener('change', () => this.pickSpeaker(this.speaker.value));
+		$('settings-speaker-test').addEventListener('click', () => testSpeaker());
+		$('settings-devices-allow').addEventListener('click', async () => {
+			if (!(await allowDevices())) toast(BLOCKED, true);
+			this.list();
+		});
+	}
+
+	get isOpen() {
+		return this.dialog.open;
+	}
+
+	open() {
+		if (this.dialog.open) return;
+		this.opener = document.activeElement;
+		this.applied = this.currentName();
+		this.name.value = this.applied;
+		this.say('');
+		this.refreshSwitches();
+		this.showDevices();
+		this.unwatch = onDevicesChanged(() => this.list());
+		this.dialog.showModal();
+		this.list();
+	}
+
+	// Closes it without applying anything: the room it was opened in has ended.
+	close() {
+		if (this.dialog.open) this.dialog.close();
+	}
+
+	// Done, the close button, Esc or a click outside: the name is applied, and the dialog
+	// closes unless the name could not be sent.
+	finish() {
+		if (this.applyName()) this.dialog.close();
+	}
+
+	closed() {
+		if (this.unwatch) this.unwatch();
+		this.unwatch = null;
+		this.listing++;
+		$('settings-toasts').replaceChildren();
+		this.say('');
+		const opener = this.opener;
+		this.opener = null;
+		if (opener && opener.isConnected && opener.offsetParent !== null) opener.focus();
+	}
+
+	outside(event) {
+		const box = this.dialog.getBoundingClientRect();
+		return event.clientX < box.left || event.clientX > box.right
+			|| event.clientY < box.top || event.clientY > box.bottom;
+	}
+
+	// The name this person goes by now: in the room, the room's; elsewhere the remembered one.
+	currentName() {
+		const room = this.room();
+		const me = room && room.members.get(room.me);
+		return cleanName(me ? me.name : settings.get('name'));
+	}
+
+	askNameNote() {
+		const name = cleanName(this.name.value) || this.currentName();
+		return name ? `When off, an invite link takes you straight into the room as ${name}.`
+			: 'When off, an invite link takes you straight into the room under the last name you '
+				+ 'used.';
+	}
+
+	refreshSwitches() {
+		for (const refresh of switches) refresh();
+	}
+
+	say(text) {
+		this.error.textContent = text;
+		this.error.hidden = !text;
+	}
+
+	// Applies the name typed. An empty one is not taken: the field goes back to the name in
+	// use. Returns false only when the room could not be told, keeping what was typed.
+	applyName() {
+		const typed = cleanName(this.name.value);
+		if (!typed) {
+			this.name.value = this.applied || this.currentName();
+			this.say('');
+			this.refreshSwitches();
+			return true;
+		}
+		if (typed === this.applied) {
+			this.name.value = typed;
+			this.say('');
+			return true;
+		}
+		const room = this.room();
+		if (room) {
+			if (!room.rename(typed)) {
+				this.say('The server could not be reached. Try again in a moment.');
+				return false;
+			}
+		} else {
+			settings.set('name', typed);
+		}
+		this.applied = typed;
+		this.name.value = typed;
+		this.say('');
+		this.refreshSwitches();
+		this.renamed(typed);
+		return true;
+	}
+
+	// The device lists, read again from the browser.
+	async list() {
+		const ticket = ++this.listing;
+		const found = await listDevices();
+		if (ticket !== this.listing || !this.dialog.open) return;
+		this.found = found;
+		this.showDevices();
+	}
+
+	// The microphone in use while one is shared; otherwise the one remembered.
+	micInUse() {
+		const room = this.room();
+		const capture = room && room.captures.get('mic');
+		if (!capture) return settings.get('micId');
+		const id = capture.deviceId;
+		return id === 'default' ? '' : id;
+	}
+
+	// The speakers the page's sound plays on now: the remembered ones may be unplugged, or
+	// refused, and the system default playing instead.
+	speakerInUse() {
+		const ctx = audioContext();
+		return ctx && typeof ctx.sinkId === 'string' ? ctx.sinkId : settings.get('speakerId');
+	}
+
+	showDevices() {
+		const {mics, speakers, named} = this.found;
+		fill(this.mic, mics, this.micInUse());
+		if (canPickSpeaker) fill(this.speaker, speakers, this.speakerInUse());
+		$('settings-devices-note').hidden = named;
+	}
+
+	async pickMic(id) {
+		const room = this.room();
+		if (!room) {
+			settings.set('micId', id);
+			return;
+		}
+		if (!(await room.setMic(id))) toast('That microphone could not be opened.', true);
+		if (this.dialog.open) this.showDevices();
+	}
+
+	async pickSpeaker(id) {
+		if (!(await setSpeaker(id))) {
+			toast('Those speakers could not be used, so the system default is playing.', true);
+		}
+		if (this.dialog.open) this.showDevices();
+	}
+}

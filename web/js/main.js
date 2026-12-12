@@ -1,10 +1,12 @@
 // The page: the lobby until the person is in a room, then the room until they leave or the
-// room is lost.
+// room is lost. Settings opens over either.
 
 import {resumeAudio} from './engine/audio.js';
 import {Room, errorText} from './room.js';
+import {$} from './ui/dom.js';
 import {Lobby} from './ui/lobby.js';
 import {RoomView} from './ui/room-view.js';
+import {SettingsDialog} from './ui/settings-dialog.js';
 import {toast} from './ui/toast.js';
 import {remember, updated} from './version.js';
 
@@ -29,8 +31,9 @@ const takeNotice = () => {
 	}
 };
 
-const lobby = new Lobby(async ({name, room: code, password}) => {
-	// The click that submitted the form is what lets the browser play sound.
+const lobby = new Lobby(async ({name, room: code, password, straight}) => {
+	// The click that submitted the form is what lets the browser play sound. A join straight
+	// from a link has had no click, so the sound may wait for one ("Click to turn sound on").
 	resumeAudio();
 	const next = new Room();
 	next.onNotice = (text) => toast(text);
@@ -61,7 +64,13 @@ const lobby = new Lobby(async ({name, room: code, password}) => {
 	lobby.hide();
 	view.open(next);
 	if (!code) toast('Room created. Copy the invite link to bring people in.');
+	else if (straight) toast(`Joined as ${name}. Change your name in Settings.`);
 });
+
+// One Settings dialog for the lobby and the room: it acts on the room while there is one.
+const settingsDialog = new SettingsDialog({room: () => room, renamed: (name) => lobby.rename(name)});
+$('room-settings').addEventListener('click', () => settingsDialog.open());
+$('lobby-settings').addEventListener('click', () => settingsDialog.open());
 
 // A worker's timer keeps the room's upkeep running while the tab is hidden, where the page's
 // own timers are slowed to once a second or worse: the sharer is usually looking elsewhere.
@@ -96,4 +105,7 @@ window.addEventListener('pagehide', () => {
 });
 
 remember();
-lobby.show(takeNotice());
+// A page opened on an invite link may join it at once; one reloaded with a message from a room
+// it lost or left shows the lobby with that message instead, so a failing room cannot loop.
+const notice = takeNotice();
+lobby.show(notice, !notice);

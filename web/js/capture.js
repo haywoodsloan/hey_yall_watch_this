@@ -114,11 +114,18 @@ export const captureScreen = async (quality) => {
 // The microphone's sound as the browser hands it over: with its echo cancelling and gain
 // control always (the room's sound plays on the same computer), and with its own noise
 // suppression only where `browserNoise` asks for it, the fallback where neither of ours can
-// run. `deviceId` keeps a reopened microphone the same one.
+// run. `deviceId` keeps a reopened microphone the same one, or opens the one chosen in
+// Settings; without one the system's default opens.
 const openMic = (browserNoise, deviceId) => navigator.mediaDevices.getUserMedia({
 	audio: {deviceId: deviceId ? {exact: deviceId} : undefined, echoCancellation: true,
 		noiseSuppression: !!browserNoise, autoGainControl: true},
 	video: false,
+});
+// The chosen microphone, or the system's default where that one cannot be opened (unplugged,
+// or busy). A refusal is the person's answer, and is not asked again.
+const openChosen = (browserNoise, deviceId) => openMic(browserNoise, deviceId).catch((e) => {
+	if (!deviceId || (e && e.name === 'NotAllowedError')) throw e;
+	return openMic(browserNoise);
 });
 
 // A shared microphone. While noise cancelling is on, its sound runs through a suppressor at the
@@ -159,6 +166,13 @@ class Mic {
 		this.browserNoise = false;
 		this.wanted = {on: !!noise.on, level: noise.level === 'advanced' ? 'advanced' : 'standard'};
 		this.switching = null;
+	}
+
+	// The device the microphone is opened on now: the browser's id for it, or '' where it does
+	// not say.
+	get deviceId() {
+		const track = this.stream ? this.stream.getAudioTracks()[0] : null;
+		return track ? String(track.getSettings().deviceId || '') : '';
 	}
 
 	// What suppresses its noise now: 'advanced', 'standard', 'browser' or 'off'.
@@ -300,18 +314,55 @@ class Mic {
 		if (chosen && this.wanted.on && this.wanted.level === 'advanced') {
 			this.can.advanced = this.canRun;
 		}
-		if (!this.switching) {
-			this.switching = (async () => {
-				while (!this.stopped && this.suppression !== this.target) {
-					const target = this.target;
-					await this.apply(target);
-					// A step that got nowhere, with nothing else to try (a browser that cannot
-					// switch its own says so): stop asking.
-					if (!this.stopped && this.suppression !== target && this.target === target) break;
-				}
-			})().finally(() => { this.switching = null; });
-		}
+		if (!this.switching) this.queue(Promise.resolve());
 		return this.switching;
+	}
+
+	// Steps towards `target` until there, or until a step gets nowhere.
+	async converge() {
+		while (!this.stopped && this.suppression !== this.target) {
+			const target = this.target;
+			await this.apply(target);
+			// A step that got nowhere, with nothing else to try (a browser that cannot switch
+			// its own says so): stop asking.
+			if (!this.stopped && this.suppression !== target && this.target === target) break;
+		}
+	}
+
+	// Runs `first`, then steps towards the noise cancelling wanted, as `switching`: one thing at
+	// a time touches the microphone, and whatever is asked meanwhile is where it ends up.
+	queue(first) {
+		const mine = first.catch(() => {}).then(() => this.converge())
+			.finally(() => { if (this.switching === mine) this.switching = null; });
+		this.switching = mine;
+		return mine;
+	}
+
+	// Moves to microphone `deviceId` ('' for the system default) in place: the new one opens
+	// with the processing the old one had, goes into the same suppressor, and only then does
+	// the old one close, so the share, its noise cancelling and its gauge carry on with a
+	// blink at most. Waits for any switch under way first. Rejects, keeping the old one, when
+	// the new one cannot be opened.
+	useDevice(deviceId) {
+		const id = typeof deviceId === 'string' ? deviceId : '';
+		const swap = (this.switching || Promise.resolve()).catch(() => {}).then(async () => {
+			if (this.stopped) throw new Error('no sound');
+			const stream = await openMic(this.browserNoise, id);
+			if (this.stopped) {
+				for (const each of stream.getTracks()) each.stop();
+				throw new Error('no sound');
+			}
+			const old = {stream: this.stream, input: this.input};
+			// Throws, with the new one closed and the old one still in, where it has no sound.
+			this.plugIn(stream, this.browserNoise);
+			for (const each of old.stream.getTracks()) {
+				each.removeEventListener('ended', this.ending);
+				each.stop();
+			}
+			try { old.input.disconnect(); } catch (e) { /* already gone */ }
+		});
+		this.queue(swap);
+		return swap;
 	}
 
 	stop() {
@@ -328,7 +379,8 @@ class Mic {
 // remembers the person's choice); `noise.onTrouble` hears why Advanced could not run. The
 // suppressor loads alongside the browser's permission prompt: Advanced where its files are
 // already loaded on this page, else Standard, until they are.
-export const captureMic = async (noise = {on: true, level: 'standard'}) => {
+// `deviceId` is the microphone chosen in Settings: '' or a missing one opens the default.
+export const captureMic = async (noise = {on: true, level: 'standard'}, deviceId = '') => {
 	const ctx = audioContext();
 	if (!ctx) throw new Error('no sound');
 	const canRun = canDenoise(ctx);
@@ -338,7 +390,7 @@ export const captureMic = async (noise = {on: true, level: 'standard'}) => {
 	const browserNoise = !canRun && !!noise.on;
 	let stream;
 	try {
-		stream = await openMic(browserNoise);
+		stream = await openChosen(browserNoise, deviceId);
 	} catch (e) {
 		if (early) early.then((made) => made && made.stop());
 		throw e;

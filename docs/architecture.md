@@ -71,6 +71,7 @@ Python on the `websockets` library, one process, one port.
 | `create {v, name, pub}` | Start a room. `pub` is the member's ECDH public key. |
 | `join {v, room, name, pub, auth?, resume?}` | Join one; `auth` proves the password, `resume` takes a held place back. |
 | `set_password {auth \| null}` | Owner only: set, change or remove the password. |
+| `rename {name}` | Take another display name; the same name again does nothing. |
 | `key {to, box}` / `key_request` | A sealed key box for one member; a member asking the owner for one. |
 | `media_ticket {sharer, kind, role}` | Ask for a one-use relay ticket to share or watch a stream. |
 | `media_signal {sharer, kind, to, signal, …}` | A viewer asking a source for a stream (`ask`), and the source's answer: `accept`, `relay`, `forward` (try these members), `end`. |
@@ -78,7 +79,7 @@ Python on the `websockets` library, one process, one port.
 | `ping`, `leave` | Keep-alive; leave for good. |
 
 The server answers with `welcome` (the roster, the streams being shared, STUN servers, a
-day's pass to the TURN server where there is one (`turn.py`), a resume token), and broadcasts `member_joined`, `member_left`, `member_away`, `room` (owner
+day's pass to the TURN server where there is one (`turn.py`), a resume token), and broadcasts `member_joined`, `member_left`, `member_away`, `member_renamed` (to the sender too), `room` (owner
 and whether it is locked) and `stream` (someone started or stopped sharing).
 
 A stream is named by **who shares it and what kind it is**: `screen` or `mic`. Each member
@@ -141,10 +142,12 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
 | `capture.js` | The browser's screen picker and the microphone, with its noise cancelling. |
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen and talk. |
-| `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality, noise cancelling and its level. |
+| `settings.js` | What is remembered in `localStorage`: name, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver. |
+| `devices.js` | The microphones and speakers for Settings, and the speakers the page's sound plays on ([below](#devices-and-the-bandwidth-saver)). |
 | `version.js` | Whether the site was deployed again since the page loaded (below). |
 | `engine/` | The streaming engine (below). |
 | `ui/` | The lobby, the stage and its tiles, the people panel, the toolbar, full screen. |
+| `ui/settings-dialog.js` | Settings: the name, the microphone and speakers, the bandwidth saver ([below](#settings)). |
 
 A page keeps the version it loaded for as long as it is open, and a room ending does not
 reload it, so a tab open across a deployment would take the old page into its next room.
@@ -209,7 +212,8 @@ between rooms.
   measures its upload and rebalances the tree; a viewer whose source leaves moves to
   another and keeps its picture. A viewer that cannot connect to the sharer says so, and
   is named forwarders it may be able to reach instead, so the server's relay is only for
-  someone who can reach nobody that has the stream.
+  someone who can reach nobody that has the stream. A watch that is a leaf (a return probe,
+  a voice, or any watch while the bandwidth saver is on) forwards to nobody.
 - **One upload per person** (`capacity.js`). Everything a page sends leaves by one uplink:
   its own screen and voice, and each stream it passes on. So the upload is measured once,
   for the page, as what all its links sent together in a second when the viewers of one of
@@ -289,6 +293,34 @@ audio, See my screen, Quality and Noise cancelling are remembered between rooms 
 microphone: **Mic**, and **Noise cancelling** beside it, which can be set before the
 microphone is on and switches while it is. Full screen stands apart.
 
+### Settings
+
+**Settings** (`ui/settings-dialog.js`) opens from the room's top bar, between People and
+Leave, and from the gear in the lobby card's corner: one `<dialog>` for both, which acts on
+the room while there is one and closes when the room does. Its sections are **You** (the name,
+and "Always ask for my name before joining"), **Sound** (the microphone, and the speakers with
+a Test tone, hidden where the browser cannot choose them) and **Streaming** (the bandwidth
+saver). Everything applies at once: a switch or a list when it changes, the name on Enter, on
+leaving its field, and on Done or a close. In a room a new name goes to everyone
+(`room.rename`); outside one it is only remembered. An empty name is not taken, and one the
+server cannot be told keeps the dialog open with the reason. The lists show the device in use,
+and before the browser names its devices, System default alone with an **Allow** button. What
+the devices and the saver do underneath is in
+[Devices and the bandwidth saver](#devices-and-the-bandwidth-saver).
+
+**Joining straight from a link.** With a name remembered and "Always ask" off, an invite link
+joins at once (`ui/lobby.js`'s `straight`): the card says "Joining room CODE as NAME…" in
+place of the form, and the room opens with a toast saying how to change the name. A room with
+a password shows the form asking for it; any other refusal shows the form with the reason.
+It happens only when a link is opened: when the page loads with no message carried over from
+a room it lost (`main.js`), and on a `hashchange` to a room code while the lobby waits. Never
+on the way back from a room, so a failing one cannot loop. A reload on a room's link is a link
+opened, so it joins again.
+
+A switch is one call: `addSwitch(section, {id, label, note, get, set})` adds a row at the end
+of a section (`settings-section-you`, `-sound`, `-streaming`); `set(on, room)` is given the
+room or null. The file's header has an example.
+
 ### Noise cancelling
 
 **Noise cancelling** has two levels. While it is on (the default, at Standard), one click
@@ -358,6 +390,38 @@ Common to both:
   changing a track's constraints does not change it (Chromium 158 resolves and changes
   nothing), so switching that one closes the microphone and opens it again under the same
   share: the sound pauses for as long as opening takes.
+
+### Devices and the bandwidth saver
+
+Settings picks the microphone and the speakers, by the browser's device id ('' for the
+system default), and remembers them (`settings.js`'s `micId` and `speakerId`).
+
+- **Microphone.** `capture.js` opens the chosen one (`{exact}`), and the default where it is
+  missing, without forgetting it. Chosen while shared, the new one opens with the processing
+  the old one had and goes into the same suppressor before the old one closes (`useDevice`),
+  so the share, noise cancelling and the icon carry on; one that cannot be opened leaves the
+  old one in. It waits for a noise cancelling switch under way, and one asked for meanwhile
+  follows it (`switching` is one queue), so the two never reopen the microphone at once.
+- **Speakers.** All sound plays through the one `AudioContext`, so the speakers are its
+  sink (`setSinkId`, Chrome and Edge; elsewhere the choice is hidden). `devices.js` hands the
+  remembered one to `engine/audio.js` (`setOutput`) when it loads, which `room.js` makes sure
+  of; the context takes it when it is made. A device that cannot be used, and one unplugged
+  (seen on `devicechange`), leave the sound on the system default rather than on nothing, and
+  the remembered one plays again once it is back.
+- **Names.** A browser names its devices only once the page may use the microphone. Until
+  then `listDevices` lists none and says so (`named`), and `allowDevices` opens the
+  microphone for a moment to ask.
+
+The **bandwidth saver** (`settings.js`'s `bandwidthSaver`) makes every watch of the page a
+leaf of the relay tree (`streams.js`'s `Watcher.options`), read each tick. A leaf's report
+never sets TAKES, so the sharer names it to nobody and moves nobody under it, and an ask that
+reaches it anyway, from a report the sharer read before, is answered `relay` at once, so the
+viewer tries its next forwarder. Turned on while the page passes a stream on, it lets every
+viewer go at once, as a forwarder over its upload lets one go (`becomeLeaf` in `direct.js`:
+LEAVE, then the channel closes; one still connecting is told `relay`), and each moves to
+another source keeping its picture, as when a forwarder leaves. The page's own shares are
+not watches, and a voice was a leaf already, so neither changes. Turned off, the next report
+offers places again.
 
 ### Microphone icons
 
@@ -614,6 +678,15 @@ code. None of the game's UI came across.
   keyboard), and a page that gives Firefox's name being kept from sharing a screen while it
   still watches and talks. That page is still Chromium underneath, so the tests show what
   the site decides, not that Firefox itself can decode a stream or send a microphone.
+  `settings-plumbing.test.cjs` drives what Settings calls (a rename reaching the room, the
+  devices listed by name, the speakers moved and falling back, a shared microphone moved in
+  place, the bandwidth saver letting viewers go), and `settings.test.cjs` the dialog itself:
+  opening and closing it every way, a new name reaching the room and the next visit, joining
+  straight from a link (and not after Leave, nor with "Always ask" on, nor looping on a room
+  that does not exist, a password room asking for its password), the device lists, the Test
+  tone, the saver reaching the watches, and the dialog on a short window. The browser those
+  run in gives every page load new device ids, so the one test of a microphone and speakers
+  still being the ones used on the next visit runs Chromium itself on a profile folder.
 
 The tree's reactions to a weak uplink, a slow viewer or a lost route are tested with
 stand-ins for the channels and the clock, and the browser tests run on one machine where

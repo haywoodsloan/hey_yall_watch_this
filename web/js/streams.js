@@ -18,7 +18,8 @@
 // and the watch connects to each in turn, within FORWARD_TIMEOUT_MS apiece, before the relay.
 // A direct viewer passes on what reaches it, without re-encoding, to at most two viewers so
 // named, and forwarded viewers forward too (the relay tree). A voice never forwards: its
-// sharer sends it to every listener.
+// sharer sends it to every listener. Nor does any watch of a page whose person turned the
+// bandwidth saver on (settings.js): each is a leaf, an end of the tree.
 //
 // A forwarded watch that loses its source (the forwarder let it go, went silent or stayed
 // held) keeps its picture, sound and own viewers and moves (`reparent`): to the sharer, which
@@ -171,9 +172,11 @@ export class Watcher {
 		this.env.signal(this.sharer, this.kind, to, kind, payload);
 	}
 
+	// A probe takes no viewers, and nor does any watch while the person saves their upload
+	// (Settings' bandwidth saver).
 	options(probe) {
 		return {level: probe || this.muted ? 0 : this.level, full: this.full && !this.voice,
-			videoOff: this.videoOff, tree: !this.voice, leaf: !!probe};
+			videoOff: this.videoOff, tree: !this.voice, leaf: !!probe || !!this.env.bandwidthSaver};
 	}
 
 	// Keeps the watch in step; call a few times a second.
@@ -704,7 +707,7 @@ export class Share {
 }
 
 // Every stream of the room on this page. `env` is the room (room.js): {me, ice, mediaUrl,
-// requestTicket, signal, peerSignal, keysFor, repairKeys}.
+// bandwidthSaver, requestTicket, signal, peerSignal, keysFor, repairKeys}.
 export class Streams {
 	constructor(env) {
 		this.env = {...env, sharing: (sharer, kind) => this.on.has(streamKey(sharer, kind))};
@@ -712,6 +715,7 @@ export class Streams {
 			me: {get: () => env.me},
 			ice: {get: () => env.ice},
 			mediaUrl: {get: () => env.mediaUrl},
+			bandwidthSaver: {get: () => !!env.bandwidthSaver},
 		});
 		// The streams the server says are shared now, and a watcher for each one seen.
 		this.on = new Set();

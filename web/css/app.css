@@ -196,6 +196,9 @@ input[type="text"]:focus, select:focus {
 .room {
 	height: 100%;
 	display: grid;
+	/* The column may be narrower than the tiles laid out for a wider window, so the stage
+	   shrinks with the window and its tiles are laid out again. */
+	grid-template-columns: minmax(0, 1fr);
 	grid-template-rows: auto minmax(0, 1fr) auto;
 }
 .topbar {
@@ -756,3 +759,68 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 @media (prefers-reduced-motion: reduce) {
 	* { transition: none !important; animation: none !important; }
 }
+
+/* Settings (ui/settings-dialog.js), and the way to it from the lobby's card */
+
+.card { position: relative; }
+.card-corner { position: absolute; top: 14px; right: 14px; background: transparent; color: var(--muted); }
+.card-corner:hover { background: var(--raised); color: var(--text); }
+/* An invite link joining at once, without the form: one line under the brand. */
+.joining { margin: 10px 0 2px; color: var(--muted); }
+.joining code { color: var(--accent); font-weight: 700; letter-spacing: .08em; }
+.joining strong { color: var(--text); font-weight: 600; }
+
+/* On a short window the dialog scrolls inside itself, Done included. */
+.dialog.settings {
+	width: min(460px, calc(100% - 32px));
+	max-height: calc(100% - 32px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.dialog.settings form { gap: 22px; }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; }
+.dialog-close { background: transparent; color: var(--muted); margin: -4px -6px -4px 0; }
+.dialog-close:hover { background: var(--raised); color: var(--text); }
+.settings-section { display: grid; gap: 12px; }
+.settings-title {
+	margin: 12px 0;
+	color: #7b8394;
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: .08em;
+	text-transform: uppercase;
+}
+.settings-note { color: #7b8394; font-size: 12px; line-height: 1.35; }
+.field-row select { flex: 1; min-width: 0; }
+
+/* A switch (`addSwitch`): the button, then its name and a dimmer line on what it does. */
+.switch-row { display: flex; align-items: flex-start; gap: 12px; }
+.switch-text { display: grid; gap: 2px; min-width: 0; }
+.switch-label { font-weight: 550; cursor: pointer; }
+.switch-note { color: var(--muted); font-size: 13px; line-height: 1.4; text-wrap: pretty; }
+.switch {
+	position: relative;
+	flex: none;
+	width: 40px;
+	height: 24px;
+	margin-top: 1px;
+	padding: 0;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--bg);
+	cursor: pointer;
+	transition: background-color .12s, border-color .12s;
+}
+.switch::after {
+	content: "";
+	position: absolute;
+	top: 3px;
+	left: 3px;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	background: var(--muted);
+	transition: transform .12s, background-color .12s;
+}
+.switch[aria-checked="true"] { border-color: #2f6b48; background: #16301f; }
+.switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--on); }

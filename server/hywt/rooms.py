@@ -486,6 +486,17 @@ class Rooms:
         room.wrong_passwords.clear()
         self._broadcast(room, self._room_message(room))
 
+    def _rename(self, room: Room, member: Member, message: Message) -> None:
+        """A member takes another display name; everyone, the member too, is told."""
+        name = message.get("name")
+        if not protocol.only_keys(message, ["type", "name"]) or not protocol.valid_name(name):
+            self._error(member.connection_id, "invalid_message")
+            return
+        if name == member.name:
+            return
+        member.name = str(name)
+        self._broadcast(room, {"type": "member_renamed", "id": member.id, "name": member.name})
+
     def _key(self, room: Room, member: Member, message: Message) -> None:
         """A sealed box of room keys from one member to another: passed along unread."""
         to = message.get("to")
@@ -665,6 +676,7 @@ def _valid_auth(value: object) -> bool:
 
 _HANDLERS: dict[str, Callable[[Rooms, Room, Member, Message], None]] = {
     "set_password": Rooms._set_password,
+    "rename": Rooms._rename,
     "key": Rooms._key,
     "key_request": Rooms._key_request,
     "media_ticket": Rooms._media_ticket,

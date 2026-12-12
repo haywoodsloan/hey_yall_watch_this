@@ -1,0 +1,329 @@
+// What the Settings dialog calls, driven through the room and the page's modules (the dialog
+// itself is tested with the rest of the site): a new name, the microphone and speakers, and
+// the bandwidth saver. Chromium's fake devices give three audio inputs and three outputs (a
+// default and two more), named once the page may use the microphone, which the fake prompt
+// allows.
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {after, before, test} = require('node:test');
+const {chromium} = require('playwright');
+const {
+	WAIT_MS, create, join, launch, person, room, sleep, startServer, watches, watching,
+} = require('./helpers.cjs');
+
+let server, browser;
+const open = [];
+const visit = async (options = {}) => {
+	const visitor = await person(browser, (options.hash ? `${server.url}#${options.hash}`
+		: server.url), options);
+	open.push(visitor);
+	return visitor;
+};
+const done = async () => {
+	const errors = open.flatMap((visitor) => visitor.errors);
+	await Promise.all(open.splice(0).map((visitor) => visitor.close()));
+	assert.deepEqual(errors, [], 'no page threw');
+};
+const scene = (name, run) => test(name, async () => {
+	try {
+		await run();
+	} finally {
+		await done();
+	}
+});
+
+before(async () => {
+	server = await startServer();
+	browser = await launch();
+});
+after(async () => {
+	if (browser) await browser.close();
+	if (server) await server.stop();
+});
+
+const me = (page) => room(page, () => window.__hywtTest.room().me);
+const names = (page) => room(page, () =>
+	[...window.__hywtTest.room().members.values()].map((member) => member.name).sort());
+const remembered = (page, key) => page.evaluate(async (name) =>
+	(await import('/js/settings.js')).settings.get(name), key);
+// Makes the page's sound clock and keeps it where a wait can read it. A wait's own function
+// must not be async: Playwright takes the promise it returns for a yes, and waits for nothing.
+const clock = (page) => page.evaluate(async () => {
+	window.__hywtClock = (await import('/js/engine/audio.js')).audioContext();
+});
+// The toasts showing now, by their text.
+const toasts = (page) => page.locator('.toast').allTextContents();
+
+scene('a new name reaches everyone in the room, and whoever joins later', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	assert.equal(await room(ben.page, () => window.__hywtTest.room().rename('')), false);
+	assert.equal(await room(ben.page, () => window.__hywtTest.room().rename('  Benjamin ')), true);
+	await ana.page.waitForFunction(() => [...window.__hywtTest.room().members.values()]
+		.some((member) => member.name === 'Benjamin'));
+	assert.deepEqual(await names(ana.page), ['Ana', 'Benjamin']);
+	await ana.page.waitForFunction(() => [...document.querySelectorAll('.toast')]
+		.some((node) => node.textContent === 'Ben is now Benjamin.'));
+	// The one who renamed sees the roster change and no notice about themselves.
+	await ben.page.waitForFunction(() => [...window.__hywtTest.room().members.values()]
+		.some((member) => member.name === 'Benjamin'));
+	assert.ok(!(await toasts(ben.page)).some((text) => text.includes('is now')));
+	assert.equal(await remembered(ben.page, 'name'), 'Benjamin');
+	assert.equal(await room(ben.page, () => window.__hywtTest.room().net.hello.name), 'Benjamin');
+	// The same name again sends nothing.
+	assert.equal(await room(ben.page, () => window.__hywtTest.room().rename('Benjamin')), true);
+	const cy = await visit({hash: code});
+	await join(cy.page, 'Cy');
+	assert.deepEqual(await names(cy.page), ['Ana', 'Benjamin', 'Cy']);
+	await sleep(300);
+	assert.equal((await toasts(ana.page)).filter((text) => text.includes('is now')).length, 1);
+});
+
+scene('devices are listed by name, and the speakers move the sound or fall back', async () => {
+	const ana = await visit();
+	const listed = await ana.page.evaluate(async () => {
+		const devices = await import('/js/devices.js');
+		return {list: await devices.listDevices(), can: devices.canPickSpeaker};
+	});
+	assert.equal(listed.can, true);
+	assert.equal(listed.list.named, true);
+	assert.equal(listed.list.mics.length, 2, 'the default entry is left out');
+	assert.equal(listed.list.speakers.length, 2);
+	for (const device of [...listed.list.mics, ...listed.list.speakers]) {
+		assert.ok(device.id && device.id !== 'default' && device.label, JSON.stringify(device));
+	}
+	const speaker = listed.list.speakers[1].id;
+	const moved = await ana.page.evaluate(async (id) => {
+		const devices = await import('/js/devices.js');
+		const {audioContext} = await import('/js/engine/audio.js');
+		const picked = await devices.setSpeaker(id);
+		const there = audioContext().sinkId;
+		const played = await devices.testSpeaker();
+		return {picked, there, played};
+	}, speaker);
+	assert.deepEqual(moved, {picked: true, there: speaker, played: true});
+	assert.equal(await remembered(ana.page, 'speakerId'), speaker);
+	// A device that cannot be used leaves the sound on the default, not silent, and is kept.
+	const bogus = await ana.page.evaluate(async () => {
+		const devices = await import('/js/devices.js');
+		const {audioContext} = await import('/js/engine/audio.js');
+		const picked = await devices.setSpeaker('no-such-speaker');
+		return {picked, there: audioContext().sinkId};
+	});
+	assert.deepEqual(bogus, {picked: false, there: ''});
+	assert.equal(await remembered(ana.page, 'speakerId'), 'no-such-speaker');
+	await ana.page.reload();
+	await clock(ana.page);
+	// The default is where the clock starts, so this waits out the try at the remembered one.
+	await sleep(500);
+	assert.equal(await ana.page.evaluate(() => window.__hywtClock.sinkId), '');
+	assert.equal(await ana.page.evaluate(async () =>
+		(await import('/js/devices.js')).setSpeaker('')), true);
+});
+
+test('the speakers and the microphone chosen are the ones used on the next visit', async () => {
+	// The browser the other tests run in gives every page load new device ids, so nothing can be
+	// remembered there. Chromium itself keeps them with the site's data, as a person's browser
+	// does: this runs it on a profile folder, closes it, and opens it again.
+	const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'hywt-profile-'));
+	const visit = async () => {
+		const context = await chromium.launchPersistentContext(profile, {channel: 'chromium', args: [
+			'--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
+			'--autoplay-policy=no-user-gesture-required']});
+		const page = await context.newPage();
+		const errors = [];
+		page.on('pageerror', (error) => errors.push(String(error && error.stack || error)));
+		await page.addInitScript(() => { window.__hywtTest = {}; });
+		await page.goto(server.url);
+		page.setDefaultTimeout(WAIT_MS);
+		return {context, page, errors};
+	};
+	try {
+		const first = await visit();
+		const chosen = await first.page.evaluate(async () => {
+			const devices = await import('/js/devices.js');
+			const {settings} = await import('/js/settings.js');
+			const list = await devices.listDevices();
+			const speaker = list.speakers[1].id, mic = list.mics[1].id;
+			settings.set('micId', mic);
+			return {speaker, mic, picked: await devices.setSpeaker(speaker)};
+		});
+		assert.equal(chosen.picked, true);
+		assert.deepEqual(first.errors, []);
+		await first.context.close();
+
+		const second = await visit();
+		// The remembered speakers play from the moment the page's sound clock is made.
+		await clock(second.page);
+		await second.page.waitForFunction((id) => window.__hywtClock.sinkId === id, chosen.speaker);
+		await create(second.page, 'Ana');
+		const opened = await second.page.evaluate(async () => {
+			const capture = await window.__hywtTest.room().startMic();
+			return capture.deviceId;
+		});
+		assert.equal(opened, chosen.mic);
+		assert.deepEqual(second.errors, []);
+		await second.context.close();
+	} finally {
+		fs.rmSync(profile, {recursive: true, force: true});
+	}
+});
+
+test('before the microphone is allowed, devices are not listed by name', async () => {
+	// No fake prompt here: the page has not been allowed the microphone, and headless Chromium
+	// refuses to ask (it says NotSupportedError, even with the permission granted to the
+	// context), so this shows only the side before an answer.
+	const plain = await chromium.launch({args: ['--use-fake-device-for-media-stream']});
+	try {
+		const page = await (await plain.newContext()).newPage();
+		await page.goto(server.url);
+		const asked = await page.evaluate(async () => {
+			const devices = await import('/js/devices.js');
+			return {list: await devices.listDevices(), allowed: await devices.allowDevices()};
+		});
+		assert.deepEqual(asked, {list: {mics: [], speakers: [], named: false}, allowed: false});
+	} finally {
+		await plain.close();
+	}
+});
+
+scene('a shared microphone moves to another device in place, and a missing one falls back', async () => {
+	// A device remembered from another computer is not here: the default opens instead.
+	const ana = await visit({init: `localStorage.setItem('hywt.settings.v1',
+		JSON.stringify({micId: 'unplugged-microphone'}))`});
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	await ana.page.click('#tool-mic');
+	await watches(ben.page, 'Ana', 'mic', 'direct');
+	assert.equal(await room(ana.page, () => window.__hywtTest.room().captures.get('mic').deviceId),
+		'default');
+	assert.equal(await remembered(ana.page, 'micId'), 'unplugged-microphone', 'and it is kept');
+	const {mics} = await ana.page.evaluate(async () =>
+		(await import('/js/devices.js')).listDevices());
+	const before = await watching(ben.page, 'Ana', 'mic');
+	const listening = await room(ben.page, () => {
+		const current = window.__hywtTest.room();
+		const anaId = [...current.members.values()].find((member) => member.name === 'Ana').id;
+		return current.streams.watchers.get(`${anaId}:mic`).link;
+	});
+	// Picked while shared, with noise cancelling switched at the same moment: both happen, one
+	// after the other, on the same share.
+	const moved = await ana.page.evaluate(async (id) => {
+		const current = window.__hywtTest.room();
+		const capture = current.captures.get('mic'), link = current.streams.shares.get('mic').link;
+		const [picked] = await Promise.all([current.setMic(id), current.setNoiseCancel(false)]);
+		const after = current.captures.get('mic');
+		return {picked, same: after === capture && current.streams.shares.get('mic').link === link,
+			device: after.deviceId, live: after.stream.getAudioTracks()[0].readyState,
+			suppression: after.suppression};
+	}, mics[1].id);
+	assert.deepEqual(moved, {picked: true, same: true, device: mics[1].id, live: 'live',
+		suppression: 'off'});
+	assert.equal(await remembered(ana.page, 'micId'), mics[1].id);
+	await sleep(1500);
+	const after = await watching(ben.page, 'Ana', 'mic');
+	assert.ok(after.live && after.audio > before.audio + 30, 'the listener still hears it');
+	assert.equal(await room(ben.page, () => {
+		const current = window.__hywtTest.room();
+		const anaId = [...current.members.values()].find((member) => member.name === 'Ana').id;
+		return current.streams.watchers.get(`${anaId}:mic`).link;
+	}), listening, 'on the same link');
+	// Turned back on, noise cancelling reopens nothing: the new device stays.
+	await room(ana.page, () => window.__hywtTest.room().setNoiseCancel(true, 'standard'));
+	// One that cannot be opened leaves the microphone as it was.
+	const refused = await room(ana.page, async () => {
+		const current = window.__hywtTest.room();
+		const picked = await current.setMic('no-such-microphone');
+		const capture = current.captures.get('mic');
+		return {picked, device: capture.deviceId, suppression: capture.suppression};
+	});
+	assert.deepEqual(refused, {picked: false, device: mics[1].id, suppression: 'standard'});
+	assert.equal(await remembered(ana.page, 'micId'), mics[1].id, 'the one in use stays remembered');
+});
+
+// Lowers the fan-out, so a third member is forwarded, and remembers the bandwidth saver `on`.
+const saver = (on) => `window.__hywtMediaDirectLimit = 1;
+	localStorage.setItem('hywt.settings.v1', JSON.stringify({bandwidthSaver: ${!!on}}));`;
+// Whom a page passes `sharer`'s screen on to now, by member id.
+const serving = (page, sharer) => page.evaluate(async (who) => {
+	const {links} = await import('/js/engine/state.js');
+	const current = window.__hywtTest.room();
+	const id = [...current.members.values()].find((member) => member.name === who).id;
+	const watcher = current.streams.watchers.get(`${id}:screen`);
+	const link = watcher && links.get(watcher.link);
+	return link && link.peers ? [...link.peers.values()].filter((peer) => peer.open)
+		.map((peer) => peer.id) : [];
+}, sharer);
+// Whether `name`'s screen still reaches the page, pictures arriving: sampled twice.
+const flowing = async (page, name) => {
+	const then = await watching(page, name);
+	await sleep(1500);
+	const now = await watching(page, name);
+	return now.live && now.frames > then.frames;
+};
+
+scene('with the bandwidth saver on, a viewer passes nothing on, and others still watch', async () => {
+	const ana = await visit({init: saver(false)});
+	const code = await create(ana.page, 'Ana');
+	await ana.page.click('#tool-screen');
+	const ben = await visit({hash: code, init: saver(true)});
+	await join(ben.page, 'Ben');
+	await watches(ben.page, 'Ana', 'screen', 'direct');
+	const benId = await me(ben.page);
+	// Ben's own microphone still goes to Ana, straight from him.
+	await ben.page.click('#tool-mic');
+	await watches(ana.page, 'Ben', 'mic', 'direct');
+	const cy = await visit({hash: code, init: saver(false)});
+	await join(cy.page, 'Cy');
+	const watch = await watches(cy.page, 'Ana');
+	assert.notEqual(watch.peer, benId);
+	assert.equal(watch.path, 'relay', 'Ana is full and Ben takes nobody');
+	await sleep(2000);
+	assert.deepEqual(await serving(ben.page, 'Ana'), []);
+	assert.ok(await flowing(cy.page, 'Ana'));
+	// Switched off, Ben forwards again: the next viewer watches through him.
+	await room(ben.page, () => window.__hywtTest.room().setBandwidthSaver(false));
+	assert.equal(await remembered(ben.page, 'bandwidthSaver'), false);
+	await sleep(1500);
+	const dan = await visit({hash: code, init: saver(false)});
+	await join(dan.page, 'Dan');
+	const through = await watches(dan.page, 'Ana', 'screen', 'forwarded');
+	assert.equal(through.peer, benId, 'Dan watches through Ben');
+});
+
+scene('turning the bandwidth saver on mid-stream moves the viewers it had at once', async () => {
+	const ana = await visit({init: saver(false)});
+	const code = await create(ana.page, 'Ana');
+	await ana.page.click('#tool-screen');
+	const ben = await visit({hash: code, init: saver(false)});
+	await join(ben.page, 'Ben');
+	await watches(ben.page, 'Ana', 'screen', 'direct');
+	const benId = await me(ben.page);
+	const cy = await visit({hash: code, init: saver(false)});
+	await join(cy.page, 'Cy');
+	assert.equal((await watches(cy.page, 'Ana', 'screen', 'forwarded')).peer, benId);
+	assert.deepEqual(await serving(ben.page, 'Ana'), [await me(cy.page)]);
+	const started = Date.now();
+	await room(ben.page, () => window.__hywtTest.room().setBandwidthSaver(true));
+	// Cy is let go and moves on, without waiting for Ana to rebalance her tree.
+	await cy.page.waitForFunction((id) => {
+		const current = window.__hywtTest.room();
+		const anaId = [...current.members.values()].find((member) => member.name === 'Ana').id;
+		const watcher = current.streams.watchers.get(`${anaId}:screen`);
+		return watcher && watcher.peer !== id || watcher.path === 'relay';
+	}, benId);
+	assert.ok(Date.now() - started < 5000, `moved after ${Date.now() - started} ms`);
+	assert.deepEqual(await serving(ben.page, 'Ana'), []);
+	await sleep(2000);
+	assert.ok(await flowing(cy.page, 'Ana'), 'Cy keeps watching');
+	assert.ok(await flowing(ben.page, 'Ana'), 'and so does Ben');
+	const now = await watching(cy.page, 'Ana');
+	assert.ok(now.path === 'relay' || now.peer !== benId);
+	assert.deepEqual(await serving(ben.page, 'Ana'), [], 'nobody comes back to Ben');
+});
