@@ -389,9 +389,11 @@ input[type="text"]:focus, select:focus {
 .tip strong { display: block; margin-bottom: 4px; font-size: 14px; }
 .tip p { margin: 0 0 8px; color: #c9cedb; }
 .tip .tip-lead { margin-bottom: 2px; color: var(--text); font-weight: 600; }
-.tip .tip-above { margin-bottom: 2px; }
 .tip ul { margin: 0 0 8px; padding-left: 18px; color: #c9cedb; }
 .tip li { margin: 2px 0; }
+/* People's names, set apart from the sentences around them (ui/plain-badge.js). */
+.tip .tip-names { margin: 10px 0 12px; padding-left: 22px; color: var(--text); font-weight: 600; }
+.tip .tip-names li { margin: 4px 0; }
 .tip > :last-child { margin-bottom: 0; }
 
 .icon-button {

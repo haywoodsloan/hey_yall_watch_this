@@ -24,8 +24,8 @@ const note = (names) => {
 		? 'The following member is using a browser that doesn\'t support AV1:'
 		: 'The following members are using browsers that don\'t support AV1:';
 	return [
-		el('p', {className: 'tip-above', text: lead}),
-		el('ul', null, ...names.map((text) => el('li', {text}))),
+		el('p', {text: lead}),
+		el('ul', {className: 'tip-names'}, ...names.map((text) => el('li', {text}))),
 		el('p', {text: `All streams in this room will automatically use H.264 instead, ${COST}`}),
 	];
 };
