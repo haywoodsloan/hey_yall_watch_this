@@ -300,6 +300,32 @@ test('before the microphone is allowed, the lists hold the default and say how t
 	}
 });
 
+// A list has no arrow of the browser's (a stub against the edge): app.css draws one, which a
+// `background` shorthand on a list would take away.
+scene('every list draws the page\'s own arrow, clear of its text', async () => {
+	const {page} = await visit();
+	await create(page, 'Ana');
+	await page.click('#room-settings');
+	const lists = await page.evaluate(() => [...document.querySelectorAll('select')].map((list) => {
+		const style = getComputedStyle(list);
+		return {
+			id: list.id,
+			appearance: style.appearance,
+			arrow: style.backgroundImage.startsWith('url("data:image/svg+xml'),
+			repeat: style.backgroundRepeat,
+			room: parseFloat(style.paddingRight),
+		};
+	}));
+	assert.deepEqual(lists.map((list) => list.id).sort(),
+		['settings-mic', 'settings-speaker', 'tool-quality']);
+	for (const list of lists) {
+		assert.equal(list.appearance, 'none', list.id);
+		assert.ok(list.arrow, `${list.id} has the arrow`);
+		assert.equal(list.repeat, 'no-repeat', list.id);
+		assert.ok(list.room >= 20, `${list.id} keeps its text off the arrow`);
+	}
+});
+
 scene('the bandwidth saver is remembered and makes every watch an end of the tree', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
