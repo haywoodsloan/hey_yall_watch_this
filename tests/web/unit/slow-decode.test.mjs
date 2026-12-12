@@ -1,6 +1,7 @@
 // A watch's forms (watch.js): the full layer as sent, in H.264, at half the frame rate, or not
 // at all for a rest, stepped down when the decoder falls behind and up again after each rest,
-// and the request each form makes. Every step takes the clock it is given.
+// the request each form makes, and what the viewer is told of it (`lowered`). Every step takes
+// the clock it is given.
 
 import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
@@ -9,15 +10,16 @@ import {
 	ASK_IF, ASK_STEPPED, DROPPABLE, FORMS, FULL, KEY, LAYERS, links,
 } from '../../../web/js/engine/state.js';
 import {
-	PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES, ask, configure, declines, handle,
-	isPlainOnly, plainWait, request, resetForms, rested, setPlainOnly, slowDecode,
+	HELD_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SHOWN_GRACE_MS, SLOW_MS, SLOW_TIMES, ask,
+	configure, declines, freshLadder, handle, isPlainOnly, lowered, pageShown, plainWait, request,
+	resetForms, rested, setPlainOnly, slowDecode,
 } from '../../../web/js/engine/watch.js';
 
-const MINUTE = 60000;
+const SECOND = 1000, MINUTE = 60000;
 // A watch's ladder fields as watch.js's `watcher` starts them, on a source offering FORMS and
 // decoding a strong full layer.
-const watchLink = (more = {}) => ({role: 'watch', form: isPlainOnly() ? 2 : 1, upAt: 0,
-	climbed: false, behind: [], slowAt: [], rest: REST_MS, fullRefused: false, plainAt: 0,
+const watchLink = (more = {}) => ({role: 'watch', form: isPlainOnly() ? 2 : 1, ...freshLadder(),
+	behind: [], slowAt: [], fullRefused: false, plainAt: 0,
 	asked: 0, askedAt: -1e9, caps: LAYERS | FORMS, layer: 1, codec: 'av01',
 	strongIn: true, noFull: false, forwarded: false, skipped: 0, needKey: false, ...more});
 // SLOW_TIMES slow pictures from `at`, 100 ms apart; the time of the last.
@@ -40,8 +42,8 @@ afterEach(() => {
 });
 
 test('three slow pictures within ten seconds step a strong full layer down to H.264', () => {
-	assert.deepEqual([SLOW_TIMES, SLOW_MS, REST_MS, REST_MOST_MS, PLAIN_WAIT_MS],
-		[3, 10000, MINUTE, 8 * MINUTE, 5000]);
+	assert.deepEqual([SLOW_TIMES, SLOW_MS, REST_MS, REST_MOST_MS, HELD_MS, SHOWN_GRACE_MS,
+		PLAIN_WAIT_MS], [3, 10000, 30 * SECOND, 5 * MINUTE, 2 * MINUTE, 3 * SECOND, 5000]);
 	const link = watchLink();
 	// Spread out, slow pictures are a passing hitch.
 	for (let at = 0; at < 10; at++) assert.equal(slowDecode(link, at * 6000), false);
@@ -50,8 +52,8 @@ test('three slow pictures within ten seconds step a strong full layer down to H.
 	assert.equal(slowDecode(link, 65000), false);
 	assert.equal(slowDecode(link, 69999), true);
 	assert.equal(link.form, 2);
-	assert.equal(link.upAt, 69999 + MINUTE);
-	assert.equal(link.rest, 2 * MINUTE);
+	assert.equal(link.upAt, 69999 + REST_MS);
+	assert.equal(link.tryAt[1], 69999 + REST_MS, 'AV1 waits a rest before it is tried again');
 	// The forms it fell to (room.js tells the person of 3 and 0 only: H.264 looks the same).
 	assert.deepEqual(link.behind, [2]);
 	assert.equal(isPlainOnly(), false);
@@ -76,55 +78,133 @@ test('a source without FORMS goes straight to the world layer and back to the fu
 	const at = fallBehind(link, 0);
 	assert.equal(link.form, 0);
 	assert.deepEqual(link.behind, [0]);
-	rested(link, at + MINUTE - 1);
+	rested(link, at + REST_MS - 1);
 	assert.equal(link.form, 0, 'still resting');
-	rested(link, at + MINUTE);
+	rested(link, at + REST_MS);
 	assert.equal(link.form, 1);
 	assert.equal(link.upAt, 0, 'nothing is due at the top');
 });
 
-test('two watches falling behind on AV1 take this page to H.264 for good', () => {
-	const first = watchLink(), second = watchLink();
-	fallBehind(first, 0);
+test('falling behind on AV1 never takes this page to H.264 for good', () => {
+	const watches = [watchLink(), watchLink(), watchLink()];
+	let now = 0;
+	for (let time = 0; time < 5; time++) {
+		for (const link of watches) {
+			link.form = 1;
+			now = fallBehind(link, now + 1);
+			assert.equal(link.form, 2);
+		}
+	}
 	assert.equal(isPlainOnly(), false);
-	fallBehind(second, 0);
-	assert.equal(isPlainOnly(), true);
-	// From then on a watch starts at form 2 and never steps up past it.
-	const later = watchLink();
-	assert.equal(later.form, 2);
-	rested(first, 1e9);
-	assert.equal(first.form, 2);
-	assert.equal(request(first, true, 0), 2);
-	assert.equal(request(later, true, 1), 2);
+	// Each climbs back to AV1 once its wait has passed, and a new watch starts there.
+	for (const link of watches) {
+		rested(link, 1e9);
+		assert.equal(link.form, 1);
+		assert.equal(request(link, true, 0), 1);
+	}
+	assert.equal(watchLink().form, 1);
 });
 
-test('each rest doubles up to eight minutes, and a step that holds halves it', () => {
-	const link = watchLink({codec: 'avc1', strongIn: false});
+test('a slide from AV1 to the world layer climbs back one form every rest', () => {
+	const link = watchLink();
 	let now = fallBehind(link, 0);
-	assert.equal(link.form, 3);
-	now = fallBehind(link, now + 1000);
+	now = fallBehind(link, now + 100);
+	now = fallBehind(link, now + 100);
 	assert.equal(link.form, 0);
-	assert.deepEqual([link.upAt - now, link.rest], [2 * MINUTE, 4 * MINUTE]);
-	// Up one form after the rest: 0 to 3, the next step due a rest later.
-	now = link.upAt;
-	rested(link, now);
-	assert.deepEqual([link.form, link.upAt - now], [3, 4 * MINUTE]);
-	// It held until the next step was due: that halves the rest, and up again to 2.
-	now = link.upAt;
-	rested(link, now);
-	assert.deepEqual([link.form, link.rest, link.upAt - now], [2, 2 * MINUTE, 2 * MINUTE]);
-	now = link.upAt;
-	rested(link, now);
-	assert.deepEqual([link.form, link.rest, link.upAt], [1, MINUTE, 0]);
-	// Down again from 1: the rests start from the halved one, and never fall below REST_MS.
-	link.codec = 'avc1';
-	const rests = [];
-	for (let time = 0; time < 5; time++) {
-		link.form = 1;
-		now = fallBehind(link, now + 1);
-		rests.push((link.upAt - now) / MINUTE);
+	assert.deepEqual(link.behind, [2, 3, 0]);
+	const fell = now, forms = [];
+	for (let at = fell; at <= fell + 4 * REST_MS; at += 100) {
+		const was = link.form;
+		rested(link, at);
+		if (link.form !== was) forms.push([link.form, at - fell]);
 	}
-	assert.deepEqual(rests, [1, 2, 4, 8, 8]);
+	assert.deepEqual(forms, [[3, REST_MS], [2, 2 * REST_MS], [1, 3 * REST_MS]]);
+	assert.equal(link.upAt, 0, 'nothing is due at the top');
+});
+
+test('a retry that fails soon doubles that form\'s wait; one that held starts it again', () => {
+	const link = watchLink();
+	// AV1 falls to H.264, and each time it is retried it falls again within HELD_MS.
+	let now = fallBehind(link, 0);
+	const waits = [];
+	for (let time = 0; time < 6; time++) {
+		waits.push((link.tryAt[1] - now) / SECOND);
+		now = link.tryAt[1];
+		rested(link, now);
+		assert.equal(link.form, 1, 'retried once its wait has passed');
+		now = fallBehind(link, now + HELD_MS - SECOND);
+		assert.equal(link.form, 2);
+	}
+	waits.push((link.tryAt[1] - now) / SECOND);
+	assert.deepEqual(waits, [30, 60, 120, 240, 300, 300, 300]);
+	// Not before: the rest alone does not bring it back.
+	rested(link, link.upAt);
+	assert.equal(link.form, 2);
+	// A retry that holds longer than HELD_MS before it falls starts that form's wait again.
+	now = link.tryAt[1];
+	rested(link, now);
+	now = fallBehind(link, now + HELD_MS + 1);
+	assert.equal(link.tryAt[1] - now, REST_MS);
+});
+
+test('a form keeps what it learned while the watch slides further', () => {
+	const link = watchLink();
+	let now = fallBehind(link, 0);
+	// AV1 retried twice and failed at once each time: it now waits two minutes.
+	for (let time = 0; time < 2; time++) {
+		now = link.tryAt[1];
+		rested(link, now);
+		now = fallBehind(link, now + SECOND);
+	}
+	assert.equal(link.tryAt[1] - now, 4 * REST_MS);
+	const oneAt = link.tryAt[1];
+	// Further down to 3 and 0, then back up: 3 and 2 a rest apart, 1 only after its own wait.
+	now = fallBehind(link, now + 100);
+	now = fallBehind(link, now + 100);
+	assert.equal(link.form, 0);
+	assert.equal(link.tryAt[1], oneAt, 'falling out of 2 and 3 leaves form 1\'s wait alone');
+	rested(link, now + REST_MS);
+	assert.equal(link.form, 3);
+	rested(link, now + 2 * REST_MS);
+	assert.equal(link.form, 2, 'a form it never fell out of waits for nothing more');
+	rested(link, now + 3 * REST_MS - 1);
+	assert.equal(link.form, 2, 'form 1 still waits');
+	assert.ok(oneAt > now + 3 * REST_MS - 1);
+	rested(link, oneAt);
+	assert.equal(link.form, 1);
+});
+
+test('a page nobody is looking at is not judged, nor just after it is shown again', () => {
+	globalThis.EncodedVideoChunk = class { constructor(init) { Object.assign(this, init); } };
+	globalThis.__hywtMediaDecodeQueue = 100;
+	const decoder = {state: 'configured', decodeQueueSize: 0, decode: () => {}};
+	const strained = () => {
+		const link = watchLink({videoDecoder: decoder});
+		for (let count = 0; count < SLOW_TIMES; count++) {
+			link.needKey = false;
+			handle(link, 2, FULL | KEY, new Uint8Array(12));
+		}
+		return link;
+	};
+	// Node has no document: a page counts as shown, and three slow pictures step it down.
+	assert.equal(strained().form, 2);
+	pageShown(false);
+	const hidden = strained();
+	assert.equal(hidden.form, 1, 'hidden: not counted');
+	assert.deepEqual(hidden.slowAt, []);
+	assert.equal(hidden.needKey, true, 'the picture is still skipped');
+	pageShown(true);
+	assert.equal(strained().form, 1, 'within the grace: not counted');
+	pageShown(false);
+	pageShown(true, performance.now() - SHOWN_GRACE_MS);
+	assert.equal(strained().form, 2, 'after the grace: counted');
+	// Climbing goes on while hidden.
+	pageShown(false);
+	const resting = watchLink({form: 0, upAt: 1});
+	rested(resting, 1);
+	assert.equal(resting.form, 3);
+	delete globalThis.__hywtMediaDecodeQueue;
+	delete globalThis.EncodedVideoChunk;
 });
 
 test('a watch asks for its form while its page or its viewers want the full layer', () => {
@@ -218,7 +298,8 @@ test('a strong full layer still arriving five seconds after asking for H.264 res
 	assert.equal(link.form, 2);
 	ask(link, true, 0, 0, 1000 + PLAIN_WAIT_MS);
 	assert.equal(link.form, 0);
-	assert.equal(link.upAt, 1000 + PLAIN_WAIT_MS + MINUTE);
+	assert.equal(link.upAt, 1000 + PLAIN_WAIT_MS + REST_MS);
+	assert.equal(link.tryAt[2], 1000 + PLAIN_WAIT_MS + REST_MS, 'the plain form it left waits too');
 	assert.deepEqual(link.behind, [], 'no source to blame on this computer');
 	assert.deepEqual(sent, [[2, 5, 0, 2], [2, 5, 0, 0]]);
 	// One that got H.264 in time stays.
@@ -288,4 +369,37 @@ test('at half the frame rate droppable pictures are skipped before decoding', ()
 	handle(link, 2, FULL | KEY, picture);
 	assert.equal(decoded.length, 4);
 	delete globalThis.EncodedVideoChunk;
+});
+
+test('a viewer is told what it gets less than it could, and why', () => {
+	const seen = (more) => lowered(watchLink({fullScreen: true, plainIn: false, layered: false,
+		...more}));
+	// Its page does not want the full layer, or it is not a watch: nothing to tell.
+	assert.equal(seen({fullScreen: false, form: 0}), null);
+	assert.equal(lowered({role: 'share', fullScreen: true, form: 0}), null);
+	// The full layer refused for good, or the world layer for a rest.
+	assert.deepEqual(seen({fullRefused: true}), {what: 'small', cause: 'browser'});
+	assert.deepEqual(seen({form: 0, behind: [2, 3, 0]}), {what: 'small', cause: 'behind'});
+	assert.deepEqual(seen({form: 0}), {what: 'small', cause: 'behind'});
+	setPlainOnly(true);
+	assert.deepEqual(seen({form: 0}), {what: 'small', cause: 'browser'});
+	assert.deepEqual(seen({form: 0, behind: [0]}), {what: 'small', cause: 'behind'});
+	resetForms();
+	// A forwarded watch at form 0 decodes what it is sent as at form 3.
+	assert.deepEqual(seen({form: 0, forwarded: true, layered: true}),
+		{what: 'half', cause: 'behind'});
+	assert.equal(seen({form: 0, forwarded: true}), null);
+	// Half the frame rate, only on a layered full layer.
+	assert.deepEqual(seen({form: 3, layered: true}), {what: 'half', cause: 'behind'});
+	assert.equal(seen({form: 3, layer: 0, layered: true}), null);
+	// H.264 for everyone because of this page: a held strong plan.
+	assert.deepEqual(seen({form: 2, plainIn: true}), {what: 'plain', cause: 'behind'});
+	assert.deepEqual(seen({form: 3, plainIn: true}), {what: 'plain', cause: 'behind'});
+	setPlainOnly(true);
+	assert.deepEqual(seen({form: 2, plainIn: true}), {what: 'plain', cause: 'browser'});
+	resetForms();
+	// Form 1, or form 2 on a share in H.264 anyway, costs nobody anything.
+	assert.equal(seen({form: 1}), null);
+	assert.equal(seen({form: 1, plainIn: true}), null);
+	assert.equal(seen({form: 2}), null);
 });

@@ -344,8 +344,10 @@ input[type="text"]:focus, select:focus {
 
 /* A stream that reaches this person through the server's relay: one red badge, because
    direct is better. Its note says what that means (ui/relay.js). The sharer's amber "H.264"
-   badge, while their AV1 screen goes out as H.264, takes the same shape (ui/plain-badge.js). */
-.relay-badge, .plain-badge {
+   badge, while their AV1 screen goes out as H.264, takes the same shape (ui/plain-badge.js), and
+   so does a viewer's, while they get someone's screen in less than it could be
+   (ui/lowered-badge.js). */
+.relay-badge, .plain-badge, .lowered-badge {
 	display: inline-flex;
 	align-items: center;
 	gap: 5px;
@@ -361,11 +363,19 @@ input[type="text"]:focus, select:focus {
 	cursor: help;
 	user-select: none;
 }
-.plain-badge { background: var(--accent); color: var(--accent-ink); }
-.relay-badge .icon, .plain-badge .icon { width: 14px; height: 14px; stroke-width: 2; }
-.tile-relay, .tile-plain { position: absolute; right: 8px; top: 8px; }
+.plain-badge, .lowered-badge { background: var(--accent); color: var(--accent-ink); }
+.relay-badge .icon, .plain-badge .icon, .lowered-badge .icon {
+	width: 14px;
+	height: 14px;
+	stroke-width: 2;
+}
+/* A tile's corner badges, side by side: the viewer's lowered one left of Relayed. */
+.tile-badges { position: absolute; right: 8px; top: 8px; display: flex; gap: 6px; }
+/* The name keeps clear of one badge, or two. */
 .tile-frame.relayed .tile-name,
-.tile-frame.plain .tile-name { max-width: calc(100% - 124px); }
+.tile-frame.plain .tile-name,
+.tile-frame.lowered .tile-name { max-width: calc(100% - 124px); }
+.tile-frame.relayed.lowered .tile-name { max-width: calc(100% - 222px); }
 
 /* The note a badge opens (ui/tip.js): a floating panel, placed by the script. */
 .tip {
@@ -542,7 +552,15 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	margin: 4px 0 0 34px;
 }
 .person-row-label { width: 46px; flex: none; color: var(--muted); font-size: 12px; }
-.person-relay, .person-plain { padding: 1px 8px; font-size: 11px; }
+/* A row's badges: side by side, stacked where two would leave the name no room. */
+.person-badges {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 4px;
+}
+.person-badges:not(:has(> :not([hidden]))) { display: none; }
+.person-relay, .person-plain, .person-lowered { padding: 1px 8px; font-size: 11px; }
 
 /* Toolbar */
 

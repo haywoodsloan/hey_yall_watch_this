@@ -162,6 +162,13 @@ export class Watcher {
 			|| (!!this.link && this.direct && engine.peers.relayed(this.peer) === true);
 	}
 
+	// What this page gets of the screen less than it could, and why (engine/watch.js's
+	// `lowered`): null, or {what, cause}.
+	get lowered() {
+		const quality = this.stats && this.stats.quality;
+		return (quality && quality.lowered) || null;
+	}
+
 	// How loud a voice is as it arrives here, before this person's volume for it: its RMS, 0 to 1
 	// of full scale. 0 for a screen, and for a voice that is not received (a muted one is not).
 	get loudness() {

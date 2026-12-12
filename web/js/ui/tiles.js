@@ -4,6 +4,7 @@
 import {WORLD_HEIGHT, WORLD_WIDTH} from '../engine/ladder.js';
 import {el, icon, iconButton, set} from './dom.js';
 import {DEFAULT_ASPECT, contain} from './grid.js';
+import {loweredBadge} from './lowered-badge.js';
 import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
 import {volumeControl} from './volume.js';
@@ -20,12 +21,14 @@ class Tile {
 	constructor(className) {
 		this.label = el('span');
 		this.relay = relayBadge('tile-relay');
+		// The corner's badges, side by side: what a subclass adds goes before Relayed.
+		this.badges = el('div', {className: 'tile-badges'}, this.relay.node);
 		this.wait = el('div', {className: 'tile-wait'});
 		this.bar = el('div', {className: 'tile-bar'});
 		this.expand = iconButton('expand', 'Only this screen, full screen',
 			() => toggleFullscreen(this.root));
 		this.frame = el('div', {className: 'tile-frame'}, this.wait,
-			el('div', {className: 'tile-name'}, this.label), this.relay.node, this.bar);
+			el('div', {className: 'tile-name'}, this.label), this.badges, this.bar);
 		this.root = el('div', {className}, this.frame);
 		this.root.addEventListener('dblclick', () => toggleFullscreen(this.root));
 		// Two quick clicks on a control are two clicks, not a request for full screen.
@@ -66,6 +69,9 @@ export class ScreenTile extends Tile {
 			changed();
 		});
 		this.frame.prepend(watcher.canvas);
+		// The corner badge, while this page gets the screen in less than it could.
+		this.lowered = loweredBadge('tile-lowered');
+		this.badges.prepend(this.lowered.node);
 		this.bar.append(this.volume.node, el('span', {className: 'spacer'}), this.hide, this.expand);
 		this.update(name);
 	}
@@ -89,6 +95,9 @@ export class ScreenTile extends Tile {
 		const relayed = watcher.relayed;
 		this.relay.show(name, relayed ? ['screen'] : []);
 		this.frame.classList.toggle('relayed', relayed);
+		const lowered = watcher.lowered;
+		this.lowered.show(name, lowered);
+		this.frame.classList.toggle('lowered', !!lowered);
 		// A stream that drops keeps its last picture up while it comes back.
 		if (watcher.live) this.seen = true;
 		set(this.wait, 'textContent', watcher.live ? '' : this.seen ? 'Reconnecting…' : 'Connecting…');
@@ -108,7 +117,7 @@ export class SelfTile extends Tile {
 		this.note = el('span', {className: 'tile-badge'});
 		// The corner badge, while this screen goes out as H.264 because someone watching needs it.
 		this.plain = plainBadge('tile-plain');
-		this.frame.append(this.plain.node);
+		this.badges.prepend(this.plain.node);
 		this.bar.append(icon('screen'), this.note, el('span', {className: 'spacer'}),
 			iconButton('eye-off', 'Stop showing my own screen here', hide), this.expand);
 	}

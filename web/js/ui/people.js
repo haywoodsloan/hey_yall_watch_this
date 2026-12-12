@@ -3,6 +3,7 @@
 
 import {el, icon, iconButton, relabel, set} from './dom.js';
 import {micMeter} from './mic-meter.js';
+import {loweredBadge} from './lowered-badge.js';
 import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
 import {volumeControl} from './volume.js';
@@ -18,11 +19,16 @@ class Person {
 		this.note = el('p', {className: 'person-note'});
 		// Shown while any of this member's streams reaches the person here through the relay.
 		this.relay = relayBadge('person-relay');
+		// Shown while this page gets this member's screen in less than it could.
+		this.lowered = loweredBadge('person-lowered');
 		// On this person's own row only: shown while their screen goes out as H.264 instead of AV1.
 		this.plain = plainBadge('person-plain');
 		this.root = el('li', {className: 'person'},
-			el('div', {className: 'person-head'}, this.avatar, this.name, this.relay.node,
-				this.plain.node, this.tags), this.note);
+			el('div', {className: 'person-head'}, this.avatar, this.name,
+				// Side by side, or one above the other where the name would have no room.
+				el('div', {className: 'person-badges'}, this.relay.node, this.lowered.node,
+					this.plain.node),
+				this.tags), this.note);
 		this.screen = null;
 		this.mic = null;
 		// The microphone tag's meter, while this member's microphone is on.
@@ -95,6 +101,7 @@ class Person {
 			this.sync('mic', 'mic', 'Mic', mic);
 			this.relay.show(member.name, ['screen', 'mic'].filter((kind) =>
 				this[kind] && this[kind].watcher.relayed));
+			this.lowered.show(member.name, this.screen && this.screen.watcher.lowered);
 		}
 		this.plain.show(me && room.plainSent, room.plainFor);
 		const notes = [];

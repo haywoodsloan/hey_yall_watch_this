@@ -219,10 +219,10 @@ between rooms.
   refused for good, and the watch keeps the world layer, unless it is AV1 (below). One its
   decoder cannot keep up with (three full-layer pictures within ten seconds that find more
   than eight waiting to be decoded) is taken in a lighter form instead, one step at a time
-  ([what viewers get](#stronger-compression)): a step down rests for a minute the first time,
-  twice as long each time after, up to eight minutes, and then the watch steps up one form;
-  a step up that holds until the next is due halves the rest again (`slowDecode` and `rested`
-  in `watch.js`).
+  ([what viewers get](#stronger-compression)), and climbs back one form every 30 seconds
+  (`slowDecode` and `rested` in `watch.js`; the waits are below). A page nobody is looking at
+  is not judged: slow pictures while it is hidden, or in the three seconds after it is shown
+  again, do not count (a browser may give a hidden page less of the processor).
 - **One connection per pair** (`peers.js`). Two members share a single WebRTC connection
   (direct, or through the server's TURN server when no direct route is found), whatever
   passes between them: each stream one takes from the other,
@@ -353,9 +353,10 @@ sends are what they are without it.
   | 3 | H.264 at half the frame rate (asks 3) | Its decoder fell behind in H.264 |
   | 0 | None: the world layer, for a rest | It fell behind at form 3, or a source cannot give H.264 |
 
-  The page asks once at load whether the browser decodes AV1 (`engine/index.js`); one that
-  does not, or whose watches fell behind on AV1 twice, never asks for form 1 again
-  (`plainOnly`). The lobby tells a browser that does not (`#lobby-no-av1`, from
+  The page asks once at load whether the browser decodes AV1 (`engine/index.js`), and a
+  configuration's `isConfigSupported` answer can say so too; one that does not never asks for
+  form 1 (`plainOnly`). Falling behind never sets it: nothing a watch learns from falling
+  behind lasts until a reload. The lobby tells a browser that does not (`#lobby-no-av1`, from
   `engine.decodesStrong()`), and a join straight from a link, which skips the lobby's form, says
   it in a toast in the room instead: watching large, it costs everyone about twice the bitrate
   (measured at 720p30 on this code path, H.264 took 83% more than AV1 on moving pictures and
@@ -363,8 +364,31 @@ sends are what they are without it.
   A source that does not offer FORMS (an older page) is asked at most for 1, and a watch at
   form 2 or 3 goes straight to the world layer there. A watch at form 2 or 3 that asked for it
   and is still sent AV1 five seconds later (an older sharer) goes to form 0 for a rest; a
-  forwarder that asked only for a viewer keeps its own form and the AV1 it decodes. The viewer
-  is told when it reaches 3 or 0 by falling behind, once a watch each; 2 looks the same.
+  forwarder that asked only for a viewer keeps its own form and the AV1 it decodes.
+
+  A watch steps back up one form (0, 3, 2, 1) once REST_MS (30 seconds) has passed since its
+  last step either way, and only into a form whose own wait has passed since the watch last
+  fell out of it (`wait` and `tryAt`, one per form, in `watch.js`). A form's wait is 30
+  seconds; one that fails again within two minutes (`HELD_MS`) of being stepped back into
+  doubles it (60, 120, 240 seconds, then every five minutes, `REST_MOST_MS`), and one that
+  held for longer before it fell starts again at 30 seconds. What one form learned is kept
+  while the watch slides further, so a slide from 1 to 0 in one busy moment is back at the top
+  in about a minute and a half, while a form that keeps failing is tried only every few
+  minutes. A page that is hidden is not judged (slow pictures then, or within
+  `SHOWN_GRACE_MS`, three seconds, of being shown again, do not count), but it does climb.
+
+  The viewer is told when it reaches 3 or 0 by falling behind, once a watch each, in a toast;
+  2 looks the same. For as long as its page wants the full layer and gets less of it than it
+  could, it is also shown an amber badge (`ui/lowered-badge.js`, from `lowered` in `watch.js`
+  through `quality.lowered` and `Watcher.lowered`) in the corner of the sharer's tile, left of
+  any "Relayed" badge, and beside the sharer's name in the people panel: "H.264" while the
+  share goes out to everyone in H.264 because of this page (its form is 2 or 3 and the
+  configuration says `plain`), "Half rate" at form 3 on a layered full layer, and "540p" at
+  form 0 or with the full layer refused. Its note says why (this browser cannot decode it, or
+  this computer could not keep up, in which case it will try again by itself) and, for H.264,
+  that it costs about twice the bandwidth. A watch at form 2 on a share that is H.264 anyway
+  costs nobody anything and shows nothing; the sharer, and everyone else watching, are shown
+  no viewer's badge.
 - **The holds.** While any viewer asks for 2 or 3 (the relay's and the direct counts), and for
   ten seconds after the last stops, the worker plans the full layer as without the setting:
   H.264 for every viewer, and back to AV1 by itself once the hold runs out. The sharer is told
@@ -374,13 +398,15 @@ sends are what they are without it.
   (`Room.plainFor`) and says what it costs, or, when none does, says a viewer's computer
   cannot keep up with AV1; nobody else is shown it. While any asks for 3, and as long after,
   an H.264 plan is encoded with two temporal layers (`scalabilityMode: 'L1T2'`), its
-  configuration says `layers: 2`, and each picture of the upper layer goes out with
+  configuration says `layers: 2` (and a plan held to H.264 where the strong plan would have
+  run says `plain: true`, which tells the viewer that asked that it is the one paying for it:
+  `plainIn` in `watch.js`), and each picture of the upper layer goes out with
   `FLAG_DROPPABLE`; a viewer at form 3 drops those before decoding, which halves its decoding.
   It is layered only where the browser can, and not where the GPU encodes the plan but not with
   the mode (`layerable` in `ladder.js`): Chromium would then encode in software, and the
   sharer's CPU must not pay for a viewer's step. With no viewer asking 2 or 3, every encoder
   configuration and every byte is as without them, but for `FLAG_STRONG` on a strong plan's
-  configuration. Measured on Chromium's software decoders, a 1080p60 game costs 535 CPU-ms a
+  configuration (`plain` and `layers` are only ever set while one does). Measured on Chromium's software decoders, a 1080p60 game costs 535 CPU-ms a
   second in AV1, 202 in H.264 and 110 in H.264 at half rate.
 
 Its limits: only the full layer is ever AV1. The 540p30 rung, and any source no larger than the
@@ -829,7 +855,8 @@ code. None of the game's UI came across.
   moves that rescue theirs, the cryptography, generated passwords, the grid, quality
   stepping and what made it step, the ladder's AV1 plans and what each layer is counted as
   sending, the content look's flat blocks and its verdicts, the forms a viewer whose decoder
-  cannot keep up steps through and their rests, the requests a watch makes and the ones a
+  cannot keep up steps through, their per-form waits and climb back, a hidden page not being
+  judged, what the viewer's badge says of each (`lowered`), the requests a watch makes and the ones a
   share counts and moves its viewers by, when a plan may be layered, the playback timing maths, the relay badge's words, how full a loudness draws a
   microphone's icon, what names a deployed version and which browsers count as Chromium, and
   Advanced noise cancelling's files against the sizes and hashes the page checks and the
@@ -878,7 +905,9 @@ code. None of the game's UI came across.
   of text hinted as text and then as motion once it turns busy, a viewer that cannot decode
   AV1 (on the relay and direct) turning the share to H.264 for everyone while it watches large
   and back to AV1 after, a viewer that cannot keep up stepping to H.264, to half the frame rate
-  and to 540p with a notice for each it should hear, a sharer that cannot encode it sharing as before with its
+  and to 540p with a notice for each it should hear and its badge on the sharer's tile and row
+  saying each (the badge on the H.264 viewer only, never the sharer or another viewer), then
+  climbing back to AV1 by itself once its decoder is free (about a minute and a half), a sharer that cannot encode it sharing as before with its
   switch out of use, a browser that may not share a screen having it out of use too, a
   browser whose GPU has an AV1 encoder sharing in AV1 with nothing
   chosen until its switch is turned off, and one without starting off beside the warning,

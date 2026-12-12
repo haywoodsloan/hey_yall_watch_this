@@ -266,13 +266,17 @@ const setupVideo = async (width, height) => {
 	return !!encoder;
 };
 // A layer's configuration: its video at its nominal frame rate (and `layers: 2` when encoded
-// with two temporal layers), the sound both layers share, and the wall clock at timestamp 0. A
-// strong plan's carries STRONG.
+// with two temporal layers, `plain: true` when the strong plan would have run but is held to
+// H.264 for a viewer, so a viewer can tell it is the one paying for it), the sound both layers
+// share, and the wall clock at timestamp 0. A strong plan's carries STRONG. `plain` is only ever
+// set while a viewer asks for request 2 or 3 with stronger compression on, so with the setting
+// off, or nobody asking, the bytes stay exactly as without it.
 const sendConfig = (name, size, layer) => {
 	const full = layer === FULL && !!size;
 	const framerate = full && !size.alias ? size.framerate : WORLD_RATE;
 	const video = size && {codec: name, width: size.width, height: size.height, framerate};
 	if (video && full && size.layers === 2) video.layers = 2;
+	if (video && full && size.plain) video.plain = true;
 	const flags = layer | (full && size.strong ? STRONG : 0);
 	post(CONFIG, flags, new TextEncoder().encode(JSON.stringify({
 		video,

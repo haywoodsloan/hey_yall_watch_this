@@ -24,17 +24,38 @@ export const STALE_MS = 3000;
 // picture, half the frame rate (ASK_STEPPED); 0, not at all, the world layer for a rest.
 // A decoder that cannot keep up with the full layer (SLOW_TIMES full-layer pictures within
 // SLOW_MS that find its queue full) steps down: from a strong layer in AV1 to 2, else to 3, and
-// from 3 to 0, or straight to 0 from a source that does not offer FORMS. Each step down starts a
-// rest, REST_MS the first time and twice as long each time after, up to REST_MOST_MS; once it has
-// passed the watch steps up one form (0, 3, 2, 1), and again after another rest. A step up that
-// holds until the next is due halves the rest, down to REST_MS.
-export const SLOW_TIMES = 3, SLOW_MS = 10000, REST_MS = 60000, REST_MOST_MS = 480000;
+// from 3 to 0, or straight to 0 from a source that does not offer FORMS. A watch climbs back one
+// form (0, 3, 2, 1) every REST_MS after its last fall, but never into a form sooner than that
+// form's own wait (`wait`, `tryAt`) after it last fell out of it. A form's wait is REST_MS; a form
+// that fails again within HELD_MS of being stepped up into doubles its wait, up to REST_MOST_MS,
+// and one that held longer than HELD_MS before it fell starts again at REST_MS. So a slide from 1
+// to 0 in one busy moment is back at the top about three rests later, and nothing learned from
+// falling behind lasts for good.
+export const SLOW_TIMES = 3, SLOW_MS = 10000, REST_MS = 30000, REST_MOST_MS = 300000;
+export const HELD_MS = 120000;
+// A page nobody is looking at is not judged: its slow pictures (a browser may give a hidden
+// page less of the processor, and nobody sees its picture) count toward stepping down neither
+// while it is hidden nor for SHOWN_GRACE_MS after it is shown again.
+export const SHOWN_GRACE_MS = 3000;
+let hidden = false, shownAt = -Infinity;
+// For the page's `visibilitychange`, and for tests: whether the page is `hidden` now, at `now`.
+export const pageShown = (shown, now = performance.now()) => {
+	if (shown && hidden) shownAt = now;
+	hidden = !shown;
+};
+// Whether a slow picture at `now` counts toward stepping down.
+export const judged = (now) => !hidden && now - shownAt >= SHOWN_GRACE_MS;
+if (typeof document !== 'undefined') {
+	hidden = !!document.hidden;
+	document.addEventListener('visibilitychange', () => pageShown(!document.hidden));
+}
 // A watch that asked for a plain codec and still gets a strong full layer PLAIN_WAIT_MS later has
 // a source that cannot give one (an older sharer): it goes to form 0 for a rest.
 export const PLAIN_WAIT_MS = 5000;
-// This page cannot decode AV1, asked once at load (engine/index.js) or found after two of its
-// watches fell behind on AV1 (`strikes`): no watch then asks for the full layer as sent.
-let plainOnly = false, strikes = 0;
+// This page cannot decode AV1, asked once at load (engine/index.js) or answered so by
+// `isConfigSupported` for a configuration: no watch then asks for the full layer as sent. Falling
+// behind on AV1 never sets it.
+let plainOnly = false;
 export const isPlainOnly = () => plainOnly;
 // The form a watch starts at, and the best it may step up to.
 const topForm = () => (plainOnly ? 2 : 1);
@@ -46,17 +67,28 @@ export const setPlainOnly = (on) => {
 // For tests: the page as it loaded.
 export const resetForms = () => {
 	plainOnly = false;
-	strikes = 0;
+	hidden = false;
+	shownAt = -Infinity;
 };
+// A watch's ladder as `watcher` starts it: each form's wait and earliest retry (index 1 to 3).
+export const freshLadder = () => ({wait: [0, REST_MS, REST_MS, REST_MS], tryAt: [0, 0, 0, 0],
+	upAt: 0, climbedAt: 0});
 // Whether the full layer this watch decodes now is AV1, which not every browser decodes.
 const strongCodec = (link) => link.layer === 1 && link.codec === 'av01';
-// Steps a watch's form down to `form` at `now`, starting a rest; one that fell behind
-// (`behind`) notes the form it reached, for the person to be told.
+// Steps a watch's form down to `form` at `now`: the form it leaves waits before it is tried
+// again (twice as long as last time if it was a retry that failed within HELD_MS, else
+// REST_MS), and the next step up of any kind is a rest away. One that fell behind (`behind`)
+// notes the form it reached, for the person to be told.
 export const stepDown = (link, form, now, behind) => {
+	const from = link.form;
+	if (from >= 1 && from <= 3) {
+		const retry = !!link.climbedAt && now - link.climbedAt < HELD_MS;
+		link.wait[from] = retry ? Math.min(link.wait[from] * 2, REST_MOST_MS) : REST_MS;
+		link.tryAt[from] = now + link.wait[from];
+	}
 	link.form = form;
-	link.upAt = now + link.rest;
-	link.rest = Math.min(link.rest * 2, REST_MOST_MS);
-	link.climbed = false;
+	link.climbedAt = 0;
+	link.upAt = now + REST_MS;
 	link.slowAt = [];
 	if (behind && !link.behind.includes(form)) link.behind.push(form);
 };
@@ -68,22 +100,21 @@ export const slowDecode = (link, now) => {
 	link.slowAt = times;
 	if (times.length < SLOW_TIMES || link.fullRefused || !link.form) return false;
 	const forms = !!(link.caps & FORMS);
-	if (link.form === 1 && forms && strongCodec(link)) {
-		if (++strikes >= 2) setPlainOnly(true);
-		stepDown(link, 2, now, true);
-	} else stepDown(link, forms && link.form !== 3 ? 3 : 0, now, true);
+	if (link.form === 1 && forms && strongCodec(link)) stepDown(link, 2, now, true);
+	else stepDown(link, forms && link.form !== 3 ? 3 : 0, now, true);
 	return true;
 };
-// Steps a watch up one form once its rest has passed by `now`: 0 to 3 (to 1 from a source
-// without FORMS), 3 to 2, 2 to 1, never past `topForm`. Nothing is due at the top.
+// Steps a watch up one form once its rest has passed by `now` and the form above has waited
+// long enough: 0 to 3 (to 1 from a source without FORMS), 3 to 2, 2 to 1, never past `topForm`.
+// Nothing is due at the top.
 export const rested = (link, now) => {
 	const top = topForm();
 	if (link.form === top || !link.upAt || now < link.upAt) return;
-	if (link.climbed) link.rest = Math.max(REST_MS, link.rest / 2);
-	const next = link.form === 0 ? (link.caps & FORMS ? 3 : 1) : link.form - 1;
-	link.form = Math.max(next, top);
-	link.climbed = true;
-	link.upAt = link.form === top ? 0 : now + link.rest;
+	const next = Math.max(link.form === 0 ? (link.caps & FORMS ? 3 : 1) : link.form - 1, top);
+	if (now < (link.tryAt[next] || 0)) return;
+	link.form = next;
+	link.climbedAt = now;
+	link.upAt = next === top ? 0 : now + REST_MS;
 };
 // A watch that takes the full layer only in a plain codec, asked for one at `plainAt` and still
 // gets a strong full layer PLAIN_WAIT_MS later goes to form 0. One that asked only for its
@@ -101,6 +132,26 @@ export const plainWanted = (link) => link.form !== 1;
 // as at form 3 instead.
 export const declines = (link) => !!link.fullRefused || (!link.form && !link.forwarded)
 	|| (!!link.strongIn && plainWanted(link));
+// What this page's watch gets of a full layer its page wants (`fullScreen`) that is less than it
+// could: null, or {what, cause}. `what` is 'plain' (H.264 for everyone, where the sharer would
+// send AV1), 'half' (half the frame rate) or 'small' (the 540p world layer); `cause` is
+// 'browser' (this browser cannot decode it) or 'behind' (this computer could not keep up). Form
+// 2 on a share in H.264 anyway costs nobody anything, and says nothing.
+export const lowered = (link) => {
+	if (!link || link.role !== 'watch' || !link.fullScreen) return null;
+	if (link.fullRefused) return {what: 'small', cause: 'browser'};
+	if (link.form === 0 && !link.forwarded) {
+		const cause = plainOnly && !(link.behind || []).includes(0) ? 'browser' : 'behind';
+		return {what: 'small', cause};
+	}
+	if ((link.form === 3 || link.form === 0) && link.layer === 1 && link.layered) {
+		return {what: 'half', cause: 'behind'};
+	}
+	if (link.form !== 1 && link.layer === 1 && link.plainIn) {
+		return {what: 'plain', cause: plainOnly ? 'browser' : 'behind'};
+	}
+	return null;
+};
 // The request a watch makes (state.js's ASK_*). `wanted` is whether its page wants the full
 // layer, `below` the highest request among the viewers it serves that ask for the layer, and
 // `named` the highest form any of them takes it in, asking for it or not. A watch that takes
@@ -351,6 +402,7 @@ export const configure = (link, body, layer, flags = 0) => {
 		link.strongIn = !!layer && !!video
 			&& (!!(flags & STRONG) || video.codec.startsWith('av01'));
 	}
+	if (layer) link.plainIn = !!video && config.video.plain === true;
 	if (layer && declines(link)) return;
 	if (!layer || !video || typeof VideoDecoder.isConfigSupported !== 'function') {
 		return reconfigure(link, config, layer, video);
@@ -377,6 +429,9 @@ export const reconfigure = (link, config, layer, setup) => {
 	link.rate = rate > 0 && rate <= 240 ? Math.round(rate) : 0;
 	// A full layer encoded with two temporal layers marks every other picture DROPPABLE.
 	link.layered = !!setup && layer === 1 && config.video.layers === 2;
+	// A full layer in H.264 only because a viewer asked for it while the sharer's strong plan
+	// would have run (encoder.worker.js's `plain`): someone is costing the room bandwidth.
+	link.plainIn = !!setup && layer === 1 && config.video.plain === true;
 	if (setup) {
 		link.codec = setup.codec.split('.')[0];
 		const decoder = new VideoDecoder({
@@ -437,7 +492,9 @@ export const handle = (link, kind, flags, plain) => {
 	const queued = decoder.decodeQueueSize + (Number(globalThis.__hywtMediaDecodeQueue) || 0);
 	if (queued > 8) {
 		link.needKey = true;
-		if (flags & FULL) slowDecode(link, performance.now());
+		// Only while the page is looked at: a hidden page is not judged.
+		const now = performance.now();
+		if (flags & FULL && judged(now)) slowDecode(link, now);
 		return;
 	}
 	link.needKey = false;
@@ -506,9 +563,10 @@ export const watcher = (options) => {
 		kit: sealKit(), stash: [null, null], opening: Promise.resolve(),
 		needKey: true, videoDecoder: null, audioDecoder: null, anchor: null, next: null,
 		gain: null, gauge: null, canvas: null, context: null, clock: '', uploaded: 0, caps: 0,
-		asked: 0, askedAt: -1e9, noFull: false, fullRefused: false, slowAt: [], rest: REST_MS,
-		form: topForm(), upAt: 0, climbed: false, behind: [], plainAt: 0,
-		strongIn: false, layered: false, skipped: 0, forwarded: false, audioKey: '', epoch: null,
+		asked: 0, askedAt: -1e9, noFull: false, fullRefused: false, slowAt: [],
+		form: topForm(), ...freshLadder(), behind: [], plainAt: 0,
+		strongIn: false, layered: false, plainIn: false, skipped: 0, forwarded: false, audioKey: '',
+		epoch: null,
 		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false,
 		sounds: [], missed: null, staleAt: null});
 	return link;
@@ -545,7 +603,7 @@ export const watch = (url, ticket, options) => {
 // pictures is left for the world layer, then asked for again: the relay moves the watch back
 // only once the sharer restores it (a new keyframe). One this browser cannot decode stays
 // refused; one its decoder could not keep up with is asked for again in a lower form, and in a
-// higher one after each rest.
+// higher one each REST_MS once that form's own wait has passed (`rested`), hidden or not.
 export const ask = (link, wanted, below, named = below, now = performance.now()) => {
 	rested(link, now);
 	plainWait(link, now);

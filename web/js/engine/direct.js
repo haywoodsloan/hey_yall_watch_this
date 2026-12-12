@@ -904,7 +904,7 @@ export const reattach = (id, peer, forwarded) => {
 	const dc = link.dc;
 	Object.assign(link, {dc: null, sharer: peer, forwarded: !!forwarded, reached: false,
 		parts: null, accepted: false, caps: 0, asked: 0, askedAt: -1e9, holdSince: 0, beats: false,
-		strongIn: false, plainAt: 0,
+		strongIn: false, plainIn: false, plainAt: 0,
 		reported: '', reportedAt: -Infinity, heardAt: performance.now(), orphan: 'moving'});
 	release(dc);
 	guard(link);

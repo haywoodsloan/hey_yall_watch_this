@@ -255,6 +255,26 @@ const plainNote = async (page) => {
 };
 const PLAIN_COST = 'All streams in this room will automatically use H.264 instead, which '
 	+ 'requires about twice as much bandwidth.';
+// A viewer's amber badges for a screen it gets less of than it could (ui/lowered-badge.js):
+// where each shows and its label.
+const loweredBadges = (page) => page.$$eval('.lowered-badge:not([hidden])', (nodes) =>
+	nodes.map((node) => [node.classList.contains('tile-lowered') ? 'tile' : 'person',
+		node.textContent]));
+// Waits until the viewer shows the badge labelled `label` on the tile and in the people row.
+const lowering = (page, label, timeout = 30000) => page.waitForFunction((wanted) => {
+	const nodes = [...document.querySelectorAll('.lowered-badge:not([hidden])')];
+	return nodes.length === 2 && nodes.every((node) => node.textContent === wanted);
+}, label, {timeout});
+// Opens the note of the viewer's badge in the sharer's people row: its paragraphs.
+const loweredNote = async (page) => {
+	await page.hover('.person-lowered:not([hidden])');
+	await page.waitForSelector('#tip:not([hidden])');
+	const lines = await page.$$eval('#tip p', (nodes) => nodes.map((node) => node.textContent));
+	await page.mouse.move(0, 0);
+	await page.waitForSelector('#tip', {state: 'hidden'});
+	return lines;
+};
+const LOWERED_COST = 'which requires about twice as much bandwidth.';
 
 for (const path of ['relay', 'direct']) {
 	scene(`a viewer that cannot decode AV1 gets H.264 for everyone while it watches (${path})`,
@@ -293,6 +313,15 @@ for (const path of ['relay', 'direct']) {
 			assert.deepEqual(await plainBadges(cy.page), []);
 			await showing(ben.page, 'avc1', 30000);
 			await showing(cy.page, 'avc1', 30000);
+			// Ben is told it is his browser that has Ana's screen in H.264 for everyone; Cy, who
+			// plays AV1 and gets H.264 only because of Ben, and Ana are shown nothing.
+			await lowering(ben.page, 'H.264');
+			assert.deepEqual((await loweredBadges(ben.page)).sort(),
+				[['person', 'H.264'], ['tile', 'H.264']]);
+			assert.deepEqual(await loweredNote(ben.page), ['This browser doesn\'t support AV1, so '
+				+ `Ana's stream is automatically using H.264 for everyone instead, ${LOWERED_COST}`]);
+			assert.deepEqual(await loweredBadges(cy.page), []);
+			assert.deepEqual(await loweredBadges(ana.page), []);
 			assert.ok(await pictured(ben.page, 'Ana'));
 			assert.ok(await pictured(cy.page, 'Ana'));
 			const before = await sent(ana.page);
@@ -423,6 +452,13 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 			'Your stream will automatically use H.264 instead while they watch, which requires '
 				+ 'about twice as much bandwidth.']});
 		assert.equal((await sent(ana.page)).layers, 1);
+		// Ben is told on Ana's tile and in her row that his computer has her screen in H.264 for
+		// everyone, and that it will try AV1 again; Ana is shown no such badge.
+		await lowering(ben.page, 'H.264');
+		assert.deepEqual(await loweredNote(ben.page), ['This computer couldn\'t keep up with AV1 '
+			+ `video, so Ana's stream is automatically using H.264 for everyone instead, ${LOWERED_COST}`,
+		'It will automatically try AV1 again every few minutes.']);
+		assert.deepEqual(await loweredBadges(ana.page), []);
 		// Behind on H.264: two temporal layers, and the viewer skips every other picture.
 		await strain(ben.page, 3);
 		await ana.page.waitForFunction(() => window.__hywtTest.room().streams.shares.get('screen')
@@ -438,6 +474,10 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 		assert.ok(now.skipped > then.skipped + 10, 'it keeps skipping');
 		assert.ok(now.frames > then.frames + 10, 'its picture keeps moving');
 		assert.ok(await pictured(ben.page, 'Ana'));
+		await lowering(ben.page, 'Half rate');
+		assert.deepEqual(await loweredNote(ben.page), ['This computer couldn\'t keep up with Ana\'s '
+			+ 'stream, so it is showing at half the frame rate.',
+		'It will automatically try the full frame rate again every few minutes.']);
 		// Behind at half the rate: the world layer for a rest.
 		await strain(ben.page, 0);
 		await ben.page.waitForFunction(() => {
@@ -450,6 +490,21 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 			['This computer could not keep up with Ana\'s screen, so it is showing at half the '
 				+ 'frame rate.',
 			'This computer could not keep up with Ana\'s screen, so it is showing at 540p.']);
+		await lowering(ben.page, '540p');
+		assert.deepEqual(await loweredNote(ben.page), ['This computer couldn\'t keep up with Ana\'s '
+			+ 'stream, so it is showing at 540p.',
+		'It will automatically try a higher quality again every few minutes.']);
+		assert.deepEqual(await loweredBadges(ana.page), []);
+		// Nothing is kept from falling behind: with the decoder free again the watch climbs back
+		// one form a rest (REST_MS, 30 s) to AV1, and the badge goes. About a minute and a half.
+		await ben.page.waitForFunction(() => {
+			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+			return watcher.stats.quality.form === 1 && watcher.stats.layer === 1
+				&& watcher.stats.codec === 'av01'
+				&& !document.querySelector('.lowered-badge:not([hidden])');
+		}, null, {timeout: 150000});
+		assert.ok(await pictured(ben.page, 'Ana'));
+		await planned(ana.page, 'av01', false, 30000);
 	});
 
 scene('a sharer whose browser cannot encode AV1 shares as before with the setting on', async () => {
