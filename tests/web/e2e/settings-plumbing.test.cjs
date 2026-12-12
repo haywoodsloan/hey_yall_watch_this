@@ -11,7 +11,8 @@ const path = require('node:path');
 const {after, before, test} = require('node:test');
 const {chromium} = require('playwright');
 const {
-	WAIT_MS, create, join, launch, person, room, sleep, startServer, watches, watching,
+	WAIT_MS, create, firefoxSpeakers, join, launch, person, room, sleep, startServer, watches,
+	watching,
 } = require('./helpers.cjs');
 
 let server, browser;
@@ -126,6 +127,143 @@ scene('devices are listed by name, and the speakers move the sound or fall back'
 		(await import('/js/devices.js')).setSpeaker('')), true);
 });
 
+// Firefox cannot move the sound clock, only an <audio> element (helpers.cjs's
+// `firefoxSpeakers` gives Chromium that shape; a real Firefox is not among these tests'
+// browsers). What the page says it plays on, in the words of this file's other scenes.
+const speakers = (page) => page.evaluate(async () => {
+	const audio = await import('/js/engine/audio.js');
+	const player = window.__hywtPlayer;
+	return {
+		out: audio.outputId(),
+		asks: window.__hywtAsks.slice(),
+		player: player ? {sink: player.sinkId, playing: !player.paused && !!player.srcObject} : null,
+	};
+});
+// How loud the Test tone is in the stream the player plays: 0 when the sound goes elsewhere.
+const toneInPlayer = (page) => page.evaluate(async () => {
+	const {audioContext} = await import('/js/engine/audio.js');
+	const devices = await import('/js/devices.js');
+	const stream = window.__hywtPlayer && window.__hywtPlayer.srcObject;
+	if (!stream) return 0;
+	const ctx = audioContext(), probe = ctx.createAnalyser();
+	probe.fftSize = 2048;
+	ctx.createMediaStreamSource(stream).connect(probe);
+	await devices.testSpeaker();
+	await new Promise((resolve) => setTimeout(resolve, 250));
+	const heard = new Float32Array(probe.fftSize);
+	probe.getFloatTimeDomainData(heard);
+	return Math.sqrt(heard.reduce((sum, value) => sum + value * value, 0) / heard.length);
+});
+
+scene('where only a player can be moved, the sound reaches the chosen speakers through one', async () => {
+	const ana = await visit({init: firefoxSpeakers});
+	const listed = await ana.page.evaluate(async () => {
+		const devices = await import('/js/devices.js');
+		return {list: await devices.listDevices(), can: devices.canPickSpeaker};
+	});
+	assert.equal(listed.can, true);
+	const [first, second] = listed.list.speakers.map((speaker) => speaker.id);
+	const pick = (id) => ana.page.evaluate(async (which) =>
+		(await import('/js/devices.js')).setSpeaker(which), id);
+	assert.equal(await pick(second), true);
+	assert.deepEqual(await speakers(ana.page),
+		{out: second, asks: [second], player: {sink: second, playing: true}});
+	assert.ok(await toneInPlayer(ana.page) > 0.01, 'the tone goes through the player');
+	assert.equal(await remembered(ana.page, 'speakerId'), second);
+	// Another speaker moves the same player; the default needs none.
+	assert.equal(await pick(first), true);
+	assert.deepEqual((await speakers(ana.page)).player, {sink: first, playing: true});
+	assert.ok(await toneInPlayer(ana.page) > 0.01);
+	assert.equal(await pick(''), true);
+	assert.deepEqual(await speakers(ana.page),
+		{out: '', asks: [second, first], player: {sink: first, playing: false}});
+	assert.equal(await toneInPlayer(ana.page), 0, 'the default plays from the clock itself');
+	assert.equal(await ana.page.evaluate(async () =>
+		(await import('/js/devices.js')).testSpeaker()), true);
+	// A device that cannot be used leaves the sound on the default, and is kept.
+	assert.equal(await pick(second), true);
+	assert.equal(await pick('no-such-speaker'), false);
+	assert.equal((await speakers(ana.page)).out, '');
+	assert.equal(await toneInPlayer(ana.page), 0);
+	assert.equal(await remembered(ana.page, 'speakerId'), 'no-such-speaker');
+});
+
+scene('a browser that asks about each speaker: a no is forgotten, another pick is taken', async () => {
+	const ana = await visit({init: firefoxSpeakers});
+	const [first, second] = await ana.page.evaluate(async () =>
+		(await (await import('/js/devices.js')).listDevices()).speakers.map((speaker) => speaker.id));
+	const pick = (id, answer) => ana.page.evaluate(async ([which, says]) => {
+		window.__hywtAnswer = says;
+		return (await import('/js/devices.js')).setSpeaker(which);
+	}, [id, answer]);
+	assert.equal(await pick(second, ''), true);
+	// "Not now" in the browser's prompt: the default plays and nothing is remembered, so a
+	// later visit has nothing to ask about.
+	assert.equal(await pick(first, 'refuse'), false);
+	assert.equal((await speakers(ana.page)).out, '');
+	assert.equal(await remembered(ana.page, 'speakerId'), '');
+	// The person picks the other speaker in the browser's prompt: that one plays.
+	assert.equal(await pick(first, second), true);
+	assert.equal((await speakers(ana.page)).out, second);
+	assert.equal(await remembered(ana.page, 'speakerId'), second);
+	// An asking that no click allowed still plays a speaker the browser lets the page use.
+	assert.equal(await pick(first, 'later'), true);
+	assert.equal((await speakers(ana.page)).out, first);
+	assert.equal(await remembered(ana.page, 'speakerId'), first);
+	// The system default is never asked about.
+	const asked = (await speakers(ana.page)).asks.length;
+	assert.equal(await pick('', 'refuse'), true);
+	assert.equal((await speakers(ana.page)).asks.length, asked);
+});
+
+scene('on a later visit the remembered speaker is asked for at the first click', async () => {
+	// The headless browser gives every page load new device ids, as a browser may give a
+	// speaker a new one: the answer to the asking carries the id that works now.
+	const stored = (speakerId) => `localStorage.setItem('hywt.settings.v1', ${
+		JSON.stringify(JSON.stringify({speakerId}))});`;
+	const current = (page) => page.evaluate(async () =>
+		(await (await import('/js/devices.js')).listDevices()).speakers[1].id);
+	const ana = await visit({init: firefoxSpeakers});
+	await ana.context.addInitScript(stored('an-earlier-id'));
+	await ana.page.reload();
+	await clock(ana.page);
+	// The player was tried on the remembered speaker and refused, as on a later visit.
+	const idle = {sink: '', playing: false};
+	assert.deepEqual(await speakers(ana.page), {out: '', asks: [], player: idle},
+		'before a click the default plays and nothing is asked');
+	const now = await current(ana.page);
+	// A key that counts for nothing leaves it to the next click.
+	await ana.page.evaluate(() => { window.__hywtAnswer = 'later'; });
+	await ana.page.click('#lobby-name');
+	await ana.page.waitForFunction(() => window.__hywtAsks.length === 1);
+	await ana.page.evaluate((id) => { window.__hywtAnswer = id; }, now);
+	await ana.page.click('#lobby-name');
+	await ana.page.waitForFunction(() => window.__hywtPlayer && window.__hywtPlayer.sinkId
+		&& !window.__hywtPlayer.paused);
+	assert.deepEqual(await speakers(ana.page), {out: now, asks: ['an-earlier-id', 'an-earlier-id'],
+		player: {sink: now, playing: true}});
+	assert.equal(await remembered(ana.page, 'speakerId'), now);
+	// Settled for this visit: later clicks ask nothing.
+	await ana.page.click('#lobby-name');
+	await sleep(200);
+	assert.equal((await speakers(ana.page)).asks.length, 2);
+
+	// A no at that first click forgets the speaker.
+	const ben = await visit({init: firefoxSpeakers});
+	await ben.context.addInitScript(stored('an-earlier-id'));
+	await ben.page.reload();
+	await clock(ben.page);
+	await ben.page.evaluate(() => { window.__hywtAnswer = 'refuse'; });
+	await ben.page.click('#lobby-name');
+	await ben.page.waitForFunction(() => window.__hywtAsks.length === 1);
+	await sleep(200);
+	assert.equal(await remembered(ben.page, 'speakerId'), '');
+	assert.deepEqual(await speakers(ben.page), {out: '', asks: ['an-earlier-id'], player: idle});
+	await ben.page.click('#lobby-name');
+	await sleep(200);
+	assert.equal((await speakers(ben.page)).asks.length, 1);
+});
+
 test('the speakers and the microphone chosen are the ones used on the next visit', async () => {
 	// The browser the other tests run in gives every page load new device ids, so nothing can be
 	// remembered there. Chromium itself keeps them with the site's data, as a person's browser
@@ -186,7 +324,8 @@ test('before the microphone is allowed, devices are not listed by name', async (
 			const devices = await import('/js/devices.js');
 			return {list: await devices.listDevices(), allowed: await devices.allowDevices()};
 		});
-		assert.deepEqual(asked, {list: {mics: [], speakers: [], named: false}, allowed: false});
+		assert.deepEqual(asked,
+			{list: {mics: [], speakers: [], named: false, withheld: true}, allowed: false});
 	} finally {
 		await plain.close();
 	}

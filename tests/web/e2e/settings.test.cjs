@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {chromium} = require('playwright');
 const {
-	create, join, launch, loudness, person, room, sleep, startServer, watches,
+	create, firefoxSpeakers, join, launch, loudness, person, room, sleep, startServer, watches,
 } = require('./helpers.cjs');
 
 let server, browser;
@@ -298,6 +298,32 @@ test('before the microphone is allowed, the lists hold the default and say how t
 	} finally {
 		await plain.close();
 	}
+});
+
+// Firefox's way with speakers (helpers.cjs's `firefoxSpeakers`): the browser asks the person
+// about each one in a prompt of its own.
+scene('where the browser asks about each speaker, a no says so and the list goes back', async () => {
+	const {page} = await visit({init: firefoxSpeakers});
+	await create(page, 'Ana');
+	await page.click('#room-settings');
+	await page.waitForFunction(() =>
+		document.querySelectorAll('#settings-speaker option').length === 3);
+	assert.ok(await page.isVisible('#settings-speaker-field'));
+	const id = await page.locator('#settings-speaker option').nth(2).getAttribute('value');
+	await page.evaluate(() => { window.__hywtAnswer = 'refuse'; });
+	await page.selectOption('#settings-speaker', id);
+	await toasted(page, 'Those speakers could not be used, so the system default is playing.');
+	assert.equal(await page.inputValue('#settings-speaker'), '');
+	assert.equal(await remembered(page, 'speakerId'), '');
+	// Allowed, it stays chosen and the Test tone has somewhere to play.
+	await page.evaluate(() => { window.__hywtAnswer = ''; });
+	await page.selectOption('#settings-speaker', id);
+	await until(page, async (which) =>
+		(await import('/js/engine/audio.js')).outputId() === which, id);
+	assert.equal(await page.inputValue('#settings-speaker'), id);
+	assert.equal(await remembered(page, 'speakerId'), id);
+	await page.click('#settings-speaker-test');
+	assert.equal(await page.evaluate(() => window.__hywtPlayer.paused), false);
 });
 
 // A list has no arrow of the browser's (a stub against the edge): app.css draws one, which a

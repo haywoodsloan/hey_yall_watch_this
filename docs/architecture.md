@@ -362,7 +362,7 @@ microphone is on and switches while it is. Full screen stands apart.
 Leave, and from the gear in the lobby card's corner: one `<dialog>` for both, which acts on
 the room while there is one and closes when the room does. Its sections are **You** (the name,
 and "Always ask for my name before joining"), **Sound** (the microphone, and the speakers with
-a Test tone, hidden where the browser cannot choose them) and **Streaming** (the bandwidth
+a Test tone, hidden where the browser cannot choose them: Safari) and **Streaming** (the bandwidth
 saver and [stronger compression](#stronger-compression)).
 Everything applies at once: a switch or a list when it changes, the name on Enter, on
 leaving its field, and on Done or a close. In a room a new name goes to everyone
@@ -466,15 +466,35 @@ system default), and remembers them (`settings.js`'s `micId` and `speakerId`).
   so the share, noise cancelling and the icon carry on; one that cannot be opened leaves the
   old one in. It waits for a noise cancelling switch under way, and one asked for meanwhile
   follows it (`switching` is one queue), so the two never reopen the microphone at once.
-- **Speakers.** All sound plays through the one `AudioContext`, so the speakers are its
-  sink (`setSinkId`, Chrome and Edge; elsewhere the choice is hidden). `devices.js` hands the
-  remembered one to `engine/audio.js` (`setOutput`) when it loads, which `room.js` makes sure
-  of; the context takes it when it is made. A device that cannot be used, and one unplugged
-  (seen on `devicechange`), leave the sound on the system default rather than on nothing, and
-  the remembered one plays again once it is back.
+- **Speakers.** All sound plays through the one `AudioContext`, so the speakers are where
+  its sound goes. Chrome and Edge move the context itself (`AudioContext.setSinkId`).
+  `devices.js` hands the remembered one to `engine/audio.js` (`setOutput`) when it loads,
+  which `room.js` makes sure of; the context takes it when it is made. A device that cannot
+  be used, and one unplugged (seen on `devicechange`), leave the sound on the system default
+  rather than on nothing, and the remembered one plays again once it is back. Where neither
+  the context nor an element can be moved (Safari) the choice is hidden.
+- **Speakers in Firefox.** Firefox cannot move a context, only an `<audio>` element. So with
+  a speaker chosen the limiter plays into a `MediaStreamAudioDestinationNode` instead of the
+  context's own output, and an element plays that stream on the device (`pipe` in
+  `engine/audio.js`); the system default still plays from the context itself, exactly as
+  before. The sound moves into the stream only once the element plays (`engage`), so a
+  held element leaves the default sounding. Measured in Firefox 162, the element plays 40 to
+  55 ms behind the context's own output; nothing makes up for it.
+  Firefox also wants the person's leave for each speaker. Picking one calls
+  `selectAudioOutput({deviceId})` from the click (`allowSpeaker` in `devices.js`): Firefox
+  shows its own prompt the first time for a device, and a no there leaves the default
+  playing with nothing remembered. Between visits Firefox forgets that the page may use the
+  speaker (`setSinkId` fails until it is asked again), and gives the leave back without a
+  prompt, but only to a call made from a click or a key. So with a speaker remembered,
+  `regain` asks at the first click or key of a visit. A remembered speaker that is unplugged
+  then makes Firefox show its whole picker: a pick there is taken and remembered, a no
+  forgets the speaker.
 - **Names.** A browser names its devices only once the page may use the microphone. Until
   then `listDevices` lists none and says so (`named`), and `allowDevices` opens the
-  microphone for a moment to ask.
+  microphone for a moment to ask. Firefox names a speaker it was asked about by itself, so
+  `withheld` says the microphones' names are still kept back and the Allow button stays.
+  A change of devices reaches the dialog's lists only after the speakers have followed it
+  (`onDevicesChanged`), so they show where the sound is.
 
 The **bandwidth saver** (`settings.js`'s `bandwidthSaver`) makes every watch of the page a
 leaf of the relay tree (`streams.js`'s `Watcher.options`), read each tick. A leaf's report
@@ -753,6 +773,13 @@ code. None of the game's UI came across.
   tone, the saver reaching the watches, and the dialog on a short window. The browser those
   run in gives every page load new device ids, so the one test of a microphone and speakers
   still being the ones used on the next visit runs Chromium itself on a profile folder.
+  Firefox's way with speakers is tested in Chromium given its shape (`firefoxSpeakers` in
+  `helpers.cjs` takes `AudioContext.setSinkId` away and answers `selectAudioOutput`): the
+  sound reaching a chosen speaker through an element and back, a no being forgotten, another
+  pick in the browser's prompt being taken, and a later visit asking at its first click.
+  No real Firefox runs in these tests; what Firefox itself does was checked by hand
+  (Firefox 162 driven by geckodriver, with PulseAudio null sinks to hear which speaker
+  sounded) when this was built.
   `compression.test.cjs`, with its own server, covers stronger compression: a busy 720p30
   screen sending half as much in AV1 as in H.264 and switching both ways while shared, a page
   of text hinted as text and then as motion once it turns busy, a viewer that cannot decode

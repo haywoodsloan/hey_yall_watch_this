@@ -13,7 +13,7 @@ import {SCREEN_SHARING_ONLY, mayShareScreen} from '../browser.js';
 import {
 	allowDevices, canPickSpeaker, listDevices, onDevicesChanged, setSpeaker, testSpeaker,
 } from '../devices.js';
-import {audioContext} from '../engine/audio.js';
+import {outputId} from '../engine/audio.js';
 import {engine} from '../engine/index.js';
 import {cleanName} from '../net/protocol.js';
 import {settings, strongOn} from '../settings.js';
@@ -104,7 +104,7 @@ export class SettingsDialog {
 		this.opener = null;
 		this.unwatch = null;
 		this.listing = 0;
-		this.found = {mics: [], speakers: [], named: false};
+		this.found = {mics: [], speakers: [], named: false, withheld: false};
 		// The name as last applied, so leaving the field and then Done send it once.
 		this.applied = '';
 		this.pressedOutside = false;
@@ -323,15 +323,15 @@ export class SettingsDialog {
 	// The speakers the page's sound plays on now: the remembered ones may be unplugged, or
 	// refused, and the system default playing instead.
 	speakerInUse() {
-		const ctx = audioContext();
-		return ctx && typeof ctx.sinkId === 'string' ? ctx.sinkId : settings.get('speakerId');
+		const id = outputId();
+		return id === null ? settings.get('speakerId') : id;
 	}
 
 	showDevices() {
-		const {mics, speakers, named} = this.found;
+		const {mics, speakers, named, withheld} = this.found;
 		fill(this.mic, mics, this.micInUse());
 		if (canPickSpeaker) fill(this.speaker, speakers, this.speakerInUse());
-		$('settings-devices-note').hidden = named;
+		$('settings-devices-note').hidden = named && !withheld;
 	}
 
 	async pickMic(id) {

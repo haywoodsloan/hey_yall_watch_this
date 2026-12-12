@@ -8,6 +8,23 @@ let context = null, limiter = null, heard = null;
 // The speakers the page's sound goes to, by device id ('' for the system default): set from
 // Settings (devices.js), and applied to the context when it is made and whenever it changes.
 let sink = '';
+// A context can be moved to another device in Chrome and Edge. Firefox has no call for that,
+// only one that moves an <audio> element, so there the sound leaves the context as a stream
+// and an element plays it on the chosen device (`pipe`). `piped` holds the stream's node, the
+// element, the device it is set to and whether the sound has moved to it yet; null while the
+// context's own output plays.
+let piped = null;
+const AUDIO = typeof AudioContext === 'function' ? AudioContext.prototype : null;
+const canMove = !!AUDIO && typeof AUDIO.setSinkId === 'function';
+const canPipe = !!AUDIO && !canMove && typeof AUDIO.createMediaStreamDestination === 'function'
+	&& typeof HTMLMediaElement === 'function'
+	&& typeof HTMLMediaElement.prototype.setSinkId === 'function';
+
+// Whether the page's sound can be sent to a device of the person's choosing here, and whether
+// it is an element that plays it there: a browser built that way lets a page use a device
+// only once the person has allowed it (devices.js).
+export const canChooseOutput = canMove || canPipe;
+export const outputIsPiped = canPipe;
 
 // The page's AudioContext, made on first use; null where the browser has none.
 export const audioContext = () => {
@@ -31,6 +48,7 @@ export const audioContext = () => {
 // browser): the system default then plays, never nothing. `sink` may have moved on meanwhile,
 // so a late failure only falls back while it is still the one asked for.
 const toSink = async (ctx, id) => {
+	if (canPipe) return pipe(ctx, id);
 	if (typeof ctx.setSinkId !== 'function') return !id;
 	try {
 		if (ctx.sinkId !== id) await ctx.setSinkId(id);
@@ -45,12 +63,83 @@ const toSink = async (ctx, id) => {
 	}
 };
 
+// Where the limiter's sound goes: into the stream once its element plays, else to the
+// context's own output. `route` moves a limiter that is already made.
+const exit = (ctx) => (piped && piped.live ? piped.node : ctx.destination);
+const route = (ctx) => {
+	if (!limiter || limiter.context !== ctx) return;
+	limiter.disconnect();
+	limiter.connect(exit(ctx));
+};
+
+// Back to the context's own output, on the system default device.
+const unpipe = (ctx) => {
+	if (!piped) return;
+	const {element} = piped;
+	piped = null;
+	route(ctx);
+	element.pause();
+	element.srcObject = null;
+};
+
+// Starts the element and, once it plays, moves the sound from the context's own output into
+// its stream: until then the system default plays, never nothing. A browser holds an element
+// as it holds the clock, until a click or a key, so `resumeAudio` tries again.
+const engage = async (ctx) => {
+	const held = piped;
+	if (!held || held.live || ctx.state !== 'running') return;
+	try {
+		await held.element.play();
+	} catch (e) {
+		return;
+	}
+	if (piped !== held) return;
+	held.live = true;
+	route(ctx);
+};
+
+// `toSink` where only an element can be moved. In Firefox 162 the element plays about 55 ms
+// behind the context's own output, which nothing here makes up for: sound that much behind
+// its picture is not seen. An id the browser refuses (unplugged, or not allowed on this
+// visit yet) leaves or puts the sound on the system default.
+const pipe = async (ctx, id) => {
+	if (!id) {
+		unpipe(ctx);
+		return true;
+	}
+	if (!piped) {
+		const node = ctx.createMediaStreamDestination();
+		const element = document.createElement('audio');
+		element.srcObject = node.stream;
+		piped = {node, element, id: '', live: false};
+	}
+	const held = piped;
+	try {
+		if (held.element.sinkId !== id) await held.element.setSinkId(id);
+	} catch (e) {
+		if (sink === id && piped === held) unpipe(ctx);
+		return false;
+	}
+	if (sink !== id || piped !== held) return true;
+	held.id = id;
+	await engage(ctx);
+	return true;
+};
+
 // Plays the page's sound on device `deviceId` ('' for the system default) from now on: on the
 // context if it is made, else when it is. Resolves as `toSink` does, true while no context is
 // made yet.
 export const setOutput = (deviceId) => {
 	sink = typeof deviceId === 'string' ? deviceId : '';
 	return context ? toSink(context, sink) : Promise.resolve(true);
+};
+
+// The device the page's sound is set to play on now ('' for the system default), which is not
+// the one asked for when that could not be used; null while there is no clock to ask.
+export const outputId = () => {
+	if (!context) return null;
+	if (canPipe) return piped ? piped.id : '';
+	return typeof context.sinkId === 'string' ? context.sinkId : '';
 };
 
 // Starts the clock; call from a click or a key press. True once it runs.
@@ -62,6 +151,7 @@ export const resumeAudio = async () => {
 			await ctx.resume();
 		} catch (e) { /* still suspended: the next gesture tries again */ }
 	}
+	await engage(ctx);
 	return ctx.state === 'running';
 };
 
@@ -75,7 +165,7 @@ export const output = (ctx) => {
 	limiter.ratio.value = 20;
 	limiter.attack.value = 0.003;
 	limiter.release.value = 0.15;
-	limiter.connect(ctx.destination);
+	limiter.connect(exit(ctx));
 	return limiter;
 };
 

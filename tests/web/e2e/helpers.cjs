@@ -230,8 +230,33 @@ const asFirefox = () => {
 		'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0'});
 };
 
+// Gives the page Firefox's way with speakers: the sound clock cannot be moved, only an <audio>
+// element, and the browser is asked about each speaker (`selectAudioOutput`). `__hywtAsks`
+// lists the ids asked about. `__hywtAnswer` is what the person answers next: 'refuse', 'later'
+// for an asking that no click allowed, another device's id for a different pick in the
+// browser's prompt, and anything else for a yes. `__hywtPlayer` is the element last moved.
+const firefoxSpeakers = () => {
+	delete AudioContext.prototype.setSinkId;
+	window.__hywtAsks = [];
+	window.__hywtAnswer = '';
+	navigator.mediaDevices.selectAudioOutput = async ({deviceId} = {}) => {
+		const answer = window.__hywtAnswer;
+		window.__hywtAsks.push(deviceId);
+		const refusal = (name) => Object.assign(new Error(name), {name});
+		if (answer === 'refuse') throw refusal('NotAllowedError');
+		if (answer === 'later') throw refusal('InvalidStateError');
+		return {deviceId: answer || deviceId, kind: 'audiooutput', label: '', groupId: ''};
+	};
+	const move = HTMLMediaElement.prototype.setSinkId;
+	HTMLMediaElement.prototype.setSinkId = function setSinkId(id) {
+		window.__hywtPlayer = this;
+		return move.call(this, id);
+	};
+};
+
 const room = (page, read) => page.evaluate(read);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-module.exports = {WAIT_MS, asFirefox, create, fakeMic, fakeNoisyMic, fakeTabWithSound, join,
-	launch, loudness, person, pictured, room, sleep, startServer, watches, watching};
+module.exports = {WAIT_MS, asFirefox, create, fakeMic, fakeNoisyMic, fakeTabWithSound,
+	firefoxSpeakers, join, launch, loudness, person, pictured, room, sleep, startServer, watches,
+	watching};
