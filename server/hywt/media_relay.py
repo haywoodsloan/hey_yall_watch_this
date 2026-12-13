@@ -99,8 +99,8 @@ VIEWER_LIVE_PART: int = 8
 SOCKET_BUFFER_BYTES: int = 2 << 20
 MAX_QUEUED_FRAMES: int = 4096
 MAX_PACKETS_PER_SOCKET_PER_STEP: int = 64
-# A 1440p60 share (MediaQuality's top rung) uploads about 10.8 Mbit/s: its full layer's 9.4,
-# the world layer's 1.2 and sound; the rest is room for keyframes over plan.
+# A 1440p60 share (MediaQuality's top rung) uploads about 11.5 Mbit/s: its full layer's 9.4,
+# the world layer's 1.9 (720p) and sound; the rest is room for keyframes over plan.
 SHARE_BYTES_PER_SECOND: int = 16_000_000 // 8
 SHARE_BURST_BYTES: int = 2 << 20
 MAX_SHARE_MESSAGES_PER_SECOND: int = 512

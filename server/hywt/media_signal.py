@@ -24,6 +24,13 @@ From anyone but the sharer a ``forward`` is dropped. The viewers a sharer names 
 be forwarded viewers, so forwarders chain into a tree several hops deep; that needs nothing more
 here, since the tree's shape travels on the data channels.
 
+A viewer whose computer cannot keep up with the stream as sent, and so asks for it in H.264,
+tells the sharer so with ``behind`` (no other keys) every few seconds while it does, so the
+sharer's page can name who its share is held to H.264 for. The server forwards a ``behind`` only
+from another member to the sharer itself; one to a forwarder, or from the sharer, is dropped
+silently. It is counted against the pair's budget and the sender's signaling allowance as every
+media signal is, so it needs no allowance of its own.
+
 Signals that lose a race (the share ended, the member left) are dropped silently; a malformed
 one is a control error. Each pair that may signal has a budget per share, MAX_SIGNALS_PER_PAIR
 saved up and one back every SIGNAL_REFILL_MS, so one member cannot flood another and a viewer
@@ -136,6 +143,8 @@ class MediaSignals:
         if to == sender or not has_member(to) or not sharing(room, sharer, kind):
             return []
         forwarded = dict(message)
+        if message["signal"] == "behind" and (to != sharer or sender == sharer):
+            return []
         if sharer in (sender, to):
             key = (room, sharer, kind, sharer, to if sharer == sender else sender)
             if message["signal"] == "forward":

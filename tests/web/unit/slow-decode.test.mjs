@@ -11,7 +11,7 @@ import {
 } from '../../../web/js/engine/state.js';
 import {
 	HELD_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES, WATCHED_GRACE_MS, ask,
-	configure, declines, freshLadder, handle, isPlainOnly, judged, lowered, pageFocused,
+	configure, declines, freshLadder, handle, holds, isPlainOnly, judged, lowered, pageFocused,
 	pageWatched, plainWait,
 	request, resetForms, restore, rested, setPlainOnly, slowDecode, smallHeight, watchedFor,
 } from '../../../web/js/engine/watch.js';
@@ -666,6 +666,45 @@ test('a forwarded watch resting while not attended names no form of its own', ()
 	// A browser that cannot decode AV1 names 3 while it rests, attended or not.
 	setPlainOnly(true);
 	assert.equal(request(link, false, 0), ASK_IF | ASK_STEPPED);
+});
+
+test('a watch holds the share to H.264 only by its own form', () => {
+	// Taking the layer at 2 or 3 while its page or a viewer wants it.
+	assert.equal(holds(watchLink({form: 2}), true, 0), true);
+	assert.equal(holds(watchLink({form: 3}), true, 0), true);
+	assert.equal(holds(watchLink({form: 3}), false, 1), true);
+	assert.equal(holds(watchLink({form: 2}), false, 0), false, 'nothing wants the layer');
+	// At form 1 it is not the cause, even when a viewer below asks for H.264 through it.
+	assert.equal(holds(watchLink(), true, 0), false);
+	assert.equal(holds(watchLink(), true, ASK_PLAIN), false);
+	assert.equal(holds(watchLink(), false, ASK_STEPPED, ASK_STEPPED), false);
+	// Resting at form 0, it holds nothing, unless it is forwarded and names 3 of its own.
+	assert.equal(holds(watchLink({form: 0}), true, 0), false);
+	const resting = watchLink({forwarded: true, form: 0});
+	assert.equal(holds(resting, false, 0), true);
+	pageFocused(false, 0);
+	assert.equal(holds(resting, false, 0), false, 'not attended, it names nothing of its own');
+	resetForms();
+	// A forwarded watch at 2 names it even with nothing wanting the layer; refusing the layer
+	// for good it names nothing.
+	assert.equal(holds(watchLink({forwarded: true, form: 2}), false, 0), true);
+	assert.equal(holds(watchLink({forwarded: true, form: 2, fullRefused: true}), true, 0), false);
+	// A source without FORMS is never asked for H.264.
+	assert.equal(holds(watchLink({caps: LAYERS, form: 2}), true, 0), false);
+	assert.equal(holds(watchLink({caps: LAYERS, form: 3, forwarded: true}), false, 0), false);
+	// A page that cannot decode AV1 holds it too: the sharer leaves out those it already names.
+	setPlainOnly(true);
+	assert.equal(holds(watchLink(), true, 0), true);
+});
+
+test('asking notes whether the watch holds the share to H.264', () => {
+	const link = watchLink({form: 2, accepted: true, dc: {readyState: 'open', send: () => {}}});
+	ask(link, true, 0, 0, 1000);
+	assert.equal(link.holds, true);
+	// Even within ASK_MS of its last ask, when nothing is sent.
+	link.form = 1;
+	ask(link, true, 0, 0, 1001);
+	assert.equal(link.holds, false);
 });
 
 test('a request that only names a form is sent to a forwarder, never the relay', () => {

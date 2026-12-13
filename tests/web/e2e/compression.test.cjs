@@ -498,12 +498,14 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 		await strain(ben.page, 2);
 		await planned(ana.page, 'avc1', true, 30000);
 		await showing(ben.page, 'avc1', 30000);
-		// Ben's browser plays AV1, so the sharer's badge names nobody and says why instead, on
-		// her tile and in her people row alike.
+		// Ben's browser plays AV1, but his computer said it cannot keep up, so the sharer's badge
+		// names him for that, on her tile and in her people row alike.
 		await ana.page.waitForSelector('.tile-plain:not([hidden])');
 		await ana.page.waitForSelector('.person-plain:not([hidden])');
-		const anaNote = {names: [], buttons: 0, lines: [
-			'A member\'s computer can\'t keep up with AV1 video.',
+		await ana.page.waitForFunction(() =>
+			window.__hywtTest.room().behindFor.join() === 'Ben', null, {timeout: 10000});
+		const anaNote = {names: ['Ben'], buttons: 0, lines: [
+			'The following member\'s computer can\'t keep up with AV1 video:',
 			'Your stream will automatically use H.264 instead while they watch, which requires '
 				+ 'about twice as much bandwidth.']};
 		assert.deepEqual(await plainNote(ana.page), anaNote);
@@ -581,11 +583,15 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 			return watcher.stats.quality.form === 1
 				&& !document.querySelector('.lowered-badge:not([hidden])');
 		}, null, {timeout: 5000});
-		// AV1 once the sharer's hold (ten seconds) runs out.
+		// AV1 once the sharer's hold (ten seconds) runs out, her badge gone with it, and Ben's
+		// name a few seconds after his last word that he was behind.
 		await planned(ana.page, 'av01', false, 30000);
 		await showing(ben.page, 'av01', 30000);
 		assert.equal((await form(ben.page)).form, 1);
 		assert.ok(await pictured(ben.page, 'Ana'));
+		assert.deepEqual(await plainBadges(ana.page), []);
+		await ana.page.waitForFunction(() => !window.__hywtTest.room().behindFor.length, null,
+			{timeout: 20000});
 	});
 
 // Hides the page or shows it again, as a tab switch does: Playwright's own pages never hide.

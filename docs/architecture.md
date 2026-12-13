@@ -74,7 +74,7 @@ Python on the `websockets` library, one process, one port.
 | `rename {name}` | Take another display name; the same name again does nothing. One that cannot be a name, or one name too many in a short while, is answered `error` with `invalid_name` or `too_many_renames`, and nothing changes. |
 | `key {to, box}` / `key_request` | A sealed key box for one member; a member asking the owner for one. |
 | `media_ticket {sharer, kind, role}` | Ask for a one-use relay ticket to share or watch a stream. |
-| `media_signal {sharer, kind, to, signal, …}` | A viewer asking a source for a stream (`ask`), and the source's answer: `accept`, `relay`, `forward` (try these members), `end`. |
+| `media_signal {sharer, kind, to, signal, …}` | A viewer asking a source for a stream (`ask`), and the source's answer: `accept`, `relay`, `forward` (try these members), `end`. A viewer also tells the sharer itself (never a forwarder) that its computer cannot keep up and it is asking for H.264 (`behind`, no other keys), every 4 seconds while it does; any other `behind` is dropped. |
 | `peer_signal {to, signal, …}` | The WebRTC handshake between two members: `call`, `offer`, `answer`, `candidate`, `bye`. |
 | `ping`, `leave` | Keep-alive; leave for good. |
 
@@ -473,8 +473,19 @@ sends are what they are without it.
   once a share (`plan.plain`), and for as long as it lasts is shown an amber "H.264" badge
   (`ui/plain-badge.js`, from `Room.plainSent`) in the corner of their own tile, and as a
   compact chip in their own row of the people panel, whose note lists the present members whose entries carry `no_av1`
-  (`Room.plainFor`) and says what it costs, or, when none does, says a viewer's computer
-  cannot keep up with AV1; nobody else is shown it. Its note has no button: nothing on the
+  (`Room.plainFor`), then those whose computers cannot keep up with AV1 (`Room.behindFor`),
+  each list under its own line (`ui/plain-help.js`), and says what it costs, or, when it names
+  nobody (a viewer on an older page), says a member's computer cannot keep up with AV1; nobody
+  else is shown it. A watch whose own form, not a form its viewers asked for or named, makes its
+  request one for H.264 (`holds` in `watch.js`, through `quality.holds`) sends its sharer a
+  `behind` signal at once and every 4 seconds while it does (`Watcher.sayBehind`, from the
+  watcher's tick), whatever the share's codec; the sharer's `Share` keeps when each viewer last
+  said so and names it for 15 seconds after (one beat, the worker's ten second hold, and a
+  second), so a name stays as long as that member holds the share to H.264 and one lost beat
+  does not drop it. A page that already lists a member for `no_av1` leaves it out of the second
+  list. An older sharer's page hands a `behind` to its engine, which ignores a signal it does
+  not know, and an older server answers it with a non-fatal `invalid_media_signal` error, which
+  the page ignores. Its note has no button: nothing on the
   sharer's page can make a viewer decode AV1. While any asks for 3, and as long after,
   an H.264 plan is encoded with two temporal layers (`scalabilityMode: 'L1T2'`), its
   configuration says `layers: 2` (and a plan held to H.264 where the strong plan would have
@@ -945,7 +956,7 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay, the limits and the real listener (207 tests with
+- `server/tests` drive rooms, the relay, the limits and the real listener (208 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's, or the two would not take the
   same names (`tests/names.json`, which the page's unit tests read too). `test_privacy.py`
@@ -966,7 +977,7 @@ code. None of the game's UI came across.
   the world layer's bits, codecs, and box, when a full layer repeats it, the floor quality
   stepping stops at, the watched clock a failed retry is measured on, "Try again
   now" taking a watch to its top form, what the viewer's badge says of each (`lowered`), the requests a watch makes and the ones a
-  share counts and moves its viewers by, when a plan may be layered, the playback timing maths, the relay badge's words, how full a loudness draws a
+  share counts and moves its viewers by, when a plan may be layered, the playback timing maths, the relay badge's words, the sharer's "H.264" badge's words for whom it names, whether a watch's own form holds a share to H.264, how full a loudness draws a
   microphone's icon, what names a deployed version and which browsers count as Chromium, and
   Advanced noise cancelling's files against the sizes and hashes the page checks and the
   delay its worklet copies from the model.
@@ -1016,7 +1027,8 @@ code. None of the game's UI came across.
   and back to AV1 after, a viewer that cannot keep up stepping to H.264, to half the frame rate
   and to 720p (at a 720p60 choice) with a notice for each it should hear and its badge on the sharer's tile and its
   chip in her people row saying each with the same note (on the H.264 viewer only, never the
-  sharer or another viewer), the sharer's own tile badge and people chip, the tile note's "Try
+  sharer or another viewer), the sharer's own tile badge and people chip naming that viewer as
+  one whose computer cannot keep up until the share is back on AV1, the tile note's "Try
   again now" reached by keyboard and the chip note's clicked to go back to AV1 at
   once (a browser that cannot decode AV1 is offered no button), a viewer with its window out of
   focus still stepping down on AV1, but to 720p with the share staying AV1 (no H.264 plan,

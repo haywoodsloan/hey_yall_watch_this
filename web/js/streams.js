@@ -71,6 +71,13 @@ export const UNOPENED_MS = 3000;
 // share is a few milliseconds after it is accepted: a watch that held no key yet would drop
 // that and wait for the next keyframe.
 export const KEYS_WAIT_MS = 1500;
+// While a screen watch's own form holds its share to H.264 (engine/watch.js's `holds`) it tells
+// the sharer so (`behind`) at once and every BEHIND_MS after. The sharer names it on its "H.264"
+// badge (ui/plain-badge.js) for BEHIND_HOLD_MS after the last: one beat, the encoder worker's
+// FORM_HOLD_MS (it keeps H.264 ten seconds after the last ask stops), and a second more. So a
+// name stays as long as the share is still held to H.264 because of that member, and one lost
+// beat does not drop it.
+export const BEHIND_MS = 4000, BEHIND_HOLD_MS = 15000;
 // Why the engine says a direct watch lost its source.
 const ORPHANED = ['left', 'stall', 'hold', 'relay', 'unreachable'];
 // Share failures that end the share for good; anything else starts it again.
@@ -132,6 +139,8 @@ export class Watcher {
 		this.keylessSince = 0;
 		this.progress = 0;
 		this.progressAt = 0;
+		// When this watch last told the sharer it holds the share to H.264.
+		this.behindAt = -Infinity;
 		this.ret = this.newReturn();
 	}
 
@@ -222,6 +231,20 @@ export class Watcher {
 		}
 		this.updateKeys(now);
 		this.flush();
+		this.sayBehind(now);
+	}
+
+	// Tells the sharer, at once and then every BEHIND_MS, while this screen watch's own form
+	// holds the share to H.264; nothing when it stops.
+	sayBehind(now) {
+		const quality = this.stats && this.stats.quality;
+		if (this.voice || !quality || !quality.holds) {
+			this.behindAt = -Infinity;
+			return;
+		}
+		if (now - this.behindAt < BEHIND_MS) return;
+		this.behindAt = now;
+		this.signal(this.sharer, 'behind', {});
 	}
 
 	// Draws the due picture; call once a display frame.
@@ -621,10 +644,17 @@ export class Share {
 		// Why the share ended for good ('' while it runs or retries), and the last failure.
 		this.error = '';
 		this.trouble = '';
+		// Viewer id -> when it last said its computer holds this screen to H.264 (`behind`).
+		this.behind = new Map();
 	}
 
 	get live() {
 		return !!this.stats && this.stats.state === 'live';
+	}
+
+	// The viewers that said `behind` within BEHIND_HOLD_MS of `now`.
+	behindNow(now = performance.now()) {
+		return [...this.behind].filter(([, at]) => now - at < BEHIND_HOLD_MS).map(([id]) => id);
 	}
 
 	// Whether a screen's full layer goes out with stronger compression (engine/ladder.js's
@@ -649,6 +679,7 @@ export class Share {
 	update(now) {
 		const delta = this.tickedAt ? (now - this.tickedAt) / 1000 : 0;
 		this.tickedAt = now;
+		for (const [id, at] of this.behind) if (now - at >= BEHIND_HOLD_MS) this.behind.delete(id);
 		if (this.link) {
 			const quality = this.voice ? undefined
 				: this.auto.tick(delta, this.choice, this.stats);
@@ -709,8 +740,13 @@ export class Share {
 		this.phase = LINKED;
 	}
 
-	// A viewer's signal to this share. An ask it cannot answer is sent to the relay.
+	// A viewer's signal to this share. An ask it cannot answer is sent to the relay. A `behind`
+	// is for the badge, not the engine.
 	onSignal(from, kind, payload) {
+		if (kind === 'behind') {
+			if (!this.voice && this.link) this.behind.set(from, performance.now());
+			return;
+		}
 		if (this.link && (!this.stats || open(this.stats))) {
 			engine.inbound(this.link, from, kind, payload);
 		} else if (kind === 'ask') {
@@ -728,6 +764,7 @@ export class Share {
 		if (this.link) engine.stop(this.link);
 		this.link = 0;
 		this.stats = null;
+		this.behind.clear();
 	}
 
 	stop() {

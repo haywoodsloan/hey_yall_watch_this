@@ -300,16 +300,36 @@ export const lowered = (link) => {
 // to that form only while something wants the layer, so nothing is kept up for it.
 export const request = (link, wanted, below, named = below) => {
 	const forms = !!(link.caps & FORMS), least = Math.max(below || 0, named || 0);
-	if (link.form && !link.fullRefused && !(link.noFull && link.layer) && (wanted || below)) {
-		const most = Math.max(link.form, least);
-		return forms ? most : link.form >= ASK_PLAIN ? 0 : Math.min(most, ASK_FULL);
+	const own = ownRequest(link, wanted, below);
+	if (!own) return 0;
+	if (own.takes) {
+		const most = Math.max(own.form, least);
+		return forms ? most : own.form >= ASK_PLAIN ? 0 : Math.min(most, ASK_FULL);
 	}
-	if (!link.forwarded || !forms) return 0;
-	const resting = plainOnly || attended() ? ASK_STEPPED : 0;
-	const own = link.fullRefused ? 0 : !link.form ? resting
-		: link.form >= ASK_PLAIN ? link.form : 0;
-	const form = Math.max(own, least);
+	const form = Math.max(own.form, least);
 	return form >= ASK_PLAIN ? ASK_IF | form : 0;
+};
+// What a watch's own form puts into its `request`, apart from its viewers': {takes, form} for
+// one that takes the layer while it or a viewer wants it (`takes`, its request a real one) or a
+// forwarded watch of a source with FORMS (naming `form` with ASK_IF), else null (it asks for
+// the world layer whatever its viewers want).
+const ownRequest = (link, wanted, below) => {
+	if (link.form && !link.fullRefused && !(link.noFull && link.layer) && (wanted || below)) {
+		return {takes: true, form: link.form};
+	}
+	if (!link.forwarded || !(link.caps & FORMS)) return null;
+	const resting = plainOnly || attended() ? ASK_STEPPED : 0;
+	return {takes: false, form: link.fullRefused ? 0 : !link.form ? resting
+		: link.form >= ASK_PLAIN ? link.form : 0};
+};
+// Whether this watch's own form, not one its viewers asked for or named, makes its request one
+// for H.264 (asked, or named with ASK_IF): what it tells the sharer with `behind`, for the
+// sharer's badge to name this person (streams.js). A source without FORMS is never asked for
+// H.264, and a watch at form 1 whose request only a viewer raises is not the cause: that viewer
+// tells the sharer itself. It does not ask which codec the share is in.
+export const holds = (link, wanted, below) => {
+	const own = ownRequest(link, wanted, below);
+	return !!own && !!(link.caps & FORMS) && own.form >= ASK_PLAIN;
 };
 // Drops the sound a watch scheduled to play from `at` on: it is moving up to what is live.
 export const cut = (link, at) => {
@@ -742,6 +762,7 @@ export const watch = (url, ticket, options) => {
 // only once the sharer restores it (a new keyframe). One this browser cannot decode stays
 // refused; one its decoder could not keep up with is asked for again in a lower form, and in a
 // higher one each REST_MS once that form's own wait has passed (`rested`), watched or not.
+// It also notes whether its own form `holds` the share to H.264, for the watch's status.
 export const ask = (link, wanted, below, named = below, now = performance.now()) => {
 	rested(link, now);
 	plainWait(link, now);
@@ -749,6 +770,7 @@ export const ask = (link, wanted, below, named = below, now = performance.now())
 		: link.dc && link.dc.readyState === 'open' ? link.dc : null;
 	// The relay takes no ASK_IF: only a forwarder is ever sent one.
 	const made = request(link, wanted, below, named);
+	link.holds = holds(link, wanted, below);
 	const want = out === link.ws && made & ASK_IF ? 0 : made;
 	if (want === link.asked || now - link.askedAt < ASK_MS || !link.accepted
 		|| !(link.caps & LAYERS) || !out) return;

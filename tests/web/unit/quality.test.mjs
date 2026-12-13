@@ -65,3 +65,13 @@ test('a watch\'s quality says its form, and half the frame rate while it skips p
 		assert.equal(seen().rate, 60);
 	}
 });
+
+test('a watch\'s quality says whether its own form holds the share to H.264 while it is live',
+	() => {
+		const link = {role: 'watch', form: 2, state: 'live', holds: true};
+		assert.equal(qualityStatus(link).holds, true);
+		link.state = 'ended';
+		assert.equal(qualityStatus(link).holds, false);
+		Object.assign(link, {state: 'live', holds: false});
+		assert.equal(qualityStatus(link).holds, false);
+	});

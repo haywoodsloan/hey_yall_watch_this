@@ -129,6 +129,17 @@ export class Room {
 			.map((member) => member.name);
 	}
 
+	// The names of the other members here whose computers said lately that they cannot keep up
+	// with AV1 (a screen share's `behind`, streams.js), in roster order, leaving out those
+	// `plainFor` names: the badge's note names them apart.
+	get behindFor() {
+		const screen = this.streams && this.streams.shares.get('screen');
+		if (!screen) return [];
+		const behind = screen.behindNow();
+		return this.others().filter((member) => !member.away && !member.no_av1
+			&& behind.includes(member.id)).map((member) => member.name);
+	}
+
 	others() {
 		return [...this.members.values()].filter((member) => member.id !== this.me);
 	}

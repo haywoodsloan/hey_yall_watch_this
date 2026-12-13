@@ -17,8 +17,9 @@ export const readLadder = (ladder) =>
 // (`slow`), whether stronger compression broke for this share, whether the plan is plain only
 // for a viewer that asked (`plain`) and its temporal `layers`. A watch adds its `form`
 // (watch.js), the forms it fell to (`behind`), the pictures it skipped, what its page gets less
-// than it could (watch.js's `lowered`), and the height of the world layer's picture it gets
-// (`small`, watch.js's `smallHeight`).
+// than it could (watch.js's `lowered`), whether its own form holds the share to H.264 (`holds`,
+// watch.js's `holds`, as its last `ask` found while it was live), and the height of the world
+// layer's picture it gets (`small`, watch.js's `smallHeight`).
 export const qualityStatus = (link) => {
 	const sharing = link.role === 'share', plan = sharing ? link.plan : null;
 	const lost = sharing ? (link.fullLost || 0) + (link.directLost || 0) : 0;
@@ -34,7 +35,8 @@ export const qualityStatus = (link) => {
 	const halved = (link.form === 3 || !link.form) && link.layer === 1 && link.layered;
 	return Object.assign(status, {rate: halved ? Math.round((link.rate || 0) / 2) : link.rate || 0,
 		form: link.form, behind: [...(link.behind || [])], skipped: link.skipped || 0,
-		lowered: lowered(link), small: smallHeight(link)});
+		lowered: lowered(link), holds: link.state === 'live' && !!link.holds,
+		small: smallHeight(link)});
 };
 // Hands a worker's relay-wire message to the direct viewers (direct.js's `fanout`), then
 // counts a share's full-layer picture that every direct full-screen viewer fell behind for: the

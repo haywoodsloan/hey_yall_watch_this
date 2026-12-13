@@ -41,7 +41,8 @@ talk, and share a screen of their own.
   share, and the choice is remembered. Its switch is in Settings, under Streaming. While a
   viewer whose browser cannot play AV1 watches large, the large picture goes out in H.264, and
   a viewer's computer that cannot keep up steps down (H.264, then half the frame rate, then the
-  smaller picture) and says so.
+  smaller picture) and says so. The person sharing is told who their screen goes out in H.264
+  for.
 - **Private.** Pictures and sound are encrypted in the browser. The server passes sealed
   bytes along and cannot watch or listen.
 

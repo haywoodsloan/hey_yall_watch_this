@@ -686,6 +686,24 @@ class SignalingTest(RoomsTestCase):
         self.ann.send(forward(1, 3, [2, 2]))
         self.assertEqual(self.ann.last("error")["reason"], "invalid_media_signal")
 
+    def test_a_viewer_tells_only_the_sharer_it_is_behind(self) -> None:
+        self.share(self.ann)
+        self.bo.send(signal(1, 1, "behind"))
+        self.assertEqual(self.ann.last("media_signal"), {**signal(1, 1, "behind"), "from": 2})
+        # Not to a forwarder it was named, nor from the sharer: dropped, and no error.
+        self.ann.send(forward(1, 3, [2]))
+        self.bo.clear()
+        self.cy.send(signal(1, 2, "behind"))
+        self.ann.send(signal(1, 2, "behind"))
+        self.assertEqual(self.bo.count("media_signal"), 0)
+        self.assertEqual(self.cy.count("error") + self.ann.count("error"), 0)
+        # It takes no other keys.
+        self.bo.send({**signal(1, 1, "behind"), "blind": True})
+        self.assertEqual(self.bo.last("error")["reason"], "invalid_media_signal")
+        self.bo.clear()
+        self.bo.send({**signal(1, 1, "behind"), "via": [3]})
+        self.assertEqual(self.bo.last("error")["reason"], "invalid_media_signal")
+
     def test_a_departure_forgets_the_forwarders(self) -> None:
         self.share(self.ann)
         self.ann.send(forward(1, 3, [2]))

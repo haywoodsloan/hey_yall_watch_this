@@ -111,7 +111,7 @@ class Person {
 				this[kind] && this[kind].watcher.relayed));
 			this.lowered.show(member.name, this.screen && this.screen.watcher.lowered);
 		}
-		this.plain.show(me && room.plainSent, room.plainFor);
+		this.plain.show(me && room.plainSent, room.plainFor, room.behindFor);
 		const notes = [];
 		if (member.away) notes.push('Reconnecting…');
 		else if (!screen && !mic) notes.push(me ? 'Not sharing anything' : 'Watching');
