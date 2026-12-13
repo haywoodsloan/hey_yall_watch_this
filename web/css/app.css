@@ -581,6 +581,16 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .person-end { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
 .person-warnings { display: flex; align-items: center; gap: 4px; }
 .person-warnings:not(:has(> :not([hidden]))) { display: none; }
+/* A hairline, the toolbar divider's colour, sets the warnings apart from the tags after them:
+   8 px from the last warning and 8 px from the first tag. None before an empty tags box. */
+.person-warnings::after {
+	content: '';
+	width: 1px;
+	height: 16px;
+	margin: 0 2px 0 4px;
+	background: #4a5263;
+}
+.person-warnings:has(+ .person-tags:empty)::after { display: none; }
 .person-tags:empty { display: none; }
 .person-tags { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 /* A tag's icon sits in the middle of the row, level with the warnings, not on a line of text. */

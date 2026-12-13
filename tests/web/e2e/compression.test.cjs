@@ -589,7 +589,9 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 		await showing(ben.page, 'av01', 30000);
 		assert.equal((await form(ben.page)).form, 1);
 		assert.ok(await pictured(ben.page, 'Ana'));
-		assert.deepEqual(await plainBadges(ana.page), []);
+		// The page redraws twice a second, so the badge goes a moment after the plan does.
+		await ana.page.waitForFunction(() => !document.querySelector('.plain-badge:not([hidden])'),
+			null, {timeout: 5000});
 		await ana.page.waitForFunction(() => !window.__hywtTest.room().behindFor.length, null,
 			{timeout: 20000});
 	});
