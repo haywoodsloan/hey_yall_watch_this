@@ -241,8 +241,10 @@ between rooms.
   (a background tab, or a window the browser reports as minimized or covered), or in the five
   seconds after it is visible again or after the person comes back to it, do not count: nobody
   sees a hidden page's pictures. A step-down made while the window had no focus is tried again
-  at once when the person comes back; one made while they were at it is not ([what viewers
-  get](#stronger-compression)).
+  at once when the person comes back; one made while they were at it is not. Only a person at
+  the window can take a share from AV1 to H.264: out of focus, a watch behind on it rests on the
+  world layer instead, and a hidden or unfocused page climbs from there straight back to AV1
+  ([what viewers get](#stronger-compression)).
 - **One connection per pair** (`peers.js`). Two members share a single WebRTC connection
   (direct, or through the server's TURN server when no direct route is found), whatever
   passes between them: each stream one takes from the other,
@@ -275,9 +277,10 @@ between rooms.
   2 or 3, to a forwarder only; `request` in `watch.js`): its forwarder raises its own request to
   the highest form named (`namedBelow`), but only while it or a viewer wants the layer, so a
   viewer that cannot decode AV1 is sent H.264 the moment its branch carries the large picture,
-  and nothing is kept up once nobody watches it. One resting at form 0 names 3 and decodes what
-  it is sent as at form 3 rather than show nothing new; it is never moved for its form, which
-  is the tree's to plan (a watch moving itself would circle the forwarders).
+  and nothing is kept up once nobody watches it. One resting at form 0 names 3 (nothing of its
+  own while its page is not attended and can decode AV1: below) and decodes what it is sent as at
+  form 3 rather than show nothing new; it is never moved for its form, which is the tree's to
+  plan (a watch moving itself would circle the forwarders).
 - **One upload per person** (`capacity.js`). Everything a page sends leaves by one uplink:
   its own screen and voice, and each stream it passes on. So the upload is measured once,
   for the page, as what all its links sent together in a second when the viewers of one of
@@ -369,9 +372,9 @@ sends are what they are without it.
   | Form | The full layer it gets | Taken when |
   | --- | --- | --- |
   | 1 | As sent | The start |
-  | 2 | H.264, same size and rate (asks 2) | The browser cannot decode AV1, or its decoder fell behind on it |
+  | 2 | H.264, same size and rate (asks 2) | The browser cannot decode AV1, or its decoder fell behind on it while the page was attended |
   | 3 | H.264 at half the frame rate (asks 3) | Its decoder fell behind in H.264 |
-  | 0 | None: the world layer, for a rest | It fell behind at form 3, or a source cannot give H.264 |
+  | 0 | None: the world layer, for a rest | It fell behind at form 3, or at form 1 while the page was not attended, or a source cannot give H.264 |
 
   The page asks once at load whether the browser decodes AV1 (`engine/index.js`), and a
   configuration's `isConfigSupported` answer can say so too; one that does not never asks for
@@ -387,8 +390,9 @@ sends are what they are without it.
   forwarder that asked only for a viewer keeps its own form and the AV1 it decodes.
 
   A watch steps back up one form (0, 3, 2, 1) once REST_MS (30 seconds) has passed since its
-  last step either way, and only into a form whose own wait has passed since the watch last
-  fell out of it (`wait` and `tryAt`, one per form, in `watch.js`). A form's wait is 30
+  last step either way (from 0 straight to 1 while the page is not attended: below), and only
+  into a form whose own wait has passed since the watch last fell out of it (`wait` and `tryAt`,
+  one per form, in `watch.js`). A form's wait is 30
   seconds; one that fails again within two minutes (`HELD_MS`) of being stepped back into
   doubles it (60, 120, 240 seconds, then every five minutes, `REST_MOST_MS`), and one that
   held for longer before it fell starts again at 30 seconds. What one form learned is kept
@@ -407,8 +411,24 @@ sends are what they are without it.
   browser may be saving resources for a window nobody is at, unless the form it left is
   already proven; the watch keeps the best form it left in unsure step-downs since the last
   return (`returnForm`). A proven mark lapses once the form held: a step-down out of a form that
-  was not a failed retry (stepped into and left within `HELD_MS`) clears its mark first. A
-  return is the page going from not attended to attended: focus gained while shown, or shown
+  was not a failed retry (stepped into and left within `HELD_MS`) clears its mark first.
+
+  While any viewer asks for form 2 or 3 the sharer sends the full layer to everyone in H.264,
+  at about twice the bits, so only a person at the window may begin asking for one. A watch at
+  form 1 whose page is not attended steps down for falling behind to form 0 instead of 2 or 3
+  (`slowDecode`), whatever the full layer's codec is then: the world layer costs nobody else
+  anything, and a share in H.264 anyway can turn to AV1 later, where a request left standing
+  would hold it back. It is still a
+  step-down for falling behind, unsure where form 1 is not proven (its return form is 1); where
+  form 1 is proven, its return form is the form the step would otherwise have gone to (2 from
+  AV1, 3 from H.264), unless it has a better one, so a person who comes back goes at once to the
+  H.264 form this computer needs without falling behind again first. A page that is not attended
+  and can decode AV1 climbs from form 0 straight to 1 once its rest and form 1's own wait have
+  passed, never to 3 (`rested`), and a forwarded watch of one names no form of its own while it
+  rests (`request`). A watch already at 2 or 3 began asking while someone was at the window, and
+  steps and climbs as usual; so does one in a browser that cannot decode AV1 (`plainOnly`).
+
+  A return is the page going from not attended to attended: focus gained while shown, or shown
   again while focused. Shown again without focus (a covered window on a second monitor
   uncovered) is none. On a return every watch's slow pictures are forgotten, and each with a
   return form better than the one it is at goes to it at once, never above its top form and
@@ -940,7 +960,9 @@ code. None of the game's UI came across.
   cannot keep up steps through, their per-form waits and climb back, a hidden page not being
   judged while a visible one without focus is, a return trying again only a step-down made out
   of focus (once, no higher than the form it left, and not a form proven too much unless it
-  has since held), the grace after a return (and nothing for a watch lowered for its browser),
+  has since held), a page that is not attended never beginning to ask for H.264 (resting
+  on the world layer instead, with the H.264 form a proven step needs as its return form,
+  climbing from there straight to AV1, and naming no form to a forwarder), the grace after a return (and nothing for a watch lowered for its browser),
   the world layer's bits, codecs, and box, when a full layer repeats it, the floor quality
   stepping stops at, the watched clock a failed retry is measured on, "Try again
   now" taking a watch to its top form, what the viewer's badge says of each (`lowered`), the requests a watch makes and the ones a
@@ -997,8 +1019,9 @@ code. None of the game's UI came across.
   sharer or another viewer), the sharer's own tile badge and people chip, the tile note's "Try
   again now" reached by keyboard and the chip note's clicked to go back to AV1 at
   once (a browser that cannot decode AV1 is offered no button), a viewer with its window out of
-  focus still stepping down while a hidden one does not, focus coming back restoring that
-  watch at once, a step-down made in focus staying through blur and focus and through hide and
+  focus still stepping down on AV1, but to 720p with the share staying AV1 (no H.264 plan,
+  badge, or toast for the sharer), while a hidden one does not step down, focus coming back
+  restoring that watch to AV1 at once, a step-down made in focus staying through blur and focus and through hide and
   show with "Try again now" still restoring it, a small tile's picture at 1280x720 for a 720p
   or larger choice and 960x540 for a 540p one, following the choice during a share on
   Chromium's own fake screen (read in the worker and grabbed by the page), a sharer that cannot encode it sharing as before with its

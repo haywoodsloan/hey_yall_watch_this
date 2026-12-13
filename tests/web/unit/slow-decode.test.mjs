@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
 
 import {
-	ASK_IF, ASK_STEPPED, DROPPABLE, FORMS, FULL, KEY, LAYERS, links,
+	ASK_IF, ASK_PLAIN, ASK_STEPPED, DROPPABLE, FORMS, FULL, KEY, LAYERS, links,
 } from '../../../web/js/engine/state.js';
 import {
 	HELD_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES, WATCHED_GRACE_MS, ask,
@@ -199,11 +199,11 @@ test('a hidden page is not judged, nor just after it is visible again', () => {
 	pageWatched(false);
 	pageWatched(true, performance.now() - WATCHED_GRACE_MS);
 	assert.equal(strained().form, 2, 'after the grace: counted');
-	// Climbing goes on while the page is hidden.
+	// Climbing goes on while the page is hidden, from the world layer straight to AV1.
 	pageWatched(false);
 	const resting = watchLink({form: 0, upAt: 1});
 	rested(resting, 1);
-	assert.equal(resting.form, 3);
+	assert.equal(resting.form, 1);
 	delete globalThis.__hywtMediaDecodeQueue;
 	delete globalThis.EncodedVideoChunk;
 });
@@ -258,7 +258,8 @@ test('a step-down while the person is at the window is not retried when they com
 });
 
 test('a step-down while the window is out of focus is retried once on focus, no higher', () => {
-	// On AV1: H.264 while out of focus, then AV1 again at once when focus comes back.
+	// On AV1: the world layer while out of focus, never H.264 for everyone, then AV1 again at once
+	// when focus comes back.
 	const strong = listed(watchLink());
 	// On H.264: half the rate while at the window (proven), then the world layer while out of
 	// focus, which a return takes back to half the rate and no higher.
@@ -268,7 +269,7 @@ test('a step-down while the window is out of focus is retried once on focus, no 
 	pageFocused(false, now + SECOND);
 	now = fallBehind(strong, now + 2 * SECOND);
 	now = fallBehind(plain, now + 100);
-	assert.deepEqual([strong.form, plain.form], [2, 0]);
+	assert.deepEqual([strong.form, plain.form], [0, 0]);
 	assert.deepEqual([strong.returnForm, plain.returnForm], [1, 3]);
 	assert.deepEqual([strong.proven[1], plain.proven[3]], [false, false]);
 	plain.slowAt = [now];
@@ -286,16 +287,22 @@ test('a step-down while the window is out of focus is retried once on focus, no 
 });
 
 test('two unsure step-downs go back to the first form left', () => {
+	// At the window, AV1 to H.264; then out of focus, where a watch already asking for H.264 is
+	// stepped as usual.
 	const link = listed(watchLink());
-	pageFocused(false, 0);
-	let now = fallBehind(link, SECOND);
+	let now = fallBehind(link, 0);
+	assert.equal(link.form, 2);
+	Object.assign(link, {codec: 'avc1', strongIn: false, plainIn: true});
+	pageFocused(false, now + SECOND);
+	now = fallBehind(link, now + 2 * SECOND);
+	assert.deepEqual([link.form, link.returnForm], [3, 2]);
 	now = fallBehind(link, now + 100);
-	assert.deepEqual([link.form, link.returnForm], [3, 1]);
+	assert.deepEqual([link.form, link.returnForm], [0, 2]);
 	pageFocused(true, now + SECOND);
-	assert.equal(link.form, 1);
+	assert.equal(link.form, 2);
 });
 
-test('a proven form left again out of focus soon after its retry is not tried on return', () => {
+test('a proven form left again out of focus soon after its retry is not tried, H.264 is', () => {
 	const link = listed(watchLink());
 	let now = fallBehind(link, 0);
 	// Back at AV1 by the usual timing, then out of focus and behind again within HELD_MS.
@@ -303,10 +310,11 @@ test('a proven form left again out of focus soon after its retry is not tried on
 	rested(link, now);
 	pageFocused(false, now + SECOND);
 	now = fallBehind(link, now + MINUTE);
-	assert.deepEqual([link.form, link.proven[1], link.returnForm], [2, true, -1]);
+	// The world layer, not H.264 for everyone; the return takes it to the H.264 it needs.
+	assert.deepEqual([link.form, link.proven[1], link.returnForm], [0, true, 2]);
 	assert.equal(link.tryAt[1] - now, 2 * REST_MS, 'a retry that failed');
 	pageFocused(true, now + SECOND);
-	assert.deepEqual([link.form, link.climbed], [2, false]);
+	assert.deepEqual([link.form, link.climbed, link.returnForm], [2, true, -1]);
 });
 
 test('a proven mark lapses once that form held', () => {
@@ -318,7 +326,7 @@ test('a proven mark lapses once that form held', () => {
 	// unsure again, so it is tried on the return.
 	pageFocused(false, now + HELD_MS);
 	now = fallBehind(link, now + HELD_MS + SECOND);
-	assert.deepEqual([link.form, link.proven[1], link.returnForm], [2, false, 1]);
+	assert.deepEqual([link.form, link.proven[1], link.returnForm], [0, false, 1]);
 	pageFocused(true, now + SECOND);
 	assert.equal(link.form, 1);
 });
@@ -330,10 +338,127 @@ test('a window shown again without focus is no return', () => {
 	link.slowAt = [now];
 	pageWatched(false, now + SECOND);
 	pageWatched(true, now + MINUTE);
-	assert.deepEqual([link.form, link.returnForm, link.slowAt], [2, 1, []]);
+	assert.deepEqual([link.form, link.returnForm, link.slowAt], [0, 1, []]);
 	now = now + 2 * MINUTE;
 	pageFocused(true, now);
 	assert.equal(link.form, 1);
+});
+
+test('out of focus, a watch behind on AV1 rests on the world layer, not H.264 for everyone', () => {
+	// Hidden, it is not judged at all.
+	pageWatched(false, 0);
+	assert.equal(judged(MINUTE), false);
+	pageWatched(true, MINUTE);
+	pageFocused(false, MINUTE);
+	// Unproven: the world layer, and AV1 again at once on the return.
+	const strong = listed(watchLink());
+	let now = fallBehind(strong, 2 * MINUTE);
+	assert.deepEqual([strong.form, strong.returnForm, strong.behind], [0, 1, [0]]);
+	assert.equal(request(strong, true, 0), 0, 'it asks for nothing but the world layer');
+	pageFocused(true, now + SECOND);
+	assert.deepEqual([strong.form, strong.upAt, strong.returnForm], [1, 0, -1]);
+	// Proven too much at the window, then retried and behind again out of focus: the world layer
+	// still, and the return goes straight to the H.264 this computer needs.
+	now = fallBehind(strong, now + MINUTE);
+	assert.deepEqual([strong.form, strong.proven[1]], [2, true]);
+	now = strong.tryAt[1];
+	rested(strong, now);
+	pageFocused(false, now + SECOND);
+	now = fallBehind(strong, now + 2 * SECOND);
+	assert.deepEqual([strong.form, strong.returnForm], [0, 2]);
+	pageFocused(true, now + SECOND);
+	assert.deepEqual([strong.form, strong.upAt, strong.returnForm],
+		[2, now + SECOND + REST_MS, -1]);
+});
+
+test('out of focus, a share someone else holds to H.264 is not held there by this watch', () => {
+	pageFocused(false, 0);
+	const held = {codec: 'avc1', strongIn: false, plainIn: true};
+	const unsure = listed(watchLink(held));
+	let now = fallBehind(unsure, SECOND);
+	assert.deepEqual([unsure.form, unsure.returnForm], [0, 1]);
+	pageFocused(true, now + SECOND);
+	assert.equal(unsure.form, 1);
+	// Proven at the window (1 to 3 there), then behind again out of focus soon after its retry.
+	const proven = listed(watchLink(held));
+	now = fallBehind(proven, now + 2 * SECOND);
+	assert.deepEqual([proven.form, proven.proven[1]], [3, true]);
+	while (proven.form !== 1) rested(proven, now = proven.upAt);
+	pageFocused(false, now + SECOND);
+	now = fallBehind(proven, now + 2 * SECOND);
+	assert.deepEqual([proven.form, proven.returnForm], [0, 3]);
+	pageFocused(true, now + SECOND);
+	assert.equal(proven.form, 3);
+});
+
+test('at the window, or asking for H.264 already, a watch steps down as usual', () => {
+	// Attended on AV1: H.264, which everyone then gets.
+	const strong = watchLink();
+	fallBehind(strong, 0);
+	assert.equal(strong.form, 2);
+	pageFocused(false, SECOND);
+	// Out of focus at form 2: 3, then 0.
+	const two = watchLink({form: 2, codec: 'avc1', strongIn: false, plainIn: true});
+	let now = fallBehind(two, 2 * SECOND);
+	assert.equal(two.form, 3);
+	fallBehind(two, now + 100);
+	assert.equal(two.form, 0);
+	// Out of focus on a share in H.264 anyway: the world layer too, so nothing it asks for can
+	// hold the share back should it turn to AV1. Proven at the window first, its return form is
+	// the half rate it would have gone to.
+	const plain = watchLink({codec: 'avc1', strongIn: false});
+	now = fallBehind(plain, 3 * SECOND);
+	assert.deepEqual([plain.form, plain.returnForm], [0, 1]);
+	pageFocused(true, now + SECOND);
+	const slow = watchLink({codec: 'avc1', strongIn: false});
+	now = fallBehind(slow, now + 10 * SECOND);
+	assert.deepEqual([slow.form, slow.proven[1]], [3, true]);
+	while (slow.form !== 1) rested(slow, now = Math.max(slow.upAt, slow.tryAt[slow.form - 1]));
+	pageFocused(false, now + SECOND);
+	now = fallBehind(slow, now + 2 * SECOND);
+	assert.deepEqual([slow.form, slow.returnForm], [0, 3]);
+	// A browser that cannot decode AV1 steps 2 to 3 to 0 whether attended or not.
+	setPlainOnly(true);
+	for (const focus of [true, false]) {
+		pageFocused(focus, now + SECOND);
+		const only = watchLink({codec: 'avc1', strongIn: false, plainIn: true});
+		now = fallBehind(only, now + 10 * SECOND);
+		assert.equal(only.form, 3);
+		now = fallBehind(only, now + 100);
+		assert.equal(only.form, 0);
+	}
+});
+
+test('not attended, a watch resting on the world layer climbs straight to AV1', () => {
+	const resting = (more) => watchLink({form: 0, upAt: 10, ...more});
+	for (const away of [() => pageFocused(false, 0), () => pageWatched(false, 0)]) {
+		resetForms();
+		away();
+		const link = resting();
+		rested(link, 9);
+		assert.equal(link.form, 0, 'still resting');
+		rested(link, 10);
+		assert.deepEqual([link.form, link.climbed, link.upAt], [1, true, 0]);
+		// Form 1's own wait still counts: it waits for that, never going to H.264 meanwhile.
+		const waiting = resting({tryAt: [0, 100, 0, 0]});
+		rested(waiting, 10);
+		assert.equal(waiting.form, 0);
+		rested(waiting, 99);
+		assert.equal(waiting.form, 0);
+		rested(waiting, 100);
+		assert.equal(waiting.form, 1);
+	}
+	// Attended, it climbs one form as before.
+	resetForms();
+	const link = resting();
+	rested(link, 10);
+	assert.equal(link.form, 3);
+	// A browser that cannot decode AV1 climbs as before whether attended or not.
+	setPlainOnly(true);
+	pageFocused(false, 0);
+	const only = resting();
+	rested(only, 10);
+	assert.equal(only.form, 3);
 });
 
 test('climbing back, or trying again now, forgets the return form', () => {
@@ -348,13 +473,16 @@ test('climbing back, or trying again now, forgets the return form', () => {
 	assert.equal(link.returnForm, 1);
 	assert.equal(restore(link, now + SECOND), true);
 	assert.equal(link.returnForm, -1);
-	// A climb short of the return form keeps it.
-	now = fallBehind(link, now + HELD_MS + 2 * SECOND);
-	now = fallBehind(link, now + 100);
-	now = fallBehind(link, now + 100);
-	assert.deepEqual([link.form, link.returnForm], [0, 1]);
-	rested(link, now + REST_MS);
-	assert.deepEqual([link.form, link.returnForm], [3, 1]);
+	// A climb short of the return form keeps it: a browser that cannot decode AV1 climbs from 0
+	// to 3 out of focus as at the window (one that can climbs straight to 1).
+	setPlainOnly(true);
+	const only = listed(watchLink({codec: 'avc1', strongIn: false, plainIn: true}));
+	now = fallBehind(only, now + 100);
+	assert.deepEqual([only.form, only.returnForm], [3, 2]);
+	now = fallBehind(only, now + 100);
+	assert.deepEqual([only.form, only.returnForm], [0, 2]);
+	rested(only, only.upAt);
+	assert.deepEqual([only.form, only.returnForm], [3, 2]);
 });
 
 test('a return leaves a full layer refused for good, and a lowering the browser caused', () => {
@@ -374,9 +502,7 @@ test('a return leaves a full layer refused for good, and a lowering the browser 
 	pageFocused(false, 3 * MINUTE);
 	fallBehind(plain, 3 * MINUTE + SECOND);
 	setPlainOnly(true);
-	assert.equal(plain.form, 2);
-	fallBehind(plain, 4 * MINUTE);
-	assert.deepEqual([plain.form, plain.returnForm], [3, 1]);
+	assert.deepEqual([plain.form, plain.returnForm], [0, 1]);
 	pageFocused(true, 5 * MINUTE);
 	assert.deepEqual([plain.form, plain.upAt], [2, 0]);
 });
@@ -523,6 +649,23 @@ test('a forwarded watch names the form it takes without asking for the full laye
 	assert.equal(request(watchLink({forwarded: true, form: 2, caps: LAYERS}), false, 0), 0);
 	setPlainOnly(true);
 	assert.equal(request(watchLink({forwarded: true}), false, 0), ASK_IF | 2);
+});
+
+test('a forwarded watch resting while not attended names no form of its own', () => {
+	const link = watchLink({forwarded: true, form: 0});
+	assert.equal(request(link, false, 0), ASK_IF | ASK_STEPPED);
+	for (const away of [() => pageFocused(false, 0), () => pageWatched(false, 0)]) {
+		resetForms();
+		away();
+		assert.equal(request(link, false, 0), 0);
+		assert.equal(request(link, true, 0), 0);
+		// Its viewers' requests and named forms still pass through.
+		assert.equal(request(link, false, 0, ASK_PLAIN), ASK_IF | ASK_PLAIN);
+		assert.equal(request(link, true, ASK_STEPPED), ASK_IF | ASK_STEPPED);
+	}
+	// A browser that cannot decode AV1 names 3 while it rests, attended or not.
+	setPlainOnly(true);
+	assert.equal(request(link, false, 0), ASK_IF | ASK_STEPPED);
 });
 
 test('a request that only names a form is sent to a forwarder, never the relay', () => {

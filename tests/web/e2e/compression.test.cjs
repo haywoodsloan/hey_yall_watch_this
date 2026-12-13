@@ -615,20 +615,40 @@ const recovered = (page) => page.waitForFunction(() => {
 		&& !document.querySelector('.lowered-badge:not([hidden])');
 }, null, {timeout: 30000});
 
-scene('out of focus, a viewer steps down, and is back at its best at once when focus returns',
+// Notes on the sharer's page, every 50 ms from now on, each codec its full layer's plan names
+// and whether her "H.264" badge shows, in `__hywtPlans`.
+const watchPlans = (page) => page.evaluate(() => {
+	window.__hywtPlans = {codecs: [], badge: false};
+	setInterval(() => {
+		const share = window.__hywtTest.room().streams.shares.get('screen');
+		const codec = share && share.stats ? share.stats.quality.codec : '';
+		const plans = window.__hywtPlans;
+		if (codec && !plans.codecs.includes(codec)) plans.codecs.push(codec);
+		if (document.querySelector('.plain-badge:not([hidden])')) plans.badge = true;
+	}, 50);
+});
+
+scene('out of focus, a viewer behind on AV1 rests on 720p, and is back on AV1 when focus returns',
 	async () => {
-		const {ben} = await sharing({quality: '720p · 60 fps'});
-		await showing(ben.page, 'avc1', 30000);
+		const {ana, ben} = await sharing({ready: (page) => strongly(page, true),
+			quality: '720p · 60 fps'});
+		await showing(ben.page, 'av01', 30000);
+		await noting(ana.page);
+		await watchPlans(ana.page);
 		// Shown, with its window in the background (another window on another monitor has
-		// focus): judged all the same, so falling behind on H.264 halves the rate.
+		// focus): judged all the same, but falling behind on AV1 there takes it to the world
+		// layer, which costs nobody anything, never H.264 for everyone.
 		await focus(ben.page, false);
-		await strain(ben.page, 3);
-		await lowering(ben.page, 'Half rate');
+		await strain(ben.page, 0);
+		await lowering(ben.page, '720p');
+		await sleep(2000);
+		assert.equal((await ladder(ben.page)).form, 0);
 		// The browser may have been saving work for a window nobody was at: focus back, and the
-		// watch is at its best form at once, without the button, and the badge and chip go.
+		// watch is at AV1 at once, without the button, and the badge and chip go.
 		await focus(ben.page, true);
 		assert.equal((await ladder(ben.page)).form, 1);
 		await recovered(ben.page);
+		await showing(ben.page, 'av01', 30000);
 		// A decoder that looks full while the page is hidden steps nothing down, and counts no
 		// slow picture for later.
 		await visible(ben.page, false);
@@ -641,6 +661,12 @@ scene('out of focus, a viewer steps down, and is back at its best at once when f
 		assert.deepEqual(await ladder(ben.page), {form: 1, slow: 0});
 		assert.deepEqual(await loweredBadges(ben.page), []);
 		assert.ok(await pictured(ben.page, 'Ana'));
+		// The sharer's share was AV1 throughout: no H.264 plan, badge, or toast.
+		assert.deepEqual(await ana.page.evaluate(() => window.__hywtPlans),
+			{codecs: ['av01'], badge: false});
+		assert.deepEqual(await plainBadges(ana.page), []);
+		assert.equal((await notes(ana.page)).filter((text) => text === PLAIN_NOTE).length, 0);
+		assert.equal((await sent(ana.page)).codec, 'av01');
 	});
 
 scene('a viewer that stepped down at its window stays down when the person comes back',

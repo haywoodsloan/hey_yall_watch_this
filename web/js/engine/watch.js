@@ -24,13 +24,14 @@ export const STALE_MS = 3000;
 // picture, half the frame rate (ASK_STEPPED); 0, not at all, the world layer for a rest.
 // A decoder that cannot keep up with the full layer (SLOW_TIMES full-layer pictures within
 // SLOW_MS that find its queue full) steps down: from a strong layer in AV1 to 2, else to 3, and
-// from 3 to 0, or straight to 0 from a source that does not offer FORMS. A watch climbs back one
-// form (0, 3, 2, 1) every REST_MS after its last fall, but never into a form sooner than that
-// form's own wait (`wait`, `tryAt`) after it last fell out of it. A form's wait is REST_MS; a form
-// that fails again within HELD_MS of being stepped up into doubles its wait, up to REST_MOST_MS,
-// and one that held longer than HELD_MS before it fell starts again at REST_MS. So a slide from 1
-// to 0 in one busy moment is back at the top about three rests later, and nothing learned from
-// falling behind lasts for good.
+// from 3 to 0, or straight to 0 from a source that does not offer FORMS (and from 1 while the
+// page is not attended: below). A watch climbs back one form (0, 3, 2, 1) every REST_MS after
+// its last fall (from 0 straight to 1 while not attended: below), but never into a form sooner
+// than that form's own wait (`wait`, `tryAt`) after it last fell out of it. A form's wait is
+// REST_MS; a form that fails again within HELD_MS of being stepped up into doubles its wait, up
+// to REST_MOST_MS, and one that held longer than HELD_MS before it fell starts again at REST_MS.
+// So a slide from 1 to 0 in one busy moment is back at the top about three rests later, and
+// nothing learned from falling behind lasts for good.
 export const SLOW_TIMES = 3, SLOW_MS = 10000, REST_MS = 30000, REST_MOST_MS = 300000;
 export const HELD_MS = 120000;
 // Which slow pictures count, and which step-downs are tried again when the person comes back.
@@ -49,6 +50,19 @@ export const HELD_MS = 120000;
 // watch keeps the best form it left in unsure step-downs since the last return (`returnForm`).
 // A proven mark lapses once that form held: a step-down out of a form that was not a failed
 // retry (climbed into and left within HELD_MS of watched time) clears the form's mark first.
+//
+// While any viewer asks for form 2 or 3 the sharer sends the full layer to everyone in H.264,
+// at about twice the bits, so only a person at the window may begin asking for one. A page
+// that is not attended steps down from form 1 to 0, the world layer, which costs nobody else
+// anything, instead of to 2 or 3, whatever the full layer's codec is then: a share in H.264
+// anyway can turn to AV1 later, and a request left standing would hold it back. Where form 1
+// is proven its return form is the form the step would otherwise have gone to (2 from AV1,
+// else 3, unless it already has a better one), so a person who comes back is taken at once to
+// the H.264 form this computer needs. A page that is not attended and can decode AV1 also
+// climbs from 0 straight to 1 (`rested`), and a forwarded watch of one names no form of its
+// own while it rests (`request`). A watch already at 2 or 3 began asking while someone was at
+// the window, and steps and climbs as usual; so does a page that cannot decode AV1
+// (`plainOnly`).
 //
 // A return is the page becoming attended again: focus gained while shown, or shown again while
 // focused. Shown without focus (a covered window on another monitor uncovered) is no return.
@@ -185,24 +199,34 @@ export const stepDown = (link, form, now, behind) => {
 	if (behind && !link.behind.includes(form)) link.behind.push(form);
 };
 // Counts a full-layer picture the decoder had no room for at `now`; true when the watch stepped
-// down for it.
+// down for it. The step is the usual one (1 to 2 on AV1, else 1 to 3; 2 to 3; 3 to 0; to 0 from
+// a source without FORMS), except that a watch at form 1 whose page is not attended goes to 0
+// instead (above), and its return form is the usual step's where `stepDown` left none better.
 export const slowDecode = (link, now) => {
 	const times = (link.slowAt || []).filter((at) => now - at < SLOW_MS);
 	times.push(now);
 	link.slowAt = times;
 	if (times.length < SLOW_TIMES || link.fullRefused || !link.form) return false;
 	const forms = !!(link.caps & FORMS);
-	if (link.form === 1 && forms && strongCodec(link)) stepDown(link, 2, now, true);
-	else stepDown(link, forms && link.form !== 3 ? 3 : 0, now, true);
+	const usual = link.form === 1 && forms && strongCodec(link) ? 2
+		: forms && link.form !== 3 ? 3 : 0;
+	const spared = !!usual && link.form === 1 && !attended();
+	stepDown(link, spared ? 0 : usual, now, true);
+	if (spared && (!(link.returnForm >= 0) || better(usual, link.returnForm))) {
+		link.returnForm = usual;
+	}
 	return true;
 };
 // Steps a watch up one form once its rest has passed by `now` and the form above has waited
 // long enough: 0 to 3 (to 1 from a source without FORMS), 3 to 2, 2 to 1, never past `topForm`.
-// Nothing is due at the top. Climbing goes on whether the page is watched or not.
+// Nothing is due at the top. Climbing goes on whether the page is watched or not, but a page
+// that is not attended and can decode AV1 climbs from 0 straight to 1, once form 1's own wait
+// allows, never into H.264 (above).
 export const rested = (link, now) => {
 	const top = topForm();
 	if (link.form === top || !link.upAt || now < link.upAt) return;
-	const next = Math.max(link.form === 0 ? (link.caps & FORMS ? 3 : 1) : link.form - 1, top);
+	const next = link.form === 0 && !plainOnly && !attended() ? top
+		: Math.max(link.form === 0 ? (link.caps & FORMS ? 3 : 1) : link.form - 1, top);
 	if (now < (link.tryAt[next] || 0)) return;
 	link.form = next;
 	link.climbed = true;
@@ -271,8 +295,9 @@ export const lowered = (link) => {
 // without FORMS is asked at most for the full layer as sent, and by a watch taking a plain codec
 // not at all. Any other watch asks for the world layer, but a forwarded one, which is sent the
 // full layer whenever another in its branch wants it, names the form it and its viewers could
-// take (ASK_IF; 3 while it rests) without asking for the layer: its source turns its own
-// request to that form only while something wants the layer, so nothing is kept up for it.
+// take (ASK_IF; 3 while it rests, but nothing of its own while it rests on a page that is not
+// attended and can decode AV1) without asking for the layer: its source turns its own request
+// to that form only while something wants the layer, so nothing is kept up for it.
 export const request = (link, wanted, below, named = below) => {
 	const forms = !!(link.caps & FORMS), least = Math.max(below || 0, named || 0);
 	if (link.form && !link.fullRefused && !(link.noFull && link.layer) && (wanted || below)) {
@@ -280,7 +305,8 @@ export const request = (link, wanted, below, named = below) => {
 		return forms ? most : link.form >= ASK_PLAIN ? 0 : Math.min(most, ASK_FULL);
 	}
 	if (!link.forwarded || !forms) return 0;
-	const own = link.fullRefused ? 0 : !link.form ? ASK_STEPPED
+	const resting = plainOnly || attended() ? ASK_STEPPED : 0;
+	const own = link.fullRefused ? 0 : !link.form ? resting
 		: link.form >= ASK_PLAIN ? link.form : 0;
 	const form = Math.max(own, least);
 	return form >= ASK_PLAIN ? ASK_IF | form : 0;
