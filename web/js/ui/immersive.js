@@ -186,11 +186,16 @@ export class Immersive {
 	point(x, y, target) {
 		this.at = [x, y];
 		const reaching = !!target && !!target.closest && !!target.closest(OVERLAY);
+		// A note with a button lives outside the panel whose badge opened it (a warning in a
+		// people row: ui/people.js), and may reach past the panel's side: the pointer on it
+		// keeps that panel out.
+		const note = !!target && !!target.closest && target.closest('.tip.acts');
 		const near = {tools: !reaching && y >= window.innerHeight - TOOLS_EDGE,
 			people: !reaching && x >= this.reach()};
 		for (const name of NAMES) {
 			const panel = this.panels[name];
-			let over = near[name] || (!!target && panel.contains(target));
+			let over = near[name] || (!!target && panel.contains(target))
+				|| (!!note && !!panel.querySelector(`[aria-controls="${note.id}"]`));
 			if (!over && this.shown[name]) {
 				const box = panel.getBoundingClientRect();
 				over = name === 'tools' ? y >= box.top - MARGIN : x >= box.left - MARGIN;

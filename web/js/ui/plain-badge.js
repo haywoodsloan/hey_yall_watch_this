@@ -5,11 +5,12 @@
 // (hover, focus, or tap) names the members whose browsers cannot play AV1 (their join said so:
 // `Room.plainFor`), or, when none is here, says a viewer's computer cannot keep up.
 //
-// Only the person sharing is told, on the tile of their own screen. It is their upload that
+// Only the person sharing is told: labelled on the tile of their own screen (ui/tiles.js), and as
+// a compact icon in their own row of the people panel (ui/people.js). It is their upload that
 // grows; the viewers see the same picture either way. Its note has no button: nothing on the
 // sharer's page can make a viewer's browser or computer decode AV1.
 
-import {el, icon, set} from './dom.js';
+import {el, icon, label, set} from './dom.js';
 import {closeTip, tip} from './tip.js';
 
 const COST = 'which requires about twice as much bandwidth.';
@@ -31,11 +32,13 @@ const note = (names) => {
 	];
 };
 
-// A badge that stays hidden until `show(true)`.
-export const plainBadge = (className) => {
+// A badge that stays hidden until `show(true)`. A `compact` one shows only its icon; its word
+// stays as its name for a screen reader (ui/dom.js's `label`).
+export const plainBadge = (className, {compact = false} = {}) => {
 	let names = [];
 	const node = el('span', {className: `plain-badge ${className}`, hidden: true},
-		icon('warning'), el('span', {text: 'H.264'}));
+		icon('warning'), label('H.264', compact));
+	node.classList.toggle('compact', compact);
 	tip(node, () => note(names));
 	return {
 		node,

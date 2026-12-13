@@ -33,33 +33,42 @@ export const STALE_MS = 3000;
 // falling behind lasts for good.
 export const SLOW_TIMES = 3, SLOW_MS = 10000, REST_MS = 30000, REST_MOST_MS = 300000;
 export const HELD_MS = 120000;
-// Only a page someone is watching is judged: one that is visible and whose window has focus. Its
-// slow pictures count toward stepping down neither while it is hidden or its window is in the
-// background (a browser saves its processor for such a page, which says nothing of the stream)
-// nor for WATCHED_GRACE_MS after it is watched again. `watchedFor` is a clock that runs only
-// while the page is watched, so a retry that fails soon after the person comes back counts as
-// one that failed at once. Playwright's Chromium tells every page it has focus, so the browser
-// tests are watched throughout.
-export const WATCHED_GRACE_MS = 3000;
+// Only a page that is visible (`!document.hidden`) is judged; whether its window has focus does
+// not matter, so a stream on a second monitor that the person has not clicked into steps down
+// when it cannot keep up, as one in the focused window does. A hidden page (a background tab, or
+// a window the browser reports as minimized or covered) is not judged: nobody sees its pictures,
+// so how it plays then is no reason to show the person less. Its slow pictures count toward
+// stepping down neither while it is hidden nor for WATCHED_GRACE_MS after it is visible again,
+// so a page that has just come back has a moment to settle. Coming back, every watch's slow
+// pictures are forgotten, and each that is below its best form because it fell behind tries
+// that form again at once, as with "Try again now" (`restore`); a watch lowered because this
+// browser cannot decode the stream is left as it is. `watchedFor` is a clock that runs only
+// while the page is visible, so a retry that fails soon after the person comes back counts as
+// one that failed at once. Playwright's own pages report themselves visible throughout, so the
+// browser tests make a page hidden by overriding `document.hidden`.
+export const WATCHED_GRACE_MS = 5000;
 let watched = true, watchedAt = -Infinity, clockFrom = 0, clocked = 0;
-// For the page's `visibilitychange`, `focus` and `blur`, and for tests: whether the page is
-// watched now, at `now`.
+// For the page's `visibilitychange`, and for tests: whether the page is visible now, at `now`.
 export const pageWatched = (on, now = performance.now()) => {
-	if (on && !watched) watchedAt = clockFrom = now;
+	const back = !!on && !watched;
+	if (back) watchedAt = clockFrom = now;
 	else if (!on && watched) clocked += Math.max(0, now - clockFrom);
 	watched = !!on;
+	if (!back) return;
+	for (const link of links.values()) {
+		if (link.role !== 'watch') continue;
+		link.slowAt = [];
+		if (fellBehind(link)) restore(link, now);
+	}
 };
-// How long, in milliseconds, the page has been watched by `now`, all told.
+// How long, in milliseconds, the page has been visible by `now`, all told.
 export const watchedFor = (now = performance.now()) =>
 	clocked + (watched ? Math.max(0, now - clockFrom) : 0);
 // Whether a slow picture at `now` counts toward stepping down.
 export const judged = (now) => watched && now - watchedAt >= WATCHED_GRACE_MS;
 if (typeof document !== 'undefined') {
-	watched = !document.hidden && document.hasFocus();
-	document.addEventListener('visibilitychange', () =>
-		pageWatched(!document.hidden && document.hasFocus()));
-	window.addEventListener('focus', () => pageWatched(!document.hidden));
-	window.addEventListener('blur', () => pageWatched(false));
+	watched = !document.hidden;
+	document.addEventListener('visibilitychange', () => pageWatched(!document.hidden));
 }
 // A watch that asked for a plain codec and still gets a strong full layer PLAIN_WAIT_MS later has
 // a source that cannot give one (an older sharer): it goes to form 0 for a rest.
@@ -71,6 +80,11 @@ let plainOnly = false;
 export const isPlainOnly = () => plainOnly;
 // The form a watch starts at, and the best it may step up to.
 const topForm = () => (plainOnly ? 2 : 1);
+// Whether a watch is below its best form because this computer fell behind, not because this
+// browser cannot decode the full layer as sent: what `lowered` calls 'behind'. Only form 0 can
+// be either; below the best form, any other is behind.
+const fellBehind = (link) => !link.fullRefused && link.form !== topForm()
+	&& (link.form !== 0 || link.forwarded || !plainOnly || (link.behind || []).includes(0));
 export const setPlainOnly = (on) => {
 	plainOnly = !!on;
 	if (!plainOnly) return;
@@ -132,7 +146,8 @@ export const rested = (link, now) => {
 	link.climbedAt = watchedFor(now);
 	link.upAt = next === top ? 0 : now + REST_MS;
 };
-// The person's "Try again now" (ui/lowered-badge.js): a watch below its top form that has not
+// The person's "Try again now" (ui/lowered-badge.js), and the page coming back into view
+// (`pageWatched`, for a watch that fell behind): a watch below its top form that has not
 // refused the full layer for good goes straight to the top at `now`, every form's retry due at
 // once. It counts as a climb, so falling again soon doubles the top form's wait as usual; the
 // waits themselves are kept. Whether it did anything.
@@ -172,7 +187,7 @@ export const lowered = (link) => {
 	if (!link || link.role !== 'watch' || !link.fullScreen) return null;
 	if (link.fullRefused) return {what: 'small', cause: 'browser'};
 	if (link.form === 0 && !link.forwarded) {
-		const cause = plainOnly && !(link.behind || []).includes(0) ? 'browser' : 'behind';
+		const cause = fellBehind(link) ? 'behind' : 'browser';
 		return {what: 'small', cause};
 	}
 	if ((link.form === 3 || link.form === 0) && link.layer === 1 && link.layered) {
@@ -523,7 +538,7 @@ export const handle = (link, kind, flags, plain) => {
 	const queued = decoder.decodeQueueSize + (Number(globalThis.__hywtMediaDecodeQueue) || 0);
 	if (queued > 8) {
 		link.needKey = true;
-		// Only while the page is watched: a hidden or background page is not judged.
+		// Only while the page is visible: a hidden page is not judged.
 		const now = performance.now();
 		if (flags & FULL && judged(now)) slowDecode(link, now);
 		return;

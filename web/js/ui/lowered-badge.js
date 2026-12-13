@@ -5,10 +5,12 @@
 // computer could not keep up, in which case the page tries the better form again by itself, and
 // a "Try again now" button in the note tries it at once (`Watcher.restore`).
 //
-// Only this page's viewer is told, on the stream's own tile: it is their browser or computer
-// that the stream was lowered for, and a stream they cannot see is no concern of theirs.
+// Only this page's viewer is told: labelled on the stream's own tile (ui/tiles.js), and as a
+// compact icon in the sharer's row of the people panel (ui/people.js), whose note has the same
+// words and button. It is their browser or computer that the stream was lowered for, and a
+// stream they cannot see is no concern of theirs.
 
-import {el, icon, set} from './dom.js';
+import {el, icon, label, set} from './dom.js';
 import {closeTip, tip} from './tip.js';
 
 const LABELS = {plain: 'H.264', half: 'Half rate', small: '540p'};
@@ -47,12 +49,14 @@ const note = (name, lowered, restore) => {
 };
 
 // A badge that stays hidden until `show` is given what was lowered. `restore` tries the stream
-// at its best again at once, for a computer that fell behind.
-export const loweredBadge = (className, restore) => {
+// at its best again at once, for a computer that fell behind. A `compact` one shows only its
+// icon; its words stay as its name for a screen reader (ui/dom.js's `label`).
+export const loweredBadge = (className, restore, {compact = false} = {}) => {
 	let who = '', now = null;
-	const label = el('span');
+	const words = label('', compact);
 	const node = el('span', {className: `lowered-badge ${className}`, hidden: true},
-		icon('warning'), label);
+		icon('warning'), words);
+	node.classList.toggle('compact', compact);
 	tip(node, () => note(who, now, restore));
 	return {
 		node,
@@ -62,7 +66,7 @@ export const loweredBadge = (className, restore) => {
 			who = name;
 			now = lowered || null;
 			if (!now) closeTip(node);
-			else set(label, 'textContent', LABELS[now.what] || '');
+			else set(words, 'textContent', LABELS[now.what] || '');
 			set(node, 'hidden', !now);
 		},
 	};

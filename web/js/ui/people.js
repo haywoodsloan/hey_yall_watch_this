@@ -1,8 +1,12 @@
 // The people panel: everyone in the room, what each one shares, and this person's own controls
-// over it: a screen's picture on or off, and each sound's mute and volume.
+// over it: a screen's picture on or off, and each sound's mute and volume. A row's head ends in
+// its warnings, compact icons with notes (Relayed, the viewer's lowered screen, and the sharer's
+// own H.264), then its tags (started the room, sharing a screen, and microphone on).
 
 import {el, icon, iconButton, relabel, set} from './dom.js';
+import {loweredBadge} from './lowered-badge.js';
 import {micMeter} from './mic-meter.js';
+import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
 import {volumeControl} from './volume.js';
 
@@ -15,13 +19,24 @@ class Person {
 		this.name = el('span', {className: 'person-name'});
 		this.tags = el('div', {className: 'person-tags'});
 		this.note = el('p', {className: 'person-note'});
-		// Shown while any of this member's streams reaches the person here through the relay: a
-		// relayed microphone has no tile to show it on. What a screen's quality costs shows on
-		// its tile only (ui/tiles.js).
-		this.relay = relayBadge('person-relay');
+		// Warnings, each a compact icon whose note says what it means: Relayed while any of this
+		// member's streams reaches the person here through the relay (a relayed microphone has
+		// no tile to show it on); the viewer's badge while this page gets this member's screen
+		// in less than it could, whose note can try it at its best again; and, on this person's
+		// own row only, the sharer's "H.264" while their screen goes out as H.264 instead of AV1.
+		// The tiles show the same ones labelled (ui/tiles.js).
+		this.relay = relayBadge('person-relay', {compact: true});
+		this.lowered = loweredBadge('person-lowered', () => {
+			if (this.screen) this.screen.watcher.restore();
+			this.changed();
+		}, {compact: true});
+		this.plain = plainBadge('person-plain', {compact: true});
+		// The warnings have their own box: `update` rebuilds the tags'.
+		this.warnings = el('div', {className: 'person-warnings'}, this.relay.node,
+			this.lowered.node, this.plain.node);
 		this.root = el('li', {className: 'person'},
-			el('div', {className: 'person-head'}, this.avatar, this.name, this.relay.node,
-				this.tags), this.note);
+			el('div', {className: 'person-head'}, this.avatar, this.name,
+				el('div', {className: 'person-end'}, this.warnings, this.tags)), this.note);
 		this.screen = null;
 		this.mic = null;
 		// The microphone tag's meter, while this member's microphone is on.
@@ -94,7 +109,9 @@ class Person {
 			this.sync('mic', 'mic', 'Mic', mic);
 			this.relay.show(member.name, ['screen', 'mic'].filter((kind) =>
 				this[kind] && this[kind].watcher.relayed));
+			this.lowered.show(member.name, this.screen && this.screen.watcher.lowered);
 		}
+		this.plain.show(me && room.plainSent, room.plainFor);
 		const notes = [];
 		if (member.away) notes.push('Reconnecting…');
 		else if (!screen && !mic) notes.push(me ? 'Not sharing anything' : 'Watching');

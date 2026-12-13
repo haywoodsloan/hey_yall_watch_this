@@ -30,6 +30,10 @@ export const icon = (name) => {
 	svg.append(use);
 	return svg;
 };
+// A badge's word: shown, or with `unseen` kept only for a screen reader (app.css's
+// `.visually-hidden`), as on a badge that shows just its icon.
+export const label = (text, unseen) =>
+	el('span', unseen ? {text, className: 'visually-hidden'} : {text});
 export const swap = (svgOrUse, name) => {
 	const use = svgOrUse.tagName.toLowerCase() === 'use' ? svgOrUse : svgOrUse.firstChild;
 	const href = `#i-${name}`;

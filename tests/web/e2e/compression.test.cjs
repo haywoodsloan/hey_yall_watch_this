@@ -239,16 +239,30 @@ const planned = (page, codec, plain, timeout) => page.waitForFunction(([wanted, 
 }, [codec, plain], {timeout});
 const PLAIN_NOTE = 'Someone watching cannot play AV1 video, so your screen is going out to '
 	+ 'everyone as H.264 for now.';
-// The sharer's amber "H.264" badges a page shows now: on her own tile only.
+// The sharer's amber "H.264" badges a page shows now: on her own tile, and as a chip in her own
+// row of the people panel.
 const plainBadges = (page) => page.$$eval('.plain-badge:not([hidden])', (nodes) =>
-	nodes.map((node) => node.classList.contains('tile-plain') ? 'tile' : 'elsewhere'));
-// The people panel shows neither the sharer's badge nor a viewer's, hidden or not.
-const panelBadges = (page) => page.$$eval('.person .plain-badge, .person .lowered-badge',
-	(nodes) => nodes.length);
-// Opens the note of the sharer's badge on her own tile: its paragraphs, list items, and
-// buttons (it has none).
-const plainNote = async (page) => {
-	await page.hover('.tile-plain');
+	nodes.map((node) => node.classList.contains('tile-plain') ? 'tile'
+		: node.classList.contains('person-plain') ? 'person' : 'elsewhere').sort());
+// A warning chip in the people panel (`selector`, one of `.person-plain`, `.person-lowered` and
+// `.person-relay`) that shows now: its accessible name, its size, whether it is drawn, and the
+// size of its word, which only a screen reader is given. Null for none.
+const chip = (page, selector) => page.evaluate((wanted) => {
+	const node = document.querySelector(`.person ${wanted}:not([hidden])`);
+	if (!node) return null;
+	const box = node.getBoundingClientRect(), word = node.querySelector('span');
+	const seen = word.getBoundingClientRect();
+	return {name: node.textContent, role: node.getAttribute('role'), width: box.width,
+		height: box.height, drawn: box.width > 0 && getComputedStyle(node).visibility === 'visible',
+		word: [seen.width, seen.height], compact: node.classList.contains('compact')};
+}, selector);
+// Whether the browser names one button in the people panel `name`, as a screen reader hears it.
+const named = async (page, name) => await page.locator('.person')
+	.getByRole('button', {name, exact: true}).count() === 1;
+// Opens the note of the sharer's badge on her own tile, or with `where` 'person' her chip in the
+// people panel: its paragraphs, list items, and buttons (it has none).
+const plainNote = async (page, where = 'tile') => {
+	await page.hover(where === 'tile' ? '.tile-plain' : '.person-plain:not([hidden])');
 	await page.waitForSelector('#tip:not([hidden])');
 	const shown = {
 		lines: await page.$$eval('#tip p', (nodes) => nodes.map((node) => node.textContent)),
@@ -264,19 +278,24 @@ const PLAIN_COST = 'All streams in this room will automatically use H.264 instea
 // A viewer's amber badges for a screen it gets less of than it could (ui/lowered-badge.js):
 // where each shows and its label.
 const loweredBadges = (page) => page.$$eval('.lowered-badge:not([hidden])', (nodes) =>
-	nodes.map((node) => [node.classList.contains('tile-lowered') ? 'tile' : 'elsewhere',
-		node.textContent]));
-// Waits until the viewer shows the badge labelled `label`, on the sharer's tile alone.
+	nodes.map((node) => [node.classList.contains('tile-lowered') ? 'tile'
+		: node.classList.contains('person-lowered') ? 'person' : 'elsewhere',
+	node.textContent]).sort());
+// Waits until the viewer shows the badge labelled `label` on the sharer's tile and as a chip in
+// her row of the people panel, and nowhere else.
 const lowering = (page, label, timeout = 30000) => page.waitForFunction((wanted) => {
 	const nodes = [...document.querySelectorAll('.lowered-badge:not([hidden])')];
-	return nodes.length === 1 && nodes[0].classList.contains('tile-lowered')
-		&& nodes[0].textContent === wanted;
+	return nodes.length === 2 && nodes.every((node) => node.textContent === wanted)
+		&& !!document.querySelector('.tile-lowered:not([hidden])')
+		&& !!document.querySelector('.person .person-lowered:not([hidden])');
 }, label, {timeout});
 const TRY = 'Try again now';
-// Opens the note of the viewer's badge on the sharer's tile: its paragraphs, then its buttons'
-// words, if any. `leave` moves the pointer away and waits for the note to close.
-const loweredNote = async (page, leave = true) => {
-	await page.hover('.tile-lowered:not([hidden])');
+// Opens the note of the viewer's badge on the sharer's tile, or with `where` 'person' its chip
+// in her people row: its paragraphs, then its buttons' words, if any. `leave` moves the pointer
+// away and waits for the note to close.
+const loweredNote = async (page, leave = true, where = 'tile') => {
+	await page.hover(where === 'tile' ? '.tile-lowered:not([hidden])'
+		: '.person-lowered:not([hidden])');
 	await page.waitForSelector('#tip:not([hidden])');
 	const lines = await page.$$eval('#tip p', (nodes) => nodes.map((node) => node.textContent));
 	const buttons = await page.$$eval('#tip button', (nodes) =>
@@ -287,6 +306,9 @@ const loweredNote = async (page, leave = true) => {
 	}
 	return buttons.length ? [...lines, buttons] : lines;
 };
+// A compact chip as app.css draws it: a 22 px circle, its word kept for a screen reader alone.
+const COMPACT = {width: 22, height: 22, drawn: true, word: [1, 1], compact: true,
+	role: 'button'};
 const LOWERED_COST = 'which requires about twice as much bandwidth.';
 
 for (const path of ['relay', 'direct']) {
@@ -306,16 +328,19 @@ for (const path of ['relay', 'direct']) {
 			await watches(cy.page, 'Ana');
 			assert.equal((await watching(ben.page, 'Ana')).path, path);
 			// Both large, both on the full layer in H.264, and the sharer told once why. Her
-			// badge shows on her own tile, not in the people panel, and its note says what it
-			// means; nobody watching is shown one.
+			// badge shows on her own tile and as a chip in her own people row, and each note
+			// says what it means; nobody watching is shown one.
 			await planned(ana.page, 'avc1', true, 30000);
 			await ana.page.waitForSelector('.tile-plain:not([hidden])');
-			assert.deepEqual(await plainBadges(ana.page), ['tile']);
-			assert.equal(await panelBadges(ana.page), 0);
+			await ana.page.waitForSelector('.person-plain:not([hidden])');
+			assert.deepEqual(await plainBadges(ana.page), ['person', 'tile']);
+			assert.deepEqual(await chip(ana.page, '.person-plain'), {...COMPACT, name: 'H.264'});
+			assert.ok(await named(ana.page, 'H.264'));
 			// It names Ben, whose join said his browser cannot play AV1, and not Cy.
-			assert.deepEqual(await plainNote(ana.page), {lines: ['The following member is using '
-				+ 'a browser that doesn\'t support AV1:', PLAIN_COST], names: ['Ben'],
-			buttons: 0});
+			const anaNote = {lines: ['The following member is using a browser that doesn\'t '
+				+ 'support AV1:', PLAIN_COST], names: ['Ben'], buttons: 0};
+			assert.deepEqual(await plainNote(ana.page), anaNote);
+			assert.deepEqual(await plainNote(ana.page, 'person'), anaNote);
 			assert.deepEqual(await room(ana.page, () => window.__hywtTest.room().plainFor),
 				['Ben']);
 			assert.deepEqual(await room(cy.page, () => {
@@ -327,14 +352,16 @@ for (const path of ['relay', 'direct']) {
 			assert.deepEqual(await plainBadges(cy.page), []);
 			await showing(ben.page, 'avc1', 30000);
 			await showing(cy.page, 'avc1', 30000);
-			// Ben is told on Ana's tile that his browser has her screen in H.264 for everyone,
-			// with nothing to try (no button); Cy, who plays AV1 and gets H.264 only because of
-			// Ben, and Ana are shown nothing.
+			// Ben is told on Ana's tile and by the chip in her people row that his browser has
+			// her screen in H.264 for everyone, with nothing to try (no button); Cy, who plays
+			// AV1 and gets H.264 only because of Ben, and Ana are shown nothing.
 			await lowering(ben.page, 'H.264');
-			assert.deepEqual(await loweredBadges(ben.page), [['tile', 'H.264']]);
-			assert.equal(await panelBadges(ben.page), 0);
-			assert.deepEqual(await loweredNote(ben.page), ['This browser doesn\'t support AV1, so '
-				+ `Ana's stream is automatically using H.264 for everyone instead, ${LOWERED_COST}`]);
+			assert.deepEqual(await loweredBadges(ben.page), [['person', 'H.264'], ['tile', 'H.264']]);
+			assert.deepEqual(await chip(ben.page, '.person-lowered'), {...COMPACT, name: 'H.264'});
+			const benNote = ['This browser doesn\'t support AV1, so Ana\'s stream is automatically '
+				+ `using H.264 for everyone instead, ${LOWERED_COST}`];
+			assert.deepEqual(await loweredNote(ben.page), benNote);
+			assert.deepEqual(await loweredNote(ben.page, true, 'person'), benNote);
 			assert.deepEqual(await loweredBadges(cy.page), []);
 			assert.deepEqual(await loweredBadges(ana.page), []);
 			assert.ok(await pictured(ben.page, 'Ana'));
@@ -460,21 +487,26 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 		await strain(ben.page, 2);
 		await planned(ana.page, 'avc1', true, 30000);
 		await showing(ben.page, 'avc1', 30000);
-		// Ben's browser plays AV1, so the sharer's badge names nobody and says why instead.
+		// Ben's browser plays AV1, so the sharer's badge names nobody and says why instead, on
+		// her tile and in her people row alike.
 		await ana.page.waitForSelector('.tile-plain:not([hidden])');
-		assert.deepEqual(await plainNote(ana.page), {names: [], buttons: 0, lines: [
+		await ana.page.waitForSelector('.person-plain:not([hidden])');
+		const anaNote = {names: [], buttons: 0, lines: [
 			'A member\'s computer can\'t keep up with AV1 video.',
 			'Your stream will automatically use H.264 instead while they watch, which requires '
-				+ 'about twice as much bandwidth.']});
+				+ 'about twice as much bandwidth.']};
+		assert.deepEqual(await plainNote(ana.page), anaNote);
+		assert.deepEqual(await plainNote(ana.page, 'person'), anaNote);
 		assert.equal((await sent(ana.page)).layers, 1);
-		// Ben is told on Ana's tile (not in the people panel) that his computer has her screen
-		// in H.264 for everyone, that it will try AV1 again, and that he can try it now; Ana is
-		// shown no such badge.
+		// Ben is told on Ana's tile and by the chip in her people row that his computer has her
+		// screen in H.264 for everyone, that it will try AV1 again, and that he can try it now;
+		// Ana is shown no such badge.
 		await lowering(ben.page, 'H.264');
-		assert.equal(await panelBadges(ben.page), 0);
-		assert.deepEqual(await loweredNote(ben.page), ['This computer couldn\'t keep up with AV1 '
-			+ `video, so Ana's stream is automatically using H.264 for everyone instead, ${LOWERED_COST}`,
-		'It will automatically try AV1 again every few minutes.', [TRY]]);
+		const behind = ['This computer couldn\'t keep up with AV1 video, so Ana\'s stream is '
+			+ `automatically using H.264 for everyone instead, ${LOWERED_COST}`,
+		'It will automatically try AV1 again every few minutes.', [TRY]];
+		assert.deepEqual(await loweredNote(ben.page), behind);
+		assert.deepEqual(await loweredNote(ben.page, true, 'person'), behind);
 		assert.deepEqual(await loweredBadges(ana.page), []);
 		// Behind on H.264: two temporal layers, and the viewer skips every other picture.
 		await strain(ben.page, 3);
@@ -492,6 +524,8 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 		assert.ok(now.frames > then.frames + 10, 'its picture keeps moving');
 		assert.ok(await pictured(ben.page, 'Ana'));
 		await lowering(ben.page, 'Half rate');
+		assert.deepEqual(await chip(ben.page, '.person-lowered'), {...COMPACT, name: 'Half rate'});
+		assert.ok(await named(ben.page, 'Half rate'));
 		assert.deepEqual(await loweredNote(ben.page), ['This computer couldn\'t keep up with Ana\'s '
 			+ 'stream, so it is showing at half the frame rate.',
 		'It will automatically try the full frame rate again every few minutes.', [TRY]]);
@@ -521,9 +555,10 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 		await lowering(ben.page, '540p');
 		assert.deepEqual(await loweredBadges(ana.page), []);
 		// With the decoder free again Ben need not wait for the climb back (a form each rest):
-		// the note's button, reached with the pointer from the badge, tries AV1 at once.
-		assert.deepEqual(await loweredNote(ben.page, false), ['This computer couldn\'t keep up '
-			+ 'with Ana\'s stream, so it is showing at 540p.',
+		// the button in the note of the chip in Ana's people row, reached with the pointer from
+		// the chip, tries AV1 at once.
+		assert.deepEqual(await loweredNote(ben.page, false, 'person'), ['This computer couldn\'t '
+			+ 'keep up with Ana\'s stream, so it is showing at 540p.',
 		'It will automatically try a higher quality again every few minutes.', [TRY]]);
 		await ben.page.click('#tip button');
 		await ben.page.waitForSelector('#tip', {state: 'hidden'});
@@ -536,6 +571,59 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 		await planned(ana.page, 'av01', false, 30000);
 		await showing(ben.page, 'av01', 30000);
 		assert.equal((await form(ben.page)).form, 1);
+		assert.ok(await pictured(ben.page, 'Ana'));
+	});
+
+// Hides the page or shows it again, as a tab switch does: Playwright's own pages never hide.
+const visible = (page, on) => page.evaluate((shown) => {
+	Object.defineProperty(document, 'hidden', {configurable: true, get: () => !shown});
+	Object.defineProperty(document, 'visibilityState', {configurable: true,
+		get: () => (shown ? 'visible' : 'hidden')});
+	document.dispatchEvent(new Event('visibilitychange'));
+}, on);
+// The watch's form and slow pictures noted, read from the engine.
+const ladder = (page) => page.evaluate(async () => {
+	const {links} = await import('/js/engine/state.js');
+	const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+	const link = links.get(watcher.link);
+	return {form: link.form, slow: link.slowAt.length};
+});
+
+scene('a hidden page is not judged, and coming back tries the best form again at once',
+	async () => {
+		const {ben} = await sharing();
+		await showing(ben.page, 'avc1', 30000);
+		// Visible, with its window in the background (another window on another monitor has
+		// focus): judged all the same, so falling behind on H.264 halves the rate.
+		await ben.page.evaluate(() => {
+			document.hasFocus = () => false;
+			window.dispatchEvent(new Event('blur'));
+		});
+		await strain(ben.page, 3);
+		await lowering(ben.page, 'Half rate');
+		// Hidden, then back: the watch is at its best form at once, without the button, and the
+		// badge and the chip go.
+		await visible(ben.page, false);
+		assert.equal((await ladder(ben.page)).form, 3, 'nothing is tried while hidden');
+		await visible(ben.page, true);
+		assert.equal((await ladder(ben.page)).form, 1);
+		await ben.page.waitForFunction(() => !document.querySelector('.lowered-badge:not([hidden])'),
+			null, {timeout: 5000});
+		await ben.page.waitForFunction(() => {
+			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+			return watcher.stats.quality.form === 1 && watcher.stats.quality.rate === 30;
+		}, null, {timeout: 30000});
+		// A decoder that looks full while the page is hidden steps nothing down, and counts no
+		// slow picture for later.
+		await visible(ben.page, false);
+		await ben.page.evaluate(() => { window.__hywtMediaDecodeQueue = 100; });
+		await sleep(3000);
+		assert.deepEqual(await ladder(ben.page), {form: 1, slow: 0});
+		await ben.page.evaluate(() => { window.__hywtMediaDecodeQueue = 0; });
+		await visible(ben.page, true);
+		await sleep(1000);
+		assert.deepEqual(await ladder(ben.page), {form: 1, slow: 0});
+		assert.deepEqual(await loweredBadges(ben.page), []);
 		assert.ok(await pictured(ben.page, 'Ana'));
 	});
 

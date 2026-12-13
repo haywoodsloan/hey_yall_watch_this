@@ -245,6 +245,16 @@ scene('a viewer without WebRTC watches through the server relay, and is told so'
 	const [red, green, blue] = await cy.page.$eval('.tile-relay', (node) =>
 		getComputedStyle(node).backgroundColor.match(/\d+/g).map(Number));
 	assert.ok(red > 150 && green < 80 && blue < 80, 'the badge is red');
+	// In the people panel it is a red chip with only its icon, its word kept as its name.
+	assert.deepEqual(await cy.page.$eval('.person-relay:not([hidden])', (node) => {
+		const box = node.getBoundingClientRect(), word = node.querySelector('span');
+		const style = getComputedStyle(node);
+		return [box.width, box.height, style.backgroundColor, style.color,
+			word.getBoundingClientRect().width];
+	}), [22, 22, await cy.page.$eval('.tile-relay', (node) =>
+		getComputedStyle(node).backgroundColor), 'rgb(255, 255, 255)', 1]);
+	assert.equal(await cy.page.locator('.person').getByRole('button',
+		{name: 'Relayed', exact: true}).count(), 1);
 	// Resting the pointer on a badge says what it means, why, and what to try. This browser
 	// has no WebRTC, so the note says that.
 	assert.equal(await tipText(cy.page), '');
