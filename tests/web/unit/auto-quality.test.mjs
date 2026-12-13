@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import {
 	AutoQuality, CALM_SECONDS, LOOK_SECONDS, SETTLE_SECONDS, STRAIN_LOOKS, atFloor,
 } from '../../../web/js/auto-quality.js';
-import {WORLD} from '../../../web/js/engine/ladder.js';
+import {LAST, RUNGS} from '../../../web/js/engine/ladder.js';
 
 // A share whose full layer makes `made` pictures and loses `lost` every second, `slow` of them
 // because its encoder could not take them.
@@ -41,11 +41,11 @@ test('sustained loss steps down a rung and says so; calm climbs back', () => {
 	assert.equal(run(auto, feed, 2, STRAIN_LOOKS - 1, 40, 20), 2);
 	assert.equal(run(auto, feed, 2, 1, 40, 20), 3);
 	assert.deepEqual(lowered, [3]);
-	// It keeps stepping while the strain lasts, and never past the small layer's rung.
-	assert.equal(run(auto, feed, 2, 120, 40, 20), WORLD);
+	// It keeps stepping while the strain lasts, and never past the last rung.
+	assert.equal(run(auto, feed, 2, 120, 40, 20), LAST);
 	// Once it keeps up again, it returns to the choice a rung at a time.
 	const calm = run(auto, feed, 2, SETTLE_SECONDS + CALM_SECONDS + 1, 60, 0);
-	assert.equal(calm, WORLD - 1);
+	assert.equal(calm, LAST - 1);
 	assert.equal(run(auto, feed, 2, 600, 60, 0), 2);
 });
 
@@ -57,8 +57,51 @@ test('a still screen says nothing, and a small share has nowhere to step down to
 	run(tiny, small, 2, SETTLE_SECONDS, 30, 0);
 	assert.equal(run(tiny, small, 2, 30, 15, 15), 2);
 	assert.ok(atFloor(2, small.stats));
-	assert.ok(atFloor(WORLD, feed.stats));
+	assert.ok(atFloor(LAST, feed.stats));
 	assert.ok(!atFloor(2, feed.stats));
+});
+
+// A share's stats as its worker reports the plan at `rung` for a screen of 1920x1080 held to the
+// box of `choice`: the plan's size and rate, and whether it repeats the world layer.
+const planAt = (rung, choice, strong = false) => {
+	const most = RUNGS[choice], at = RUNGS[rung];
+	const scale = Math.min(1, most.width / 1920, at.width / 1920);
+	const width = Math.round(1920 * scale), height = Math.round(1080 * scale);
+	// The world layer's picture is at most 1280 wide, and no wider than the choice's box.
+	const fits = width <= Math.min(most.width, 1280);
+	const alias = fits && at.framerate <= 30 && (width <= 960 || !strong);
+	return {fullFrames: 0, quality: {lost: 0, slow: 0, width, height, rate: at.framerate,
+		alias}};
+};
+
+test('a share steps down to the full layer that repeats the world layer, and no further', () => {
+	// A 1080p choice: 1080p30 and 720p60 still step, and the 720p30 rung repeats the world
+	// layer (or is its AV1 plan), so it never goes on to 540p60, a second encode again.
+	for (const strong of [false, true]) {
+		assert.ok(!atFloor(2, planAt(2, 2, strong)));
+		assert.ok(!atFloor(3, planAt(3, 2, strong)));
+		assert.ok(!atFloor(4, planAt(4, 2, strong)));
+		assert.ok(atFloor(5, planAt(5, 2, strong)), `720p30, strong ${strong}`);
+	}
+	assert.equal(planAt(5, 2).quality.alias, true);
+	assert.equal(planAt(5, 2, true).quality.alias, false);
+	// A 540p60 choice may still step to 540p30, which repeats the world layer.
+	assert.ok(!atFloor(6, planAt(6, 6)));
+	assert.ok(atFloor(7, planAt(7, 6)));
+	// A plan that says it repeats the world layer is the floor whatever its size says.
+	assert.ok(atFloor(3, {quality: {width: 1920, height: 1080, rate: 60, alias: true}}));
+	// Under sustained strain a 1080p choice comes to rest at 720p30.
+	const auto = new AutoQuality(), lowered = [];
+	auto.onLowered = (rung) => lowered.push(rung);
+	let rung = 2;
+	for (let second = 0; second < 120; second++) {
+		const stats = planAt(rung, 2);
+		stats.fullFrames = second * 40;
+		stats.quality.lost = second * 20;
+		rung = auto.tick(LOOK_SECONDS, 2, stats);
+	}
+	assert.equal(rung, 5);
+	assert.deepEqual(lowered, [3, 4, 5]);
 });
 
 test('choosing another quality starts over from that choice', () => {

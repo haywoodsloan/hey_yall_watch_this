@@ -553,8 +553,8 @@ export class Room {
 	}
 
 	// A watch whose computer could not keep up with a screen's full layer says so once for each
-	// form it fell to: half the frame rate (3), or the world layer (0). Going to H.264 (2) looks
-	// the same, so it says nothing.
+	// form it fell to: half the frame rate (3), or the world layer (0), named by its picture's
+	// height. Going to H.264 (2) looks the same, so it says nothing.
 	tellForms() {
 		for (const watcher of this.streams.watchers.values()) {
 			const quality = watcher.stats && watcher.stats.quality;
@@ -565,8 +565,9 @@ export class Room {
 			for (const form of [3, 0]) {
 				if (!quality.behind.includes(form) || told.has(form)) continue;
 				told.add(form);
+				const how = form ? 'at half the frame rate' : `at ${quality.small || 720}p`;
 				this.onNotice(`This computer could not keep up with ${member.name}'s screen, so it `
-					+ `is showing ${form ? 'at half the frame rate' : 'at 540p'}.`);
+					+ `is showing ${how}.`);
 			}
 		}
 	}

@@ -10,6 +10,7 @@ import {
 	overloadMove, overloaded, shed, surplusMove, uploadFor, uploadOf,
 } from './capacity.js';
 import {route} from './joins.js';
+import {worldBits} from './ladder.js';
 import {ensure, open, reachable, rtc} from './peers.js';
 import {
 	ACCEPTED, ASK_IF, ASK_PLAIN, ASK_STEPPED, AUDIO, CONFIG, FORMS, FULL, KEY, LAYER, LAYERS, START,
@@ -54,8 +55,9 @@ export const weak = (peer, now) => !!peer.slow || now - (peer.behindAt || -Infin
 // peak once reported that long, the room moves at most one viewer every MOVE_GAP_MS, and a
 // moved viewer stays STAY_MS (capacity.js's OVER_MS and steps say when a move is due).
 export const SETTLE_MS = 3000, MOVE_GAP_MS = 5000, STAY_MS = 30000;
-// The world layer's bits a second and the sound's, as the sharer's worker sends them.
-export const WORLD_BITS = 1360000, SOUND_BITS = 160000;
+// The most the world layer sends a second with its sound (its 1280x720 picture's bits,
+// ladder.js's `worldBits`), and the sound's, as the sharer's worker sends them.
+export const SOUND_BITS = 160000, WORLD_BITS = worldBits(1280, 720) + SOUND_BITS;
 // A source's control messages to the viewers it serves, `[WIRE, kind, 0, 0]`, never sealed:
 // BEAT, the sharer's heartbeat every BEAT_MS, passed down by forwarders while theirs arrives;
 // LEAVE, a forwarder letting go LEAVE_MS before it closes (`[WIRE, LEAVE, 0, 1]`: its stream
@@ -80,9 +82,9 @@ export const SIGNALS = 64, CONNECT_MS = 10000, LINGER_MS = 3000;
 export const CACHE = 1 << 20, DROP = 1 << 19, LAYER_RATE = 8;
 export const STUCK = 4 << 20, SLOW_MS = 4000;
 // A direct viewer is behind once its channel holds more than BEHIND_S seconds of its layer
-// unsent (`behindBytes`), between DROP / 2 and 4 x DROP: the relay's flat DROP is three seconds
-// of the world layer, long after a viewer has fallen out of step, and under half a second of a
-// 1440p60 full layer, which one large keyframe can pass on a link that is keeping up.
+// unsent (`behindBytes`), between DROP / 2 and 4 x DROP: the relay's flat DROP is two to three
+// seconds of the world layer, long after a viewer has fallen out of step, and under half a
+// second of a 1440p60 full layer, which one large keyframe can pass on a link that is keeping up.
 // Once behind, it is sent no more pictures until its channel is down to a LIVE_PART of that,
 // and then starts again at a keyframe: it picks the stream up where it is now, rather than
 // staying a second and a half back with the channel never emptying.
@@ -409,15 +411,18 @@ export const fromViewer = (link, peer, data) => {
 	refresh(link);
 };
 // The world layer's and the full layer's bits a second, sound included, as the sharer's worker
-// sends them (the worker's `rates`): the full layer's at its plan's bitrate (half its rung's on
-// the strong plan), or its rung's from a plan that does not say, or the world layer's while it
+// sends them (the worker's `rates`): the world layer's for the size its worker last said
+// (WORLD_BITS before it says), the full layer's at its plan's bitrate (half its rung's on the
+// strong plan), or its rung's from a plan that does not say, or the world layer's while it
 // repeats that layer or has no plan yet.
 export const layerBits = (link) => {
 	const plan = link.plan, rungs = link.ladder ? link.ladder.rungs : null;
+	const world = link.width > 0 && link.height > 0
+		? worldBits(link.width, link.height) + SOUND_BITS : WORLD_BITS;
 	const rung = plan && !plan.alias && rungs ? rungs[plan.rung] : null;
-	if (!rung) return [WORLD_BITS, WORLD_BITS];
+	if (!rung) return [world, world];
 	const bits = plan.bitrate > 0 ? plan.bitrate : rung.bitrate;
-	return [WORLD_BITS, bits + SOUND_BITS];
+	return [world, bits + SOUND_BITS];
 };
 // Who the sharer named lately, by forwarder: each viewer on its way to it, for PENDING_MS or
 // until a report (parents, each reported viewer's source) shows it there, and the order the

@@ -33,42 +33,88 @@ export const STALE_MS = 3000;
 // falling behind lasts for good.
 export const SLOW_TIMES = 3, SLOW_MS = 10000, REST_MS = 30000, REST_MOST_MS = 300000;
 export const HELD_MS = 120000;
-// Only a page that is visible (`!document.hidden`) is judged; whether its window has focus does
-// not matter, so a stream on a second monitor that the person has not clicked into steps down
-// when it cannot keep up, as one in the focused window does. A hidden page (a background tab, or
-// a window the browser reports as minimized or covered) is not judged: nobody sees its pictures,
-// so how it plays then is no reason to show the person less. Its slow pictures count toward
-// stepping down neither while it is hidden nor for WATCHED_GRACE_MS after it is visible again,
-// so a page that has just come back has a moment to settle. Coming back, every watch's slow
-// pictures are forgotten, and each that is below its best form because it fell behind tries
-// that form again at once, as with "Try again now" (`restore`); a watch lowered because this
-// browser cannot decode the stream is left as it is. `watchedFor` is a clock that runs only
-// while the page is visible, so a retry that fails soon after the person comes back counts as
-// one that failed at once. Playwright's own pages report themselves visible throughout, so the
-// browser tests make a page hidden by overriding `document.hidden`.
+// Which slow pictures count, and which step-downs are tried again when the person comes back.
+// The page is shown while it is visible (`!document.hidden`, from `visibilitychange`) and
+// focused while its window has focus (`document.hasFocus()` as it loads, then the window's
+// `focus` and `blur`); it is attended while it is both.
+//
+// A slow picture counts toward stepping down while the page is shown, focused or not, except
+// within WATCHED_GRACE_MS of its becoming shown or of a return (below). A hidden page is not
+// judged (nobody sees its pictures), but it does climb.
+//
+// A step-down for falling behind while the page is attended is legitimate: the form it left is
+// marked proven too much for this computer, and the watch forgets its return form. One while
+// the page is not attended (shown, with its window out of focus) is unsure, since the browser
+// may be saving resources for a window nobody is at, unless the form it left is proven: the
+// watch keeps the best form it left in unsure step-downs since the last return (`returnForm`).
+// A proven mark lapses once that form held: a step-down out of a form that was not a failed
+// retry (climbed into and left within HELD_MS of watched time) clears the form's mark first.
+//
+// A return is the page becoming attended again: focus gained while shown, or shown again while
+// focused. Shown without focus (a covered window on another monitor uncovered) is no return.
+// On a return every watch's slow pictures are forgotten, and each with a return form better
+// than the form it is at goes to it at once, never above `topForm` nor for a full layer refused
+// for good, counted as a climb as `restore` does; the return form is then forgotten. A watch
+// without one keeps to its usual climbs (`rested`). Climbing to the return form or past it,
+// and "Try again now", forget it too. `watchedFor` is a clock that runs only while the page is
+// shown, so a retry that fails soon after the person comes back counts as one that failed at
+// once. Playwright's own pages report themselves visible and focused throughout, so the browser
+// tests override `document.hidden` and dispatch `blur` and `focus` on the window.
 export const WATCHED_GRACE_MS = 5000;
-let watched = true, watchedAt = -Infinity, clockFrom = 0, clocked = 0;
-// For the page's `visibilitychange`, and for tests: whether the page is visible now, at `now`.
-export const pageWatched = (on, now = performance.now()) => {
-	const back = !!on && !watched;
-	if (back) watchedAt = clockFrom = now;
-	else if (!on && watched) clocked += Math.max(0, now - clockFrom);
-	watched = !!on;
-	if (!back) return;
+let shown = true, focused = true, shownAt = -Infinity, returnedAt = -Infinity;
+let clockFrom = 0, clocked = 0;
+const attended = () => shown && focused;
+// The forms in order of quality, best first: 1, 2, 3, 0.
+const rank = (form) => (form === 0 ? 4 : form);
+const better = (form, than) => rank(form) < rank(than);
+// The page becomes attended again at `now`: each watch's return form, at once.
+const returned = (now) => {
+	returnedAt = now;
+	const top = topForm();
 	for (const link of links.values()) {
 		if (link.role !== 'watch') continue;
 		link.slowAt = [];
-		if (fellBehind(link)) restore(link, now);
+		const back = link.returnForm;
+		link.returnForm = -1;
+		if (!(back >= 0) || link.fullRefused) continue;
+		const form = better(back, top) ? top : back;
+		if (!better(form, link.form)) continue;
+		link.form = form;
+		link.climbed = true;
+		link.climbedAt = watchedFor(now);
+		link.upAt = form === top ? 0 : now + REST_MS;
 	}
 };
-// How long, in milliseconds, the page has been visible by `now`, all told.
+const turned = (on, focus, now) => {
+	const was = attended();
+	if (on && !shown) {
+		shownAt = clockFrom = now;
+		for (const link of links.values()) if (link.role === 'watch') link.slowAt = [];
+	} else if (!on && shown) {
+		clocked += Math.max(0, now - clockFrom);
+	}
+	shown = on;
+	focused = focus;
+	if (!was && attended()) returned(now);
+};
+// For the page's `visibilitychange`, and for tests: whether the page is visible now, at `now`.
+export const pageWatched = (on, now = performance.now()) => turned(!!on, focused, now);
+// For the window's `focus` and `blur`, and for tests: whether its window has focus, at `now`.
+export const pageFocused = (on, now = performance.now()) => turned(shown, !!on, now);
+// How long, in milliseconds, the page has been shown by `now`, all told.
 export const watchedFor = (now = performance.now()) =>
-	clocked + (watched ? Math.max(0, now - clockFrom) : 0);
+	clocked + (shown ? Math.max(0, now - clockFrom) : 0);
 // Whether a slow picture at `now` counts toward stepping down.
-export const judged = (now) => watched && now - watchedAt >= WATCHED_GRACE_MS;
+export const judged = (now) => shown && now - shownAt >= WATCHED_GRACE_MS
+	&& now - returnedAt >= WATCHED_GRACE_MS;
 if (typeof document !== 'undefined') {
-	watched = !document.hidden;
+	shown = !document.hidden;
+	focused = typeof document.hasFocus !== 'function' || document.hasFocus();
 	document.addEventListener('visibilitychange', () => pageWatched(!document.hidden));
+	if (typeof window !== 'undefined') {
+		window.addEventListener('focus', () => pageFocused(true));
+		window.addEventListener('blur', () => pageFocused(false));
+	}
 }
 // A watch that asked for a plain codec and still gets a strong full layer PLAIN_WAIT_MS later has
 // a source that cannot give one (an older sharer): it goes to form 0 for a rest.
@@ -93,27 +139,44 @@ export const setPlainOnly = (on) => {
 // For tests: the page as it loaded.
 export const resetForms = () => {
 	plainOnly = false;
-	watched = true;
-	watchedAt = -Infinity;
+	shown = focused = true;
+	shownAt = returnedAt = -Infinity;
 	clockFrom = clocked = 0;
 };
 // A watch's ladder as `watcher` starts it: each form's wait and earliest retry (index 1 to 3),
-// when its next step up is due, and whether it climbed into its form (`climbed`) and when, on the
-// watched clock (`climbedAt`).
+// when its next step up is due, whether it climbed into its form (`climbed`) and when, on the
+// watched clock (`climbedAt`), the forms proven too much for this computer (`proven`, by form),
+// and the form a return goes back to (`returnForm`, -1 for none).
 export const freshLadder = () => ({wait: [0, REST_MS, REST_MS, REST_MS], tryAt: [0, 0, 0, 0],
-	upAt: 0, climbed: false, climbedAt: 0});
+	upAt: 0, climbed: false, climbedAt: 0, proven: [false, false, false, false],
+	returnForm: -1});
+// The height of the world layer's picture this watch gets, from that layer's last configuration
+// (encoder.worker.js's `refit` moves it with the sharer's choice): 720 until one arrives.
+export const smallHeight = (link) => (link && link.worldHeight > 0 ? link.worldHeight : 720);
 // Whether the full layer this watch decodes now is AV1, which not every browser decodes.
 const strongCodec = (link) => link.layer === 1 && link.codec === 'av01';
 // Steps a watch's form down to `form` at `now`: the form it leaves waits before it is tried
 // again (twice as long as last time if it was a retry that failed within HELD_MS of watched
-// time, else REST_MS), and the next step up of any kind is a rest away. One that fell behind (`behind`)
-// notes the form it reached, for the person to be told.
+// time, else REST_MS), and the next step up of any kind is a rest away. One that fell behind
+// (`behind`) notes the form it reached, for the person to be told, and is legitimate or unsure
+// (above): it marks the form it left proven, or keeps it as the return form.
 export const stepDown = (link, form, now, behind) => {
 	const from = link.form;
+	let retry = false;
 	if (from >= 1 && from <= 3) {
-		const retry = link.climbed && watchedFor(now) - link.climbedAt < HELD_MS;
+		retry = link.climbed && watchedFor(now) - link.climbedAt < HELD_MS;
 		link.wait[from] = retry ? Math.min(link.wait[from] * 2, REST_MOST_MS) : REST_MS;
 		link.tryAt[from] = now + link.wait[from];
+	}
+	if (behind) {
+		const proven = link.proven || (link.proven = [false, false, false, false]);
+		if (!retry) proven[from] = false;
+		if (attended()) {
+			proven[from] = true;
+			link.returnForm = -1;
+		} else if (!proven[from] && (!(link.returnForm >= 0) || better(from, link.returnForm))) {
+			link.returnForm = from;
+		}
 	}
 	link.form = form;
 	link.climbed = false;
@@ -145,12 +208,12 @@ export const rested = (link, now) => {
 	link.climbed = true;
 	link.climbedAt = watchedFor(now);
 	link.upAt = next === top ? 0 : now + REST_MS;
+	if (link.returnForm >= 0 && !better(link.returnForm, next)) link.returnForm = -1;
 };
-// The person's "Try again now" (ui/lowered-badge.js), and the page coming back into view
-// (`pageWatched`, for a watch that fell behind): a watch below its top form that has not
+// The person's "Try again now" (ui/lowered-badge.js): a watch below its top form that has not
 // refused the full layer for good goes straight to the top at `now`, every form's retry due at
-// once. It counts as a climb, so falling again soon doubles the top form's wait as usual; the
-// waits themselves are kept. Whether it did anything.
+// once, and forgets its return form. It counts as a climb, so falling again soon doubles the
+// top form's wait as usual; the waits themselves are kept. Whether it did anything.
 export const restore = (link, now) => {
 	const top = topForm();
 	if (!link || link.role !== 'watch' || link.fullRefused || link.form === top) return false;
@@ -160,6 +223,7 @@ export const restore = (link, now) => {
 	link.upAt = 0;
 	link.tryAt = [0, 0, 0, 0];
 	link.slowAt = [];
+	link.returnForm = -1;
 	return true;
 };
 // A watch that takes the full layer only in a plain codec, asked for one at `plainAt` and still
@@ -180,15 +244,16 @@ export const declines = (link) => !!link.fullRefused || (!link.form && !link.for
 	|| (!!link.strongIn && plainWanted(link));
 // What this page's watch gets of a full layer its page wants (`fullScreen`) that is less than it
 // could: null, or {what, cause}. `what` is 'plain' (H.264 for everyone, where the sharer would
-// send AV1), 'half' (half the frame rate), or 'small' (the 540p world layer); `cause` is
-// 'browser' (this browser cannot decode it) or 'behind' (this computer could not keep up). Form
-// 2 on a share in H.264 anyway costs nobody anything, and says nothing.
+// send AV1), 'half' (half the frame rate), or 'small' (the world layer, with its picture's
+// `height`: `smallHeight`); `cause` is 'browser' (this browser cannot decode it) or 'behind'
+// (this computer could not keep up). Form 2 on a share in H.264 anyway costs nobody anything,
+// and says nothing.
 export const lowered = (link) => {
 	if (!link || link.role !== 'watch' || !link.fullScreen) return null;
-	if (link.fullRefused) return {what: 'small', cause: 'browser'};
+	if (link.fullRefused) return {what: 'small', cause: 'browser', height: smallHeight(link)};
 	if (link.form === 0 && !link.forwarded) {
 		const cause = fellBehind(link) ? 'behind' : 'browser';
-		return {what: 'small', cause};
+		return {what: 'small', cause, height: smallHeight(link)};
 	}
 	if ((link.form === 3 || link.form === 0) && link.layer === 1 && link.layered) {
 		return {what: 'half', cause: 'behind'};
@@ -444,6 +509,7 @@ export const configure = (link, body, layer, flags = 0) => {
 	const video = config.video && typeof config.video.codec === 'string'
 		? {codec: config.video.codec, codedWidth: config.video.width,
 			codedHeight: config.video.height, optimizeForLatency: true} : null;
+	if (!layer && video && config.video.height > 0) link.worldHeight = config.video.height;
 	if (layer || video) {
 		link.strongIn = !!layer && !!video
 			&& (!!(flags & STRONG) || video.codec.startsWith('av01'));

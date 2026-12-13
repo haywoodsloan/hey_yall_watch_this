@@ -129,13 +129,15 @@ const rate = async (page, seconds) => {
 	const last = await seen(page);
 	return (last.bytes - first.bytes) * 8 / ((Date.now() - from) / 1000);
 };
-// A sharer at 720p30 on the fake screen and a viewer whose one tile asks for the full layer.
-// `sharerInit` and `viewerInit` run on those pages before the site's scripts (the fake screen
-// first on the sharer's), and `ready` on the sharer's page before it shares.
-const sharing = async ({sharerInit = '', viewerInit, ready} = {}) => {
+// A sharer at 720p30 (or `quality`) on the fake screen and a viewer whose one tile asks for the
+// full layer. `sharerInit` and `viewerInit` run on those pages before the site's scripts (the
+// fake screen first on the sharer's), and `ready` on the sharer's page before it shares. At
+// 720p30 the full layer repeats the world layer's 1280x720 pictures unless it is AV1; at 720p60
+// it is always encoded apart (the fake screen draws 30 frames a second, so it carries those).
+const sharing = async ({sharerInit = '', viewerInit, ready, quality = '720p · 30 fps'} = {}) => {
 	const ana = await visit({init: `(${fakeScreen})();\n${sharerInit}`});
 	const code = await create(ana.page, 'Ana');
-	await ana.page.selectOption('#tool-quality', {label: '720p · 30 fps'});
+	await ana.page.selectOption('#tool-quality', {label: quality});
 	if (ready) await ready(ana.page);
 	await ana.page.click('#tool-screen');
 	const ben = await visit({hash: code, viewport: {width: 1920, height: 1200}, init: viewerInit});
@@ -168,6 +170,9 @@ scene('a busy screen sends less with stronger compression, switched while sharin
 	assert.equal(before.codec, 'avc1');
 	assert.equal(before.strong, false);
 	assert.equal(before.hint, '');
+	// In H.264 the 720p30 full layer is the world layer's own 1280x720 pictures; in AV1 it is
+	// encoded apart.
+	assert.equal(before.alias, true);
 	// On: the full layer moves to AV1 without the share starting again.
 	await strongly(ana.page, true);
 	await showing(ben.page, 'av01', 30000);
@@ -182,6 +187,7 @@ scene('a busy screen sends less with stronger compression, switched while sharin
 		+ `of ${Math.round(plain)}`);
 	assert.equal(during.rung, 5);
 	assert.equal(during.width, 1280);
+	assert.equal(during.alias, false);
 	assert.ok(await pictured(ben.page, 'Ana'));
 	assert.equal(await choice(ana.page), 'on');
 	// Off again: H.264 comes back.
@@ -366,8 +372,10 @@ for (const path of ['relay', 'direct']) {
 			assert.deepEqual(await loweredBadges(ana.page), []);
 			assert.ok(await pictured(ben.page, 'Ana'));
 			assert.ok(await pictured(cy.page, 'Ana'));
+			// Held to H.264, the 720p30 full layer is the world layer's own 1280x720 pictures.
 			const before = await sent(ana.page);
-			assert.deepEqual([before.strong, before.plain, before.width], [false, true, 1280]);
+			assert.deepEqual([before.strong, before.plain, before.width, before.alias],
+				[false, true, 1280, true]);
 			// Its tile shrinks to the world layer's size: AV1 again within the hold.
 			await ben.page.setViewportSize({width: 640, height: 480});
 			await planned(ana.page, 'av01', false, 30000);
@@ -478,9 +486,12 @@ const strain = async (page, wanted) => {
 	await page.evaluate(() => { window.__hywtMediaDecodeQueue = 0; });
 };
 
-scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then to 540p',
+scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then to 720p',
 	async () => {
-		const {ana, ben} = await sharing({ready: (page) => strongly(page, true)});
+		// At 720p60: at 720p30 a viewer held to H.264 gets the world layer's own pictures, which
+		// are never layered, so there would be no half rate to step to.
+		const {ana, ben} = await sharing({ready: (page) => strongly(page, true),
+			quality: '720p · 60 fps'});
 		await showing(ben.page, 'av01', 30000);
 		await noting(ben.page);
 		// Behind on AV1: H.264 at the same size and rate, which the sharer sends at once.
@@ -519,7 +530,8 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 		const then = await form(ben.page);
 		await sleep(2000);
 		const now = await form(ben.page);
-		assert.deepEqual([now.form, now.layer, now.codec, now.rate], [3, 1, 'avc1', 15]);
+		// Half the rung's 60 frames a second.
+		assert.deepEqual([now.form, now.layer, now.codec, now.rate], [3, 1, 'avc1', 30]);
 		assert.ok(now.skipped > then.skipped + 10, 'it keeps skipping');
 		assert.ok(now.frames > then.frames + 10, 'its picture keeps moving');
 		assert.ok(await pictured(ben.page, 'Ana'));
@@ -540,25 +552,27 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 		assert.equal(await ben.page.evaluate(() =>
 			document.activeElement.classList.contains('tile-lowered')), true);
 		await ben.page.evaluate(() => document.activeElement.blur());
-		// Behind at half the rate: the world layer for a rest.
+		// Behind at half the rate: the world layer for a rest, at 1280x720.
 		await strain(ben.page, 0);
 		await ben.page.waitForFunction(() => {
 			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
-			return watcher.stats.layer === 0 && watcher.canvas.width === 960;
+			return watcher.stats.layer === 0 && watcher.canvas.width === 1280
+				&& watcher.canvas.height === 720;
 		}, null, {timeout: 30000});
 		assert.ok(await pictured(ben.page, 'Ana'));
 		const told = await notes(ben.page);
 		assert.deepEqual(told.filter((text) => text.startsWith('This computer could not keep up')),
 			['This computer could not keep up with Ana\'s screen, so it is showing at half the '
 				+ 'frame rate.',
-			'This computer could not keep up with Ana\'s screen, so it is showing at 540p.']);
-		await lowering(ben.page, '540p');
+			'This computer could not keep up with Ana\'s screen, so it is showing at 720p.']);
+		await lowering(ben.page, '720p');
+		assert.deepEqual(await chip(ben.page, '.person-lowered'), {...COMPACT, name: '720p'});
 		assert.deepEqual(await loweredBadges(ana.page), []);
 		// With the decoder free again Ben need not wait for the climb back (a form each rest):
 		// the button in the note of the chip in Ana's people row, reached with the pointer from
 		// the chip, tries AV1 at once.
 		assert.deepEqual(await loweredNote(ben.page, false, 'person'), ['This computer couldn\'t '
-			+ 'keep up with Ana\'s stream, so it is showing at 540p.',
+			+ 'keep up with Ana\'s stream, so it is showing at 720p.',
 		'It will automatically try a higher quality again every few minutes.', [TRY]]);
 		await ben.page.click('#tip button');
 		await ben.page.waitForSelector('#tip', {state: 'hidden'});
@@ -581,6 +595,12 @@ const visible = (page, on) => page.evaluate((shown) => {
 		get: () => (shown ? 'visible' : 'hidden')});
 	document.dispatchEvent(new Event('visibilitychange'));
 }, on);
+// Takes focus from the page's window, or gives it back, as clicking into another window and
+// back does: Playwright's own pages always have focus.
+const focus = (page, on) => page.evaluate((focused) => {
+	document.hasFocus = () => focused;
+	window.dispatchEvent(new Event(focused ? 'focus' : 'blur'));
+}, on);
 // The watch's form and slow pictures noted, read from the engine.
 const ladder = (page) => page.evaluate(async () => {
 	const {links} = await import('/js/engine/state.js');
@@ -588,31 +608,27 @@ const ladder = (page) => page.evaluate(async () => {
 	const link = links.get(watcher.link);
 	return {form: link.form, slow: link.slowAt.length};
 });
+// Waits until the viewer's watch is back at its best form at the full rate, with no badge.
+const recovered = (page) => page.waitForFunction(() => {
+	const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+	return watcher.stats.quality.form === 1 && watcher.stats.quality.rate === 60
+		&& !document.querySelector('.lowered-badge:not([hidden])');
+}, null, {timeout: 30000});
 
-scene('a hidden page is not judged, and coming back tries the best form again at once',
+scene('out of focus, a viewer steps down, and is back at its best at once when focus returns',
 	async () => {
-		const {ben} = await sharing();
+		const {ben} = await sharing({quality: '720p · 60 fps'});
 		await showing(ben.page, 'avc1', 30000);
-		// Visible, with its window in the background (another window on another monitor has
+		// Shown, with its window in the background (another window on another monitor has
 		// focus): judged all the same, so falling behind on H.264 halves the rate.
-		await ben.page.evaluate(() => {
-			document.hasFocus = () => false;
-			window.dispatchEvent(new Event('blur'));
-		});
+		await focus(ben.page, false);
 		await strain(ben.page, 3);
 		await lowering(ben.page, 'Half rate');
-		// Hidden, then back: the watch is at its best form at once, without the button, and the
-		// badge and the chip go.
-		await visible(ben.page, false);
-		assert.equal((await ladder(ben.page)).form, 3, 'nothing is tried while hidden');
-		await visible(ben.page, true);
+		// The browser may have been saving work for a window nobody was at: focus back, and the
+		// watch is at its best form at once, without the button, and the badge and chip go.
+		await focus(ben.page, true);
 		assert.equal((await ladder(ben.page)).form, 1);
-		await ben.page.waitForFunction(() => !document.querySelector('.lowered-badge:not([hidden])'),
-			null, {timeout: 5000});
-		await ben.page.waitForFunction(() => {
-			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
-			return watcher.stats.quality.form === 1 && watcher.stats.quality.rate === 30;
-		}, null, {timeout: 30000});
+		await recovered(ben.page);
 		// A decoder that looks full while the page is hidden steps nothing down, and counts no
 		// slow picture for later.
 		await visible(ben.page, false);
@@ -626,6 +642,85 @@ scene('a hidden page is not judged, and coming back tries the best form again at
 		assert.deepEqual(await loweredBadges(ben.page), []);
 		assert.ok(await pictured(ben.page, 'Ana'));
 	});
+
+scene('a viewer that stepped down at its window stays down when the person comes back',
+	async () => {
+		const {ben} = await sharing({quality: '720p · 60 fps'});
+		await showing(ben.page, 'avc1', 30000);
+		// In focus: this computer could not keep up, which leaving and coming back does not
+		// change.
+		await strain(ben.page, 3);
+		await lowering(ben.page, 'Half rate');
+		await focus(ben.page, false);
+		await focus(ben.page, true);
+		await visible(ben.page, false);
+		await visible(ben.page, true);
+		await sleep(1000);
+		assert.equal((await ladder(ben.page)).form, 3);
+		assert.deepEqual(await loweredBadges(ben.page), [['person', 'Half rate'],
+			['tile', 'Half rate']]);
+		// "Try again now" still takes it to its best form at once.
+		assert.deepEqual(await loweredNote(ben.page, false), ['This computer couldn\'t keep up '
+			+ 'with Ana\'s stream, so it is showing at half the frame rate.',
+		'It will automatically try the full frame rate again every few minutes.', [TRY]]);
+		await ben.page.click('#tip button');
+		await ben.page.waitForSelector('#tip', {state: 'hidden'});
+		await recovered(ben.page);
+		assert.ok(await pictured(ben.page, 'Ana'));
+	});
+
+// The world layer, on Chromium's own fake screen, whose capture really moves with the choice:
+// read from the captured track in the share's worker, and grabbed from the preview by the page
+// where the browser cannot hand a track's frames to a worker.
+for (const path of ['track', 'page']) {
+	scene(`a small tile shows the world layer at 720p, or 540p at a 540p choice (${path})`,
+		async () => {
+			const ana = await visit({init: path === 'page'
+				? 'delete window.MediaStreamTrackProcessor;' : ''});
+			const code = await create(ana.page, 'Ana');
+			await ana.page.click('#tool-screen');
+			// A window small enough that the one tile is left to the world layer.
+			const ben = await visit({hash: code, viewport: {width: 800, height: 600}});
+			await join(ben.page, 'Ben');
+			await watches(ben.page, 'Ana');
+			// The world layer's picture as the viewer draws it, and as the sharer's page grabs it
+			// (the share link's size, which its worker reports).
+			const small = (width, height) => ben.page.waitForFunction(([wide, tall]) => {
+				const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+				return watcher.live && watcher.stats.layer === 0 && !watcher.full
+					&& watcher.canvas.width === wide && watcher.canvas.height === tall;
+			}, [width, height], {timeout: 20000});
+			const grabbed = () => ana.page.evaluate(async () => {
+				const {links} = await import('/js/engine/state.js');
+				const share = [...links.values()].find((link) => link.role === 'share'
+					&& link.picture);
+				return [share.width, share.height];
+			});
+			// Moving: its picture keeps coming through each change.
+			const moving = async () => {
+				const then = await watching(ben.page, 'Ana');
+				await ben.page.waitForFunction((frames) => [...window.__hywtTest.room().streams
+					.watchers.values()][0].stats.frames > frames + 10, then.frames);
+				assert.ok(await pictured(ben.page, 'Ana'));
+			};
+			// The default, 1080p60: the small picture is 1280x720.
+			await small(1280, 720);
+			assert.deepEqual(await grabbed(), [1280, 720]);
+			await moving();
+			// A 540p choice holds it to 960x540, and the share goes on.
+			await ana.page.selectOption('#tool-quality', {label: '540p · 30 fps'});
+			await small(960, 540);
+			await moving();
+			for (let look = 0; look < 50 && (await grabbed())[0] !== 960; look++) await sleep(100);
+			assert.deepEqual(await grabbed(), [960, 540]);
+			// And back up: 1280x720 again.
+			await ana.page.selectOption('#tool-quality', {label: '1080p · 60 fps'});
+			await small(1280, 720);
+			await moving();
+			assert.deepEqual(await grabbed(), [1280, 720]);
+			assert.equal(await ana.page.textContent('#tool-screen-text'), 'Stop sharing');
+		});
+}
 
 scene('a sharer whose browser cannot encode AV1 shares as before with the setting on', async () => {
 	const {ana, ben} = await sharing({sharerInit: `

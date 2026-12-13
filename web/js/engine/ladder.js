@@ -1,7 +1,10 @@
 // The quality ladder a sharer picks for a share's full layer, the stream a large tile shows:
-// eight rungs from 1440p60 down to 540p30, 1080p60 by default. The small layer stays 540p30
-// whatever the choice; at 540p30 the two coincide, so the full layer re-sends the small layer's
-// pictures rather than encoding them twice.
+// eight rungs from 1440p60 down to 540p30, 1080p60 by default. The small layer is at most
+// 1280x720 at 30 frames a second, and no larger than the chosen rung's box (so 960x540 at a
+// 540p choice), at the 720p30 rung's bits when it is larger than 960x540 and the 540p30 rung's
+// otherwise (`worldBits`). Where a rung's picture fits the small layer's at 30 frames a second
+// or less, the full layer re-sends the small layer's pictures rather than encoding them twice,
+// unless it is planned in AV1 (encoder.worker.js's `resolve`).
 //
 // Bitrates follow one law through 540p30 at 1.2 Mbit/s and 1080p60 at 6 Mbit/s: bits a second
 // grow with the pixel rate to the power 0.774. A picture smaller than its rung's box is sent at
@@ -43,11 +46,45 @@ export const RUNGS = [
 		av1: 'av01.0.04M.08',
 		codecs: ['avc1.42e01f', 'vp8', 'vp09.00.10.08']},
 ];
-// 540p30, the small layer's own quality, and the default.
-export const WORLD = 7, DEFAULT = 2;
-// The world layer's box: a tile drawn larger asks for the full layer.
-export const WORLD_WIDTH = 960, WORLD_HEIGHT = 540;
+// 720p30, the largest the small (world) layer gets, then the last rung, and the default.
+export const WORLD_TOP = 5, LAST = 7, DEFAULT = 2;
+// The largest tile, in device pixels, left to the small layer: a tile drawn larger asks for
+// the full layer.
+export const SMALL_TILE_WIDTH = 960, SMALL_TILE_HEIGHT = 540;
+// The world layer's bits a second for a picture of `width` by `height`: the 720p30 rung's for
+// one with more pixels than 960x540, else the 540p30 rung's.
+export const worldBits = (width, height) =>
+	RUNGS[width * height > 960 * 540 ? WORLD_TOP : LAST].bitrate;
+// The world layer's codecs, in the order the encoder tries them: the 720p30 rung's, H.264 for
+// every browser (only the full layer is ever AV1).
+export const WORLD_CODECS = RUNGS[WORLD_TOP].codecs;
+// The box the world layer's picture fits in for a capture held to `box`: 1280x720, or the
+// capture's own box where that is smaller either way.
+export const worldBox = (box) => ({
+	width: Math.min(RUNGS[WORLD_TOP].width, box && box.width > 0 ? box.width : Infinity),
+	height: Math.min(RUNGS[WORLD_TOP].height, box && box.height > 0 ? box.height : Infinity)});
 
+// Whether what is shared is itself small, which the world layer's picture (`world`) then stands
+// in for at any rung: pictures of `size` fit that picture and 960x540, and reach neither side of
+// `box`, the box the capture is held to. A capture that fills its box may be of something larger,
+// held down to it, as every screen is at a 540p rung. A larger source (a 1280x720 window at a
+// 60 fps rung) gets a full layer of its own.
+const FILLS = 0.98;
+export const smallSource = (size, world, box) => !!box && !!world
+	&& size.width <= RUNGS[LAST].width && size.height <= RUNGS[LAST].height
+	&& size.width <= world.width && size.height <= world.height
+	&& size.width < box.width * FILLS && size.height < box.height * FILLS;
+// Whether a full layer of `width` by `height` at `framerate` frames a second repeats the world
+// layer's picture (`world`) rather than being encoded apart: 'always' where it fits that picture
+// at 30 frames a second or less and fits 960x540, or at any rate for a small source (`small`,
+// `smallSource`); 'unless-av1' where it fits that picture at 30 or less but is larger than
+// 960x540, which repeats it unless it is planned in AV1; else ''.
+export const repeatsWorld = (width, height, framerate, world, small) => {
+	if (width > world.width || height > world.height
+		|| (framerate > RUNGS[WORLD_TOP].framerate && !small)) return '';
+	return small || (width <= RUNGS[LAST].width && height <= RUNGS[LAST].height)
+		? 'always' : 'unless-av1';
+};
 // `index` when it names a rung, else DEFAULT.
 export const validRung = (index) =>
 	(Number.isInteger(index) && index >= 0 && index < RUNGS.length ? index : DEFAULT);

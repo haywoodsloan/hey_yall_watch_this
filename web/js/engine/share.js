@@ -3,6 +3,7 @@
 // Ported from Untitled Friends Game (scripts/media/web_media_link.gd).
 
 import {beat, layerState, serving} from './direct.js';
+import {worldBox} from './ladder.js';
 import {fanned, readLadder} from './quality.js';
 import {audible, create, fail, fitted, links, running, supported} from './state.js';
 
@@ -74,8 +75,9 @@ const recapture = async (link, box) => {
 // (auto-quality.js), which the worker does alone by scaling and pacing what is captured. A new
 // choice moves the capture (`recapture`), so the sharer can go up as well as down while
 // sharing, and a lower choice captures no more than it sends. Moves run one at a time, and one
-// that a newer move overtook is skipped. The worker then gets the rung and the capture's box;
-// it reads the pictures' size from its track, and is told it by a page that grabs them itself.
+// that a newer move overtook is skipped. The worker then gets the rung and the capture's box,
+// which its world layer is fitted to (encoder.worker.js's `refit`); it reads the pictures' size
+// from its track, and is told it by a page that grabs them itself.
 export const requalify = (link, index, choice) => {
 	link.quality = index;
 	link.choice = choice;
@@ -157,6 +159,12 @@ export const share = (item, url, ticket, options) => {
 		}
 		link.layer = data.full ? 1 : 0;
 		link.plan = data.plan || null;
+		// The world layer's size, which moves with the capture's box: what the page grabs at.
+		if (data.world && link.picture) {
+			link.width = data.world.width;
+			link.height = data.world.height;
+			if (video) Object.assign(video, data.world);
+		}
 		beat(link);
 	};
 	worker.onerror = () => fail(link, 'unsupported');
@@ -181,7 +189,8 @@ export const share = (item, url, ticket, options) => {
 	}
 	if (item.kind === 'video' && el && el.videoWidth > 0
 		&& typeof el.requestVideoFrameCallback === 'function') {
-		const [width, height] = fitted(el.videoWidth, el.videoHeight, 960, 540);
+		const most = worldBox(item.box);
+		const [width, height] = fitted(el.videoWidth, el.videoHeight, most.width, most.height);
 		link.width = width;
 		link.height = height;
 		link.picture = true;
@@ -195,9 +204,9 @@ export const share = (item, url, ticket, options) => {
 				worker.postMessage({type, bitmap, timestamp: stamp}, [bitmap]);
 			}, () => { link[flight]--; });
 		};
-		// The world layer at up to 30 frames a second, the full layer at up to its rung's rate
-		// while wanted (and not the world layer's own pictures). Nothing is grabbed while
-		// nobody watches.
+		// The world layer at up to 30 frames a second, at the size its worker last said, the full
+		// layer at up to its rung's rate while wanted (and not the world layer's own pictures).
+		// Nothing is grabbed while nobody watches.
 		const take = (shown) => {
 			if (link.state !== 'live' || (!link.viewers && !serving(link).length)) return;
 			const stamp = Math.round(audible(running(), shown) * 1e6);

@@ -59,9 +59,13 @@ afterEach(() => {
 
 test('a viewer is behind by time, not by a flat count of bytes', () => {
 	const share = link('share');
-	// A second and a half of the small layer; the relay's flat mark is three seconds of it.
+	// A second and a half of the small layer at its largest; the relay's flat mark is two to
+	// three seconds of it. A 960x540 one stays at the floor.
+	assert.equal(direct.behindBytes(share, 0), WORLD_BITS / 8 * direct.BEHIND_S);
+	assert.ok(direct.behindBytes(share, 0) > DROP / 2);
+	share.width = 960;
+	share.height = 540;
 	assert.equal(direct.behindBytes(share, 0), DROP / 2);
-	assert.ok(WORLD_BITS / 8 * direct.BEHIND_S <= DROP / 2);
 	// A 1440p60 full layer: one big keyframe no longer counts as falling behind.
 	share.ladder = {rungs: [{bitrate: 9400000}]};
 	share.plan = {rung: 0, alias: false};
@@ -70,7 +74,7 @@ test('a viewer is behind by time, not by a flat count of bytes', () => {
 	// A forwarder goes by what its source has sent it lately, and never past 4 x DROP.
 	const pass = link('watch', {inPeak: 6000000});
 	assert.equal(direct.behindBytes(pass, 1), 6000000 / 8 * direct.BEHIND_S);
-	assert.equal(direct.behindBytes(pass, 0), DROP / 2);
+	assert.equal(direct.behindBytes(pass, 0), WORLD_BITS / 8 * direct.BEHIND_S);
 	pass.inPeak = 40000000;
 	assert.equal(direct.behindBytes(pass, 1), 4 * DROP);
 

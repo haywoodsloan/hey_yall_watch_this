@@ -1,6 +1,7 @@
 // The amber badge a viewer sees on someone else's screen while this page gets less of it than
 // it could (engine/watch.js's `lowered`): "H.264" while the share goes out to everyone in H.264
-// because of this page, "Half rate" at half the frame rate, "540p" with only the world layer.
+// because of this page, "Half rate" at half the frame rate, and the small picture's height
+// ("720p", or "540p" where the sharer chose a 540p quality) with only the world layer.
 // Its note (hover, focus, or tap) says why: this browser cannot play the stream as sent, or this
 // computer could not keep up, in which case the page tries the better form again by itself, and
 // a "Try again now" button in the note tries it at once (`Watcher.restore`).
@@ -13,7 +14,11 @@
 import {el, icon, label, set} from './dom.js';
 import {closeTip, tip} from './tip.js';
 
-const LABELS = {plain: 'H.264', half: 'Half rate', small: '540p'};
+const LABELS = {plain: 'H.264', half: 'Half rate'};
+// The small picture's height as the person reads it, 720p where the watch does not know it.
+const small = (lowered) => `${lowered.height > 0 ? lowered.height : 720}p`;
+const labelOf = (lowered) => (lowered.what === 'small' ? small(lowered)
+	: LABELS[lowered.what] || '');
 
 const note = (name, lowered, restore) => {
 	const {what, cause} = lowered;
@@ -30,9 +35,10 @@ const note = (name, lowered, restore) => {
 		lines.push('It will automatically try the full frame rate again every few minutes.');
 	} else if (cause === 'browser') {
 		lines.push(`This browser can't play ${name}'s stream at full quality, so it is showing `
-			+ 'at 540p.');
+			+ `at ${small(lowered)}.`);
 	} else {
-		lines.push(`This computer couldn't keep up with ${name}'s stream, so it is showing at 540p.`);
+		lines.push(`This computer couldn't keep up with ${name}'s stream, so it is showing at `
+			+ `${small(lowered)}.`);
 		lines.push('It will automatically try a higher quality again every few minutes.');
 	}
 	const nodes = lines.map((text) => el('p', {text}));
@@ -66,7 +72,7 @@ export const loweredBadge = (className, restore, {compact = false} = {}) => {
 			who = name;
 			now = lowered || null;
 			if (!now) closeTip(node);
-			else set(words, 'textContent', LABELS[now.what] || '');
+			else set(words, 'textContent', labelOf(now));
 			set(node, 'hidden', !now);
 		},
 	};

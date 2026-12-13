@@ -11,8 +11,9 @@ import {
 } from '../../../web/js/engine/state.js';
 import {
 	HELD_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES, WATCHED_GRACE_MS, ask,
-	configure, declines, freshLadder, handle, isPlainOnly, judged, lowered, pageWatched, plainWait,
-	request, resetForms, restore, rested, setPlainOnly, slowDecode, watchedFor,
+	configure, declines, freshLadder, handle, isPlainOnly, judged, lowered, pageFocused,
+	pageWatched, plainWait,
+	request, resetForms, restore, rested, setPlainOnly, slowDecode, smallHeight, watchedFor,
 } from '../../../web/js/engine/watch.js';
 
 const SECOND = 1000, MINUTE = 60000;
@@ -207,93 +208,194 @@ test('a hidden page is not judged, nor just after it is visible again', () => {
 	delete globalThis.EncodedVideoChunk;
 });
 
-test('a visible page is judged whether or not its window has focus', () => {
-	// The page's own listener gives `pageWatched` whether it is visible; focus is not asked.
-	globalThis.document = Object.assign(new EventTarget(), {hidden: false, hasFocus: () => true});
-	assert.equal(judged(10 * SECOND), true);
-	pageWatched(!document.hidden, 10 * SECOND);
-	assert.equal(judged(10 * SECOND), true, 'already visible: no grace');
-	// Visible, but the person is in another window (a second monitor): still judged.
-	document.hasFocus = () => false;
-	pageWatched(!document.hidden, 20 * SECOND);
-	assert.equal(judged(30 * SECOND), true);
-	// Hidden, then visible again: judged once the grace is over.
-	document.hidden = true;
-	pageWatched(!document.hidden, 40 * SECOND);
-	assert.equal(judged(50 * SECOND), false);
-	document.hidden = false;
-	pageWatched(!document.hidden, 60 * SECOND);
-	assert.equal(judged(60 * SECOND + WATCHED_GRACE_MS - 1), false);
-	assert.equal(judged(60 * SECOND + WATCHED_GRACE_MS), true);
-	delete globalThis.document;
-});
+test('a shown page is judged whether or not its window has focus, but not just after a return',
+	() => {
+		// Shown throughout, its window losing focus (a second monitor): still judged.
+		pageFocused(false, 10 * SECOND);
+		assert.equal(judged(10 * SECOND), true);
+		// Focus back is a return: a grace, as after being shown again.
+		pageFocused(true, 20 * SECOND);
+		assert.equal(judged(20 * SECOND + WATCHED_GRACE_MS - 1), false);
+		assert.equal(judged(20 * SECOND + WATCHED_GRACE_MS), true);
+		// Hidden, then shown again while focused: not judged while hidden, then a grace.
+		pageWatched(false, 40 * SECOND);
+		assert.equal(judged(50 * SECOND), false);
+		pageWatched(true, 60 * SECOND);
+		assert.equal(judged(60 * SECOND + WATCHED_GRACE_MS - 1), false);
+		assert.equal(judged(60 * SECOND + WATCHED_GRACE_MS), true);
+		// Shown again without focus: the grace for being shown, and no return.
+		pageFocused(false, 70 * SECOND);
+		pageWatched(false, 80 * SECOND);
+		pageWatched(true, 90 * SECOND);
+		assert.equal(judged(90 * SECOND + WATCHED_GRACE_MS - 1), false);
+		assert.equal(judged(90 * SECOND + WATCHED_GRACE_MS), true);
+		// Focus while hidden is no return either; being shown then is.
+		pageWatched(false, 100 * SECOND);
+		pageFocused(true, 110 * SECOND);
+		assert.equal(judged(110 * SECOND + WATCHED_GRACE_MS), false, 'hidden');
+		pageWatched(true, 200 * SECOND);
+		assert.equal(judged(200 * SECOND + WATCHED_GRACE_MS - 1), false);
+		assert.equal(judged(200 * SECOND + WATCHED_GRACE_MS), true);
+	});
 
-test('coming back to the page forgets slow pictures and tries again what fell behind', () => {
-	// Behind on AV1 and on H.264, so at half the rate; slow pictures noted on one at the top.
-	const behind = listed(watchLink());
-	let now = fallBehind(behind, 0);
-	now = fallBehind(behind, now + 100);
-	assert.equal(behind.form, 3);
-	const top = listed(watchLink({slowAt: [now - 100, now]}));
-	const refused = listed(watchLink({form: 0, fullRefused: true}));
-	const share = listed({role: 'share', form: 0, slowAt: [now]});
-	pageWatched(false, now + SECOND);
-	// While hidden nothing changes.
-	assert.equal(behind.form, 3);
-	assert.equal(top.slowAt.length, 2);
-	pageWatched(true, now + MINUTE);
-	assert.equal(behind.form, 1, 'back at its best form at once');
-	assert.deepEqual([behind.upAt, behind.tryAt, behind.slowAt], [0, [0, 0, 0, 0], []]);
-	assert.equal(behind.climbed, true);
-	assert.deepEqual(top.slowAt, []);
-	assert.equal(top.form, 1);
-	assert.equal(top.climbed, false, 'nothing to try at the top');
-	assert.equal(refused.form, 0, 'a full layer refused for good stays refused');
-	assert.deepEqual(share.slowAt, [now], 'a share is not a watch');
-	// Told it is visible again while it is, nothing more happens.
-	fallBehind(behind, now + MINUTE + SECOND);
-	pageWatched(true, now + 2 * MINUTE);
-	assert.equal(behind.form, 2);
-});
-
-test('coming back leaves a watch lowered only because this browser cannot decode AV1', () => {
-	setPlainOnly(true);
-	// Form 0 for a source that could not send H.264, not for falling behind; form 3 for falling
-	// behind on H.264.
-	const browser = listed(watchLink({form: 0, behind: []}));
-	const behind = listed(watchLink({form: 3, behind: [3]}));
-	const plain = listed(watchLink());
-	pageWatched(false, 0);
-	pageWatched(true, MINUTE);
-	assert.equal(browser.form, 0);
-	assert.equal(behind.form, 2, 'as far as H.264');
-	assert.equal(plain.form, 2);
-	assert.equal(plain.climbed, false);
-	// A form 0 this computer fell to is tried again like any other.
-	const fell = listed(watchLink({form: 0, behind: [3, 0]}));
-	pageWatched(false, 2 * MINUTE);
-	pageWatched(true, 3 * MINUTE);
-	assert.equal(fell.form, 2);
-	assert.equal(browser.form, 0);
-});
-
-test('a watch tried again on coming back that falls again soon doubles its wait', () => {
+test('a step-down while the person is at the window is not retried when they come back', () => {
 	const link = listed(watchLink());
 	let now = fallBehind(link, 0);
-	assert.equal(link.tryAt[1] - now, REST_MS);
-	pageWatched(false, now + SECOND);
-	pageWatched(true, now + 10 * MINUTE);
+	assert.equal(link.form, 2);
+	assert.deepEqual([link.proven[1], link.returnForm], [true, -1]);
+	// Blur, then focus: no return form, so nothing is tried.
+	pageFocused(false, now + SECOND);
+	pageFocused(true, now + 2 * SECOND);
+	assert.deepEqual([link.form, link.climbed], [2, false]);
+	// Hidden, then shown: the same.
+	pageWatched(false, now + 3 * SECOND);
+	pageWatched(true, now + MINUTE);
+	assert.deepEqual([link.form, link.climbed], [2, false]);
+	// The usual timing brings it back.
+	now = link.tryAt[1];
+	rested(link, now);
 	assert.equal(link.form, 1);
-	// It falls a minute of watched time after the return: AV1 waits twice as long.
+});
+
+test('a step-down while the window is out of focus is retried once on focus, no higher', () => {
+	// On AV1: H.264 while out of focus, then AV1 again at once when focus comes back.
+	const strong = listed(watchLink());
+	// On H.264: half the rate while at the window (proven), then the world layer while out of
+	// focus, which a return takes back to half the rate and no higher.
+	const plain = listed(watchLink({codec: 'avc1', strongIn: false}));
+	let now = fallBehind(plain, 0);
+	assert.equal(plain.form, 3);
+	pageFocused(false, now + SECOND);
+	now = fallBehind(strong, now + 2 * SECOND);
+	now = fallBehind(plain, now + 100);
+	assert.deepEqual([strong.form, plain.form], [2, 0]);
+	assert.deepEqual([strong.returnForm, plain.returnForm], [1, 3]);
+	assert.deepEqual([strong.proven[1], plain.proven[3]], [false, false]);
+	plain.slowAt = [now];
+	pageFocused(true, now + MINUTE);
+	assert.deepEqual([strong.form, strong.climbed, strong.upAt, strong.returnForm],
+		[1, true, 0, -1]);
+	assert.deepEqual([plain.form, plain.climbed, plain.upAt, plain.returnForm],
+		[3, true, now + MINUTE + REST_MS, -1]);
+	assert.deepEqual(plain.slowAt, [], 'slow pictures are forgotten on a return');
+	// Once: the next blur and focus try nothing more.
+	plain.form = 0;
+	pageFocused(false, now + 2 * MINUTE);
+	pageFocused(true, now + 3 * MINUTE);
+	assert.equal(plain.form, 0);
+});
+
+test('two unsure step-downs go back to the first form left', () => {
+	const link = listed(watchLink());
+	pageFocused(false, 0);
+	let now = fallBehind(link, SECOND);
+	now = fallBehind(link, now + 100);
+	assert.deepEqual([link.form, link.returnForm], [3, 1]);
+	pageFocused(true, now + SECOND);
+	assert.equal(link.form, 1);
+});
+
+test('a proven form left again out of focus soon after its retry is not tried on return', () => {
+	const link = listed(watchLink());
+	let now = fallBehind(link, 0);
+	// Back at AV1 by the usual timing, then out of focus and behind again within HELD_MS.
+	now = link.tryAt[1];
+	rested(link, now);
+	pageFocused(false, now + SECOND);
+	now = fallBehind(link, now + MINUTE);
+	assert.deepEqual([link.form, link.proven[1], link.returnForm], [2, true, -1]);
+	assert.equal(link.tryAt[1] - now, 2 * REST_MS, 'a retry that failed');
+	pageFocused(true, now + SECOND);
+	assert.deepEqual([link.form, link.climbed], [2, false]);
+});
+
+test('a proven mark lapses once that form held', () => {
+	const link = listed(watchLink());
+	let now = fallBehind(link, 0);
+	now = link.tryAt[1];
+	rested(link, now);
+	// AV1 held for longer than HELD_MS of watched time, then fell with nobody at the window:
+	// unsure again, so it is tried on the return.
+	pageFocused(false, now + HELD_MS);
+	now = fallBehind(link, now + HELD_MS + SECOND);
+	assert.deepEqual([link.form, link.proven[1], link.returnForm], [2, false, 1]);
+	pageFocused(true, now + SECOND);
+	assert.equal(link.form, 1);
+});
+
+test('a window shown again without focus is no return', () => {
+	const link = listed(watchLink());
+	pageFocused(false, 0);
+	let now = fallBehind(link, SECOND);
+	link.slowAt = [now];
+	pageWatched(false, now + SECOND);
+	pageWatched(true, now + MINUTE);
+	assert.deepEqual([link.form, link.returnForm, link.slowAt], [2, 1, []]);
+	now = now + 2 * MINUTE;
+	pageFocused(true, now);
+	assert.equal(link.form, 1);
+});
+
+test('climbing back, or trying again now, forgets the return form', () => {
+	const link = listed(watchLink());
+	pageFocused(false, 0);
+	let now = fallBehind(link, SECOND);
+	assert.equal(link.returnForm, 1);
+	now = link.tryAt[1];
+	rested(link, now);
+	assert.deepEqual([link.form, link.returnForm], [1, -1]);
+	now = fallBehind(link, now + HELD_MS + SECOND);
+	assert.equal(link.returnForm, 1);
+	assert.equal(restore(link, now + SECOND), true);
+	assert.equal(link.returnForm, -1);
+	// A climb short of the return form keeps it.
+	now = fallBehind(link, now + HELD_MS + 2 * SECOND);
+	now = fallBehind(link, now + 100);
+	now = fallBehind(link, now + 100);
+	assert.deepEqual([link.form, link.returnForm], [0, 1]);
+	rested(link, now + REST_MS);
+	assert.deepEqual([link.form, link.returnForm], [3, 1]);
+});
+
+test('a return leaves a full layer refused for good, and a lowering the browser caused', () => {
+	const refused = listed(watchLink({form: 0, fullRefused: true, returnForm: 1}));
+	// A strong layer still coming after asking for H.264 rests the watch: the source's doing.
+	const source = listed(watchLink({form: 2, strongIn: true, plainAt: 1}));
+	plainWait(source, PLAIN_WAIT_MS + 1);
+	assert.deepEqual([source.form, source.returnForm], [0, -1]);
+	const share = listed({role: 'share', form: 0, slowAt: [1], returnForm: 1});
+	pageFocused(false, MINUTE);
+	pageFocused(true, 2 * MINUTE);
+	assert.equal(refused.form, 0);
+	assert.equal(source.form, 0);
+	assert.deepEqual([share.form, share.slowAt], [0, [1]], 'a share is not a watch');
+	// A page that cannot decode AV1 goes back as far as H.264.
+	const plain = listed(watchLink());
+	pageFocused(false, 3 * MINUTE);
+	fallBehind(plain, 3 * MINUTE + SECOND);
+	setPlainOnly(true);
+	assert.equal(plain.form, 2);
+	fallBehind(plain, 4 * MINUTE);
+	assert.deepEqual([plain.form, plain.returnForm], [3, 1]);
+	pageFocused(true, 5 * MINUTE);
+	assert.deepEqual([plain.form, plain.upAt], [2, 0]);
+});
+
+test('a watch tried again on a return that falls again soon doubles its wait', () => {
+	const link = listed(watchLink());
+	pageFocused(false, 0);
+	let now = fallBehind(link, SECOND);
+	assert.equal(link.tryAt[1] - now, REST_MS);
+	pageFocused(true, now + 10 * MINUTE);
+	assert.equal(link.form, 1);
+	// It falls a minute after the return, at the window: AV1 waits twice as long, and it is a
+	// legitimate step-down, which the next return does not try.
 	now = fallBehind(link, now + 11 * MINUTE);
 	assert.equal(link.form, 2);
 	assert.equal(link.tryAt[1] - now, 2 * REST_MS);
-	// Tried again on the next return, and held longer than HELD_MS before it fell: back to a rest.
-	pageWatched(false, now + SECOND);
-	pageWatched(true, now + MINUTE);
-	assert.equal(link.form, 1);
-	now = fallBehind(link, now + MINUTE + HELD_MS);
-	assert.equal(link.tryAt[1] - now, REST_MS);
+	pageFocused(false, now + SECOND);
+	pageFocused(true, now + MINUTE);
+	assert.equal(link.form, 2);
 });
 
 test('the watched clock runs only while the page is watched', () => {
@@ -532,13 +634,16 @@ test('a viewer is told what it gets less than it could, and why', () => {
 	// Its page does not want the full layer, or it is not a watch: nothing to tell.
 	assert.equal(seen({fullScreen: false, form: 0}), null);
 	assert.equal(lowered({role: 'share', fullScreen: true, form: 0}), null);
-	// The full layer refused for good, or the world layer for a rest.
-	assert.deepEqual(seen({fullRefused: true}), {what: 'small', cause: 'browser'});
-	assert.deepEqual(seen({form: 0, behind: [2, 3, 0]}), {what: 'small', cause: 'behind'});
-	assert.deepEqual(seen({form: 0}), {what: 'small', cause: 'behind'});
+	// The full layer refused for good, or the world layer for a rest, at its picture's height:
+	// 720 until the world layer's configuration says.
+	const small = (cause, height = 720) => ({what: 'small', cause, height});
+	assert.deepEqual(seen({fullRefused: true}), small('browser'));
+	assert.deepEqual(seen({form: 0, behind: [2, 3, 0]}), small('behind'));
+	assert.deepEqual(seen({form: 0}), small('behind'));
+	assert.deepEqual(seen({form: 0, worldHeight: 540}), small('behind', 540));
 	setPlainOnly(true);
-	assert.deepEqual(seen({form: 0}), {what: 'small', cause: 'browser'});
-	assert.deepEqual(seen({form: 0, behind: [0]}), {what: 'small', cause: 'behind'});
+	assert.deepEqual(seen({form: 0}), small('browser'));
+	assert.deepEqual(seen({form: 0, behind: [0]}), small('behind'));
 	resetForms();
 	// A forwarded watch at form 0 decodes what it is sent as at form 3.
 	assert.deepEqual(seen({form: 0, forwarded: true, layered: true}),
@@ -557,4 +662,26 @@ test('a viewer is told what it gets less than it could, and why', () => {
 	assert.equal(seen({form: 1}), null);
 	assert.equal(seen({form: 1, plainIn: true}), null);
 	assert.equal(seen({form: 2}), null);
+});
+
+test('a watch notes the height of the world layer\'s picture from its configuration', async () => {
+	globalThis.VideoDecoder = class {
+		configure() { this.state = 'configured'; }
+		close() { this.state = 'closed'; }
+	};
+	const link = listed(watchLink({fullScreen: true, form: 0, queue: [], sounds: [],
+		audioKey: '', stash: [null, null]}));
+	const body = (height) => new TextEncoder().encode(JSON.stringify({video: {
+		codec: 'avc1.42e01f', width: height * 16 / 9, height, framerate: 30}, audio: null,
+		epoch: 0}));
+	await configure(link, body(720), 0);
+	assert.equal(smallHeight(link), 720);
+	await configure(link, body(540), 0);
+	assert.deepEqual(lowered(link), {what: 'small', cause: 'behind', height: 540});
+	// A full layer's configuration says nothing of the world layer's picture.
+	link.form = 1;
+	await configure(link, body(1080), 1);
+	assert.equal(smallHeight(link), 540);
+	assert.equal(smallHeight({}), 720);
+	delete globalThis.VideoDecoder;
 });

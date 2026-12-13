@@ -1,7 +1,7 @@
 // Steps a share's full layer down the quality ladder while the sharer's upload or encoder
 // cannot keep up with its large-tile viewers, and back toward the sharer's choice once it can.
 // `tick` takes each update's choice and the share's stats and returns the rung for the link:
-// never above the choice, never below the small layer's 540p30.
+// never above the choice, never below its floor (`atFloor`).
 //
 // The share's link counts the full-layer pictures it lost (`quality.lost`): pictures its
 // encoding worker had no room for, with the encoder's queue full or the relay socket backed
@@ -14,19 +14,23 @@
 // for SETTLE_SECONDS while its encoder starts. CALM_SECONDS of looks unstrained climb a rung
 // back; a drop before a climb has stayed calm that long doubles the wait, up to
 // CALM_MOST_SECONDS. A look with fewer pictures (a still screen, nobody watching large) says
-// nothing, and a full layer already no larger than the small layer's never drops.
+// nothing, and a full layer already at its floor never drops.
 // Ported from Untitled Friends Game (scripts/media/media_auto_quality.gd).
 
-import {RUNGS, WORLD} from './engine/ladder.js';
+import {LAST, RUNGS, WORLD_TOP} from './engine/ladder.js';
 
 export const LOOK_SECONDS = 1, MIN_PICTURES = 10, LOST_SHARE = 0.1, STRAIN_LOOKS = 3;
 export const SETTLE_SECONDS = 2, CALM_SECONDS = 10, CALM_MOST_SECONDS = 80;
 
-// Whether the share's full layer is already no larger and no faster than the small layer's,
-// which a smaller rung cannot shrink.
+// Whether the share's full layer is as low as it goes: at the last rung, repeating the world
+// layer's pictures (`alias`), or no larger and no faster than the world layer's largest
+// picture, 720p30. A rung below that would cost no less: at a 1080p choice the 720p30 rung
+// repeats the world layer (or is its AV1 plan), and the 540p60 rung below it would be a
+// second encode again.
 export const atFloor = (rung, stats) => {
-	if (rung >= WORLD) return true;
-	const quality = stats.quality || {}, world = RUNGS[WORLD];
+	if (rung >= LAST) return true;
+	const quality = stats.quality || {}, world = RUNGS[WORLD_TOP];
+	if (quality.alias) return true;
 	if (!(quality.width > 0)) return false;
 	return quality.width <= world.width && quality.height <= world.height
 		&& quality.rate <= world.framerate;

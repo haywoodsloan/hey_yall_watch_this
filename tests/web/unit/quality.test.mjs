@@ -20,19 +20,33 @@ test('a full layer counts its plan\'s bits: half its rung\'s on the strong plan'
 	// A full layer that repeats the world layer costs what that layer does.
 	assert.deepEqual(layerBits(sharing({rung: 7, alias: true, bitrate: 1200000})),
 		[WORLD_BITS, WORLD_BITS]);
+	// WORLD_BITS is the most the world layer sends: its 1280x720 picture's, with its sound.
+	assert.equal(WORLD_BITS, 1900000 + SOUND_BITS);
+	// Once the worker says the world layer's size, its own bits count.
+	const small = Object.assign(sharing({rung: 6, alias: false, bitrate: 2100000}),
+		{width: 960, height: 540});
+	assert.deepEqual(layerBits(small), [1200000 + SOUND_BITS, 2100000 + SOUND_BITS]);
+	small.plan = {rung: 7, alias: true, bitrate: 1200000};
+	assert.deepEqual(layerBits(small), [1200000 + SOUND_BITS, 1200000 + SOUND_BITS]);
+	const large = Object.assign(sharing({rung: 5, alias: true, bitrate: 1900000}),
+		{width: 1280, height: 720});
+	assert.deepEqual(layerBits(large), [WORLD_BITS, WORLD_BITS]);
 });
 
 test('a share\'s quality says its codec, whether it is strong, its hint and its slow pictures', () => {
 	const link = Object.assign(sharing({rung: 2, width: 1920, height: 1080, framerate: 60,
 		alias: false, bitrate: 3000000, codec: 'av01', strong: true, hint: 'text'}),
 	{fullLost: 4, directLost: 1, fullSlow: 3, strongBroken: false});
-	assert.deepEqual(qualityStatus(link), {rung: 2, width: 1920, height: 1080, rate: 60, lost: 5,
-		codec: 'av01', strong: true, hint: 'text', slow: 3, broken: false, plain: false,
-		layers: 1});
+	assert.deepEqual(qualityStatus(link), {rung: 2, width: 1920, height: 1080, rate: 60,
+		alias: false, lost: 5, codec: 'av01', strong: true, hint: 'text', slow: 3, broken: false,
+		plain: false, layers: 1});
+	link.plan = {rung: 5, width: 1280, height: 720, framerate: 30, alias: true, codec: 'avc1'};
+	assert.equal(qualityStatus(link).alias, true);
 	link.plan = null;
 	link.strongBroken = true;
-	assert.deepEqual(qualityStatus(link), {rung: -1, width: 0, height: 0, rate: 0, lost: 5,
-		codec: '', strong: false, hint: '', slow: 3, broken: true, plain: false, layers: 1});
+	assert.deepEqual(qualityStatus(link), {rung: -1, width: 0, height: 0, rate: 0, alias: false,
+		lost: 5, codec: '', strong: false, hint: '', slow: 3, broken: true, plain: false,
+		layers: 1});
 });
 
 test('a watch\'s quality says its form, and half the frame rate while it skips pictures', () => {

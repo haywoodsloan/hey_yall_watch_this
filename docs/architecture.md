@@ -183,9 +183,11 @@ between rooms.
 ### The engine (`web/js/engine`)
 
 - **Sharing** (`share.js`, `encoder.worker.js`, `tap.worklet.js`). A worker encodes the
-  screen with WebCodecs (H.264, else VP8 or VP9) into two layers: a small one, at most
-  960x540 at 30 frames a second, and a full one at the sharer's chosen quality (up to
-  1440p60) that is only encoded while a viewer's tile is big enough to want it. With
+  screen with WebCodecs (H.264, else VP8 or VP9) into two layers: a small one (the world
+  layer), at most 1280x720 at 30 frames a second and no larger than the chosen quality's box
+  (so 960x540 at a 540p choice), at 1.9 Mbit/s above 960x540 and 1.2 below (`worldBits` in
+  `ladder.js`), and a full one at the sharer's chosen quality (up to 1440p60) that is only
+  encoded while a viewer's tile is big enough to want it. With
   [stronger compression](#stronger-compression) on, the full one is AV1. Sound is
   tapped by an AudioWorklet and encoded as Opus. Where the browser can hand a track's frames
   to a worker, a hidden or minimised tab keeps sharing. Nothing is encoded while nobody
@@ -208,9 +210,22 @@ between rooms.
   alone, scaling and pacing what is captured, and leaves the capture where the sharer put
   it. The sharer is told which it was: the computer, when more than half the pictures lost
   over the looks that led to the step were ones the encoder's queue had no room for
-  (`quality.slow`), else the connection. The worker reports each plan's bits a second, and
+  (`quality.slow`), else the connection. It steps no lower than a full layer that repeats the
+  world layer, or one no larger than 1280x720 at 30 frames a second (`atFloor`): at a 1080p
+  choice it stops at 720p30, since 540p60 below it would be a second encode again, and at a
+  540p60 choice it may go on to 540p30. The worker reports each plan's bits a second, and
   the upload planning (`layerBits` in `direct.js`) counts those, so a strong plan counts as
   half its rung.
+
+  The world layer follows the capture's box: when a new choice moves it (the worker's
+  `quality` message with a box that changed, or the first frame of the new track it is handed),
+  the worker fits the world layer's picture again, and where its size changes it starts a new
+  world encoder at the new size and bits (same codecs), sends that layer's configuration before
+  anything the new encoder makes, forces a keyframe, drops pictures made for the old size, and
+  plans the full layer again (`refit` in `encoder.worker.js`). It reports the world layer's
+  size in its status (`world`), which the page grabs its pictures at where it grabs them itself
+  and which `layerBits` counts. A window the person resizes during a share is kept for the next
+  plan, as before; it does not move the world layer by itself.
 - **Watching** (`watch.js`, `timing.js`, `sync.js`). Decodes with WebCodecs, plays sound
   through one shared `AudioContext`, and draws each picture on the tile's canvas when the
   sound clock says it is due, so picture and sound stay together. Viewers of one screen
@@ -224,8 +239,9 @@ between rooms.
   judged (`!document.hidden`), whether or not its window has focus, so a stream on a second
   monitor steps down as one in the focused window does. Slow pictures while the page is hidden
   (a background tab, or a window the browser reports as minimized or covered), or in the five
-  seconds after it is visible again, do not count: nobody sees a hidden page's pictures. Coming
-  back, a watch that fell behind tries its best form again at once ([what viewers
+  seconds after it is visible again or after the person comes back to it, do not count: nobody
+  sees a hidden page's pictures. A step-down made while the window had no focus is tried again
+  at once when the person comes back; one made while they were at it is not ([what viewers
   get](#stronger-compression)).
 - **One connection per pair** (`peers.js`). Two members share a single WebRTC connection
   (direct, or through the server's TURN server when no direct route is found), whatever
@@ -319,7 +335,7 @@ computer and a weak upload. With it off, every encoder configuration and every b
 sends are what they are without it.
 
 - **The plan.** The worker's `resolve` tries the rung's AV1 plan before its H.264 codecs, once
-  it knows the full layer does not repeat the world layer. A rung the browser cannot encode in
+  it knows the full layer does not always repeat the world layer. A rung the browser cannot encode in
   AV1 goes out as before. A page whose browser cannot encode the default rung in AV1
   (`engine.strongSupported()`) never asks for it (`room.strongAvailable` is false). An AV1
   encoder that fails to start or breaks moves the same rung to H.264 for the rest of the share,
@@ -378,20 +394,33 @@ sends are what they are without it.
   held for longer before it fell starts again at 30 seconds. What one form learned is kept
   while the watch slides further, so a slide from 1 to 0 in one busy moment is back at the top
   in about a minute and a half, while a form that keeps failing is tried only every few
-  minutes. Only a visible page is judged (`pageWatched`, `judged`): whether its window has
-  focus does not matter. A hidden page's slow pictures, and those within `WATCHED_GRACE_MS`
-  (five seconds) of its being visible again, do not count, but a hidden page does climb. When
-  the page is visible again every watch's slow pictures are forgotten, and each below its top
-  form because it fell behind (what `lowered` calls `behind`, whether or not its page wants
-  the full layer now) is `restore`d at once, as if the person had pressed "Try again now"
-  (below); one that refused the full layer for good, or is lowered only because this browser
-  cannot decode AV1, is left alone. Whether a retry failed within `HELD_MS` is measured on a
-  clock that runs only while the page is visible (`watchedFor`), so a watch tried again on
-  coming back that falls soon after counts as a failed retry and doubles that form's wait for
-  the periodic retries; `tryAt` and `upAt` stay on the wall clock. A person who keeps switching
-  away and back is tried at the top form on each return. Playwright's own pages report
-  themselves visible throughout, so the browser tests hide a page by overriding
-  `document.hidden`. In a headed Chromium under Xvfb with no GPU (software H.264
+  minutes.
+
+  Only a shown page is judged (`pageWatched`, `judged`): one that is visible
+  (`!document.hidden`). Whether its window has focus (`document.hasFocus()` at load, then the
+  window's `focus` and `blur`, `pageFocused`) does not matter for that; a page both shown and
+  focused is attended. A hidden page's slow pictures, and those within `WATCHED_GRACE_MS` (five
+  seconds) of its being shown again or of a return (below), do not count, but a hidden page
+  does climb. A step-down for falling behind while the page is attended is legitimate: it marks
+  the form it left as proven too much for this computer (`proven`, per watch and form) and
+  forgets the watch's return form. One while the page is not attended is unsure, since the
+  browser may be saving resources for a window nobody is at, unless the form it left is
+  already proven; the watch keeps the best form it left in unsure step-downs since the last
+  return (`returnForm`). A proven mark lapses once the form held: a step-down out of a form that
+  was not a failed retry (stepped into and left within `HELD_MS`) clears its mark first. A
+  return is the page going from not attended to attended: focus gained while shown, or shown
+  again while focused. Shown again without focus (a covered window on a second monitor
+  uncovered) is none. On a return every watch's slow pictures are forgotten, and each with a
+  return form better than the one it is at goes to it at once, never above its top form and
+  never for a full layer refused for good, counted as a climb as "Try again now" is (below);
+  its return form is then forgotten. A watch without one, as after a legitimate step-down, is
+  left to the usual climbs. Climbing to the return form or past it, and "Try again now", forget
+  it too. Whether a retry failed within `HELD_MS` is measured on a clock that runs only while
+  the page is visible (`watchedFor`), so a watch tried again on a return that falls soon after
+  counts as a failed retry and doubles that form's wait for the periodic retries; `tryAt` and
+  `upAt` stay on the wall clock. Playwright's own pages report themselves visible and focused
+  throughout, so the browser tests hide a page by overriding `document.hidden` and take its
+  focus by dispatching `blur` and `focus` on the window. In a headed Chromium under Xvfb with no GPU (software H.264
   decoding of a 1080p share that arrived at about 25 frames a second), a background tab kept
   decoding every picture at the same rate, and no decoder queue built up while it was hidden
   or after it came back; the five seconds are a margin, not a measured catch-up time.
@@ -404,8 +433,10 @@ sends are what they are without it.
   screen reader) in the sharer's row of the people panel, with the same note and button; the
   sharer and everyone else are shown nothing: "H.264" while the
   share goes out to everyone in H.264 because of this page (its form is 2 or 3 and the
-  configuration says `plain`), "Half rate" at form 3 on a layered full layer, and "540p" at
-  form 0 or with the full layer refused. Its note says why (this browser cannot decode it, or
+  configuration says `plain`), "Half rate" at form 3 on a layered full layer, and the world
+  layer's picture height at form 0 or with the full layer refused: "720p", or "540p" where the
+  sharer chose a 540p quality (`smallHeight`, from the world layer's last configuration, 720
+  until one arrives), as is the toast. Its note says why (this browser cannot decode it, or
   this computer could not keep up, in which case it will try again by itself) and, for H.264,
   that it costs about twice the bandwidth. When the cause is this computer, the note ends with
   a "Try again now" button (`Watcher.restore`, `engine.restore`, `restore` in `watch.js`): the
@@ -437,10 +468,17 @@ sends are what they are without it.
   configuration (`plain` and `layers` are only ever set while one does). Measured on Chromium's software decoders, a 1080p60 game costs 535 CPU-ms a
   second in AV1, 202 in H.264 and 110 in H.264 at half rate.
 
-Its limits: only the full layer is ever AV1. The 540p30 rung, and any source no larger than the
-world layer's picture, repeat the world layer, so they send H.264 whatever the setting. AV1 is
-never layered: with temporal layers it overshot its bitrate by 20 to 54%. Nor is the world
-layer, or a full layer that repeats it.
+Its limits: only the full layer is ever AV1; the world layer is H.264 for every browser. A
+full layer whose picture fits the world layer's and 960x540 at 30 frames a second or less (the
+540p30 rung), and any rung for a source that fits 960x540 and reaches neither side of the
+capture's box (`smallSource` and `repeatsWorld` in `ladder.js`), repeats the world layer, so it
+sends H.264 whatever the setting. A larger one that fits the world layer's picture at 30 or less (the
+720p30 rung of a 720p or larger screen) repeats it too unless it is planned in AV1; held to
+H.264 for a viewer, it still says `plain`. A 1280x720 window at a 60 fps rung gets a full layer
+of its own. AV1 is never layered: with temporal layers it overshot its bitrate by 20 to 54%.
+Nor is the world layer, or a full layer that repeats it, so a viewer held to H.264 at a 720p30
+choice gets no half rate: at form 3 it decodes the same pictures as at form 2, and falling
+behind there takes it to the world layer.
 
 ### What the stage does
 
@@ -450,8 +488,9 @@ them largest (`ui/grid.js`). A tile looks like the screen it shows: square corne
 outline, and the picture filling it to the edge. Its frame has the picture's own shape,
 rounded down to whole pixels, so the picture is stretched by under a pixel to fill it; fitted
 inside instead, it would leave a thin line down each side. A tile drawn
-larger than 960x540 device pixels asks for the
-full-quality layer; a hidden screen's picture is not decoded at all, and a stream that is
+larger than 960x540 device pixels (`SMALL_TILE_WIDTH` and `SMALL_TILE_HEIGHT` in `ladder.js`,
+the largest tile left to the small picture) asks for the full-quality layer, so a tile up to
+that size shows the world layer's picture, up to 1280x720; a hidden screen's picture is not decoded at all, and a stream that is
 both hidden and muted is not received.
 
 Volume runs from 0% to 500% per stream. Everything plays through a limiter so 500% is loud
@@ -899,8 +938,11 @@ code. None of the game's UI came across.
   stepping and what made it step, the ladder's AV1 plans and what each layer is counted as
   sending, the content look's flat blocks and its verdicts, the forms a viewer whose decoder
   cannot keep up steps through, their per-form waits and climb back, a hidden page not being
-  judged while a visible one without focus is, a return restoring a watch that fell behind
-  (and not one lowered for its browser), the watched clock a failed retry is measured on, "Try again
+  judged while a visible one without focus is, a return trying again only a step-down made out
+  of focus (once, no higher than the form it left, and not a form proven too much unless it
+  has since held), the grace after a return (and nothing for a watch lowered for its browser),
+  the world layer's bits, codecs, and box, when a full layer repeats it, the floor quality
+  stepping stops at, the watched clock a failed retry is measured on, "Try again
   now" taking a watch to its top form, what the viewer's badge says of each (`lowered`), the requests a watch makes and the ones a
   share counts and moves its viewers by, when a plan may be layered, the playback timing maths, the relay badge's words, how full a loudness draws a
   microphone's icon, what names a deployed version and which browsers count as Chromium, and
@@ -950,13 +992,16 @@ code. None of the game's UI came across.
   of text hinted as text and then as motion once it turns busy, a viewer that cannot decode
   AV1 (on the relay and direct) turning the share to H.264 for everyone while it watches large
   and back to AV1 after, a viewer that cannot keep up stepping to H.264, to half the frame rate
-  and to 540p with a notice for each it should hear and its badge on the sharer's tile and its
+  and to 720p (at a 720p60 choice) with a notice for each it should hear and its badge on the sharer's tile and its
   chip in her people row saying each with the same note (on the H.264 viewer only, never the
   sharer or another viewer), the sharer's own tile badge and people chip, the tile note's "Try
   again now" reached by keyboard and the chip note's clicked to go back to AV1 at
   once (a browser that cannot decode AV1 is offered no button), a viewer with its window out of
-  focus still stepping down while a hidden one does not, and coming back to a hidden page
-  restoring its watch at once, a sharer that cannot encode it sharing as before with its
+  focus still stepping down while a hidden one does not, focus coming back restoring that
+  watch at once, a step-down made in focus staying through blur and focus and through hide and
+  show with "Try again now" still restoring it, a small tile's picture at 1280x720 for a 720p
+  or larger choice and 960x540 for a 540p one, following the choice during a share on
+  Chromium's own fake screen (read in the worker and grabbed by the page), a sharer that cannot encode it sharing as before with its
   switch out of use, a browser that may not share a screen having it out of use too, a
   browser whose GPU has an AV1 encoder sharing in AV1 with nothing
   chosen until its switch is turned off, and one without starting off beside the warning,

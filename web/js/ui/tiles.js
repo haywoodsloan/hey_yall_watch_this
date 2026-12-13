@@ -1,7 +1,7 @@
 // The tiles on the stage: one for each screen someone else shares, and one for this person's
 // own screen while they choose to see it.
 
-import {WORLD_HEIGHT, WORLD_WIDTH} from '../engine/ladder.js';
+import {SMALL_TILE_HEIGHT, SMALL_TILE_WIDTH} from '../engine/ladder.js';
 import {el, icon, iconButton, set} from './dom.js';
 import {DEFAULT_ASPECT, contain} from './grid.js';
 import {loweredBadge} from './lowered-badge.js';
@@ -85,11 +85,12 @@ export class ScreenTile extends Tile {
 		return canvas.height > 0 ? canvas.width / canvas.height : DEFAULT_ASPECT;
 	}
 
-	// Whether the tile is large enough to ask the sharer for the full-quality picture.
+	// Whether the tile is large enough to ask the sharer for the full-quality picture: one drawn
+	// larger than the largest tile left to the small picture.
 	sized(width, height) {
 		const drawn = this.drawn(width, height), ratio = window.devicePixelRatio || 1;
-		this.watcher.full = drawn.width * ratio > WORLD_WIDTH + 1
-			|| drawn.height * ratio > WORLD_HEIGHT + 1;
+		this.watcher.full = drawn.width * ratio > SMALL_TILE_WIDTH + 1
+			|| drawn.height * ratio > SMALL_TILE_HEIGHT + 1;
 	}
 
 	update(name) {
