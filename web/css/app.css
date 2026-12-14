@@ -693,13 +693,13 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
    a few lines on what the marks mean. */
 .quality-items { display: flex; flex-direction: column; gap: 2px; }
 .quality-item {
-	grid-template-columns: 16px 1fr auto;
+	grid-template-columns: 14px 1fr auto;
 	align-items: center;
-	column-gap: 10px;
-	min-width: 220px;
-	padding: 7px 10px;
+	column-gap: 8px;
+	padding: 5px 10px 5px 8px;
 }
-.quality-item > .icon { width: 16px; height: 16px; visibility: hidden; color: var(--on); }
+.quality-item .menu-item-name { margin-right: 14px; }
+.quality-item > .icon { width: 14px; height: 14px; visibility: hidden; color: var(--on); }
 .quality-item[aria-checked="true"] > .icon { visibility: visible; }
 .quality-item[aria-checked="true"] .menu-item-name { color: var(--on); }
 .place-tag {
@@ -710,23 +710,24 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	font-weight: 600;
 	letter-spacing: .02em;
 }
-.place-tag .icon { width: 16px; height: 16px; }
+.place-tag .icon { width: 15px; height: 15px; }
+/* The legend is as wide as the list, no wider: its lines are short and kept to one line each. */
 .quality-legend {
 	display: grid;
-	gap: 6px;
-	max-width: 300px;
-	margin-top: 4px;
-	padding: 10px 10px 4px;
+	gap: 3px;
+	margin-top: 2px;
+	padding: 7px 8px 2px;
 	border-top: 1px solid var(--border);
 	color: var(--muted);
 	font-size: 12px;
-	line-height: 1.4;
-	text-wrap: pretty;
+	line-height: 1.35;
+	white-space: nowrap;
 }
 .quality-legend p { margin: 0; }
 .quality-legend b { color: var(--text); font-weight: 600; }
-.legend-line { display: flex; align-items: flex-start; gap: 6px; }
-.legend-line .icon { width: 15px; height: 15px; margin-top: 1px; }
+.legend-line { display: flex; align-items: center; gap: 6px; }
+.legend-line .icon { width: 14px; height: 14px; }
+.legend-codec { margin-top: 2px; color: #7b8394; }
 
 /* A sharing control this browser cannot use: it looks switched off, but can still be pointed
    at and focused so its note (ui/tip.js) can say why. */

@@ -875,8 +875,11 @@ scene('the quality menu marks what encodes each quality, and Settings warns of A
 		await ana.page.waitForSelector('#quality-legend:not([hidden])');
 		const expected = ['CPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU'];
 		assert.deepEqual(await marks(ana.page), expected);
+		// The legend keeps the menu narrow: one line each, no wider than the list.
+		assert.ok(await ana.page.$$eval('#quality-legend p', (lines) => lines.every((line) =>
+			line.scrollWidth <= line.clientWidth && line.getClientRects().length === 1)));
 		assert.equal(await ana.page.textContent('#quality-legend-codec'),
-			'Stronger compression is on, so the marks are for AV1.');
+			'Marks are for AV1 (stronger compression).');
 		assert.equal(await ana.page.getAttribute('#quality-items [data-level="0"]', 'title'),
 			'Your processor (CPU) does the encoding at this quality.');
 		// The quality in use, 1080p60, is checked, and its mark and words are on the button.
@@ -909,7 +912,6 @@ scene('the quality menu marks what encodes each quality, and Settings warns of A
 		await ana.page.click('#settings-done');
 		await ana.page.click('#tool-quality');
 		await ana.page.waitForFunction(() =>
-			document.getElementById('quality-legend-codec').textContent
-				=== 'Stronger compression is off, so the marks are for H.264.');
+			document.getElementById('quality-legend-codec').textContent === 'Marks are for H.264.');
 		assert.deepEqual(await marks(ana.page), expected);
 	});

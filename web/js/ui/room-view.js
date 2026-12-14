@@ -352,9 +352,8 @@ export class RoomView {
 				+ `at ${rungName(RUNGS[chosen])}.` : QUALITY_TITLE);
 		}
 		set($('quality-legend'), 'hidden', !this.places);
-		set($('quality-legend-codec'), 'textContent', strong
-			? 'Stronger compression is on, so the marks are for AV1.'
-			: 'Stronger compression is off, so the marks are for H.264.');
+		set($('quality-legend-codec'), 'textContent', strong ? 'Marks are for AV1 (stronger compression).'
+			: 'Marks are for H.264.');
 	}
 
 	renderStage(room) {
