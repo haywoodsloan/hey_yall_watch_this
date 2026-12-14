@@ -803,7 +803,7 @@ scene('where the GPU has an AV1 encoder it is on until turned off, with no warni
 	await ana.page.click('#room-settings');
 	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'true');
 	assert.equal(await ana.page.textContent('#settings-strong-note'),
-		`${NOTE} Encoded by this computer's GPU.`);
+		`${NOTE} Your graphics card (GPU) does the encoding.`);
 	assert.equal(await ana.page.isHidden('#settings-strong-warning'), true);
 	// Turned off, it is this person's choice: H.264 now, and still off on the next visit.
 	await ana.page.click('#settings-strong');
@@ -875,16 +875,17 @@ scene('the quality menu marks what encodes each quality, and Settings warns of A
 		await ana.page.waitForSelector('#quality-legend:not([hidden])');
 		const expected = ['CPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU'];
 		assert.deepEqual(await marks(ana.page), expected);
-		assert.match(await ana.page.textContent('#quality-legend-codec'), /in AV1/);
+		assert.equal(await ana.page.textContent('#quality-legend-codec'),
+			'Stronger compression is on, so the marks are for AV1.');
 		assert.equal(await ana.page.getAttribute('#quality-items [data-level="0"]', 'title'),
-			'Encoded by this computer\'s CPU');
+			'Your processor (CPU) does the encoding at this quality.');
 		// The quality in use, 1080p60, is checked, and its mark and words are on the button.
 		assert.equal(await ana.page.getAttribute('#quality-items [data-level="2"]', 'aria-checked'),
 			'true');
 		assert.equal(await ana.page.getAttribute('#quality-items [data-level="0"]', 'aria-checked'),
 			'false');
 		assert.match(await ana.page.getAttribute('#tool-quality', 'title'),
-			/Encoded by this computer's GPU at 1080p · 60 fps\.$/);
+			/ Your graphics card \(GPU\) does the encoding at 1080p · 60 fps\.$/);
 		assert.ok(await ana.page.isVisible('#tool-quality-place.gpu'));
 		await ana.page.keyboard.press('Escape');
 		await ana.page.waitForSelector('#quality-menu', {state: 'hidden'});
@@ -893,20 +894,22 @@ scene('the quality menu marks what encodes each quality, and Settings warns of A
 		await ana.page.waitForFunction(() =>
 			document.getElementById('tool-quality-level').textContent === '1440p · 60 fps');
 		assert.match(await ana.page.getAttribute('#tool-quality', 'title'),
-			/Encoded by this computer's CPU at 1440p · 60 fps\.$/);
+			/ Your processor \(CPU\) does the encoding at 1440p · 60 fps\.$/);
 		assert.ok(await ana.page.isVisible('#tool-quality-place.cpu'));
 		await ana.page.click('#room-settings');
-		assert.equal(await ana.page.textContent('#settings-strong-note'), `${NOTE} Encoded by this `
-			+ 'computer\'s GPU, except at 1440p · 60 fps, which the CPU encodes.');
-		assert.equal(await ana.page.textContent('#settings-strong-warning'), 'At 1440p · 60 fps, '
-			+ 'the quality you picked, the CPU encodes AV1. Expect high CPU use, or pick a quality '
-			+ 'marked GPU.');
+		assert.equal(await ana.page.textContent('#settings-strong-note'), `${NOTE} Your graphics `
+			+ 'card (GPU) does the encoding, except at 1440p · 60 fps, where your processor (CPU) '
+			+ 'does.');
+		assert.equal(await ana.page.textContent('#settings-strong-warning'), 'Your processor (CPU) '
+			+ 'does the encoding at 1440p · 60 fps, the quality you picked. Expect high CPU use, or '
+			+ 'pick a quality marked GPU.');
 		// Off, the warning goes and the marks are H.264's.
 		await ana.page.click('#settings-strong');
 		assert.equal(await ana.page.isHidden('#settings-strong-warning'), true);
 		await ana.page.click('#settings-done');
 		await ana.page.click('#tool-quality');
 		await ana.page.waitForFunction(() =>
-			/in H\.264/.test(document.getElementById('quality-legend-codec').textContent));
+			document.getElementById('quality-legend-codec').textContent
+				=== 'Stronger compression is off, so the marks are for H.264.');
 		assert.deepEqual(await marks(ana.page), expected);
 	});

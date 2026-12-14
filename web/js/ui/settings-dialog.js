@@ -23,7 +23,7 @@ import {toast} from './toast.js';
 
 const SYSTEM_DEFAULT = 'System default';
 const STRONG = 'Sends your screen as AV1 at about half the bitrate.';
-const STRONG_GPU = `${STRONG} Encoded by this computer's GPU.`;
+const STRONG_GPU = `${STRONG} Your graphics card (GPU) does the encoding.`;
 // A quality as the toolbar names it, `1440p · 60 fps`.
 const rungName = (index) => {
 	const [size, rate] = RUNGS[index].id.split('p');
@@ -35,11 +35,12 @@ const strongGpuExcept = (rungs) => {
 	const names = rungs.map(rungName);
 	const list = names.length < 3 ? names.join(' and ')
 		: `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
-	return `${STRONG} Encoded by this computer's GPU, except at ${list}, which the CPU encodes.`;
+	return `${STRONG} Your graphics card (GPU) does the encoding, except at ${list}, where your `
+		+ 'processor (CPU) does.';
 };
 // The warning where the quality chosen is one of those, while stronger compression is on.
-const strongCpuAt = (index) => `At ${rungName(index)}, the quality you picked, the CPU encodes `
-	+ 'AV1. Expect high CPU use, or pick a quality marked GPU.';
+const strongCpuAt = (index) => `Your processor (CPU) does the encoding at ${rungName(index)}, `
+	+ 'the quality you picked. Expect high CPU use, or pick a quality marked GPU.';
 const STRONG_CPU = 'No GPU encoder for AV1 on this computer, so the CPU will encode it. '
 	+ 'Expect high CPU use at 1080p and up.';
 const NO_AV1 = 'This browser cannot encode AV1.';

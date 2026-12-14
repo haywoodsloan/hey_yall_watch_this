@@ -32,7 +32,8 @@ const SCREEN_TOOLS = ['tool-screen', 'tool-quality', 'tool-audio', 'tool-self'];
 const QUALITY_TITLE = 'The most your screen is sent at, before or while you share. Viewers get '
 	+ 'less when a connection cannot keep up.';
 const PLACE_WORDS = {gpu: 'GPU', cpu: 'CPU'};
-const PLACE_TITLES = {gpu: 'Encoded by this computer\'s GPU', cpu: 'Encoded by this computer\'s CPU'};
+// Who does the encoding: a quality's tooltip ends `at this quality.`, the button's names one.
+const PLACE_WHO = {gpu: 'Your graphics card (GPU)', cpu: 'Your processor (CPU)'};
 const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
 	+ 'turn on "Also share audio" in the browser\'s picker.';
 
@@ -330,7 +331,7 @@ export class RoomView {
 			if (item.getAttribute('aria-checked') !== on) item.setAttribute('aria-checked', on);
 			const place = placeOf(index), tag = item.lastChild;
 			set(tag, 'hidden', !place);
-			set(item, 'title', place ? PLACE_TITLES[place] : '');
+			set(item, 'title', place ? `${PLACE_WHO[place]} does the encoding at this quality.` : '');
 			if (!place) return;
 			set(tag, 'className', `place-tag ${place}`);
 			swap(tag.firstChild, place);
@@ -347,13 +348,13 @@ export class RoomView {
 			if (mark.getAttribute('class') !== look) mark.setAttribute('class', look);
 		}
 		if (!quality.classList.contains('unavailable')) {
-			set(quality, 'title', place ? `${QUALITY_TITLE} ${PLACE_TITLES[place]} at `
-				+ `${rungName(RUNGS[chosen])}.` : QUALITY_TITLE);
+			set(quality, 'title', place ? `${QUALITY_TITLE} ${PLACE_WHO[place]} does the encoding `
+				+ `at ${rungName(RUNGS[chosen])}.` : QUALITY_TITLE);
 		}
 		set($('quality-legend'), 'hidden', !this.places);
 		set($('quality-legend-codec'), 'textContent', strong
-			? 'What encodes each quality on this computer, in AV1 (stronger compression is on):'
-			: 'What encodes each quality on this computer, in H.264:');
+			? 'Stronger compression is on, so the marks are for AV1.'
+			: 'Stronger compression is off, so the marks are for H.264.');
 	}
 
 	renderStage(room) {
