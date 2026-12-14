@@ -403,8 +403,7 @@ scene('every list draws the page\'s own arrow, clear of its text', async () => {
 			room: parseFloat(style.paddingRight),
 		};
 	}));
-	assert.deepEqual(lists.map((list) => list.id).sort(),
-		['settings-mic', 'settings-speaker', 'tool-quality']);
+	assert.deepEqual(lists.map((list) => list.id).sort(), ['settings-mic', 'settings-speaker']);
 	for (const list of lists) {
 		assert.equal(list.appearance, 'none', list.id);
 		assert.ok(list.arrow, `${list.id} has the arrow`);

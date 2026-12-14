@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-	LAST, RUNGS, STRONG_SHARE, TOLD_RATE, WORLD_CODECS, WORLD_TOP, highOf, ladder, pickBox,
-	repeatsWorld, smallSource, toldBits, worldBits, worldBox,
+	LAST, RUNGS, STRONG_SHARE, WORLD_CODECS, WORLD_TOP, highOf, ladder, pickBox, repeatsWorld,
+	smallSource, worldBits, worldBox,
 } from '../../../web/js/engine/ladder.js';
 
 test('every rung names an AV1 main profile level for stronger compression', () => {
@@ -85,11 +85,4 @@ test('H.264 High at the level of each rung\'s Constrained Baseline, and nothing 
 	for (const codec of ['vp8', 'vp09.00.31.08', 'av01.0.09M.08', 'avc1.64001f', '', undefined]) {
 		assert.equal(highOf(codec), '', String(codec));
 	}
-});
-
-test('a plan told 30 frames a second gets the bits of 30, the same bits a picture', () => {
-	assert.equal(TOLD_RATE, 30);
-	assert.equal(toldBits(4700000, 60), 2350000);
-	assert.equal(toldBits(9400000, 60), 4700000);
-	assert.equal(toldBits(3000000, 30), 3000000);
 });

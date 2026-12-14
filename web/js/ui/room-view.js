@@ -6,14 +6,15 @@ import {canShareMic, canShareScreen} from '../capture.js';
 import {generatePassword} from '../crypto/password.js';
 import {audioContext, resumeAudio} from '../engine/audio.js';
 import {advancedStatus, advancedStored} from '../engine/deepfilter.js';
+import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
 import {settings} from '../settings.js';
 import {streamKey} from '../streams.js';
-import {$, el, set, swap} from './dom.js';
+import {$, el, icon, set, swap} from './dom.js';
 import {bestGrid} from './grid.js';
 import {Immersive} from './immersive.js';
 import {micMeter} from './mic-meter.js';
-import {NoiseMenu} from './noise-menu.js';
+import {Menu} from './menu.js';
 import {People} from './people.js';
 import {ScreenTile, SelfTile} from './tiles.js';
 import {tip} from './tip.js';
@@ -27,9 +28,19 @@ const NARROW = window.matchMedia('(max-width: 860px)');
 const HOVERS = window.matchMedia('(hover: hover)');
 // The controls for sharing a screen (with its quality), which a browser that may not share
 // one shows switched off. The microphone is every browser's to use.
-const SCREEN_TOOLS = ['tool-screen', 'tool-audio', 'tool-self'];
+const SCREEN_TOOLS = ['tool-screen', 'tool-quality', 'tool-audio', 'tool-self'];
+const QUALITY_TITLE = 'The most your screen is sent at, before or while you share. Viewers get '
+	+ 'less when a connection cannot keep up.';
+const PLACE_WORDS = {gpu: 'GPU', cpu: 'CPU'};
+const PLACE_TITLES = {gpu: 'Encoded by this computer\'s GPU', cpu: 'Encoded by this computer\'s CPU'};
 const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
 	+ 'turn on "Also share audio" in the browser\'s picker.';
+
+// A quality as the toolbar names it, `1440p · 60 fps`.
+const rungName = (rung) => {
+	const [size, rate] = rung.id.split('p');
+	return `${size}p · ${rate} fps`;
+};
 
 // The level noise cancelling is on at, as the toolbar shows it under its name.
 const noiseLevelText = () => {
@@ -96,7 +107,7 @@ export class RoomView {
 		$('tool-mic').addEventListener('click', () => this.toggleMic());
 		// Noise cancelling: on, one click turns it off; off, a click asks at which level to turn it
 		// on, starting at the last one chosen.
-		this.noiseMenu = new NoiseMenu($('tool-noise'), $('noise-menu'), (level) => {
+		this.noiseMenu = new Menu($('tool-noise'), $('noise-menu'), (level) => {
 			if (this.room) this.room.setNoiseCancel(true, level);
 		});
 		$('tool-noise').addEventListener('click', () => {
@@ -126,14 +137,36 @@ export class RoomView {
 			this.render();
 		});
 		$('tool-full').addEventListener('click', () => this.toggleFull());
-		const quality = $('tool-quality');
-		RUNGS.forEach((rung, index) => {
-			const [size, rate] = rung.id.split('p');
-			quality.append(el('option', {value: String(index), text: `${size}p · ${rate} fps`}));
+		// Quality: a menu of the qualities a screen can be shared at, the one in use checked, each
+		// marked with what encodes it on this computer, the GPU or the CPU, once the browser has
+		// said (engine.encodePlaces). The mark is for the codec a share starts in: AV1 with
+		// stronger compression on where the browser encodes that quality in AV1, else H.264.
+		this.places = null;
+		this.qualityItems = RUNGS.map((rung, index) => {
+			const item = el('button', {type: 'button', className: 'menu-item quality-item'},
+				icon('check'), el('span', {className: 'menu-item-name', text: rungName(rung)}),
+				el('span', {className: 'place-tag', hidden: true}, icon('gpu'), el('span')));
+			item.dataset.level = String(index);
+			item.setAttribute('role', 'menuitemradio');
+			item.setAttribute('aria-checked', 'false');
+			return item;
 		});
-		quality.addEventListener('change', () => {
-			if (this.room) this.room.setQuality(Number(quality.value));
+		$('quality-items').append(...this.qualityItems);
+		this.qualityMenu = new Menu($('tool-quality'), $('quality-menu'), (level) => {
+			if (this.room) this.room.setQuality(Number(level));
+			this.render();
 		});
+		$('tool-quality').addEventListener('click', () => {
+			if (!this.room || !mayShareScreen) return;
+			if (this.qualityMenu.open) this.qualityMenu.close(false);
+			else this.qualityMenu.show(String(settings.get('quality')));
+		});
+		if (mayShareScreen) {
+			engine.encodePlaces().then((places) => {
+				this.places = places.length ? places : null;
+				this.render();
+			});
+		}
 		$('stage-hidden').addEventListener('click', () => {
 			if (!this.room) return;
 			for (const watcher of this.room.streams.remote('screen')) watcher.videoOff = false;
@@ -167,7 +200,6 @@ export class RoomView {
 		this.people.open(room);
 		this.root.hidden = false;
 		$('room-code').textContent = room.code;
-		$('tool-quality').value = String(settings.get('quality'));
 		$('tool-mic').disabled = !canShareMic();
 		$('tool-noise').disabled = !canShareMic();
 		if (!mayShareScreen) this.screenSharingOff();
@@ -271,6 +303,7 @@ export class RoomView {
 		set($('tool-noise-level'), 'hidden', !quiet);
 		noise.classList.toggle('two-lines', quiet);
 		set($('tool-noise-level'), 'textContent', noiseLevelText());
+		this.renderQuality(room);
 		const self = settings.get('selfView');
 		$('tool-self').setAttribute('aria-pressed', String(self));
 		swap($('tool-self-icon'), self ? 'eye' : 'eye-off');
@@ -281,6 +314,46 @@ export class RoomView {
 			: 'Fill the screen with what is being shared');
 		const ctx = audioContext();
 		set($('stage-sound'), 'hidden', !ctx || ctx.state === 'running');
+	}
+
+	// The quality in use, on the button and checked in its menu, and what encodes each quality
+	// here: the GPU or the CPU, for AV1 where a share would start in it, else H.264.
+	renderQuality(room) {
+		const chosen = settings.get('quality'), strong = room.strongWanted();
+		const placeOf = (index) => {
+			const place = this.places && this.places[index];
+			if (!place) return '';
+			return strong && place.strong ? place.strong : place.plain;
+		};
+		this.qualityItems.forEach((item, index) => {
+			const on = String(index === chosen);
+			if (item.getAttribute('aria-checked') !== on) item.setAttribute('aria-checked', on);
+			const place = placeOf(index), tag = item.lastChild;
+			set(tag, 'hidden', !place);
+			set(item, 'title', place ? PLACE_TITLES[place] : '');
+			if (!place) return;
+			set(tag, 'className', `place-tag ${place}`);
+			swap(tag.firstChild, place);
+			set(tag.lastChild, 'textContent', PLACE_WORDS[place]);
+		});
+		const quality = $('tool-quality'), place = placeOf(chosen);
+		set($('tool-quality-level'), 'textContent', rungName(RUNGS[chosen]));
+		// An <svg> has no `hidden` property, only the attribute.
+		const mark = $('tool-quality-place');
+		if (mark.hasAttribute('hidden') !== !place) mark.toggleAttribute('hidden', !place);
+		if (place) {
+			swap($('tool-quality-place-icon'), place);
+			const look = `icon place-icon ${place}`;
+			if (mark.getAttribute('class') !== look) mark.setAttribute('class', look);
+		}
+		if (!quality.classList.contains('unavailable')) {
+			set(quality, 'title', place ? `${QUALITY_TITLE} ${PLACE_TITLES[place]} at `
+				+ `${rungName(RUNGS[chosen])}.` : QUALITY_TITLE);
+		}
+		set($('quality-legend'), 'hidden', !this.places);
+		set($('quality-legend-codec'), 'textContent', strong
+			? 'What encodes each quality on this computer, in AV1 (stronger compression is on):'
+			: 'What encodes each quality on this computer, in H.264:');
 	}
 
 	renderStage(room) {
@@ -361,11 +434,10 @@ export class RoomView {
 	// each with a note that says why (on hover, focus or a tap). They stay real controls that
 	// can be pointed at, or the note would have nothing to open on; their clicks do nothing.
 	screenSharingOff() {
-		const quality = $('tool-quality'), tools = SCREEN_TOOLS.map($);
-		if (quality.disabled) return;
-		quality.disabled = true;
-		for (const tool of tools) tool.setAttribute('aria-disabled', 'true');
-		for (const tool of [...tools, quality.closest('.tool')]) {
+		const tools = SCREEN_TOOLS.map($);
+		if (tools[0].classList.contains('unavailable')) return;
+		for (const tool of tools) {
+			tool.setAttribute('aria-disabled', 'true');
 			tool.classList.add('unavailable');
 			tool.removeAttribute('title');
 			tip(tool, () => [el('p', {text: SCREEN_SHARING_ONLY})]);

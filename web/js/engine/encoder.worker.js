@@ -5,8 +5,7 @@
 
 import {ContentSense, flatBlocks} from './content.js';
 import {
-	TOLD_RATE, WORLD_CODECS, highOf, layerable, repeatsWorld, smallSource, toldBits, worldBits,
-	worldBox,
+	WORLD_CODECS, highOf, layerable, repeatsWorld, smallSource, worldBits, worldBox,
 } from './ladder.js';
 import {sealKit} from './seal.js';
 
@@ -213,14 +212,17 @@ const chunk = (kind, key, stamp, encoded, layer) => {
 	post(kind, layer | (key ? KEY : 0), plain);
 };
 // A layer's bitrate and frame rate: the world layer's for its size (ladder.js's `worldBits`),
-// or the full layer's plan's (as the world layer's when it repeats that layer). The world
-// layer has a keyframe every two seconds, the full one every second, or every two on the
-// strong plan: an AV1 keyframe costs a software encoder far more than the pictures between.
+// or the full layer's plan's (as the world layer's when it repeats that layer). Both layers
+// have a keyframe every two seconds, on every plan: a keyframe takes several times the bits of
+// a picture between, which an encoder holding its bitrate takes back from those pictures. At
+// one a second an H.264 full layer was about 0.7 dB softer on a moving picture and spent a
+// third more on a desktop (measured on a GPU's encoder and the browser's own), and an AV1
+// keyframe costs a software encoder far more work than the pictures between.
 const rates = (layer) => (layer === FULL && fullSetup && !fullSetup.alias
 	? [fullSetup.bitrate, fullSetup.framerate]
 	: [videoSetup ? worldBits(videoSetup.width, videoSetup.height) : worldBits(0, 0), WORLD_RATE]);
 const keyEvery = () => KEY_EVERY;
-const fullKeyEvery = () => rates(FULL)[1] * (fullSetup && fullSetup.strong ? 2 : 1);
+const fullKeyEvery = () => rates(FULL)[1] * 2;
 const supports = async (config) => {
 	try {
 		return !!(await VideoEncoder.isConfigSupported(config)).supported;
@@ -236,50 +238,19 @@ const encoderConfig = (name, setup) => {
 // Whether the GPU encodes `config`, as the browser lists it. Only ever asked: an encoder is never
 // configured with `hardwareAcceleration`, so the browser itself picks its GPU's encoder where
 // it has one and its own software one elsewhere.
-const onGpu = (config) => supports(Object.assign({}, config, {hardwareAcceleration: 'prefer-hardware'}));
-// `config` told `rate` frames a second on the bits of that many (ladder.js's `toldBits`), or as
-// it is for none.
-const toldAs = (config, rate) => (rate ? Object.assign({}, config, {framerate: rate,
-	bitrate: toldBits(config.bitrate, config.framerate)}) : config);
-// The frame rate a plan's encoder is told (ladder.js's TOLD_RATE): TOLD_RATE where the browser
-// lists the GPU's encoder for its size at that rate but not at the plan's own (a 1440p60 plan
-// on an NVIDIA GPU, which Chromium would otherwise encode in software), else 0 for its own.
-const toldRate = async (config) => (!toldBroken && config.framerate > TOLD_RATE
-	&& !(await onGpu(config)) && await onGpu(toldAs(config, TOLD_RATE)) ? TOLD_RATE : 0);
-// A told plan's encoder failed this share, or gave back fewer pictures than it was handed
-// (`checkTold`): every plan after it is told its own rate, as the browser lists it.
-let toldBroken = false;
-// Pictures handed to a told plan's encoder since the last look, and what it had given back then.
-let toldFed = 0, toldOut = 0, toldAt = 0;
-const TOLD_LOOK_MS = 2000, TOLD_KEPT = 0.9;
-// Every TOLD_LOOK_MS while a told plan runs: an encoder that gave back under TOLD_KEPT of the
-// pictures it was handed (a GPU that drops or merges pictures it was told come at TOLD_RATE)
-// gives way to the same rung told its own rate. A queue that fills instead counts as slow, as
-// on any encoder.
-const checkTold = (now) => {
-	if (now - toldAt < TOLD_LOOK_MS) return;
-	const fed = toldFed, made = fullFrames - toldOut;
-	toldAt = now;
-	toldFed = 0;
-	toldOut = fullFrames;
-	if (!fullSetup || !fullSetup.told || fullState !== 'ready' || toldBroken) return;
-	if (fed >= TOLD_RATE && made + 3 < fed * TOLD_KEPT) {
-		toldBroken = true;
-		report();
-		choose(fullSetup.rung);
-	}
-};
+const onGpu = (config) => supports(Object.assign({}, config,
+	{hardwareAcceleration: 'prefer-hardware'}));
 // An H.264 High encoder failed this share: every plan after it asks for the ladder's own codecs.
 let highBroken = false;
-// `codecs` with H.264 High first where the GPU encodes `setup` in High (ladder.js's `highOf`),
-// at its own rate or told TOLD_RATE: a GPU's High keeps a moving picture far sharper than its
-// Constrained Baseline. Elsewhere, and once a High encoder failed, `codecs` as they are, so a
-// software encoder's configuration and bytes stay as they were.
+// `codecs` with H.264 High first where the GPU encodes `setup` in High (ladder.js's `highOf`):
+// a GPU's High keeps a moving picture far sharper than its Constrained Baseline. Elsewhere,
+// and once a High encoder failed, `codecs` as they are, so a software encoder's configuration
+// and bytes stay as they were.
 const withHigh = async (codecs, setup) => {
 	const high = highBroken ? '' : highOf(codecs[0]);
 	if (!high) return codecs;
 	const config = encoderConfig(high, setup);
-	return (await onGpu(config)) || (await toldRate(config)) ? [high, ...codecs] : codecs;
+	return (await onGpu(config)) ? [high, ...codecs] : codecs;
 };
 // Whether `config` can be encoded with two temporal layers, and not at the price of a GPU
 // encoder (ladder.js's `layerable`). An AV1 plan is never layered: AV1 so encoded overshoots its
@@ -495,8 +466,7 @@ const resolve = async (from, size) => {
 		const rung = ladder.rungs[index];
 		const [width, height] = fit(size.width, size.height, rung.width, rung.height);
 		const setup = {rung: index, alias: false, width, height, framerate: rung.framerate,
-			bitrate: rung.bitrate, codecs: [], strong: false, hint: '', plain: false, layers: 1,
-			told: 0};
+			bitrate: rung.bitrate, codecs: [], strong: false, hint: '', plain: false, layers: 1};
 		const repeats = repeatsWorld(width, height, rung.framerate, videoSetup, small);
 		const repeat = () => Object.assign(setup, {alias: true, width: videoSetup.width,
 			height: videoSetup.height, framerate: WORLD_RATE, codecs: [videoName]});
@@ -509,7 +479,7 @@ const resolve = async (from, size) => {
 				if (holding('plain')) setup.plain = true;
 				else {
 					return Object.assign(setup, {bitrate: rung.strong.bitrate,
-						codecs: [rung.strong.codec], strong: true, hint, told: await toldRate(config)});
+						codecs: [rung.strong.codec], strong: true, hint});
 				}
 			}
 		}
@@ -518,9 +488,9 @@ const resolve = async (from, size) => {
 			const plan = {width, height, bitrate: rung.bitrate, framerate: rung.framerate};
 			if (await supports(encoderConfig(rung.codecs[at], plan))) {
 				const codecs = await withHigh(rung.codecs.slice(at), plan);
-				const config = encoderConfig(codecs[0], plan), told = await toldRate(config);
-				const layers = holding('stepped') && await temporal(toldAs(config, told)) ? 2 : 1;
-				return Object.assign(setup, {codecs, layers, told});
+				const layers = holding('stepped')
+					&& await temporal(encoderConfig(codecs[0], plan)) ? 2 : 1;
+				return Object.assign(setup, {codecs, layers});
 			}
 		}
 	}
@@ -538,12 +508,6 @@ const choose = async (from) => {
 // gives way to the same rung in H.264, and stronger compression stays off for this share.
 const fallBack = () => (fullSetup ? choose(fullSetup.rung + 1) : breakFull());
 const giveWay = (setup) => {
-	// A told plan's encoder gives way to the same rung told its own rate.
-	if (setup.told && !toldBroken) {
-		toldBroken = true;
-		report();
-		return choose(setup.rung);
-	}
 	// A High plan's encoder gives way to the same rung in the ladder's own codecs.
 	if (!setup.strong && !highBroken && highOf(setup.codecs[1] || '') === setup.codecs[0]) {
 		highBroken = true;
@@ -586,8 +550,7 @@ const setupFull = async () => {
 		return report();
 	}
 	const [bitrate, framerate] = rates(FULL);
-	const config = toldAs({width: setup.width, height: setup.height, bitrate, framerate},
-		setup.told);
+	const config = {width: setup.width, height: setup.height, bitrate, framerate};
 	if (setup.strong) config.contentHint = setup.hint;
 	if (setup.layers === 2) config.scalabilityMode = 'L1T2';
 	const [encoder, name] = await encoderFor(setup.codecs, config,
@@ -661,7 +624,6 @@ const takeFull = (bitmap, timestamp) => {
 		fullSinceKey = 0;
 		fullWantKey = false;
 	}
-	if (fullSetup.told) toldFed++;
 	encode(fullEncoder, bitmap, timestamp, key);
 };
 const make = (frame, size, layer, take, stamp) => {
@@ -811,7 +773,6 @@ const connect = (url, ticket) => {
 	timer = setInterval(() => {
 		refresh();
 		lookAt();
-		checkTold(performance.now());
 		report();
 	}, 250);
 	ws.onmessage = (event) => {

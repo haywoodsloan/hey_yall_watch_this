@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
 	asFirefox, create, fakeMic, fakeNoisyMic, fakeTabWithSound, join, launch, loudness, person,
-	pictured, room, sleep, startServer, watches, watching,
+	pickQuality, pictured, room, sleep, startServer, watches, watching,
 } = require('./helpers.cjs');
 
 let server, browser;
@@ -858,7 +858,7 @@ scene('a sharer changes the resolution and frame rate while sharing', async () =
 		return watcher.live && watcher.stats.layer === 1 && watcher.canvas.width === wide;
 	}, width);
 	// The smallest quality, chosen before sharing, is what the share starts at.
-	await ana.page.selectOption('#tool-quality', {label: '540p · 30 fps'});
+	await pickQuality(ana.page, '540p · 30 fps');
 	await ana.page.click('#tool-screen');
 	// A window large enough that the one tile asks for the full layer.
 	const ben = await visit({hash: code, viewport: {width: 1920, height: 1200}});
@@ -866,19 +866,19 @@ scene('a sharer changes the resolution and frame rate while sharing', async () =
 	await watches(ben.page, 'Ana');
 	await shown(960);
 	// Up, past the size the share started at: the capture grows, with nothing shared again.
-	await ana.page.selectOption('#tool-quality', {label: '1080p · 60 fps'});
+	await pickQuality(ana.page, '1080p · 60 fps');
 	await shown(1920);
 	assert.deepEqual(await sent(), [2, 1920, 1080, 60]);
 	assert.equal(await ana.page.textContent('#tool-screen-text'), 'Stop sharing');
 	assert.equal(await ana.page.evaluate(() =>
 		window.__hywtTest.room().captures.get('screen').el.videoWidth), 1920, 'the preview grew too');
 	// Down, to another frame rate as well.
-	await ana.page.selectOption('#tool-quality', {label: '720p · 30 fps'});
+	await pickQuality(ana.page, '720p · 30 fps');
 	await shown(1280);
 	assert.deepEqual(await sent(), [5, 1280, 720, 30]);
 	// Several choices in a hurry settle on the last one.
 	for (const label of ['540p · 60 fps', '1080p · 30 fps', '720p · 60 fps']) {
-		await ana.page.selectOption('#tool-quality', {label});
+		await pickQuality(ana.page, label);
 	}
 	await ana.page.waitForFunction(() => {
 		const share = window.__hywtTest.room().streams.shares.get('screen');
@@ -1315,7 +1315,7 @@ scene('with no full screen to give, the same view fills the window and a tap bri
 });
 
 scene('a browser that is not Chromium cannot share a screen, and still watches and talks', async () => {
-	const tools = ['#tool-screen', '#tool-audio', '#tool-self'];
+	const tools = ['#tool-screen', '#tool-quality', '#tool-audio', '#tool-self'];
 	const reason = 'Screen sharing is only available on Chrome, Edge, or other Chromium based '
 		+ 'browsers.';
 	const ana = await visit();
@@ -1341,9 +1341,8 @@ scene('a browser that is not Chromium cannot share a screen, and still watches a
 		assert.equal(await page.getAttribute(tool, 'aria-disabled'), 'true');
 		assert.ok(Number(await page.$eval(tool, (node) => getComputedStyle(node).opacity)) < 0.6);
 	}
-	assert.ok(await page.isDisabled('#tool-quality'));
 	assert.equal(await tipText(page), '');
-	for (const tool of [...tools, '.tool.select']) {
+	for (const tool of tools) {
 		await page.hover(tool, {force: true});
 		assert.equal(await tipText(page), reason);
 		// The note stands clear of the control it explains, and on the page.
@@ -1361,8 +1360,10 @@ scene('a browser that is not Chromium cannot share a screen, and still watches a
 	await page.click('#tool-screen', {force: true});
 	await page.click('#tool-audio', {force: true});
 	await page.click('#tool-self', {force: true});
+	await page.click('#tool-quality', {force: true});
 	assert.equal(await tipText(page), reason);
 	await sleep(300);
+	assert.ok(await page.isHidden('#quality-menu'), 'no quality to pick');
 	assert.equal(await room(page, () => window.__hywtTest.room().captures.size), 0);
 	assert.equal((await page.textContent('#tool-screen-text')).trim(), 'Share screen');
 	assert.equal(await page.getAttribute('#tool-self', 'aria-pressed'), 'true');

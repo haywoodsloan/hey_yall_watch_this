@@ -194,7 +194,14 @@ between rooms.
   `encoder.worker.js`): measured on an RTX 5070 Ti, the GPU's High kept a game about 3 dB
   sharper on the same bits (27.8 dB to 24.6 at 1080p60, 26.5 to 23.5 for the 720p world layer),
   while a software encoder is asked for exactly what it was before. A High encoder that fails
-  gives way to the ladder's own codecs for the rest of the share (`highBroken`). Sound is
+  gives way to the ladder's own codecs for the rest of the share (`highBroken`). Both layers
+  have a keyframe every two seconds on every plan: at one a second, the H.264 full layer was
+  about 0.7 dB softer on a game (27.8 dB to 28.5 on the GPU) and spent a third more on a code
+  editor (2.1 Mbit/s to 1.5 on the GPU, 1.5 to 1.0 on the CPU), since an encoder holding its
+  bitrate takes a keyframe's bits back from the pictures after it. A viewer that falls behind
+  starts again at the next keyframe, so it waits up to two seconds for one. The browser's own
+  H.264 encoder (OpenH264) has no High profile, and the GPU's ignores `bitrateMode:
+  'constant'` and `latencyMode: 'quality'` to within 0.1 dB, so neither is asked. Sound is
   tapped by an AudioWorklet and encoded as Opus. Where the browser can hand a track's frames
   to a worker, a hidden or minimised tab keeps sharing. Nothing is encoded while nobody
   watches, and a still screen is re-sent twice a second so a newcomer gets a picture.
@@ -337,7 +344,7 @@ warning that the CPU will do the work. Where the browser cannot encode AV1 at al
 is off and out of use, and says why. `room.setStrongCompression(on)` records a choice, and
 switches a screen shared at the time. While it is on, a shared screen's full layer goes out
 in AV1 (main profile, at the level its rung's size and rate need, `av1` in `ladder.js`) at
-half the rung's bits, with a keyframe every two seconds instead of every second. AV1 keeps a picture about as sharp as H.264 on
+half the rung's bits, with a keyframe every two seconds like every other plan. AV1 keeps a picture about as sharp as H.264 on
 half the data, and costs a software encoder about three times the work: a 1080p60 share took
 about 50 ms of CPU a frame on a four-core test machine, so the setting suits a strong
 computer and a weak upload. With it off, every encoder configuration and every byte a share
@@ -365,20 +372,17 @@ sends are what they are without it.
   series, Intel Arc and newer) and costs little CPU there; on any other computer libaom does
   the work on the CPU. `engine.strongHardware()` asks the browser which to expect
   (`prefer-hardware`): that answer is the default, and the switch's note or warning in
-  Settings says it. Where the GPU has one but not for every quality, the note names those the
-  CPU encodes (`engine.strongCpuRungs()`, asked of each rung as the worker plans it).
+  Settings says it. `engine.encodePlaces()` asks the same of every rung at its own size and
+  rate, for its AV1 plan and its H.264 one: the toolbar's quality menu marks each quality GPU
+  or CPU by it ([the toolbar](#the-toolbar)), and where the GPU has an AV1 encoder but not for
+  every quality, the switch's note names those the CPU encodes, and warns while stronger
+  compression is on and the quality chosen is one of them.
 
-  Chromium lists an NVIDIA GPU's encoders up to 1920x1080 at 120 frames a second, and above
-  that at 30 only, so it would encode a 1440p60 plan in software. Where the browser lists the
-  GPU's encoder for a plan's size at 30 frames a second but not at the plan's own rate, the
-  worker tells the encoder 30 (`TOLD_RATE`) on the bits of 30 frames (`toldBits`, the same bits
-  a picture) and hands it every picture all the same (`toldRate` and `toldAs` in
-  `encoder.worker.js`; the plan's `told`). The viewer's configuration still says the plan's own
-  rate. Measured on an RTX 5070 Ti: a 1440p60 share went out at 60 pictures a second with none
-  dropped, at 4.3 to 5.2 Mbit/s for a 4.7 target, and its viewer decoded and showed 60 distinct
-  pictures a second; the sharer's page took 0.5 CPU cores instead of about 4. A GPU that
-  cannot keep up at the plan's rate leaves pictures its encoder's queue has no room for, which
-  steps the share down as for any slow encoder ([quality](#the-engine-webjsengine)).
+  The GPU is used only for the sizes and rates the browser lists it for (Sloan's decision,
+  2026-12-14): nothing tells an encoder another frame rate to get the GPU. Chromium lists an
+  NVIDIA GPU's encoders up to 1920x1080 at 120 frames a second and above that at 30 only, so a
+  1440p60 share is encoded on the CPU there, in AV1 and H.264 alike (AV1 took about 4 cores of
+  a Ryzen 9 9950X3D and kept up), while 1440p30 and 1080p60 and below use the GPU.
 
   Measured on that GPU (Chromium 159, 1080p60, a game-like scene and a code editor), the strong
   plan on the GPU is all gain: the half share of the bits came out at 3.6 Mbit/s for a 3 Mbit/s
@@ -590,6 +594,16 @@ audio, See my screen, Quality and Noise cancelling are remembered between rooms 
 microphone: **Mic**, and **Noise cancelling** beside it, which can be set before the
 microphone is on and switches while it is. Full screen stands apart.
 
+**Quality** shows the quality in use and opens a menu above it (`ui/menu.js`) of the eight,
+the one in use checked. Once the browser has said (`engine.encodePlaces()`), each quality is
+marked with what encodes it on this computer: a graphics card and **GPU** in green where the
+GPU's encoder takes it, a chip and **CPU** in the accent colour where only the browser's own
+encoder does, each with a tooltip, and the button shows the mark of the one in use. The mark
+is for the codec a share would start in: AV1 while stronger compression is on, where the
+browser encodes that quality in AV1, else H.264. A few lines under the list say which codec
+the marks are for and what each means. A browser that may not share a screen shows the
+button switched off, as the other sharing controls are.
+
 The top bar's **People** button, between Settings and Leave, hides and shows the people
 panel. It is styled like the buttons beside it; what says it is a switch is its icon, a
 window with a panel on its right, shaded while the panel is out, and an arrow that points the
@@ -635,7 +649,7 @@ room or null. The file's header has an example.
 ### Noise cancelling
 
 **Noise cancelling** has two levels. While it is on (the default, at Standard), one click
-turns it off. While it is off, a click opens a menu above it (`ui/noise-menu.js`) to turn it
+turns it off. While it is off, a click opens a menu above it (`ui/menu.js`) to turn it
 on at **Standard** or **Advanced**. Neither is marked there, since neither is on; the focus
 starts on the last one chosen. On, a smaller line under its name says which level, and how
 far Advanced has downloaded the first time. Whether it is on and its level are both

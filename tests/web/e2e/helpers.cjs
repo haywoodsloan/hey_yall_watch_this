@@ -254,9 +254,20 @@ const firefoxSpeakers = () => {
 	};
 };
 
+// Picks the quality named `label` (as `540p · 30 fps`) from the toolbar's Quality menu.
+const pickQuality = async (page, label) => {
+	await page.click('#tool-quality');
+	await page.waitForSelector('#quality-menu:not([hidden])');
+	const exact = label.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
+	await page.locator('#quality-items [data-level]').filter({
+		has: page.locator('.menu-item-name', {hasText: new RegExp(`^${exact}$`)}),
+	}).click();
+	await page.waitForSelector('#quality-menu', {state: 'hidden'});
+};
+
 const room = (page, read) => page.evaluate(read);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 module.exports = {WAIT_MS, asFirefox, create, fakeMic, fakeNoisyMic, fakeTabWithSound,
-	firefoxSpeakers, join, launch, loudness, person, pictured, room, sleep, startServer, watches,
-	watching};
+	firefoxSpeakers, join, launch, loudness, person, pickQuality, pictured, room, sleep,
+	startServer, watches, watching};

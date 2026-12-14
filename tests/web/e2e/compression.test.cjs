@@ -6,7 +6,8 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
-	asFirefox, create, join, launch, person, pictured, room, sleep, startServer, watches, watching,
+	asFirefox, create, join, launch, person, pickQuality, pictured, room, sleep, startServer, watches,
+	watching,
 } = require('./helpers.cjs');
 
 let server, browser;
@@ -137,7 +138,7 @@ const rate = async (page, seconds) => {
 const sharing = async ({sharerInit = '', viewerInit, ready, quality = '720p · 30 fps'} = {}) => {
 	const ana = await visit({init: `(${fakeScreen})();\n${sharerInit}`});
 	const code = await create(ana.page, 'Ana');
-	await ana.page.selectOption('#tool-quality', {label: quality});
+	await pickQuality(ana.page, quality);
 	if (ready) await ready(ana.page);
 	await ana.page.click('#tool-screen');
 	const ben = await visit({hash: code, viewport: {width: 1920, height: 1200}, init: viewerInit});
@@ -393,7 +394,7 @@ scene('a forwarded viewer that cannot decode AV1 gets H.264 only while its branc
 		const limit = 'window.__hywtMediaDirectLimit = 1;', small = {width: 640, height: 480};
 		const ana = await visit({init: `(${fakeScreen})();\n${limit}`});
 		const code = await create(ana.page, 'Ana');
-		await ana.page.selectOption('#tool-quality', {label: '720p · 30 fps'});
+		await pickQuality(ana.page, '720p · 30 fps');
 		await strongly(ana.page, true);
 		await ana.page.click('#tool-screen');
 		const ben = await visit({hash: code, viewport: small, init: limit});
@@ -742,13 +743,13 @@ for (const path of ['track', 'page']) {
 			assert.deepEqual(await grabbed(), [1280, 720]);
 			await moving();
 			// A 540p choice holds it to 960x540, and the share goes on.
-			await ana.page.selectOption('#tool-quality', {label: '540p · 30 fps'});
+			await pickQuality(ana.page, '540p · 30 fps');
 			await small(960, 540);
 			await moving();
 			for (let look = 0; look < 50 && (await grabbed())[0] !== 960; look++) await sleep(100);
 			assert.deepEqual(await grabbed(), [960, 540]);
 			// And back up: 1280x720 again.
-			await ana.page.selectOption('#tool-quality', {label: '1080p · 60 fps'});
+			await pickQuality(ana.page, '1080p · 60 fps');
 			await small(1280, 720);
 			await moving();
 			assert.deepEqual(await grabbed(), [1280, 720]);
@@ -845,3 +846,67 @@ scene('with no GPU encoder it is off with a warning until turned on, and is reme
 	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'false');
 	assert.equal(await choice(ana.page), 'off');
 });
+
+// A GPU whose encoders the browser lists as Chromium lists an NVIDIA one's: up to 1920x1080 at
+// any rate, and larger only at 30 frames a second.
+const fakeNvidia = `
+	const realSupport = VideoEncoder.isConfigSupported.bind(VideoEncoder);
+	VideoEncoder.isConfigSupported = (config) => {
+		if (config.hardwareAcceleration !== 'prefer-hardware') return realSupport(config);
+		if (config.width * config.height > 1920 * 1080 && config.framerate > 30) {
+			return Promise.resolve({supported: false, config});
+		}
+		return realSupport(Object.assign({}, config, {hardwareAcceleration: 'no-preference'}));
+	};
+`;
+// The Quality menu's marks, in its order: 'GPU', 'CPU', or '' where none shows.
+const marks = (page) => page.$$eval('#quality-items [data-level]', (items) => items.map((item) => {
+	const tag = item.querySelector('.place-tag');
+	return tag.hidden ? '' : tag.textContent;
+}));
+
+scene('the quality menu marks what encodes each quality, and Settings warns of AV1 on the CPU',
+	async () => {
+		const ana = await visit({init: fakeNvidia});
+		await create(ana.page, 'Ana');
+		// The GPU encodes AV1, so stronger compression is on and the marks are AV1's: the CPU
+		// encodes 1440p60, which the GPU is not listed for, and the GPU every other quality.
+		await ana.page.click('#tool-quality');
+		await ana.page.waitForSelector('#quality-legend:not([hidden])');
+		const expected = ['CPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU'];
+		assert.deepEqual(await marks(ana.page), expected);
+		assert.match(await ana.page.textContent('#quality-legend-codec'), /in AV1/);
+		assert.equal(await ana.page.getAttribute('#quality-items [data-level="0"]', 'title'),
+			'Encoded by this computer\'s CPU');
+		// The quality in use, 1080p60, is checked, and its mark and words are on the button.
+		assert.equal(await ana.page.getAttribute('#quality-items [data-level="2"]', 'aria-checked'),
+			'true');
+		assert.equal(await ana.page.getAttribute('#quality-items [data-level="0"]', 'aria-checked'),
+			'false');
+		assert.match(await ana.page.getAttribute('#tool-quality', 'title'),
+			/Encoded by this computer's GPU at 1080p · 60 fps\.$/);
+		assert.ok(await ana.page.isVisible('#tool-quality-place.gpu'));
+		await ana.page.keyboard.press('Escape');
+		await ana.page.waitForSelector('#quality-menu', {state: 'hidden'});
+		// 1440p60 picked: the button says the CPU, and Settings warns while AV1 is on.
+		await pickQuality(ana.page, '1440p · 60 fps');
+		await ana.page.waitForFunction(() =>
+			document.getElementById('tool-quality-level').textContent === '1440p · 60 fps');
+		assert.match(await ana.page.getAttribute('#tool-quality', 'title'),
+			/Encoded by this computer's CPU at 1440p · 60 fps\.$/);
+		assert.ok(await ana.page.isVisible('#tool-quality-place.cpu'));
+		await ana.page.click('#room-settings');
+		assert.equal(await ana.page.textContent('#settings-strong-note'), `${NOTE} Encoded by this `
+			+ 'computer\'s GPU, except at 1440p · 60 fps, which the CPU encodes.');
+		assert.equal(await ana.page.textContent('#settings-strong-warning'), 'At 1440p · 60 fps, '
+			+ 'the quality you picked, the CPU encodes AV1. Expect high CPU use, or pick a quality '
+			+ 'marked GPU.');
+		// Off, the warning goes and the marks are H.264's.
+		await ana.page.click('#settings-strong');
+		assert.equal(await ana.page.isHidden('#settings-strong-warning'), true);
+		await ana.page.click('#settings-done');
+		await ana.page.click('#tool-quality');
+		await ana.page.waitForFunction(() =>
+			/in H\.264/.test(document.getElementById('quality-legend-codec').textContent));
+		assert.deepEqual(await marks(ana.page), expected);
+	});

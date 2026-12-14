@@ -634,18 +634,15 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tool[aria-pressed="true"]:hover { background: #1b3b27; }
 .tool.sharing { border-color: #5a2a30; background: var(--danger-bg); color: #ffb4b4; }
 .tool.sharing:hover { background: #4a2228; }
-.tool.select { cursor: default; padding: 4px 6px 4px 14px; color: var(--muted); font-weight: 500; }
-.tool.select:hover { background: var(--raised); }
-.tool.select select {
-	width: auto;
-	border: 0;
-	background-color: transparent;
-	background-position: right 2px center;
-	padding: 6px 22px 6px 4px;
-	font-weight: 550;
-	cursor: pointer;
-}
-.tool.select option { background: var(--raised); color: var(--text); }
+/* Quality: its name in the muted colour, the quality in use, a mark for what encodes it here
+   (the GPU or the CPU), and an arrow for the menu it opens. */
+.tool.quality { gap: 6px; padding-right: 10px; }
+.quality-name { color: var(--muted); font-weight: 500; margin-right: 2px; }
+.quality-arrow { width: 16px; height: 16px; color: var(--muted); }
+.place-icon { width: 17px; height: 17px; }
+/* The GPU's mark in the colour of things that are on, the CPU's in the accent's, as a caution. */
+.place-icon.gpu, .place-tag.gpu { color: #7fcfa0; }
+.place-icon.cpu, .place-tag.cpu { color: var(--accent); }
 .divider { width: 1px; height: 32px; background: #4a5263; margin: 0 4px; }
 /* A second, smaller line under a button's name (which level noise cancelling is on at). The
    button keeps the height of the others: two tighter lines in less padding. */
@@ -654,8 +651,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tool.two-lines .tool-lines { line-height: 1.18; }
 .tool-sub { color: #7fcfa0; font-size: 12px; font-weight: 500; }
 
-/* The menu a toolbar button opens (ui/noise-menu.js): above the button, inside the toolbar, so
-   in full screen it floats with it. */
+/* The menu a toolbar button opens (ui/menu.js): above the button, inside the toolbar, so in
+   full screen it floats with it. */
 .menu-anchor { position: relative; display: inline-flex; }
 .menu {
 	position: absolute;
@@ -692,6 +689,44 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .menu-item-note { color: var(--muted); font-size: 13px; line-height: 1.4; text-wrap: pretty; }
 /* A smaller, dimmer line under the note, set a little apart (Advanced's first download). */
 .menu-item-sub { margin-top: 2px; color: #7b8394; font-size: 12px; line-height: 1.35; }
+/* The quality menu: a check by the quality in use, its name, and its GPU or CPU mark, then
+   a few lines on what the marks mean. */
+.quality-items { display: flex; flex-direction: column; gap: 2px; }
+.quality-item {
+	grid-template-columns: 16px 1fr auto;
+	align-items: center;
+	column-gap: 10px;
+	min-width: 220px;
+	padding: 7px 10px;
+}
+.quality-item > .icon { width: 16px; height: 16px; visibility: hidden; color: var(--on); }
+.quality-item[aria-checked="true"] > .icon { visibility: visible; }
+.quality-item[aria-checked="true"] .menu-item-name { color: var(--on); }
+.place-tag {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: .02em;
+}
+.place-tag .icon { width: 16px; height: 16px; }
+.quality-legend {
+	display: grid;
+	gap: 6px;
+	max-width: 300px;
+	margin-top: 4px;
+	padding: 10px 10px 4px;
+	border-top: 1px solid var(--border);
+	color: var(--muted);
+	font-size: 12px;
+	line-height: 1.4;
+	text-wrap: pretty;
+}
+.quality-legend p { margin: 0; }
+.quality-legend b { color: var(--text); font-weight: 600; }
+.legend-line { display: flex; align-items: flex-start; gap: 6px; }
+.legend-line .icon { width: 15px; height: 15px; margin-top: 1px; }
 
 /* A sharing control this browser cannot use: it looks switched off, but can still be pointed
    at and focused so its note (ui/tip.js) can say why. */
@@ -702,7 +737,6 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	opacity: .45;
 	cursor: not-allowed;
 }
-.tool.unavailable select { pointer-events: none; opacity: 1; }
 .park {
 	position: fixed;
 	left: 0;
@@ -837,11 +871,12 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	}
 	.body { position: relative; }
 	.tool { padding: 10px 12px; }
-	.tool.select span { display: none; }
+	.tool .quality-name { display: none; }
 }
 @media (max-width: 520px) {
 	.card { padding: 22px; }
 	.tool span { display: none; }
+	.tool .quality-level { display: inline; }
 }
 @media (prefers-reduced-motion: reduce) {
 	* { transition: none !important; animation: none !important; }

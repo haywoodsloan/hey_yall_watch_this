@@ -103,12 +103,6 @@ export const highOf = (codec) => {
 	const level = /^avc1\.42e0([0-9a-f]{2})$/i.exec(codec || '');
 	return level ? `avc1.6400${level[1]}` : '';
 };
-// The frame rate a plan's encoder is told when the browser lists its GPU's encoder for the
-// plan's size only at this rate or less (Chromium lists an NVIDIA GPU's encoders up to 1920x1080
-// at 120 frames a second, and above that at 30 only): told TOLD_RATE on the bits of TOLD_RATE
-// frames, the same bits a picture, the GPU encodes the plan at its own rate all the same.
-export const TOLD_RATE = 30;
-export const toldBits = (bitrate, framerate) => Math.round(bitrate * TOLD_RATE / framerate);
 // Whether a plan may be encoded with two temporal layers (`scalabilityMode: 'L1T2'`), so a
 // viewer that cannot keep up skips every other picture: the browser encodes it so
 // (`withModes`), and not at the price of a GPU encoder, which Chromium would trade for its

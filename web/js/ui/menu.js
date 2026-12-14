@@ -1,5 +1,7 @@
-// The menu Noise cancelling opens while it is off: which level to turn it on at, Standard or
-// Advanced. While it is on, the button just turns it off (room-view.js decides which).
+// A menu a toolbar button opens: its items are the elements in it with a `data-level`, and
+// picking one runs `choose(level)`. Noise cancelling's, while it is off, asks at which level to
+// turn it on (while it is on, its button just turns it off; room-view.js decides which). The
+// quality menu lists the qualities a screen can be shared at.
 //
 // The menu sits inside the toolbar, above the button, so in full screen it floats in and out
 // with the toolbar. It is placed with `element.style` (the page's CSP allows no style
@@ -7,7 +9,7 @@
 
 const EDGE = 8;
 
-export class NoiseMenu {
+export class Menu {
 	// `choose(level)` runs when a level is picked.
 	constructor(button, menu, choose) {
 		this.button = button;
@@ -36,8 +38,9 @@ export class NoiseMenu {
 		return !this.menu.hidden;
 	}
 
-	// Opens it with its focus on `level`, the one last chosen. Nothing in it is marked: it opens
-	// only while noise cancelling is off, so neither level is on.
+	// Opens it with its focus on `level`, the one last chosen. The menu marks what it needs to
+	// itself (the quality menu, the quality in use; noise cancelling's, nothing, as it opens only
+	// while neither level is on).
 	show(level) {
 		this.menu.hidden = false;
 		this.button.setAttribute('aria-expanded', 'true');

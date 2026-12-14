@@ -14,7 +14,7 @@ import {
 	serving, signals, upkeep, wantsFull, watchDirect,
 } from './direct.js';
 import * as peers from './peers.js';
-import {DEFAULT, TOLD_RATE, ladder, toldBits} from './ladder.js';
+import {DEFAULT, highOf, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
 import {clock, mute, regrab, requalify, share, stopShare, strengthen} from './share.js';
 import {CONFIG, links, supported} from './state.js';
@@ -24,7 +24,7 @@ import {
 } from './watch.js';
 
 const rtc = peers.rtc;
-let strongAsked = null, strongHardAsked = null, strongCpuAsked = null;
+let strongAsked = null, strongHardAsked = null, placesAsked = null;
 // Whether this browser decodes AV1, asked once as the page loads; true where it cannot be
 // asked. One that does not takes every full layer in H.264 (watch.js's forms).
 const strongDecoded = supported && typeof VideoDecoder.isConfigSupported === 'function'
@@ -47,27 +47,46 @@ const strongCheck = async (hardware) => {
 	}
 };
 
-// The indices of the rungs whose strong plan this computer's GPU does not encode, at the rung's
-// own rate or told TOLD_RATE (ladder.js) as the share's worker plans it: the CPU encodes those.
-const strongCpuCheck = async () => {
+// Where this computer encodes each rung's plans, as the browser lists it, for the sizes and
+// rates the rung asks for: for each rung, `strong` its AV1 plan (ladder.js's `strong`) and
+// `plain` the one without it (H.264 where the browser has it), each 'gpu' where the GPU's encoder takes it (`prefer-hardware`, only
+// ever asked), 'cpu' where only the browser's own encoder does, and '' where neither does. The
+// plain plan is the first of the rung's codecs the browser encodes, in High where the GPU
+// takes that, as the share's worker picks it (encoder.worker.js's `encoderFor`, `withHigh`).
+const placesCheck = async () => {
 	if (typeof VideoEncoder !== 'function' || !VideoEncoder.isConfigSupported) return [];
-	const gpu = async (config) => {
+	const able = async (config, hardware) => {
 		try {
-			return !!(await VideoEncoder.isConfigSupported(Object.assign({}, config,
-				{hardwareAcceleration: 'prefer-hardware'}))).supported;
+			return !!(await VideoEncoder.isConfigSupported(hardware
+				? Object.assign({}, config, {hardwareAcceleration: 'prefer-hardware'})
+				: config)).supported;
 		} catch (e) {
 			return false;
 		}
 	};
-	const cpu = [];
-	for (const [index, rung] of ladder().rungs.entries()) {
-		const config = {codec: rung.strong.codec, width: rung.width, height: rung.height,
-			bitrate: rung.strong.bitrate, framerate: rung.framerate, latencyMode: 'realtime'};
-		const told = rung.framerate > TOLD_RATE && Object.assign({}, config,
-			{framerate: TOLD_RATE, bitrate: toldBits(config.bitrate, config.framerate)});
-		if (!(await gpu(config)) && !(told && await gpu(told))) cpu.push(index);
+	const configOf = (codec, rung, bitrate) => {
+		const config = {codec, width: rung.width, height: rung.height, bitrate,
+			framerate: rung.framerate, latencyMode: 'realtime'};
+		if (codec.startsWith('avc1')) config.avc = {format: 'annexb'};
+		return config;
+	};
+	const places = [];
+	for (const rung of ladder().rungs) {
+		const strong = configOf(rung.strong.codec, rung, rung.strong.bitrate);
+		const place = {strong: !(await able(strong)) ? ''
+			: (await able(strong, true)) ? 'gpu' : 'cpu', plain: ''};
+		for (const codec of rung.codecs) {
+			const plain = configOf(codec, rung, rung.bitrate);
+			if (!(await able(plain))) continue;
+			const high = highOf(codec);
+			const gpu = (!!high && await able(configOf(high, rung, rung.bitrate), true))
+				|| await able(plain, true);
+			place.plain = gpu ? 'gpu' : 'cpu';
+			break;
+		}
+		places.push(place);
 	}
-	return cpu;
+	return places;
 };
 
 // What a link is doing, for the page: `state` is connecting, live, ended or failed (then
@@ -204,11 +223,11 @@ export const engine = {
 		if (!strongHardAsked) strongHardAsked = strongCheck(true);
 		return strongHardAsked;
 	},
-	// The rungs whose strong plan the CPU encodes on a computer whose GPU has an AV1 encoder,
-	// asked once: what Settings names beside the GPU's note.
-	strongCpuRungs() {
-		if (!strongCpuAsked) strongCpuAsked = strongCpuCheck();
-		return strongCpuAsked;
+	// Where this computer encodes each rung's AV1 and H.264 plans, 'gpu', 'cpu' or '' (see
+	// `placesCheck`), asked once: what the toolbar's quality menu and Settings show.
+	encodePlaces() {
+		if (!placesAsked) placesAsked = placesCheck();
+		return placesAsked;
 	},
 	// Whether this browser decodes AV1, the stronger compression's codec: a promise, asked once
 	// as the page loads. One that does not makes a full layer it watches go out as H.264.

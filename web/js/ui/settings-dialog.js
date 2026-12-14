@@ -24,17 +24,22 @@ import {toast} from './toast.js';
 const SYSTEM_DEFAULT = 'System default';
 const STRONG = 'Sends your screen as AV1 at about half the bitrate.';
 const STRONG_GPU = `${STRONG} Encoded by this computer's GPU.`;
-// The GPU's note where its encoder does not take every quality (`engine.strongCpuRungs`): those
-// it names are encoded by the CPU, as `1440p · 60 fps`, the toolbar's own words for them.
+// A quality as the toolbar names it, `1440p · 60 fps`.
+const rungName = (index) => {
+	const [size, rate] = RUNGS[index].id.split('p');
+	return `${size}p · ${rate} fps`;
+};
+// The GPU's note where its encoder does not take every quality (`engine.encodePlaces`): those
+// it names are encoded by the CPU.
 const strongGpuExcept = (rungs) => {
-	const names = rungs.map((index) => {
-		const [size, rate] = RUNGS[index].id.split('p');
-		return `${size}p · ${rate} fps`;
-	});
+	const names = rungs.map(rungName);
 	const list = names.length < 3 ? names.join(' and ')
 		: `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
 	return `${STRONG} Encoded by this computer's GPU, except at ${list}, which the CPU encodes.`;
 };
+// The warning where the quality chosen is one of those, while stronger compression is on.
+const strongCpuAt = (index) => `At ${rungName(index)}, the quality you picked, the CPU encodes `
+	+ 'AV1. Expect high CPU use, or pick a quality marked GPU.';
 const STRONG_CPU = 'No GPU encoder for AV1 on this computer, so the CPU will encode it. '
 	+ 'Expect high CPU use at 1080p and up.';
 const NO_AV1 = 'This browser cannot encode AV1.';
@@ -152,7 +157,13 @@ export class SettingsDialog {
 			note: () => (!mayShareScreen ? STRONG_NO_SHARE : !this.strongAble ? NO_AV1
 				: !this.strongGpu ? STRONG : this.strongCpu.length ? strongGpuExcept(this.strongCpu)
 					: STRONG_GPU),
-			warning: () => (this.strongAble && !this.strongGpu ? STRONG_CPU : ''),
+			warning: () => {
+				if (!this.strongAble) return '';
+				if (!this.strongGpu) return STRONG_CPU;
+				const chosen = settings.get('quality');
+				return strongOn(this.strongGpu) && this.strongCpu.includes(chosen)
+					? strongCpuAt(chosen) : '';
+			},
 			get: () => this.strongAble && strongOn(this.strongGpu),
 			set: (on, current) => (current ? current.setStrongCompression(on)
 				: settings.set('strongChoice', on ? 'on' : 'off')),
@@ -160,10 +171,11 @@ export class SettingsDialog {
 		strong.button.disabled = !mayShareScreen;
 		if (mayShareScreen) {
 			Promise.all([engine.strongSupported(), engine.strongHardware(),
-				engine.strongCpuRungs()]).then(([able, gpu, cpu]) => {
+				engine.encodePlaces()]).then(([able, gpu, places]) => {
 				this.strongAble = able;
 				this.strongGpu = able && gpu;
-				this.strongCpu = cpu;
+				this.strongCpu = places.flatMap((place, index) =>
+					(place.strong === 'cpu' ? [index] : []));
 				strong.button.disabled = !able;
 				strong.refresh();
 			});

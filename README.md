@@ -33,7 +33,8 @@ talk, and share a screen of their own.
 - **See your own screen, or don't.** A sharer chooses whether their own screen shows as a
   tile; the choice is remembered between rooms and visits.
 - **Quality you can change.** Pick the resolution and frame rate, from 540p at 30 frames a
-  second to 1440p at 60, before sharing or while a share is running.
+  second to 1440p at 60, before sharing or while a share is running. Each is marked with what
+  would encode it on your computer: the GPU, which costs little, or the CPU.
 - **Stronger compression.** A sharer can send the large picture in AV1 instead of H.264: about
   as sharp on half the data. It is on by default where the GPU has an AV1 encoder to do the
   work; elsewhere it is off, with a warning that the CPU would encode it at about three times
