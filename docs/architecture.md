@@ -698,6 +698,23 @@ Chromium).
   up. DeepFilterNet itself is 30 ms behind (its window and look ahead), so the voice goes out
   60 to 70 ms after it was spoken. Switched off, frames are not sent and the sound plays as it
   came, just as late, so switching never skips or repeats any.
+- **Quiet sound lifted.** DeepFilterNet takes sound quieter than about -47 dBFS for no voice
+  at all and mutes it outright, however little noise is under it, and drops much of a soft
+  voice that follows louder talk. The browser's own gain control lifts a soft voice only part
+  of the way: in the sandbox's Chromium, a recorded voice about 30 dB under a loud one still
+  reached the suppressor at -40 to -47 dBFS. So the worker lifts each frame by as much as
+  brings the last second's average up to -30 dBFS, at most 30 dB, and lowers what comes back
+  by the lift of the frame it is the sound of (three before, the network's delay). Sound at
+  -30 dBFS or louder goes in untouched, exactly as before. The lift follows a second's average
+  rather than each frame, because lifting the pauses between words more than the words made
+  the network take more of the voice. Measured on 2026-12-13 with read speech, the network
+  run in Node: a voice at -50 to -70 dBFS over noise 15 dB under it went from muted to
+  within 1 dB; a soft voice after louder talk over a room's noise dropped 5 to 13% of its
+  frames over its first six seconds instead of about a quarter; loud and ordinary sound came
+  out the same. Where quiet sound is mostly noise (a voice at -50 dBFS under noise 9 dB
+  louder, or a fan's hum 25 dB under a voice at -30 to -40 dBFS), the network now works as it
+  does at ordinary loudness: it takes out 15 to 20 dB of the noise instead of 9 to 13, at a
+  cost of 2 to 4 dB of the voice.
 - **When it cannot keep up.** The worker counts its own time: if the work takes more than 85%
   of the sound's length for 3 seconds running, it says this computer is too slow, and the
   microphone moves to Standard, which is then the level remembered, with a note saying why.
@@ -1018,8 +1035,10 @@ code. None of the game's UI came across.
   now" taking a watch to its top form, what the viewer's badge says of each (`lowered`), the requests a watch makes and the ones a
   share counts and moves its viewers by, when a plan may be layered, the playback timing maths, the relay badge's words, the sharer's "H.264" badge's words for whom it names, whether a watch's own form holds a share to H.264, how full a loudness draws a
   microphone's icon, what names a deployed version and which browsers count as Chromium, and
-  Advanced noise cancelling's files against the sizes and hashes the page checks and the
-  delay its worklet copies from the model.
+  Advanced noise cancelling's files against the sizes and hashes the page checks, the
+  delay its worklet and worker copy from the model, and its worker, run with the real
+  network, keeping a quiet voice the network alone mutes while handing loud sound to it
+  untouched.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual
