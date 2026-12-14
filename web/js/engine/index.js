@@ -14,7 +14,7 @@ import {
 	serving, signals, upkeep, wantsFull, watchDirect,
 } from './direct.js';
 import * as peers from './peers.js';
-import {DEFAULT, ladder} from './ladder.js';
+import {DEFAULT, TOLD_RATE, ladder, toldBits} from './ladder.js';
 import {qualityStatus} from './quality.js';
 import {clock, mute, regrab, requalify, share, stopShare, strengthen} from './share.js';
 import {CONFIG, links, supported} from './state.js';
@@ -24,7 +24,7 @@ import {
 } from './watch.js';
 
 const rtc = peers.rtc;
-let strongAsked = null, strongHardAsked = null;
+let strongAsked = null, strongHardAsked = null, strongCpuAsked = null;
 // Whether this browser decodes AV1, asked once as the page loads; true where it cannot be
 // asked. One that does not takes every full layer in H.264 (watch.js's forms).
 const strongDecoded = supported && typeof VideoDecoder.isConfigSupported === 'function'
@@ -45,6 +45,29 @@ const strongCheck = async (hardware) => {
 	} catch (e) {
 		return false;
 	}
+};
+
+// The indices of the rungs whose strong plan this computer's GPU does not encode, at the rung's
+// own rate or told TOLD_RATE (ladder.js) as the share's worker plans it: the CPU encodes those.
+const strongCpuCheck = async () => {
+	if (typeof VideoEncoder !== 'function' || !VideoEncoder.isConfigSupported) return [];
+	const gpu = async (config) => {
+		try {
+			return !!(await VideoEncoder.isConfigSupported(Object.assign({}, config,
+				{hardwareAcceleration: 'prefer-hardware'}))).supported;
+		} catch (e) {
+			return false;
+		}
+	};
+	const cpu = [];
+	for (const [index, rung] of ladder().rungs.entries()) {
+		const config = {codec: rung.strong.codec, width: rung.width, height: rung.height,
+			bitrate: rung.strong.bitrate, framerate: rung.framerate, latencyMode: 'realtime'};
+		const told = rung.framerate > TOLD_RATE && Object.assign({}, config,
+			{framerate: TOLD_RATE, bitrate: toldBits(config.bitrate, config.framerate)});
+		if (!(await gpu(config)) && !(told && await gpu(told))) cpu.push(index);
+	}
+	return cpu;
 };
 
 // What a link is doing, for the page: `state` is connecting, live, ended or failed (then
@@ -180,6 +203,12 @@ export const engine = {
 	strongHardware() {
 		if (!strongHardAsked) strongHardAsked = strongCheck(true);
 		return strongHardAsked;
+	},
+	// The rungs whose strong plan the CPU encodes on a computer whose GPU has an AV1 encoder,
+	// asked once: what Settings names beside the GPU's note.
+	strongCpuRungs() {
+		if (!strongCpuAsked) strongCpuAsked = strongCpuCheck();
+		return strongCpuAsked;
 	},
 	// Whether this browser decodes AV1, the stronger compression's codec: a promise, asked once
 	// as the page loads. One that does not makes a full layer it watches go out as H.264.

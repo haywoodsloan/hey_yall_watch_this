@@ -95,6 +95,20 @@ export const STRONG_SHARE = 0.5;
 export const ladder = () => ({rungs: RUNGS.map(({width, height, framerate, bitrate, codecs,
 	av1}) => ({width, height, framerate, bitrate, codecs: [...codecs],
 	strong: {codec: av1, bitrate: Math.round(bitrate * STRONG_SHARE)}}))});
+// H.264 High profile at the level of a Constrained Baseline codec (`avc1.42e0LL` gives
+// `avc1.6400LL`), or '' for any other codec. A GPU's H.264 encoder keeps a moving picture about
+// 3 dB sharper in High than in Constrained Baseline on the same bits (measured on an NVIDIA RTX
+// 5070 Ti), so the share's worker asks for High first where the GPU encodes it.
+export const highOf = (codec) => {
+	const level = /^avc1\.42e0([0-9a-f]{2})$/i.exec(codec || '');
+	return level ? `avc1.6400${level[1]}` : '';
+};
+// The frame rate a plan's encoder is told when the browser lists its GPU's encoder for the
+// plan's size only at this rate or less (Chromium lists an NVIDIA GPU's encoders up to 1920x1080
+// at 120 frames a second, and above that at 30 only): told TOLD_RATE on the bits of TOLD_RATE
+// frames, the same bits a picture, the GPU encodes the plan at its own rate all the same.
+export const TOLD_RATE = 30;
+export const toldBits = (bitrate, framerate) => Math.round(bitrate * TOLD_RATE / framerate);
 // Whether a plan may be encoded with two temporal layers (`scalabilityMode: 'L1T2'`), so a
 // viewer that cannot keep up skips every other picture: the browser encodes it so
 // (`withModes`), and not at the price of a GPU encoder, which Chromium would trade for its

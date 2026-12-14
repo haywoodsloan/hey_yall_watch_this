@@ -47,7 +47,9 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   too. AV1 is never layered (`scalabilityMode`): it overshoots its bitrate so. Never set
   `hardwareAcceleration` on an encoder: Chromium then uses the GPU's encoder where it has one
   and falls back to software by itself (`prefer-hardware` is only ever asked of
-  `isConfigSupported`).
+  `isConfigSupported`). What the GPU gets differently (H.264 High, a 1440p60 plan told 30
+  frames a second) is only ever asked for where `prefer-hardware` says the GPU takes it, so a
+  software encoder's configuration stays as it was.
 - **Logs.** A log line is a fixed sentence with only numbers filled in, from
   `logging.getLogger("hywt")`: never an address, name, room code, password, message or an
   error's text (`logs.py`; `test_privacy.py` reads the source and a real run for it). Do not

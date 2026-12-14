@@ -188,7 +188,13 @@ between rooms.
   (so 960x540 at a 540p choice), at 1.9 Mbit/s above 960x540 and 1.2 below (`worldBits` in
   `ladder.js`), and a full one at the sharer's chosen quality (up to 1440p60) that is only
   encoded while a viewer's tile is big enough to want it. With
-  [stronger compression](#stronger-compression) on, the full one is AV1. Sound is
+  [stronger compression](#stronger-compression) on, the full one is AV1. H.264 goes out in
+  Constrained Baseline, or in High at the same level (`highOf` in `ladder.js`) where the
+  browser lists the GPU's encoder for High at the plan's size (`withHigh` in
+  `encoder.worker.js`): measured on an RTX 5070 Ti, the GPU's High kept a game about 3 dB
+  sharper on the same bits (27.8 dB to 24.6 at 1080p60, 26.5 to 23.5 for the 720p world layer),
+  while a software encoder is asked for exactly what it was before. A High encoder that fails
+  gives way to the ladder's own codecs for the rest of the share (`highBroken`). Sound is
   tapped by an AudioWorklet and encoded as Opus. Where the browser can hand a track's frames
   to a worker, a hidden or minimised tab keeps sharing. Nothing is encoded while nobody
   watches, and a still screen is re-sent twice a second so a newcomer gets a picture.
@@ -359,8 +365,27 @@ sends are what they are without it.
   series, Intel Arc and newer) and costs little CPU there; on any other computer libaom does
   the work on the CPU. `engine.strongHardware()` asks the browser which to expect
   (`prefer-hardware`): that answer is the default, and the switch's note or warning in
-  Settings says it. No GPU encoder has been measured: the half share of the bits, the content hint and the keyframe spacing were all
-  chosen on the software encoder.
+  Settings says it. Where the GPU has one but not for every quality, the note names those the
+  CPU encodes (`engine.strongCpuRungs()`, asked of each rung as the worker plans it).
+
+  Chromium lists an NVIDIA GPU's encoders up to 1920x1080 at 120 frames a second, and above
+  that at 30 only, so it would encode a 1440p60 plan in software. Where the browser lists the
+  GPU's encoder for a plan's size at 30 frames a second but not at the plan's own rate, the
+  worker tells the encoder 30 (`TOLD_RATE`) on the bits of 30 frames (`toldBits`, the same bits
+  a picture) and hands it every picture all the same (`toldRate` and `toldAs` in
+  `encoder.worker.js`; the plan's `told`). The viewer's configuration still says the plan's own
+  rate. Measured on an RTX 5070 Ti: a 1440p60 share went out at 60 pictures a second with none
+  dropped, at 4.3 to 5.2 Mbit/s for a 4.7 target, and its viewer decoded and showed 60 distinct
+  pictures a second; the sharer's page took 0.5 CPU cores instead of about 4. A GPU that
+  cannot keep up at the plan's rate leaves pictures its encoder's queue has no room for, which
+  steps the share down as for any slow encoder ([quality](#the-engine-webjsengine)).
+
+  Measured on that GPU (Chromium 159, 1080p60, a game-like scene and a code editor), the strong
+  plan on the GPU is all gain: the half share of the bits came out at 3.6 Mbit/s for a 3 Mbit/s
+  target on the game (1.15 on the desktop), about 5 dB sharper than the GPU's H.264 at 6 Mbit/s
+  (and its worst pictures on the desktop 16 dB sharper), for 5% of the GPU's encoder and almost
+  no CPU (libaom: 2.7 cores). The GPU ignores the content hint; the half share of the bits, the
+  hint and the keyframe spacing were chosen on the software encoder.
 - **A slow encoder.** A picture the AV1 encoder's queue has no room for is dropped without
   asking for a keyframe (a keyframe after every dropped picture would push a busy encoder
   further behind). Those pictures are counted as slow, which is how

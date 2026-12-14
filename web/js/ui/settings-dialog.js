@@ -15,6 +15,7 @@ import {
 } from '../devices.js';
 import {outputId} from '../engine/audio.js';
 import {engine} from '../engine/index.js';
+import {RUNGS} from '../engine/ladder.js';
 import {ERROR_TEXT, cleanName} from '../net/protocol.js';
 import {settings, strongOn} from '../settings.js';
 import {$, el, icon} from './dom.js';
@@ -23,6 +24,17 @@ import {toast} from './toast.js';
 const SYSTEM_DEFAULT = 'System default';
 const STRONG = 'Sends your screen as AV1 at about half the bitrate.';
 const STRONG_GPU = `${STRONG} Encoded by this computer's GPU.`;
+// The GPU's note where its encoder does not take every quality (`engine.strongCpuRungs`): those
+// it names are encoded by the CPU, as `1440p · 60 fps`, the toolbar's own words for them.
+const strongGpuExcept = (rungs) => {
+	const names = rungs.map((index) => {
+		const [size, rate] = RUNGS[index].id.split('p');
+		return `${size}p · ${rate} fps`;
+	});
+	const list = names.length < 3 ? names.join(' and ')
+		: `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+	return `${STRONG} Encoded by this computer's GPU, except at ${list}, which the CPU encodes.`;
+};
 const STRONG_CPU = 'No GPU encoder for AV1 on this computer, so the CPU will encode it. '
 	+ 'Expect high CPU use at 1080p and up.';
 const NO_AV1 = 'This browser cannot encode AV1.';
@@ -133,11 +145,13 @@ export class SettingsDialog {
 		// warning of what that costs (settings.js's `strongOn`).
 		this.strongAble = mayShareScreen;
 		this.strongGpu = false;
+		this.strongCpu = [];
 		const strong = addSwitch($('settings-section-streaming'), {
 			id: 'settings-strong',
 			label: 'Stronger compression',
 			note: () => (!mayShareScreen ? STRONG_NO_SHARE : !this.strongAble ? NO_AV1
-				: this.strongGpu ? STRONG_GPU : STRONG),
+				: !this.strongGpu ? STRONG : this.strongCpu.length ? strongGpuExcept(this.strongCpu)
+					: STRONG_GPU),
 			warning: () => (this.strongAble && !this.strongGpu ? STRONG_CPU : ''),
 			get: () => this.strongAble && strongOn(this.strongGpu),
 			set: (on, current) => (current ? current.setStrongCompression(on)
@@ -145,9 +159,11 @@ export class SettingsDialog {
 		});
 		strong.button.disabled = !mayShareScreen;
 		if (mayShareScreen) {
-			Promise.all([engine.strongSupported(), engine.strongHardware()]).then(([able, gpu]) => {
+			Promise.all([engine.strongSupported(), engine.strongHardware(),
+				engine.strongCpuRungs()]).then(([able, gpu, cpu]) => {
 				this.strongAble = able;
 				this.strongGpu = able && gpu;
+				this.strongCpu = cpu;
 				strong.button.disabled = !able;
 				strong.refresh();
 			});

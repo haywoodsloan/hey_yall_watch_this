@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-	LAST, RUNGS, STRONG_SHARE, WORLD_CODECS, WORLD_TOP, ladder, pickBox, repeatsWorld,
-	smallSource, worldBits, worldBox,
+	LAST, RUNGS, STRONG_SHARE, TOLD_RATE, WORLD_CODECS, WORLD_TOP, highOf, ladder, pickBox,
+	repeatsWorld, smallSource, toldBits, worldBits, worldBox,
 } from '../../../web/js/engine/ladder.js';
 
 test('every rung names an AV1 main profile level for stronger compression', () => {
@@ -76,4 +76,20 @@ test('a source is small only within 960x540 and inside its capture\'s box', () =
 	assert.equal(smallSource({width: 960, height: 540}, {width: 960, height: 540}, pickBox(6)),
 		false);
 	assert.equal(smallSource({width: 800, height: 450}, large, null), false);
+});
+
+test('H.264 High at the level of each rung\'s Constrained Baseline, and nothing for others', () => {
+	assert.deepEqual(RUNGS.map((rung) => highOf(rung.codecs[0])), ['avc1.640033', 'avc1.640032',
+		'avc1.64002a', 'avc1.640028', 'avc1.640020', 'avc1.64001f', 'avc1.640020', 'avc1.64001f']);
+	assert.equal(highOf(WORLD_CODECS[0]), 'avc1.64001f');
+	for (const codec of ['vp8', 'vp09.00.31.08', 'av01.0.09M.08', 'avc1.64001f', '', undefined]) {
+		assert.equal(highOf(codec), '', String(codec));
+	}
+});
+
+test('a plan told 30 frames a second gets the bits of 30, the same bits a picture', () => {
+	assert.equal(TOLD_RATE, 30);
+	assert.equal(toldBits(4700000, 60), 2350000);
+	assert.equal(toldBits(9400000, 60), 4700000);
+	assert.equal(toldBits(3000000, 30), 3000000);
 });
