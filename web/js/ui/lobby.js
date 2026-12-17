@@ -6,12 +6,13 @@
 // one while the lobby waits with that name in the form. Never on the way back from a room, so
 // one that fails cannot loop.
 
-import {canWatch, mayShareScreen} from '../browser.js';
+import {canWatch, codecHelp, mayShareScreen, settingsAddress} from '../browser.js';
 import {engine} from '../engine/index.js';
 import {cleanName, cleanRoomCode, validRoomCode} from '../net/protocol.js';
 import {errorText} from '../room.js';
 import {settings} from '../settings.js';
 import {$, el} from './dom.js';
+import {toast} from './toast.js';
 
 const NEEDS_PASSWORD = ['password_required', 'wrong_password', 'try_later'];
 
@@ -63,6 +64,36 @@ export class Lobby {
 		if (canWatch) {
 			engine.decodesStrong().then((able) => { $('lobby-no-av1').hidden = able; });
 		}
+		this.codecHelp();
+	}
+
+	// What the person could do so that this browser uses the stronger codecs, where there is
+	// something (browser.js's `codecFix`): Edge on Windows is offered Microsoft's HEVC
+	// extensions, by a link that opens the Store on them, and a browser whose graphics
+	// acceleration is off is told where its switch is. Each can be put away for good.
+	codecHelp() {
+		const notices = {hevc: $('lobby-get-hevc'), gpu: $('lobby-gpu-off')};
+		const show = (fix) => {
+			for (const [name, notice] of Object.entries(notices)) notice.hidden = name !== fix;
+		};
+		const address = settingsAddress(navigator);
+		$('lobby-gpu-address').textContent = address;
+		$('lobby-gpu-copy').addEventListener('click', async () => {
+			try {
+				await navigator.clipboard.writeText(address);
+				toast('Address copied. Paste it into a new tab.');
+			} catch (e) {
+				// No clipboard here (an insecure page, or the browser said no): show it to copy.
+				window.prompt('Copy this address into a new tab:', address);
+			}
+		});
+		for (const hide of this.root.querySelectorAll('.notice-hide')) {
+			hide.addEventListener('click', () => {
+				settings.set('codecHelp', false);
+				show('');
+			});
+		}
+		if (settings.get('codecHelp')) codecHelp.then(show);
 	}
 
 	// Shows the lobby, with `message` if the person was just sent back here. `opened` is true

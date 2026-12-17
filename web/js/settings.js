@@ -30,6 +30,9 @@ const DEFAULTS = {
 	// Stronger compression (engine/ladder.js's `strong`) as this person set it, 'on' or 'off';
 	// '' until they do, which leaves it to what the computer can do (`strongOn`).
 	strongChoice: '',
+	// Whether the lobby says what would let this browser use the stronger codecs (browser.js's
+	// `codecFix`); off once the person asks not to be shown it again.
+	codecHelp: true,
 };
 
 // A remembered string is kept only while it is a string of at most 256 characters, and a
@@ -65,6 +68,7 @@ export const settings = (() => {
 		bandwidthSaver: flag(stored.bandwidthSaver, DEFAULTS.bandwidthSaver),
 		strongChoice: ['on', 'off'].includes(stored.strongChoice) ? stored.strongChoice
 			: DEFAULTS.strongChoice,
+		codecHelp: flag(stored.codecHelp, DEFAULTS.codecHelp),
 	};
 	return {
 		get: (name) => values[name],

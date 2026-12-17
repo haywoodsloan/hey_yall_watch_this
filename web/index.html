@@ -57,6 +57,24 @@
 		<p id="lobby-unsupported" class="notice" role="status" hidden>This browser cannot show or share streams. Use Chrome, Edge, or another Chromium based browser.</p>
 		<p id="lobby-no-screen" class="notice" role="status" hidden>Screen sharing is only available on Chrome, Edge, or other Chromium based browsers. You can still join a room here to watch, listen, and talk.</p>
 		<p id="lobby-no-av1" class="notice" role="status" hidden>This browser cannot play AV1 video. While you are in a room, everyone automatically uses H.264 instead, which requires about twice the bandwidth.</p>
+		<!-- What a person can do for the stronger codecs (browser.js's `codecFix`): Edge on Windows
+		     without Microsoft's HEVC extensions, or a browser with graphics acceleration off. -->
+		<div id="lobby-get-hevc" class="notice" role="status" hidden>
+			<p>Edge cannot play HEVC video on this PC until Microsoft's HEVC Video Extensions are installed. Until then, a stream sent as HEVC automatically uses H.264 for everyone instead, which requires about twice the bandwidth.</p>
+			<p class="notice-fine">Restart Edge once they are installed. If the Store cannot install that version on this PC, the <a id="lobby-hevc-paid" href="https://apps.microsoft.com/detail/9nmzlz57r3t7" target="_blank" rel="noopener noreferrer">paid version</a> works too.</p>
+			<p class="notice-actions">
+				<a id="lobby-hevc-store" class="button" href="ms-windows-store://pdp/?ProductId=9N4WGH0Z6VHQ">Open the Microsoft Store</a>
+				<button type="button" class="link notice-hide">Don't show this again</button>
+			</p>
+		</div>
+		<div id="lobby-gpu-off" class="notice" role="status" hidden>
+			<p>Graphics acceleration looks to be off in this browser, so it cannot use your graphics card for video. Your processor does the work instead, and HEVC video cannot play at all.</p>
+			<p class="notice-fine">To turn it on, open <code id="lobby-gpu-address">chrome://settings/system</code> in a new tab, switch on "Use graphics acceleration when available", and restart the browser.</p>
+			<p class="notice-actions">
+				<button type="button" id="lobby-gpu-copy" class="button">Copy that address</button>
+				<button type="button" class="link notice-hide">Don't show this again</button>
+			</p>
+		</div>
 		<form id="lobby-form" class="lobby-form" novalidate autocomplete="off">
 			<label class="field">
 				<span class="field-label">Your name</span>

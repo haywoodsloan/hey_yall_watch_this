@@ -475,14 +475,31 @@ sends are what they are without it.
   (`strongNo`, `plainBound`), so a browser with HEVC and no AV1 (an older Safari) plays an HEVC
   share as sent and only an AV1 one in H.264. The bar lifts when the H.264 layer it gets
   instead says the share would now send a codec the page does decode (`video.instead`,
-  `reconfigure`). Falling behind never sets either: nothing a watch learns from falling
+  `reconfigure`), and the same word sets it for a watch that joins a share already held to
+  H.264 for someone else, so the share does not go back under it to a codec it cannot play. Falling behind never sets either: nothing a watch learns from falling
   behind lasts until a reload. The lobby tells a browser without AV1 (`#lobby-no-av1`, from
   `engine.decodesStrong()`), and a join straight from a link, which skips the lobby's form, says
   it in a toast in the room instead: watching large, it costs everyone about twice the bitrate
   (measured at 720p30 on this code path, H.264 took 83% more than AV1 on moving pictures and
   141% more on text). Its join says so too (`no_av1`), so the roster tells a sharer who it is;
-  a browser without HEVC says `no_hevc` the same way, and is told nothing in the lobby: it
-  costs only the shares of computers whose strong codec is HEVC.
+  a browser without HEVC says `no_hevc` the same way, and is told nothing in the lobby (it
+  costs only the shares of computers whose strong codec is HEVC) unless the person can do
+  something about it. There are two such things, both for Chromium on Windows or a Mac
+  (`codecFix` in `browser.js`, from `engine.decodesHevc()` and `engine.decodesOnGpu()`, which
+  asks for H.264 with `prefer-hardware`). Edge on Windows plays HEVC through Windows' own
+  decoder, which is there only once Microsoft's HEVC Video Extensions are installed: the lobby
+  offers them (`#lobby-get-hevc`) with a link that opens the Microsoft Store on the listing
+  Microsoft's help for Edge names (`ms-windows-store://pdp/?ProductId=9N4WGH0Z6VHQ`, free where
+  the Store offers it) and one to the paid listing, and the viewer's badge note has a
+  button for the same while an HEVC share is held to H.264 for that browser, or converted for
+  it. A browser whose
+  graphics card decodes no video has graphics acceleration switched off: HEVC cannot play and
+  the processor does the rest, so the lobby says where the switch is (`#lobby-gpu-off`, with
+  the settings address to copy, since a page cannot open it), and says that alone, because the
+  extensions change nothing until it is on. Either notice is put away for good by its "Don't
+  show this again" (`codecHelp` in `settings.js`). Chrome needs nothing installed, and nothing
+  a person can switch on helps Firefox or Safari. Not seen on a real Edge without the
+  extensions: SLOAN-PC has them, so the tests fake the browser's answers.
   A source that does not offer FORMS (an older page) is asked at most for 1, and a watch at
   form 2 or 3 goes straight to the world layer there. A watch at form 2 or 3 that asked for it
   and is still sent AV1 five seconds later (an older sharer) goes to form 0 for a rest; a
@@ -1603,7 +1620,13 @@ code. None of the game's UI came across.
   sent by a viewer with HEVC and by one with HEVC and no AV1, turning to H.264 with no badge
   while it shows a desktop and back, with Settings and the quality menu saying so; and a viewer
   without HEVC taking the share to H.264 for everyone while it watches large, named in the
-  sharer's badge and told on its own, and HEVC again after.
+  sharer's badge and told on its own, and HEVC again after. Four more give a page Edge's or
+  Chrome's brands on Windows and a graphics card that decodes: the lobby's offer of the HEVC
+  extensions with its Store link, put away for good; nothing offered to a browser that plays
+  HEVC, to Chrome, or to this Chromium as it is; the graphics acceleration notice with its
+  address copied; and in a room, the badge note's Store button for Edge and the switch's line
+  for a browser with acceleration off, each of them a second viewer of a share already in
+  H.264.
   `convert.test.cjs` has one room of three: a viewer that cannot decode AV1 joins a share in
   AV1 and gets H.264 that another viewer's page converts for it (in software there, by the
   seam below) while the share stays AV1 and the sharer's badge names nobody; the converter

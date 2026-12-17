@@ -36,6 +36,14 @@ const decoded = (codec) => (supported && typeof VideoDecoder.isConfigSupported =
 const strongDecoded = decoded(RUNGS[3].av1), hevcDecoded = decoded(RUNGS[3].hevc);
 strongDecoded.then((able) => { if (!able) cannotDecode('av01'); });
 hevcDecoded.then((able) => { if (!able) cannotDecode('hvc1'); });
+// Whether the graphics card decodes video for this browser at all: H.264, which every card
+// that decodes anything does (`prefer-hardware`, only ever asked). False with the browser's
+// graphics acceleration switched off; true where it cannot be asked.
+const gpuDecoded = supported && typeof VideoDecoder.isConfigSupported === 'function'
+	? VideoDecoder.isConfigSupported({codec: RUNGS[3].codecs[0], codedWidth: 1920,
+		codedHeight: 1080, hardwareAcceleration: 'prefer-hardware'})
+		.then((result) => !!result.supported, () => true)
+	: Promise.resolve(true);
 // Whether the browser encodes `config`, on a GPU's encoder alone with `hardware`
 // (`prefer-hardware`, only ever asked).
 const encodes = async (config, hardware) => {
@@ -272,6 +280,11 @@ export const engine = {
 	// The same for HEVC, the strong codec of a computer whose GPU encodes it but not AV1.
 	decodesHevc() {
 		return hevcDecoded;
+	},
+	// Whether the graphics card decodes video for this browser: a promise. Where it does not,
+	// HEVC cannot play and the processor decodes everything else (browser.js's `codecFix`).
+	decodesOnGpu() {
+		return gpuDecoded;
 	},
 	// The room's keys for this link, derived for its stream, as [[id, base64 key], ...]: a
 	// share seals with `current`, and a watch opens whatever it holds, a stashed configuration

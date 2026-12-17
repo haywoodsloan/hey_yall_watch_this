@@ -832,6 +832,25 @@ test('a page that plays one strong codec starts at the top, and is barred only w
 	assert.deepEqual([av1.form, av1.strongNo, av1.plainFor], [1, false, 'hvc1']);
 	assert.equal(lowered(av1), null);
 	assert.deepEqual(request(av1, true, 0), 1);
+	// A watch that joins a share already held to H.264 for someone else, in place of the AV1
+	// this page cannot play, is barred by that layer's own word: it asks for H.264 too, so the
+	// share does not return to AV1 under it, and is told its browser is a reason. One in place
+	// of HEVC bars nothing.
+	const late = fresh();
+	await configure(late, body({codec: 'avc1.64002a', plain: true}), 1);
+	assert.deepEqual([late.form, late.strongNo, late.codec, late.plainFor],
+		[2, true, 'avc1', 'av01']);
+	assert.deepEqual(lowered(late), {what: 'plain', cause: 'browser', codec: 'av01'});
+	assert.deepEqual(request(late, true, 0), ASK_PLAIN);
+	const fine = fresh();
+	await configure(fine, body({codec: 'avc1.64002a', plain: true, instead: 'hvc1'}), 1);
+	assert.deepEqual([fine.form, !!fine.strongNo, fine.plainFor], [1, false, 'hvc1']);
+	assert.equal(lowered(fine), null);
+	// A source that takes no forms is asked for none.
+	const older = fresh();
+	older.caps = 0;
+	await configure(older, body({codec: 'avc1.64002a', plain: true}), 1);
+	assert.deepEqual([older.form, !!older.strongNo], [1, false]);
 	// A watch below H.264 for falling behind keeps its form when the bar lifts, and climbs.
 	const slow = fresh();
 	configure(slow, body({codec: 'av01.0.09M.08'}), 1, STRONG);

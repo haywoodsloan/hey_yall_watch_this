@@ -8,16 +8,32 @@
 // computer could not keep up, in which case the page tries the better form again by itself, and
 // a "Try again now" button in the note tries it at once (`Watcher.restore`).
 //
+// Where the person could do something about a browser that cannot play HEVC (browser.js's
+// `codecFix`), the note says what: Edge on Windows gets a button that opens the Microsoft Store
+// on the HEVC extensions, and a browser with graphics acceleration off is told to switch it on.
+//
 // Only this page's viewer is told: labelled on the stream's own tile (ui/tiles.js), and as a
 // compact icon in the sharer's row of the people panel (ui/people.js), whose note has the same
 // words and button. It is their browser or computer that the stream was lowered for, and a
 // stream they cannot see is no concern of theirs.
 
+import {codecHelp, openHevcStore} from '../browser.js';
 import {codecName} from '../engine/ladder.js';
 import {el, icon, label, set} from './dom.js';
 import {closeTip, tip} from './tip.js';
 
+// What this browser could use, once it is known: 'hevc', 'gpu', or ''.
+let fix = '';
+codecHelp.then((found) => { fix = found; });
+
 const LABELS = {plain: 'H.264', half: 'Half rate'};
+// The line for each thing a person could do (`codecFix`).
+const HELP = {
+	hevc: 'Edge can play HEVC once Microsoft\'s HEVC Video Extensions are installed and Edge is '
+		+ 'restarted.',
+	gpu: 'It can play HEVC once "Use graphics acceleration when available" is switched on in its '
+		+ 'settings.',
+};
 // The small picture's height as the person reads it, 720p where the watch does not know it.
 const small = (lowered) => `${lowered.height > 0 ? lowered.height : 720}p`;
 // A converted stream is named by the codec this page gets it in.
@@ -27,6 +43,10 @@ const labelOf = (lowered) => (lowered.what === 'small' ? small(lowered)
 
 const note = (name, lowered, restore) => {
 	const {what, cause} = lowered;
+	// What the person could do so this browser plays the stream as sent: only ever for HEVC it
+	// was kept from, sent as H.264 or converted.
+	const help = (what === 'plain' || what === 'converted') && cause === 'browser'
+		&& codecName(lowered.codec) === 'HEVC' ? fix : '';
 	const lines = [];
 	if (what === 'plain') {
 		// The stronger codec the stream would be in: AV1, or the sharer's GPU's HEVC.
@@ -37,7 +57,7 @@ const note = (name, lowered, restore) => {
 			+ 'instead, which requires about twice as much bandwidth.');
 		if (cause !== 'browser') {
 			lines.push(`It will automatically try ${codec} again every few minutes.`);
-		}
+		} else if (help) lines.push(HELP[help]);
 	} else if (what === 'converted') {
 		// The codec the stream is in, and the one this page gets instead.
 		const codec = codecName(lowered.codec) || 'AV1', to = codecName(lowered.to) || 'H.264';
@@ -47,7 +67,7 @@ const note = (name, lowered, restore) => {
 			+ `for it. Everyone else still gets ${codec}.`);
 		if (cause !== 'browser') {
 			lines.push(`It will automatically try ${codec} again every few minutes.`);
-		}
+		} else if (help) lines.push(HELP[help]);
 	} else if (what === 'half') {
 		lines.push(`This computer couldn't keep up with ${name}'s stream, so it is showing at `
 			+ 'half the frame rate.');
@@ -61,6 +81,15 @@ const note = (name, lowered, restore) => {
 		lines.push('It will automatically try a higher quality again every few minutes.');
 	}
 	const nodes = lines.map((text) => el('p', {text}));
+	if (help === 'hevc') {
+		const store = el('button', {className: 'button tip-action', type: 'button',
+			text: 'Open the Microsoft Store'});
+		store.addEventListener('click', () => {
+			openHevcStore();
+			closeTip();
+		});
+		nodes.push(store);
+	}
 	if (cause === 'behind' && restore) {
 		const again = el('button', {className: 'button tip-action', type: 'button',
 			text: 'Try again now'});

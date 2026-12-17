@@ -141,9 +141,10 @@ export const PLAIN_WAIT_MS = 5000;
 // 'av01', 'hvc1'), each asked once at load (engine/index.js) or answered so by
 // `isConfigSupported` for a configuration; a page that decodes one of the two starts every watch
 // at form 1, and a watch whose share then sends the other is barred from form 1 by itself
-// (`strongNo`, set by `configure`). The bar lifts when the plain layer it gets instead says the
-// share would now send a strong codec the page does decode (`reconfigure`, the sharer's
-// `instead`). Falling behind never sets either.
+// (`strongNo`, set by `configure`, or by `reconfigure` for a plain layer that stands in for
+// it). The bar lifts when the plain layer it gets instead says the share would now send a strong
+// codec the page does decode (`reconfigure`, the sharer's `instead`). Falling behind never sets
+// either.
 let plainOnly = false;
 const undecodable = new Set();
 export const isPlainOnly = () => plainOnly;
@@ -709,9 +710,15 @@ export const reconfigure = (link, config, layer, setup) => {
 	// would have run (encoder.worker.js's `plain`): someone is costing the room bandwidth.
 	link.plainIn = !!setup && layer === 1 && config.video.plain === true;
 	// The strong codec's family that layer would have been in: AV1 unless the sharer says HEVC.
-	// One this page decodes lifts a bar an earlier strong codec of this share set.
+	// One this page decodes lifts a bar an earlier strong codec of this share set. One it does
+	// not sets the bar, as that codec's own configuration would: a watch that joins a share
+	// already in H.264 for someone else then asks for H.264 too, so the share does not go back
+	// to a codec it cannot play when that someone leaves, and is told its browser is a reason.
 	link.plainFor = !link.plainIn ? '' : config.video.instead === 'hvc1' ? 'hvc1' : 'av01';
-	if (link.plainIn && link.strongNo && !plainOnly && decodes(link.plainFor)) unbar(link);
+	if (link.plainIn && !plainOnly && link.caps & FORMS) {
+		if (!decodes(link.plainFor)) bar(link);
+		else if (link.strongNo) unbar(link);
+	}
 	// A full layer another viewer's computer made of the share's strong one (convert.js), and
 	// that codec's family, as the converter says it (`from`).
 	link.convertedIn = !!setup && layer === 1 && config.video.converted === true;

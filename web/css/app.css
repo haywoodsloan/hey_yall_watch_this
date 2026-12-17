@@ -145,6 +145,16 @@ input[type="text"]:focus, select:focus {
 	color: #ffd88a;
 	font-size: 14px;
 }
+/* A notice the person can act on (the lobby's help for the stronger codecs): its words, a
+   smaller line on how, then a button and a way to put it away. */
+.notice p + p { margin-top: 8px; }
+.notice .notice-fine { color: #d9bd83; font-size: 13px; }
+.notice code { color: #ffe9bd; overflow-wrap: anywhere; }
+.notice a:not(.button), .notice .link { color: inherit; }
+.notice .notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
+.notice .button { padding: 7px 12px; border-color: #7a6226; background: #3b3015; color: #ffe9bd; font-size: 14px; text-decoration: none; }
+.notice .button:hover { background: #4a3d1c; }
+.notice .notice-hide { font-size: 13px; }
 
 /* Lobby */
 

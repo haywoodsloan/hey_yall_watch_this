@@ -1098,3 +1098,126 @@ scene('a viewer that cannot play HEVC gets H.264 for everyone while it watches, 
 			['Someone watching cannot play HEVC video, so your screen is going out to everyone as '
 				+ 'H.264 for now.']);
 	});
+
+// What a person can do so that their browser plays HEVC (web/js/browser.js's `codecFix`). A
+// page that calls itself Edge, or Chrome, on Windows, as each lists its brands there.
+const calls = (brand) => `(() => {
+	const data = {mobile: false, platform: 'Windows', brands: [{brand: '${brand}', version: '159'},
+		{brand: 'Not/A)Brand', version: '8'}, {brand: 'Chromium', version: '159'}]};
+	Object.defineProperty(Navigator.prototype, 'userAgentData', {configurable: true,
+		get: () => data});
+})();`;
+const asEdge = calls('Microsoft Edge'), asChrome = calls('Google Chrome');
+// A graphics card that decodes video. This Chromium has none, so what is asked of the card
+// alone is answered as it would be of the browser.
+const gpuDecodes = `(() => {
+	const real = VideoDecoder.isConfigSupported.bind(VideoDecoder);
+	VideoDecoder.isConfigSupported = (config) => real(
+		config.hardwareAcceleration === 'prefer-hardware'
+			? Object.assign({}, config, {hardwareAcceleration: 'no-preference'}) : config);
+})();`;
+// Keeps what the page copies, in place of the clipboard a headless page may not write.
+const copying = `(() => {
+	navigator.clipboard.writeText = async (text) => { window.__hywtCopied = text; };
+})();`;
+const fixOf = (page) => page.evaluate(async () => (await import('/js/browser.js')).codecHelp);
+const GET_HEVC = 'Edge cannot play HEVC video on this PC until Microsoft\'s HEVC Video Extensions '
+	+ 'are installed. Until then, a stream sent as HEVC automatically uses H.264 for everyone '
+	+ 'instead, which requires about twice the bandwidth.';
+const GPU_OFF = 'Graphics acceleration looks to be off in this browser, so it cannot use your '
+	+ 'graphics card for video. Your processor does the work instead, and HEVC video cannot play '
+	+ 'at all.';
+const STORE = 'ms-windows-store://pdp/?ProductId=9N4WGH0Z6VHQ';
+const shown = (page) => page.$$eval('#lobby .notice:not([hidden])', (nodes) =>
+	nodes.map((node) => node.id));
+
+scene('Edge on Windows without the HEVC extensions is offered them in the lobby, by a link that '
+	+ 'opens the Store, until the person says not again', async () => {
+	const ben = await visit({init: `${asEdge}\n${gpuDecodes}`});
+	await ben.page.waitForSelector('#lobby-get-hevc:not([hidden])');
+	assert.deepEqual(await shown(ben.page), ['lobby-get-hevc']);
+	assert.equal(await ben.page.textContent('#lobby-get-hevc p'), GET_HEVC);
+	assert.equal(await ben.page.getAttribute('#lobby-hevc-store', 'href'), STORE);
+	assert.equal(await ben.page.textContent('#lobby-hevc-store'), 'Open the Microsoft Store');
+	assert.equal(await ben.page.getAttribute('#lobby-hevc-paid', 'href'),
+		'https://apps.microsoft.com/detail/9nmzlz57r3t7');
+	// The words fit the card, and the button is one a pointer can hit.
+	assert.ok(await ben.page.$eval('#lobby-get-hevc', (notice) =>
+		notice.scrollWidth <= notice.clientWidth));
+	const box = await ben.page.locator('#lobby-hevc-store').boundingBox();
+	assert.ok(box.height >= 30 && box.width > 150, JSON.stringify(box));
+	// Put away, it stays away on the next visit, though the browser is as it was.
+	await ben.page.click('#lobby-get-hevc .notice-hide');
+	assert.deepEqual(await shown(ben.page), []);
+	await ben.page.reload();
+	await ben.page.waitForSelector('#lobby:not([hidden])');
+	assert.equal(await fixOf(ben.page), 'hevc');
+	assert.deepEqual(await shown(ben.page), []);
+});
+
+scene('a browser that plays HEVC, one that nothing would teach it, and one that is no desktop\'s '
+	+ 'are offered nothing', async () => {
+	// Edge with the extensions; Chrome, which asks the graphics card itself; and this Chromium
+	// as it is, on Linux.
+	for (const init of [`${asEdge}\n${gpuDecodes}\n(${hevcPlays})();`, `${asChrome}\n${gpuDecodes}`,
+		'']) {
+		const page = (await visit({init})).page;
+		await page.waitForSelector('#lobby:not([hidden])');
+		assert.equal(await fixOf(page), '');
+		assert.deepEqual(await shown(page), []);
+	}
+});
+
+scene('a desktop browser whose graphics card decodes no video is told where the switch is',
+	async () => {
+		for (const [init, address] of [[asEdge, 'edge://settings/system'],
+			[asChrome, 'chrome://settings/system']]) {
+			const page = (await visit({init: `${init}\n${copying}`})).page;
+			await page.waitForSelector('#lobby-gpu-off:not([hidden])');
+			// The extensions would change nothing until the switch is on, so Edge is told of
+			// the switch alone.
+			assert.deepEqual(await shown(page), ['lobby-gpu-off']);
+			assert.equal(await page.textContent('#lobby-gpu-off p'), GPU_OFF);
+			assert.equal(await page.textContent('#lobby-gpu-off .notice-fine'), `To turn it on, open `
+				+ `${address} in a new tab, switch on "Use graphics acceleration when available", `
+				+ 'and restart the browser.');
+			await page.click('#lobby-gpu-copy');
+			await page.waitForFunction(() => !!window.__hywtCopied);
+			assert.equal(await page.evaluate(() => window.__hywtCopied), address);
+			assert.deepEqual(await toasts(page), ['Address copied. Paste it into a new tab.']);
+			await page.click('#lobby-gpu-off .notice-hide');
+			assert.deepEqual(await shown(page), []);
+		}
+	});
+
+scene('in the room, Edge that cannot play an HEVC stream is offered the extensions by its badge',
+	async () => {
+		const {ana, ben} = await sharing({sharerInit: hevcGpu, quality: '720p · 60 fps',
+			viewerInit: `${asEdge}\n${gpuDecodes}`, ready: inWorker});
+		// Cy's Chrome has graphics acceleration off: told of the switch, with nothing to press.
+		const cy = await visit({hash: await room(ana.page, () => window.__hywtTest.room().code),
+			viewport: {width: 1920, height: 1200}, init: asChrome});
+		await join(cy.page, 'Cy');
+		await watches(cy.page, 'Ana');
+		await planned(ana.page, 'avc1', true, 30000);
+		await lowering(ben.page, 'H.264');
+		await lowering(cy.page, 'H.264');
+		const why = 'This browser doesn\'t support HEVC, so Ana\'s stream is automatically using '
+			+ `H.264 for everyone instead, ${LOWERED_COST}`;
+		const benNote = [why, 'Edge can play HEVC once Microsoft\'s HEVC Video Extensions are '
+			+ 'installed and Edge is restarted.', ['Open the Microsoft Store']];
+		assert.deepEqual(await loweredNote(ben.page, true, 'person'), benNote);
+		assert.deepEqual(await loweredNote(cy.page), [why, 'It can play HEVC once "Use graphics '
+			+ 'acceleration when available" is switched on in its settings.']);
+		// The button follows the Store's link, as the lobby's does, and the note closes.
+		await ben.page.evaluate(() => {
+			window.HTMLAnchorElement.prototype.click = function click() {
+				window.__hywtOpened = this.href;
+			};
+		});
+		assert.deepEqual(await loweredNote(ben.page, false), benNote);
+		await ben.page.click('#tip button');
+		await ben.page.waitForSelector('#tip', {state: 'hidden'});
+		assert.equal(await ben.page.evaluate(() => window.__hywtOpened), STORE);
+		assert.ok(await pictured(ben.page, 'Ana'));
+	});
