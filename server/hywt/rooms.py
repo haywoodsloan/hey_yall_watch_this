@@ -92,8 +92,9 @@ class Member:
     connection_id: int = 0  # 0 while away
     away_since_ms: int = -1
     media_held: bool = False
-    # The hello said this browser cannot decode AV1; a resume keeps what the join said.
+    # The hello said this browser cannot decode AV1, or HEVC; a resume keeps what the join said.
     no_av1: bool = False
+    no_hevc: bool = False
 
     @property
     def away(self) -> bool:
@@ -105,6 +106,8 @@ class Member:
             entry["away"] = True
         if self.no_av1:
             entry["no_av1"] = True
+        if self.no_hevc:
+            entry["no_hevc"] = True
         return entry
 
 
@@ -299,12 +302,16 @@ class Rooms:
     # Joining ----------------------------------------------------------------------------------
 
     def _valid_hello(self, message: Message, required: list[str], optional: list[str]) -> bool:
-        # `no_av1`, when there, says the browser cannot decode AV1 and is only ever `true`.
+        # `no_av1` and `no_hevc`, when there, say the browser cannot decode AV1 or HEVC, and each
+        # is only ever `true`.
         return (
             protocol.has_keys(
-                message, ["type", "v", "name", "pub", *required], [*optional, "no_av1"]
+                message,
+                ["type", "v", "name", "pub", *required],
+                [*optional, "no_av1", "no_hevc"],
             )
             and message.get("no_av1", True) is True
+            and message.get("no_hevc", True) is True
             and protocol.valid_name(message.get("name"))
             and protocol.safe_token(
                 message.get("pub"), protocol.PUBLIC_KEY_LENGTH, protocol.PUBLIC_KEY_LENGTH
@@ -411,6 +418,7 @@ class Rooms:
             protocol.url_safe_nonce(),
             connection_id,
             no_av1="no_av1" in message,
+            no_hevc="no_hevc" in message,
         )
         room.next_id += 1
         room.members[member.id] = member

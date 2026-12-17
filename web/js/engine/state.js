@@ -13,8 +13,8 @@ export const supported = !!subtle && [
 	'AudioWorkletNode', 'MessageChannel',
 ].every((name) => typeof globalThis[name] === 'function');
 export const WIRE = 2, ACCEPTED = 0, CONFIG = 1, VIDEO = 2, AUDIO = 3, LAYER = 5;
-// STRONG marks a full layer's configuration whose video not every browser decodes (AV1), and
-// DROPPABLE every message of a full-layer picture no other refers to; neither is in a body's
+// STRONG marks a full layer's configuration whose video not every browser decodes (AV1 or
+// HEVC), and DROPPABLE every message of a full-layer picture no other refers to; neither is in a body's
 // additional data, which is the KEY and FULL bits alone (`AAD_BITS`).
 export const KEY = 1, START = 2, END = 4, FULL = 8, STRONG = 16, DROPPABLE = 32;
 export const AAD_BITS = KEY | FULL;

@@ -68,8 +68,8 @@ Python on the `websockets` library, one process, one port.
 
 | From the page | Meaning |
 | --- | --- |
-| `create {v, name, pub, no_av1?}` | Start a room. `pub` is the member's ECDH public key; `no_av1: true` says this browser cannot decode AV1, and the member's roster entry carries it. |
-| `join {v, room, name, pub, auth?, resume?, no_av1?}` | Join one; `auth` proves the password, `resume` takes a held place back (keeping the entry's `no_av1`), `no_av1` as for `create`. |
+| `create {v, name, pub, no_av1?, no_hevc?}` | Start a room. `pub` is the member's ECDH public key; `no_av1: true` says this browser cannot decode AV1 and `no_hevc: true` that it cannot decode HEVC, and the member's roster entry carries each. |
+| `join {v, room, name, pub, auth?, resume?, no_av1?, no_hevc?}` | Join one; `auth` proves the password, `resume` takes a held place back (keeping the entry's `no_av1` and `no_hevc`), `no_av1` and `no_hevc` as for `create`. |
 | `set_password {auth \| null}` | Owner only: set, change or remove the password. |
 | `rename {name}` | Take another display name; the same name again does nothing. One that cannot be a name, or one name too many in a short while, is answered `error` with `invalid_name` or `too_many_renames`, and nothing changes. |
 | `key {to, box}` / `key_request` | A sealed key box for one member; a member asking the owner for one. |
@@ -138,7 +138,8 @@ full layer only in a codec every browser decodes (`LAYER_PLAIN`), 3 that with pi
 drop (`LAYER_STEPPED`). The relay says it takes 2 and 3 with `CAP_FORMS` in its accepted
 message, and tells the sharer how many viewers ask for each (`KIND_VIEWERS`: viewers, then
 requests of 1 or more, 2 or more, and exactly 3). Two header flags tell it what the sharer
-sends: `FLAG_STRONG` on the full layer's configuration (its video is AV1), and
+sends: `FLAG_STRONG` on the full layer's configuration (its video is AV1 or HEVC, which not
+every browser decodes), and
 `FLAG_DROPPABLE` on every message of a full-layer picture nothing else refers to. A viewer that
 asked for 2 or 3 is never moved onto a strong full layer: it leaves one that turns strong at
 the next chunk, without its configuration, and joins one that turns plain at its first
@@ -188,7 +189,8 @@ between rooms.
   (so 960x540 at a 540p choice), at 1.9 Mbit/s above 960x540 and 1.2 below (`worldBits` in
   `ladder.js`), and a full one at the sharer's chosen quality (up to 1440p60) that is only
   encoded while a viewer's tile is big enough to want it. With
-  [stronger compression](#stronger-compression) on, the full one is AV1. H.264 goes out in
+  [stronger compression](#stronger-compression) on, the full one is AV1, or HEVC where the GPU
+  encodes that and not AV1. H.264 goes out in
   Constrained Baseline, or in High at the same level (`highOf` in `ladder.js`) where the
   browser lists the GPU's encoder for High at the plan's size (`withHigh` in
   `encoder.worker.js`): measured on an RTX 5070 Ti, the GPU's High kept a game about 3 dB
@@ -244,7 +246,8 @@ between rooms.
   sound clock says it is due, so picture and sound stay together. Viewers of one screen
   play in step with each other: they measure their clock offset to the sharer and agree on
   a shared delay between 150 and 500 ms. A full layer this browser cannot decode at all is
-  refused for good, and the watch keeps the world layer, unless it is AV1 (below). One its
+  refused for good, and the watch keeps the world layer, unless it is in a strong codec, AV1 or
+  HEVC (below). One its
   decoder cannot keep up with (three full-layer pictures within ten seconds that find more
   than eight waiting to be decoded) is taken in a lighter form instead, one step at a time
   ([what viewers get](#stronger-compression)), and climbs back one form every 30 seconds
@@ -255,8 +258,9 @@ between rooms.
   seconds after it is visible again or after the person comes back to it, do not count: nobody
   sees a hidden page's pictures. A step-down made while the window had no focus is tried again
   at once when the person comes back; one made while they were at it is not. Only a person at
-  the window can take a share from AV1 to H.264: out of focus, a watch behind on it rests on the
-  world layer instead, and a hidden or unfocused page climbs from there straight back to AV1
+  the window can take a share from AV1 (or HEVC) to H.264: out of focus, a watch behind on it
+  rests on the world layer instead, and a hidden or unfocused page climbs from there straight
+  back to it
   ([what viewers get](#stronger-compression)).
 - **One connection per pair** (`peers.js`). Two members share a single WebRTC connection
   (direct, or through the server's TURN server when no direct route is found), whatever
@@ -338,24 +342,27 @@ between rooms.
 A switch under Streaming in Settings. In a browser that may not share a screen it is off and
 out of use, and says that sharing needs a Chromium browser. What is remembered is
 the person's choice, `strongChoice`: 'on', 'off', or '' while they have made none. With none
-made it is on where the computer's GPU has an AV1 encoder and off where the CPU would have to
-encode (`strongOn` in `settings.js`, from `engine.strongHardware()`); there the switch shows a
-warning that the CPU will do the work. Where the browser cannot encode AV1 at all the switch
-is off and out of use, and says why. `room.setStrongCompression(on)` records a choice, and
-switches a screen shared at the time. While it is on, a shared screen's full layer goes out
-in AV1 (main profile, at the level its rung's size and rate need, `av1` in `ladder.js`) at
-half the rung's bits, with a keyframe every two seconds like every other plan. AV1 keeps a picture about as sharp as H.264 on
+made it is on where the computer's GPU has an AV1 or HEVC encoder and off where the CPU would
+have to encode (`strongOn` in `settings.js`, from `engine.strongHardware()`); there the switch
+shows a warning that the CPU will do the work. Where the browser can encode neither AV1 nor, on
+a GPU, HEVC the switch is off and out of use, and says why. `room.setStrongCompression(on)`
+records a choice, and switches a screen shared at the time. While it is on, a shared screen's
+full layer goes out in AV1 (main profile, at the level its rung's size and rate need, `av1` in
+`ladder.js`) at half the rung's bits, with a keyframe every two seconds like every other plan;
+on a computer whose GPU encodes HEVC and not AV1, its moving pictures go out in HEVC instead
+([below](#stronger-compression), "HEVC"). AV1 keeps a picture about as sharp as H.264 on
 half the data, and costs a software encoder about three times the work: a 1080p60 share took
 about 50 ms of CPU a frame on a four-core test machine, so the setting suits a strong
 computer and a weak upload. With it off, every encoder configuration and every byte a share
 sends are what they are without it.
 
-- **The plan.** The worker's `resolve` tries the rung's AV1 plan before its H.264 codecs, once
-  it knows the full layer does not always repeat the world layer. A rung the browser cannot encode in
-  AV1 goes out as before. A page whose browser cannot encode the default rung in AV1
-  (`engine.strongSupported()`) never asks for it (`room.strongAvailable` is false). An AV1
-  encoder that fails to start or breaks moves the same rung to H.264 for the rest of the share,
-  and the sharer is told once.
+- **The plan.** The worker's `resolve` tries the rung's strong plan before its H.264 codecs,
+  once it knows the full layer does not always repeat the world layer; `strongPick` says which
+  codec that plan is in here (AV1, or a GPU's HEVC: below). A rung the browser cannot encode in
+  either goes out as before. A page whose browser cannot encode the default rung in AV1, nor on
+  a GPU in HEVC (`engine.strongSupported()`), never asks for it (`room.strongAvailable` is
+  false). A strong plan's encoder that fails to start or breaks moves the same rung to H.264 for
+  the rest of the share, and the sharer is told once.
 - **The content look.** An AV1 encoder told the picture is text (`contentHint: 'text'`) keeps a
   desktop about 13 dB sharper on under half the data, and on video the same hint costs a fifth
   to a third more data, so it is given only to screens. Once a second, while the setting is on
@@ -390,29 +397,67 @@ sends are what they are without it.
   (and its worst pictures on the desktop 16 dB sharper), for 5% of the GPU's encoder and almost
   no CPU (libaom: 2.7 cores). The GPU ignores the content hint; the half share of the bits, the
   hint and the keyframe spacing were chosen on the software encoder.
+- **HEVC.** Far more GPUs encode HEVC than AV1, and a GPU's HEVC keeps a moving picture as
+  sharp as its AV1 on the same bits, so a computer whose GPU has HEVC and not AV1 no longer has
+  to choose between H.264 and AV1 on its CPU. Each rung names the HEVC main profile at the
+  level its size and rate need (`hevc` in `ladder.js`), and the worker's `strongPick` gives a
+  rung's strong plan the first of: AV1 where the GPU encodes it, HEVC where the GPU encodes
+  that, AV1 on the browser's own encoder. HEVC is only ever a GPU's (`prefer-hardware`, only
+  asked): no browser encodes or decodes it on the CPU. `engine.encodePlaces()` says the same of
+  every rung (`codec`: 'av01' or 'hvc1', `strongPlace` in `engine/index.js`), and
+  `engine.strongHardware()` is true for either, so such a computer has the switch on until its
+  person says otherwise, and Settings names the codec. An HEVC plan has the rung's strong bits
+  and `FLAG_STRONG` like an AV1 one, its parameter sets in the stream (`hevc: {format:
+  'annexb'}`, so a viewer decodes it with no description), no content hint (the GPU's encoder
+  gave the same bytes with one), and no temporal layers.
+
+  HEVC is for moving pictures only. While the content look says desktop, `strongPick` gives no
+  plan and the full layer is planned as without the setting (H.264, in High where the GPU takes
+  it; not `plain`, since no viewer caused it), and it is HEVC again once the picture moves, by
+  the content look's own three looks and ten seconds. Measured on an RTX 5070 Ti (Chromium
+  159): on a game-like scene HEVC at half a rung's bits was within 0.1 dB of AV1 on the same
+  bits (37.76 against 37.80 dB at 1080p60), and each needed 61 to 77% of the bits H.264 High
+  needed for the same picture, HEVC for 14 to 19% of the GPU's encoder and 8 ms a picture (15
+  to 17 ms at 1440p30) against AV1's 5% and 3 ms. On a page of text HEVC was as sharp as H.264
+  High on the same bits or sharper, but given half a rung's bits it spent 18 to 74% more than
+  H.264 High spent of a whole rung's (1.9 against 1.1 Mbit/s at 1080p60) for a picture 1 dB
+  better at 51 dB, which nobody sees; AV1 spent less than either. Chromium lists no HEVC
+  encoder at 1440p60 on that GPU, so on a card like it without AV1 that rung's strong plan is
+  AV1 on the CPU, as it was. Chrome and Edge decode HEVC on a GPU; by a public data set, not
+  seen here, Safari nearly always does and Firefox on Windows and Linux does not through
+  WebCodecs, and those viewers get H.264 (below). Not seen yet on a computer whose GPU has HEVC
+  and no AV1; the measurements are from one that has both.
 - **A slow encoder.** A picture the AV1 encoder's queue has no room for is dropped without
   asking for a keyframe (a keyframe after every dropped picture would push a busy encoder
   further behind). Those pictures are counted as slow, which is how
   [quality](#the-engine-webjsengine) tells the sharer the computer could not keep up.
-- **What viewers get.** The full layer's configuration names AV1 (and carries `FLAG_STRONG`),
-  and a viewer decodes it with no description. There is one full layer for everyone, and each
+- **What viewers get.** The full layer's configuration names AV1 or HEVC (and carries
+  `FLAG_STRONG`), and a viewer decodes it with no description. There is one full layer for everyone, and each
   watch takes it in a form, the best its computer manages (`form` in `watch.js`):
 
   | Form | The full layer it gets | Taken when |
   | --- | --- | --- |
   | 1 | As sent | The start |
-  | 2 | H.264, same size and rate (asks 2) | The browser cannot decode AV1, or its decoder fell behind on it while the page was attended |
+  | 2 | H.264, same size and rate (asks 2) | The browser cannot decode the share's strong codec, or its decoder fell behind on it while the page was attended |
   | 3 | H.264 at half the frame rate (asks 3) | Its decoder fell behind in H.264 |
   | 0 | None: the world layer, for a rest | It fell behind at form 3, or at form 1 while the page was not attended, or a source cannot give H.264 |
 
-  The page asks once at load whether the browser decodes AV1 (`engine/index.js`), and a
-  configuration's `isConfigSupported` answer can say so too; one that does not never asks for
-  form 1 (`plainOnly`). Falling behind never sets it: nothing a watch learns from falling
-  behind lasts until a reload. The lobby tells a browser that does not (`#lobby-no-av1`, from
+  The page asks once at load whether the browser decodes AV1, and whether it decodes HEVC
+  (`engine/index.js`), and a configuration's `isConfigSupported` answer can say so too
+  (`cannotDecode` in `watch.js`, by codec family). A page that decodes neither never asks for
+  form 1 (`plainOnly`). One that decodes one of them starts every watch at form 1, and a watch
+  whose share's strong configuration is in the other is barred from form 1 by itself
+  (`strongNo`, `plainBound`), so a browser with HEVC and no AV1 (an older Safari) plays an HEVC
+  share as sent and only an AV1 one in H.264. The bar lifts when the H.264 layer it gets
+  instead says the share would now send a codec the page does decode (`video.instead`,
+  `reconfigure`). Falling behind never sets either: nothing a watch learns from falling
+  behind lasts until a reload. The lobby tells a browser without AV1 (`#lobby-no-av1`, from
   `engine.decodesStrong()`), and a join straight from a link, which skips the lobby's form, says
   it in a toast in the room instead: watching large, it costs everyone about twice the bitrate
   (measured at 720p30 on this code path, H.264 took 83% more than AV1 on moving pictures and
-  141% more on text). Its join says so too (`no_av1`), so the roster tells a sharer who it is.
+  141% more on text). Its join says so too (`no_av1`), so the roster tells a sharer who it is;
+  a browser without HEVC says `no_hevc` the same way, and is told nothing in the lobby: it
+  costs only the shares of computers whose strong codec is HEVC.
   A source that does not offer FORMS (an older page) is asked at most for 1, and a watch at
   form 2 or 3 goes straight to the world layer there. A watch at form 2 or 3 that asked for it
   and is still sent AV1 five seconds later (an older sharer) goes to form 0 for a rest; a
@@ -489,7 +534,8 @@ sends are what they are without it.
   this computer could not keep up, in which case it will try again by itself) and, for H.264,
   that it costs about twice the bandwidth. When the cause is this computer, the note ends with
   a "Try again now" button (`Watcher.restore`, `engine.restore`, `restore` in `watch.js`): the
-  watch goes straight to its top form (1, or 2 on a page that cannot decode AV1) with every
+  watch goes straight to its top form (1, or 2 where the page cannot decode the share's strong
+  codec) with every
   form's retry due at once and its slow pictures forgotten, and its next `ask` sends the new
   request. That counts as a climb, so falling again within `HELD_MS` doubles the top form's
   wait as usual; the waits themselves are kept. A full layer refused for good is not tried. A
@@ -498,24 +544,27 @@ sends are what they are without it.
   no viewer's badge.
 - **The holds.** While any viewer asks for 2 or 3 (the relay's and the direct counts), and for
   ten seconds after the last stops, the worker plans the full layer as without the setting:
-  H.264 for every viewer, and back to AV1 by itself once the hold runs out. The sharer is told
+  H.264 for every viewer, and back to AV1 or HEVC by itself once the hold runs out. The plan
+  says which strong codec it would have been in (`plan.instead`, 'av01' or 'hvc1'; the
+  configuration's `video.instead` when it is HEVC), and the words that follow name that codec
+  (`Room.plainCodec`). The sharer is told
   once a share (`plan.plain`), and for as long as it lasts is shown an amber "H.264" badge
   (`ui/plain-badge.js`, from `Room.plainSent`) in the corner of their own tile, and as a
   compact chip in their own row of the people panel, whose note lists the present members whose entries carry `no_av1`
-  (`Room.plainFor`), then those whose computers cannot keep up with AV1 (`Room.behindFor`),
+  (or `no_hevc` where the codec is HEVC: `Room.plainFor`), then those whose computers cannot keep up with it (`Room.behindFor`),
   each list under its own line (`ui/plain-help.js`), and says what it costs, or, when it names
-  nobody (a viewer on an older page), says a member's computer cannot keep up with AV1; nobody
+  nobody (a viewer on an older page), says a member's computer cannot keep up with it; nobody
   else is shown it. A watch whose own form, not a form its viewers asked for or named, makes its
   request one for H.264 (`holds` in `watch.js`, through `quality.holds`) sends its sharer a
   `behind` signal at once and every 4 seconds while it does (`Watcher.sayBehind`, from the
   watcher's tick), whatever the share's codec; the sharer's `Share` keeps when each viewer last
   said so and names it for 15 seconds after (one beat, the worker's ten second hold, and a
   second), so a name stays as long as that member holds the share to H.264 and one lost beat
-  does not drop it. A page that already lists a member for `no_av1` leaves it out of the second
+  does not drop it. A page that already lists a member for `no_av1` or `no_hevc` leaves it out of the second
   list. An older sharer's page hands a `behind` to its engine, which ignores a signal it does
   not know, and an older server answers it with a non-fatal `invalid_media_signal` error, which
   the page ignores. Its note has no button: nothing on the
-  sharer's page can make a viewer decode AV1. While any asks for 3, and as long after,
+  sharer's page can make a viewer decode the codec. While any asks for 3, and as long after,
   an H.264 plan is encoded with two temporal layers (`scalabilityMode: 'L1T2'`), its
   configuration says `layers: 2` (and a plan held to H.264 where the strong plan would have
   run says `plain: true`, which tells the viewer that asked that it is the one paying for it:
@@ -528,14 +577,15 @@ sends are what they are without it.
   configuration (`plain` and `layers` are only ever set while one does). Measured on Chromium's software decoders, a 1080p60 game costs 535 CPU-ms a
   second in AV1, 202 in H.264 and 110 in H.264 at half rate.
 
-Its limits: only the full layer is ever AV1; the world layer is H.264 for every browser. A
+Its limits: only the full layer is ever AV1 or HEVC; the world layer is H.264 for every browser. A
 full layer whose picture fits the world layer's and 960x540 at 30 frames a second or less (the
 540p30 rung), and any rung for a source that fits 960x540 and reaches neither side of the
 capture's box (`smallSource` and `repeatsWorld` in `ladder.js`), repeats the world layer, so it
 sends H.264 whatever the setting. A larger one that fits the world layer's picture at 30 or less (the
-720p30 rung of a 720p or larger screen) repeats it too unless it is planned in AV1; held to
+720p30 rung of a 720p or larger screen) repeats it too unless it is planned in a strong codec; held to
 H.264 for a viewer, it still says `plain`. A 1280x720 window at a 60 fps rung gets a full layer
-of its own. AV1 is never layered: with temporal layers it overshot its bitrate by 20 to 54%.
+of its own. A strong plan is never layered: with temporal layers AV1 overshot its bitrate by 20
+to 54%, and an HEVC plan is kept as simple.
 Nor is the world layer, or a full layer that repeats it, so a viewer held to H.264 at a 720p30
 choice gets no half rate: at form 3 it decodes the same pictures as at form 2, and falling
 behind there takes it to the world layer.
@@ -599,9 +649,10 @@ the one in use checked. Once the browser has said (`engine.encodePlaces()`), eac
 marked with what encodes it on this computer: a graphics card and **GPU** in green where the
 GPU's encoder takes it, a chip and **CPU** in the accent colour where only the browser's own
 encoder does, each with a tooltip, and the button shows the mark of the one in use. The mark
-is for the codec a share would start in: AV1 while stronger compression is on, where the
-browser encodes that quality in AV1, else H.264. A few lines under the list say which codec
-the marks are for and what each means. A browser that may not share a screen shows the
+is for the codec a share would start in: the strong one (AV1, or a GPU's HEVC) while stronger
+compression is on, where the browser encodes that quality in it, else H.264. A few lines under
+the list say which codec the marks are for (AV1 by name where it is every quality's strong
+codec, else just "stronger compression", which keeps the menu as narrow) and what each means. A browser that may not share a screen shows the
 button switched off, as the other sharing controls are.
 
 The top bar's **People** button, between Settings and Leave, hides and shows the people
@@ -1022,7 +1073,8 @@ code. None of the game's UI came across.
   between pages over a message hub, the one connection two members share played the same
   way over a stand-in for WebRTC, the page's one upload measure, weak viewers and the
   moves that rescue theirs, the cryptography, generated passwords, the grid, quality
-  stepping and what made it step, the ladder's AV1 plans and what each layer is counted as
+  stepping and what made it step, the ladder's AV1 and HEVC plans, codec families and their
+  names, and what each layer is counted as
   sending, the content look's flat blocks and its verdicts, the forms a viewer whose decoder
   cannot keep up steps through, their per-form waits and climb back, a hidden page not being
   judged while a visible one without focus is, a return trying again only a step-down made out
@@ -1098,7 +1150,14 @@ code. None of the game's UI came across.
   switch out of use, a browser that may not share a screen having it out of use too, a
   browser whose GPU has an AV1 encoder sharing in AV1 with nothing
   chosen until its switch is turned off, and one without starting off beside the warning,
-  its switch turning it on for a screen shared now and staying on for the next visit.
+  its switch turning it on for a screen shared now and staying on for the next visit. This
+  Chromium has no HEVC, so two scenes give the sharer's page and worker a stand-in GPU that
+  lists HEVC and not AV1 (VP9 under HEVC's name, loaded into the worker through `content.js`)
+  and a viewer a decoder for it: a busy screen going out in HEVC with nothing chosen, played as
+  sent by a viewer with HEVC and by one with HEVC and no AV1, turning to H.264 with no badge
+  while it shows a desktop and back, with Settings and the quality menu saying so; and a viewer
+  without HEVC taking the share to H.264 for everyone while it watches large, named in the
+  sharer's badge and told on its own, and HEVC again after.
 
 The tree's reactions to a weak uplink, a slow viewer or a lost route are tested with
 stand-ins for the channels and the clock, and the browser tests run on one machine where

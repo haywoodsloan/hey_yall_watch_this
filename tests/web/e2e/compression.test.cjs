@@ -150,7 +150,7 @@ const sharing = async ({sharerInit = '', viewerInit, ready, quality = '720p · 3
 const strongly = (page, on) => page.evaluate((value) =>
 	window.__hywtTest.room().setStrongCompression(value), on);
 const NOTE = 'Sends your screen as AV1 at about half the bitrate.';
-const WARNING = 'No GPU encoder for AV1 on this computer, so the CPU will encode it. '
+const WARNING = 'No GPU encoder for AV1 or HEVC on this computer, so the CPU will encode it. '
 	+ 'Expect high CPU use at 1080p and up.';
 // What the page remembers as this person's choice: 'on', 'off', or '' with none made.
 const choice = (page) => page.evaluate(async () =>
@@ -779,7 +779,7 @@ scene('a sharer whose browser cannot encode AV1 shares as before with the settin
 	assert.equal(await ana.page.isDisabled('#settings-strong'), true);
 	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'false');
 	assert.equal(await ana.page.textContent('#settings-strong-note'),
-		'This browser cannot encode AV1.');
+		'This browser cannot encode AV1 or HEVC.');
 	assert.equal(await ana.page.isHidden('#settings-strong-warning'), true);
 });
 
@@ -914,4 +914,187 @@ scene('the quality menu marks what encodes each quality, and Settings warns of A
 		await ana.page.waitForFunction(() =>
 			document.getElementById('quality-legend-codec').textContent === 'Marks are for H.264.');
 		assert.deepEqual(await marks(ana.page), expected);
+	});
+
+// A computer whose GPU encodes HEVC and H.264 but not AV1, as Chromium lists an NVIDIA card
+// older than the RTX 40s: up to 1920x1080 at any rate, larger only at 30 frames a second, and
+// HEVC nowhere else (no browser encodes it on the CPU). This Chromium has no HEVC at all, so
+// VP9 stands in for it under HEVC's name: what is tested is the page's choices and what
+// travels, not the codec. Run on the sharer's page, and in its share's worker (`inWorker`).
+const hevcGpu = `(() => {
+	if (typeof VideoEncoder !== 'function' || VideoEncoder.hevcStandIn) return;
+	const Real = VideoEncoder, ask = Real.isConfigSupported.bind(Real);
+	const hevc = (config) => /^h(vc|ev)1/.test(String(config.codec));
+	const standIn = (config) => {
+		const swapped = Object.assign({}, config, {codec: 'vp09.00.40.08'});
+		delete swapped.hevc;
+		delete swapped.hardwareAcceleration;
+		return swapped;
+	};
+	self.VideoEncoder = class extends Real {
+		configure(config) {
+			return super.configure(hevc(config) ? standIn(config) : config);
+		}
+
+		static isConfigSupported(config) {
+			const no = Promise.resolve({supported: false, config});
+			const listed = !(config.width * config.height > 1920 * 1080 && config.framerate > 30);
+			if (hevc(config)) {
+				return !listed ? no : ask(standIn(config)).then((answer) =>
+					({supported: answer.supported, config}));
+			}
+			if (config.hardwareAcceleration !== 'prefer-hardware') return ask(config);
+			if (!listed || String(config.codec).startsWith('av01')) return no;
+			return ask(Object.assign({}, config, {hardwareAcceleration: 'no-preference'}));
+		}
+	};
+	self.VideoEncoder.hevcStandIn = true;
+})()`;
+// Gives the share's worker that computer too, before any of its own code runs: through
+// content.js, a module only the worker loads. (The worker's own file must come from the server:
+// one a route answers may not open its socket to this machine.)
+const inWorker = (page) => page.route('**/js/engine/content.js', async (route) => {
+	const response = await route.fetch();
+	await route.fulfill({response, body: `${hevcGpu};\n${await response.text()}`});
+});
+// A viewer's browser that plays HEVC: the same stand-in, decoded.
+const hevcPlays = () => {
+	const Real = VideoDecoder, ask = Real.isConfigSupported.bind(Real);
+	const hevc = (config) => /^h(vc|ev)1/.test(String(config.codec));
+	const standIn = (config) => Object.assign({}, config, {codec: 'vp09.00.40.08'});
+	window.VideoDecoder = class extends Real {
+		configure(config) {
+			return super.configure(hevc(config) ? standIn(config) : config);
+		}
+
+		static isConfigSupported(config) {
+			return hevc(config)
+				? ask(standIn(config)).then((answer) => ({supported: answer.supported, config}))
+				: ask(config);
+		}
+	};
+};
+const HEVC_NOTE = 'Sends games and video on your screen as HEVC at about half the bitrate.';
+// What each member's join said its browser cannot play: [name, no AV1, no HEVC].
+const cannotPlay = (page) => room(page, () => [...window.__hywtTest.room().members.values()]
+	.map((member) => [member.name, !!member.no_av1, !!member.no_hevc]));
+
+scene('where the GPU encodes HEVC and not AV1, moving pictures go out in HEVC unasked, and a '
+	+ 'desktop as before', async () => {
+	const {ana, ben} = await sharing({sharerInit: hevcGpu, viewerInit: `(${hevcPlays})();`,
+		quality: '720p · 60 fps', ready: async (page) => {
+			await noting(page);
+			await inWorker(page);
+		}});
+	// Cy's browser plays HEVC and not AV1, as an older Safari: nothing is lowered for it here.
+	const cy = await visit({hash: await room(ana.page, () => window.__hywtTest.room().code),
+		viewport: {width: 1920, height: 1200}, init: `(${noAv1})();\n(${hevcPlays})();`});
+	await join(cy.page, 'Cy');
+	await watches(cy.page, 'Ana');
+	// Nobody chose anything: the busy screen goes out in HEVC at half the rung's bits, with no
+	// hint, and both play it as sent.
+	await planned(ana.page, 'hvc1', false, 30000);
+	assert.equal(await choice(ana.page), '');
+	const plan = await sent(ana.page);
+	assert.deepEqual([plan.strong, plan.hint, plan.plain, plan.instead, plan.layers, plan.rung],
+		[true, '', false, '', 1, 4]);
+	await showing(ben.page, 'hvc1', 30000);
+	await showing(cy.page, 'hvc1', 30000);
+	assert.ok(await pictured(ben.page, 'Ana'));
+	assert.ok(await pictured(cy.page, 'Ana'));
+	assert.deepEqual(await cannotPlay(ana.page),
+		[['Ana', false, true], ['Ben', false, false], ['Cy', true, false]]);
+	assert.deepEqual(await decodes(cy.page), false);
+	assert.deepEqual([(await form(ben.page)).form, (await form(cy.page)).form], [1, 1]);
+	// The same screen turns into a desktop: H.264 as without the setting, which is nobody's
+	// doing, so no badge and no notice.
+	await ana.page.evaluate(() => { window.__hywtPicture = 'text'; });
+	await planned(ana.page, 'avc1', false, 30000);
+	const desk = await sent(ana.page);
+	assert.deepEqual([desk.strong, desk.hint, desk.plain, desk.instead], [false, '', false, '']);
+	await showing(ben.page, 'avc1', 30000);
+	await showing(cy.page, 'avc1', 30000);
+	assert.ok(await pictured(ben.page, 'Ana'));
+	assert.deepEqual(await plainBadges(ana.page), []);
+	assert.deepEqual(await loweredBadges(ben.page), []);
+	assert.deepEqual(await loweredBadges(cy.page), []);
+	// Busy again: HEVC again, a few looks and no sooner than ten seconds later.
+	await ana.page.evaluate(() => { window.__hywtPicture = 'busy'; });
+	await planned(ana.page, 'hvc1', false, 40000);
+	await showing(ben.page, 'hvc1', 30000);
+	await showing(cy.page, 'hvc1', 30000);
+	assert.ok(await pictured(cy.page, 'Ana'));
+	assert.deepEqual((await notes(ana.page)).filter((text) => !/ joined\.$/.test(text)), []);
+	// Settings has the switch on with no warning, and says what it does on this computer.
+	await ana.page.click('#room-settings');
+	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'true');
+	assert.equal(await ana.page.textContent('#settings-strong-note'), `${HEVC_NOTE} Your graphics `
+		+ 'card (GPU) does the encoding, except at 1440p · 60 fps, where your processor (CPU) '
+		+ 'does.');
+	assert.equal(await ana.page.isHidden('#settings-strong-warning'), true);
+	await ana.page.click('#settings-done');
+	// The quality menu's marks: the GPU for every quality but 1440p60, which only AV1 on the
+	// CPU can do here, so the legend names no one codec, and stays one line wide.
+	await ana.page.click('#tool-quality');
+	await ana.page.waitForSelector('#quality-legend:not([hidden])');
+	assert.deepEqual(await marks(ana.page),
+		['CPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU']);
+	assert.equal(await ana.page.textContent('#quality-legend-codec'),
+		'Marks are for stronger compression.');
+	assert.ok(await ana.page.$$eval('#quality-legend p', (lines) => lines.every((line) =>
+		line.scrollWidth <= line.clientWidth && line.getClientRects().length === 1)));
+});
+
+scene('a viewer that cannot play HEVC gets H.264 for everyone while it watches, and is named',
+	async () => {
+		// Ben's browser is this one as it is: AV1, and no HEVC.
+		const {ana, ben} = await sharing({sharerInit: hevcGpu, quality: '720p · 60 fps',
+			ready: async (page) => {
+				await noting(page);
+				await inWorker(page);
+			}});
+		const cy = await visit({hash: await room(ana.page, () => window.__hywtTest.room().code),
+			viewport: {width: 1920, height: 1200}, init: `(${hevcPlays})();`});
+		await join(cy.page, 'Cy');
+		await watches(cy.page, 'Ana');
+		// Both large: the full layer in H.264 for both, and the sharer told once why, by a
+		// notice and by her badge, which names Ben and the codec his browser lacks.
+		await planned(ana.page, 'avc1', true, 30000);
+		assert.equal((await sent(ana.page)).instead, 'hvc1');
+		await ana.page.waitForSelector('.tile-plain:not([hidden])');
+		await ana.page.waitForSelector('.person-plain:not([hidden])');
+		assert.deepEqual(await plainBadges(ana.page), ['person', 'tile']);
+		const anaNote = {lines: ['The following member is using a browser that doesn\'t support '
+			+ 'HEVC:', 'Your stream will automatically use H.264 instead while they watch, which '
+			+ 'requires about twice as much bandwidth.'], names: ['Ben'], buttons: 0};
+		assert.deepEqual(await plainNote(ana.page), anaNote);
+		assert.deepEqual(await plainNote(ana.page, 'person'), anaNote);
+		assert.deepEqual(await room(ana.page, () => {
+			const room = window.__hywtTest.room();
+			return [room.plainCodec, room.plainFor, room.behindFor];
+		}), ['HEVC', ['Ben'], []]);
+		assert.deepEqual(await cannotPlay(cy.page),
+			[['Ana', false, true], ['Ben', false, true], ['Cy', false, false]]);
+		await showing(ben.page, 'avc1', 30000);
+		await showing(cy.page, 'avc1', 30000);
+		// Ben is told his browser has her screen in H.264 for everyone, with nothing to try;
+		// Cy, who plays HEVC, is shown nothing.
+		await lowering(ben.page, 'H.264');
+		const benNote = ['This browser doesn\'t support HEVC, so Ana\'s stream is automatically '
+			+ `using H.264 for everyone instead, ${LOWERED_COST}`];
+		assert.deepEqual(await loweredNote(ben.page), benNote);
+		assert.deepEqual(await loweredNote(ben.page, true, 'person'), benNote);
+		assert.deepEqual(await loweredBadges(cy.page), []);
+		assert.deepEqual([(await form(ben.page)).form, (await form(cy.page)).form], [2, 1]);
+		assert.ok(await pictured(ben.page, 'Ana'));
+		assert.ok(await pictured(cy.page, 'Ana'));
+		// His tile shrinks to the small picture's size: HEVC again within the hold.
+		await ben.page.setViewportSize({width: 640, height: 480});
+		await planned(ana.page, 'hvc1', false, 30000);
+		await ana.page.waitForFunction(() => !document.querySelector('.plain-badge:not([hidden])'));
+		await showing(cy.page, 'hvc1', 30000);
+		assert.ok(await pictured(cy.page, 'Ana'));
+		assert.deepEqual((await notes(ana.page)).filter((text) => !/ joined\.$/.test(text)),
+			['Someone watching cannot play HEVC video, so your screen is going out to everyone as '
+				+ 'H.264 for now.']);
 	});

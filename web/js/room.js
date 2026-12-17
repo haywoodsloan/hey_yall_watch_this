@@ -12,7 +12,7 @@ import {audioContext, loudness, resumeAudio} from './engine/audio.js';
 import {loadAdvanced} from './engine/deepfilter.js';
 import {canDenoise} from './engine/denoise.js';
 import {engine} from './engine/index.js';
-import {RUNGS} from './engine/ladder.js';
+import {RUNGS, codecName} from './engine/ladder.js';
 import {ERROR_TEXT, RENAME_ERRORS, cleanName} from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
 import {RoomKeys} from './room-keys.js';
@@ -40,7 +40,7 @@ export class Room {
 		this.ice = [];
 		this.mediaUrl = MEDIA_URL;
 		this.maxMembers = 0;
-		// id -> {id, name, pub, away, no_av1}
+		// id -> {id, name, pub, away, no_av1, no_hevc}
 		this.members = new Map();
 		this.connection = 'idle';
 		// kind -> the capture being shared.
@@ -58,7 +58,8 @@ export class Room {
 		this.strongAvailable = true;
 		this.strongHard = false;
 		this.strongTold = new WeakSet();
-		// The shares told a viewer cannot play AV1, and the forms each watch was told it fell to.
+		// The shares told a viewer cannot play their codec, and the forms each watch was told it
+		// fell to.
 		this.plainTold = new WeakSet();
 		this.formsTold = new WeakMap();
 		Promise.all([engine.strongSupported(), engine.strongHardware()]).then(([able, gpu]) => {
@@ -84,8 +85,10 @@ export class Room {
 		const hello = {name, pub: this.identity.pub};
 		if (room) hello.room = room;
 		if (secret) hello.auth = secret.auth;
-		// The roster tells a sharer who cannot play AV1 (`plainFor`, ui/plain-badge.js).
+		// The roster tells a sharer who cannot play AV1, or HEVC (`plainFor`,
+		// ui/plain-badge.js).
 		if (!await engine.decodesStrong()) hello.noAv1 = true;
+		if (!await engine.decodesHevc()) hello.noHevc = true;
 		this.keys = new RoomKeys(this.identity, (message) => this.net.send(message));
 		const self = this;
 		this.streams = new Streams({
@@ -115,28 +118,42 @@ export class Room {
 		return this.me !== 0 && this.owner === this.me;
 	}
 
-	// Whether this page's own screen goes out as H.264 instead of AV1 now, because someone
-	// watching needs it (engine/quality.js): the sharer's badge (ui/plain-badge.js).
+	// Whether this page's own screen goes out as H.264 instead of its stronger codec now,
+	// because someone watching needs it (engine/quality.js): the sharer's badge
+	// (ui/plain-badge.js).
 	get plainSent() {
 		const screen = this.streams.shares.get('screen');
 		return !!(screen && screen.stats && screen.stats.quality.plain);
 	}
 
-	// The names of the other members here whose browsers cannot play AV1 (their join said
-	// `no_av1`), in roster order: whom the badge's note names.
+	// The stronger codec this page's screen would go out in but for that viewer, as people know
+	// it: 'HEVC' where this computer's is that (engine/quality.js's `instead`), else 'AV1'.
+	get plainCodec() {
+		const screen = this.streams && this.streams.shares.get('screen');
+		return codecName(screen && screen.stats && screen.stats.quality.instead) || 'AV1';
+	}
+
+	// Whether a member's browser cannot play that codec, as its join said (`no_hevc`,
+	// `no_av1`).
+	cannotPlay(member) {
+		return !!(this.plainCodec === 'HEVC' ? member.no_hevc : member.no_av1);
+	}
+
+	// The names of the other members here whose browsers cannot play this page's stronger
+	// codec, in roster order: whom the badge's note names.
 	get plainFor() {
-		return this.others().filter((member) => !member.away && member.no_av1)
+		return this.others().filter((member) => !member.away && this.cannotPlay(member))
 			.map((member) => member.name);
 	}
 
 	// The names of the other members here whose computers said lately that they cannot keep up
-	// with AV1 (a screen share's `behind`, streams.js), in roster order, leaving out those
-	// `plainFor` names: the badge's note names them apart.
+	// with that codec (a screen share's `behind`, streams.js), in roster order, leaving out
+	// those `plainFor` names: the badge's note names them apart.
 	get behindFor() {
 		const screen = this.streams && this.streams.shares.get('screen');
 		if (!screen) return [];
 		const behind = screen.behindNow();
-		return this.others().filter((member) => !member.away && !member.no_av1
+		return this.others().filter((member) => !member.away && !this.cannotPlay(member)
 			&& behind.includes(member.id)).map((member) => member.name);
 	}
 
@@ -519,8 +536,9 @@ export class Room {
 		if (share) share.choice = settings.get('quality');
 	}
 
-	// Whether a shared screen's full layer goes out in AV1 at half the bits (engine/ladder.js's
-	// `strong`); remembered as this person's choice. A screen shared now switches at once.
+	// Whether a shared screen's full layer goes out in a stronger codec at half the bits
+	// (engine/ladder.js's `strong`); remembered as this person's choice. A screen shared now
+	// switches at once.
 	setStrongCompression(on) {
 		settings.set('strongChoice', on ? 'on' : 'off');
 		const share = this.streams && this.streams.shares.get('screen');
@@ -557,8 +575,8 @@ export class Room {
 		}
 		if (this.plainSent && !this.plainTold.has(screen)) {
 			this.plainTold.add(screen);
-			this.onNotice('Someone watching cannot play AV1 video, so your screen is going out to '
-				+ 'everyone as H.264 for now.');
+			this.onNotice(`Someone watching cannot play ${this.plainCodec} video, so your screen `
+				+ 'is going out to everyone as H.264 for now.');
 		}
 		this.tellForms();
 	}

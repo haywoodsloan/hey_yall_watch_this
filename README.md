@@ -36,11 +36,12 @@ talk, and share a screen of their own.
   second to 1440p at 60, before sharing or while a share is running. Each is marked with
   whether your graphics card (GPU) or your processor (CPU) would do the encoding.
 - **Stronger compression.** A sharer can send the large picture in AV1 instead of H.264: about
-  as sharp on half the data. It is on by default where the GPU has an AV1 encoder to do the
-  work; elsewhere it is off, with a warning that the CPU would encode it at about three times
-  the cost. It is tuned to whether the screen shows a desktop or a video, switches during a
-  share, and the choice is remembered. Its switch is in Settings, under Streaming. While a
-  viewer whose browser cannot play AV1 watches large, the large picture goes out in H.264, and
+  as sharp on half the data. Where the graphics card encodes HEVC and not AV1, games and video
+  go out in HEVC instead, which saves as much. It is on by default where the GPU has an AV1 or
+  HEVC encoder to do the work; elsewhere it is off, with a warning that the CPU would encode it
+  at about three times the cost. It is tuned to whether the screen shows a desktop or a video,
+  switches during a share, and the choice is remembered. Its switch is in Settings, under
+  Streaming. While a viewer whose browser cannot play the codec watches large, the large picture goes out in H.264, and
   a viewer's computer that cannot keep up steps down (H.264, then half the frame rate, then the
   smaller picture) and says so. The person sharing is told who their screen goes out in H.264
   for.

@@ -11,6 +11,7 @@
 // words and button. It is their browser or computer that the stream was lowered for, and a
 // stream they cannot see is no concern of theirs.
 
+import {codecName} from '../engine/ladder.js';
 import {el, icon, label, set} from './dom.js';
 import {closeTip, tip} from './tip.js';
 
@@ -24,11 +25,15 @@ const note = (name, lowered, restore) => {
 	const {what, cause} = lowered;
 	const lines = [];
 	if (what === 'plain') {
-		const why = cause === 'browser' ? 'This browser doesn\'t support AV1'
-			: 'This computer couldn\'t keep up with AV1 video';
+		// The stronger codec the stream would be in: AV1, or the sharer's GPU's HEVC.
+		const codec = codecName(lowered.codec) || 'AV1';
+		const why = cause === 'browser' ? `This browser doesn't support ${codec}`
+			: `This computer couldn't keep up with ${codec} video`;
 		lines.push(`${why}, so ${name}'s stream is automatically using H.264 for everyone `
 			+ 'instead, which requires about twice as much bandwidth.');
-		if (cause !== 'browser') lines.push('It will automatically try AV1 again every few minutes.');
+		if (cause !== 'browser') {
+			lines.push(`It will automatically try ${codec} again every few minutes.`);
+		}
 	} else if (what === 'half') {
 		lines.push(`This computer couldn't keep up with ${name}'s stream, so it is showing at `
 			+ 'half the frame rate.');

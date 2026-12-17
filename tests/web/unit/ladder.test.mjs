@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-	LAST, RUNGS, STRONG_SHARE, WORLD_CODECS, WORLD_TOP, highOf, ladder, pickBox, repeatsWorld,
-	smallSource, worldBits, worldBox,
+	LAST, RUNGS, STRONG_FAMILIES, STRONG_SHARE, WORLD_CODECS, WORLD_TOP, codecName, familyOf,
+	highOf, ladder, pickBox, repeatsWorld, smallSource, worldBits, worldBox,
 } from '../../../web/js/engine/ladder.js';
 
 test('every rung names an AV1 main profile level for stronger compression', () => {
@@ -15,17 +15,39 @@ test('every rung names an AV1 main profile level for stronger compression', () =
 	]);
 });
 
-test('the worker\'s ladder gives each rung an AV1 plan at half its bits', () => {
+test('every rung names an HEVC main profile level too, for a GPU without AV1', () => {
+	assert.deepEqual(RUNGS.map((rung) => [rung.id, rung.hevc]), [
+		['1440p60', 'hvc1.1.6.L150.B0'], ['1440p30', 'hvc1.1.6.L150.B0'],
+		['1080p60', 'hvc1.1.6.L123.B0'], ['1080p30', 'hvc1.1.6.L120.B0'],
+		['720p60', 'hvc1.1.6.L120.B0'], ['720p30', 'hvc1.1.6.L93.B0'],
+		['540p60', 'hvc1.1.6.L93.B0'], ['540p30', 'hvc1.1.6.L90.B0'],
+	]);
+});
+
+test('the worker\'s ladder gives each rung a strong plan, AV1 or HEVC, at half its bits', () => {
 	assert.equal(STRONG_SHARE, 0.5);
 	const {rungs} = ladder();
 	assert.equal(rungs.length, RUNGS.length);
 	rungs.forEach((rung, at) => {
 		assert.equal(rung.bitrate, RUNGS[at].bitrate);
 		assert.deepEqual(rung.codecs, RUNGS[at].codecs);
-		assert.deepEqual(rung.strong, {codec: RUNGS[at].av1,
+		assert.deepEqual(rung.strong, {codec: RUNGS[at].av1, hevc: RUNGS[at].hevc,
 			bitrate: Math.round(RUNGS[at].bitrate / 2)});
 	});
 	assert.equal(rungs[2].strong.bitrate, 3000000);
+});
+
+test('a codec is known by its family, and a family by the name people use', () => {
+	assert.deepEqual(STRONG_FAMILIES, ['av01', 'hvc1']);
+	assert.deepEqual(['av01.0.09M.08', 'hvc1.1.6.L123.B0', 'hev1.1.6.L93.B0', 'avc1.640028', 'vp8',
+		'', undefined].map(familyOf), ['av01', 'hvc1', 'hvc1', 'avc1', 'vp8', '', '']);
+	// Every rung's strong codecs are of those families, and nothing else on the ladder is.
+	for (const rung of RUNGS) {
+		assert.deepEqual([familyOf(rung.av1), familyOf(rung.hevc)], STRONG_FAMILIES);
+		assert.ok(!rung.codecs.some((codec) => STRONG_FAMILIES.includes(familyOf(codec))));
+	}
+	assert.deepEqual(['av01', 'hvc1', 'hev1.1.6.L93.B0', 'avc1', 'vp8', ''].map(codecName),
+		['AV1', 'HEVC', 'HEVC', 'H.264', '', '']);
 });
 
 test('the world layer is at most 720p30, at the 720p30 rung\'s bits above 960x540', () => {

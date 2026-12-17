@@ -35,8 +35,9 @@ export class Signaling {
 		this.refused = '';
 	}
 
-	// Creates a room, or joins `hello.room`: `hello` is {name, pub, room?, auth?, noAv1?},
-	// `noAv1` true where this browser cannot decode AV1 (every hello then says `no_av1`).
+	// Creates a room, or joins `hello.room`: `hello` is {name, pub, room?, auth?, noAv1?,
+	// noHevc?}, `noAv1` true where this browser cannot decode AV1 (every hello then says
+	// `no_av1`) and `noHevc` where it cannot decode HEVC (`no_hevc`).
 	open(hello) {
 		this.hello = {...hello};
 		this.state = 'connecting';
@@ -85,6 +86,7 @@ export class Signaling {
 		if (this.welcome && this.resuming) message.resume = this.welcome.resume;
 		else if (auth) message.auth = auth;
 		if (this.hello.noAv1) message.no_av1 = true;
+		if (this.hello.noHevc) message.no_hevc = true;
 		return message;
 	}
 

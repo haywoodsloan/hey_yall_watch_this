@@ -42,3 +42,18 @@ test('both are named, each under its own line, then what it costs the room', () 
 		{text: 'The following members\' computers can\'t keep up with AV1 video:'},
 		{names: ['Ben', 'Di']}, {text: ALL}]);
 });
+
+test('a sharer whose stronger codec is HEVC is told so, and only of their own stream', () => {
+	assert.deepEqual(plainHelp(['Cy'], [], 'HEVC'), [
+		{text: 'The following member is using a browser that doesn\'t support HEVC:'},
+		{names: ['Cy']}, {text: WHILE}]);
+	assert.deepEqual(plainHelp(['Cy', 'Di'], ['Ben'], 'HEVC'), [
+		{text: 'The following members are using browsers that don\'t support HEVC:'},
+		{names: ['Cy', 'Di']},
+		{text: 'The following member\'s computer can\'t keep up with HEVC video:'},
+		{names: ['Ben']}, {text: WHILE}]);
+	assert.deepEqual(plainHelp([], [], 'HEVC'), [
+		{text: 'A member\'s computer can\'t keep up with HEVC video.'}, {text: WHILE}]);
+	// Named or not, AV1 reads as before.
+	assert.deepEqual(plainHelp(['Cy'], ['Ben'], 'AV1'), plainHelp(['Cy'], ['Ben']));
+});

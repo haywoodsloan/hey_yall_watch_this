@@ -5,7 +5,7 @@
 
 import {ContentSense, flatBlocks} from './content.js';
 import {
-	WORLD_CODECS, highOf, layerable, repeatsWorld, smallSource, worldBits, worldBox,
+	WORLD_CODECS, familyOf, highOf, layerable, repeatsWorld, smallSource, worldBits, worldBox,
 } from './ladder.js';
 import {sealKit} from './seal.js';
 
@@ -37,10 +37,11 @@ let ws = null, state = 'connecting', error = '', code = 0, viewers = 0, live = f
 let peers = 0, worldConfig = null;
 let relayCounts = {full: 0, plain: 0, stepped: 0}, peerCounts = {full: 0, plain: 0, stepped: 0};
 // While any viewer asks for the full layer in a plain codec (`plain`), and for FORM_HOLD_MS
-// after the last stops, the full layer is planned without AV1, so every viewer can decode it;
-// while any asks for it stepped (`stepped`), and as long after, a plan that is not AV1 is
-// encoded with two temporal layers where it can be (`temporal`). The plan is made again when
-// the first asks and when a hold runs out. `until` is when a hold ends once nobody asks.
+// after the last stops, the full layer is planned without a strong codec, so every viewer can
+// decode it; while any asks for it stepped (`stepped`), and as long after, a plan that is not
+// strong is encoded with two temporal layers where it can be (`temporal`). The plan is made
+// again when the first asks and when a hold runs out. `until` is when a hold ends once nobody
+// asks.
 const FORM_HOLD_MS = 10000;
 const holds = {plain: {count: 0, until: 0, timer: 0}, stepped: {count: 0, until: 0, timer: 0}};
 const holding = (name) => holds[name].count > 0 || performance.now() < holds[name].until;
@@ -89,8 +90,9 @@ let fullFrames = 0, fullSinceKey = 0, fullWantKey = true, fullAsked = 0, fullGen
 // the relay socket backed up: auto-quality.js's strain. `fullSlow` counts those the encoder's
 // queue alone turned away, which say this computer is the trouble rather than its upload.
 let fullLost = 0, fullSlow = 0;
-// Stronger compression: whether the page asked for it, and whether an AV1 encoder failed this
-// share, which then plans in H.264 for the rest of its life. `sense` says whether the picture
+// Stronger compression: whether the page asked for it, and whether a strong plan's encoder (AV1
+// or HEVC) failed this share, which then plans in H.264 for the rest of its life. `sense` says
+// whether the picture
 // is a desktop or video (content.js), from a look at the held frame at most every LOOK_MS;
 // a look that throws stops the looking, and the hint stays motion.
 let strong = false, strongBroken = false, looking = true, lookedAt = -Infinity, lens = null;
@@ -112,12 +114,14 @@ const making = [0, 0], nextAt = [-Infinity, -Infinity];
 // and whether it repeats the world layer.
 // Also its bits a second and codec (the world layer's when it repeats that layer), whether
 // it is the strong plan, with that plan's content hint, and whether it would have been strong
-// but for a viewer asking for a plain codec.
+// but for a viewer asking for a plain codec (`plain`), with the strong codec's family it would
+// have been in (`instead`: 'av01' or 'hvc1').
 const plan = () => (fullSetup && fullState !== 'broken' ? {rung: fullSetup.rung,
 	width: fullSetup.width, height: fullSetup.height, framerate: rates(FULL)[1],
 	alias: fullSetup.alias, bitrate: rates(FULL)[0],
 	codec: ((fullState === 'ready' ? fullName : fullSetup.codecs[0]) || '').split('.')[0],
 	strong: !!fullSetup.strong, hint: fullSetup.hint || '', plain: !!fullSetup.plain,
+	instead: fullSetup.plain ? fullSetup.instead || 'av01' : '',
 	layers: fullSetup.layers || 1} : null);
 // `world` is the world layer's picture size, which the page grabs pictures at.
 const report = () => postMessage({type: 'status', state, error, code, viewers, frames,
@@ -233,6 +237,8 @@ const supports = async (config) => {
 const encoderConfig = (name, setup) => {
 	const config = Object.assign({codec: name, latencyMode: 'realtime'}, setup);
 	if (name.startsWith('avc1')) config.avc = {format: 'annexb'};
+	// HEVC's parameter sets go in the stream too, so a decoder needs no description.
+	if (familyOf(name) === 'hvc1') config.hevc = {format: 'annexb'};
 	return config;
 };
 // Whether the GPU encodes `config`, as the browser lists it. Only ever asked: an encoder is never
@@ -253,13 +259,34 @@ const withHigh = async (codecs, setup) => {
 	return (await onGpu(config)) ? [high, ...codecs] : codecs;
 };
 // Whether `config` can be encoded with two temporal layers, and not at the price of a GPU
-// encoder (ladder.js's `layerable`). An AV1 plan is never layered: AV1 so encoded overshoots its
-// bitrate by a fifth to a half.
+// encoder (ladder.js's `layerable`). A strong plan is never layered: AV1 so encoded overshoots
+// its bitrate by a fifth to a half, and an HEVC plan is kept as simple.
 const temporal = async (config) => {
 	const hardware = Object.assign({}, config, {hardwareAcceleration: 'prefer-hardware'});
 	return layerable(await supports(Object.assign({}, config, {scalabilityMode: 'L1T2'})),
 		await supports(hardware),
 		await supports(Object.assign({}, hardware, {scalabilityMode: 'L1T2'})));
+};
+// The strong plan's codec for `rung` at `width` by `height`, or null where the browser encodes
+// none: AV1 where the GPU encodes it; else HEVC where the GPU encodes that, which keeps a moving
+// picture as sharp as AV1 on the same bits and which far more GPUs have; else AV1 on the
+// browser's own encoder, the CPU's work. HEVC is only ever a GPU's (`prefer-hardware`, only
+// asked): no browser encodes it on the CPU. An AV1 plan is hinted with what the picture shows.
+// An HEVC plan carries no hint (a GPU's encoder gave the same bytes with one), and is not made
+// for a desktop. On a page of text a GPU's HEVC looks as good as its H.264 High on the same
+// bits, but given half a rung's bits it spent a fifth to three quarters more than H.264 High
+// did of a whole rung's, for a gain nobody sees (measured on an NVIDIA RTX 5070 Ti). So a
+// picture that looks like a desktop is planned as without stronger compression, which is
+// what such a computer sent before, until it moves again.
+const strongPick = async (rung, width, height) => {
+	const size = {width, height, bitrate: rung.strong.bitrate, framerate: rung.framerate};
+	const hint = sense.hint();
+	const av1 = encoderConfig(rung.strong.codec, Object.assign({}, size, {contentHint: hint}));
+	if (await onGpu(av1)) return {codec: rung.strong.codec, hint};
+	if (rung.strong.hevc && await onGpu(encoderConfig(rung.strong.hevc, size))) {
+		return hint === 'text' ? null : {codec: rung.strong.hevc, hint: ''};
+	}
+	return (await supports(av1)) ? {codec: rung.strong.codec, hint} : null;
 };
 // The first of `codecs` the browser encodes `setup` with, configured: [encoder, codec].
 const encoderFor = async (codecs, setup, output, failed) => {
@@ -389,6 +416,7 @@ const sendConfig = (name, size, layer) => {
 	const video = size && {codec: name, width: size.width, height: size.height, framerate};
 	if (video && full && size.layers === 2) video.layers = 2;
 	if (video && full && size.plain) video.plain = true;
+	if (video && full && size.plain && size.instead) video.instead = size.instead;
 	const flags = layer | (full && size.strong ? STRONG : 0);
 	post(CONFIG, flags, new TextEncoder().encode(JSON.stringify({
 		video,
@@ -454,12 +482,13 @@ const fit = (width, height, most, tall) => {
 // when none can run. A rung no larger and no faster than the world layer, or any rung for a
 // small source, repeats the world layer rather than encoding it twice (ladder.js's
 // `repeatsWorld`): always where its picture fits 960x540 or the source is small, and for a
-// larger one (the 720p30 rung) unless it is planned in AV1. With stronger compression on, a
-// rung that would not always repeat the world layer is planned in AV1 at its strong bits,
-// hinted with what the picture shows, where the browser can encode that; otherwise as without
-// it, and those plans never carry a hint (H.264 given one ignores its bitrate). While a viewer
-// asks for a plain codec (`holding`) it plans as without the setting, noting `plain` where the
-// strong plan would have run.
+// larger one (the 720p30 rung) unless it is planned in a strong codec. With stronger compression
+// on, a rung that would not always repeat the world layer is planned in the strong codec this
+// computer has for it (`strongPick`: AV1, hinted with what the picture shows, or a GPU's HEVC
+// for a moving picture) at its strong bits; otherwise as without it, and those plans never
+// carry a hint (H.264 given one ignores its bitrate). While a viewer asks for a plain codec
+// (`holding`) it plans as without the setting, noting `plain` where the strong plan would have
+// run, and which codec that was when not AV1 (`instead`).
 const resolve = async (from, size) => {
 	const small = smallSource(size, videoSetup, box);
 	for (let index = Math.max(0, from); index < ladder.rungs.length; index++) {
@@ -472,15 +501,14 @@ const resolve = async (from, size) => {
 			height: videoSetup.height, framerate: WORLD_RATE, codecs: [videoName]});
 		if (repeats === 'always') return repeat();
 		if (strong && !strongBroken && rung.strong) {
-			const hint = sense.hint();
-			const config = encoderConfig(rung.strong.codec, {width, height,
-				bitrate: rung.strong.bitrate, framerate: rung.framerate, contentHint: hint});
-			if (await supports(config)) {
-				if (holding('plain')) setup.plain = true;
-				else {
-					return Object.assign(setup, {bitrate: rung.strong.bitrate,
-						codecs: [rung.strong.codec], strong: true, hint});
-				}
+			const pick = await strongPick(rung, width, height);
+			if (pick && holding('plain')) {
+				setup.plain = true;
+				// Which strong codec the viewer turned away, when it is not AV1.
+				if (familyOf(pick.codec) !== 'av01') setup.instead = familyOf(pick.codec);
+			} else if (pick) {
+				return Object.assign(setup, {bitrate: rung.strong.bitrate,
+					codecs: [pick.codec], strong: true, hint: pick.hint});
 			}
 		}
 		if (repeats) return repeat();
@@ -551,7 +579,7 @@ const setupFull = async () => {
 	}
 	const [bitrate, framerate] = rates(FULL);
 	const config = {width: setup.width, height: setup.height, bitrate, framerate};
-	if (setup.strong) config.contentHint = setup.hint;
+	if (setup.strong && setup.hint) config.contentHint = setup.hint;
 	if (setup.layers === 2) config.scalabilityMode = 'L1T2';
 	const [encoder, name] = await encoderFor(setup.codecs, config,
 		(encoded, metadata) => {

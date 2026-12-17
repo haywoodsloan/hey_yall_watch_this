@@ -318,7 +318,8 @@ export class RoomView {
 	}
 
 	// The quality in use, on the button and checked in its menu, and what encodes each quality
-	// here: the GPU or the CPU, for AV1 where a share would start in it, else H.264.
+	// here: the GPU or the CPU, for the stronger codec (AV1, or a GPU's HEVC) where a share would
+	// start in it, else H.264.
 	renderQuality(room) {
 		const chosen = settings.get('quality'), strong = room.strongWanted();
 		const placeOf = (index) => {
@@ -352,8 +353,12 @@ export class RoomView {
 				+ `at ${rungName(RUNGS[chosen])}.` : QUALITY_TITLE);
 		}
 		set($('quality-legend'), 'hidden', !this.places);
-		set($('quality-legend-codec'), 'textContent', strong ? 'Marks are for AV1 (stronger compression).'
-			: 'Marks are for H.264.');
+		// AV1 is named where it is every quality's stronger codec here; with a GPU's HEVC among
+		// them the line names only the setting, which keeps the menu as narrow as it was.
+		const av1 = (this.places || []).every((place) => !place.codec || place.codec === 'av01');
+		set($('quality-legend-codec'), 'textContent', !strong ? 'Marks are for H.264.'
+			: av1 ? 'Marks are for AV1 (stronger compression).'
+				: 'Marks are for stronger compression.');
 	}
 
 	renderStage(room) {
@@ -392,7 +397,7 @@ export class RoomView {
 		if (me) {
 			const stats = share && share.stats;
 			me.update(stats ? stats.viewers : 0, capture.hasSound && settings.get('streamAudio'),
-				room.plainSent, room.plainFor, room.behindFor);
+				room.plainSent, room.plainFor, room.behindFor, room.plainCodec);
 		}
 		// Other people's screens in the order they joined, this person's own last.
 		const keys = [...this.tiles.keys()].sort((a, b) => (a === 'me' ? 1 : b === 'me' ? -1

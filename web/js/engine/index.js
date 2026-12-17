@@ -14,56 +14,74 @@ import {
 	serving, signals, upkeep, wantsFull, watchDirect,
 } from './direct.js';
 import * as peers from './peers.js';
-import {DEFAULT, highOf, ladder} from './ladder.js';
+import {DEFAULT, RUNGS, highOf, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
 import {clock, mute, regrab, requalify, share, stopShare, strengthen} from './share.js';
 import {CONFIG, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
 import {
-	ask, decoders, opened, pictureOff, present, reclock, restore, setPlainOnly, watch,
+	ask, cannotDecode, decoders, opened, pictureOff, present, reclock, restore, watch,
 } from './watch.js';
 
 const rtc = peers.rtc;
 let strongAsked = null, strongHardAsked = null, placesAsked = null;
-// Whether this browser decodes AV1, asked once as the page loads; true where it cannot be
-// asked. One that does not takes every full layer in H.264 (watch.js's forms).
-const strongDecoded = supported && typeof VideoDecoder.isConfigSupported === 'function'
-	? VideoDecoder.isConfigSupported({codec: 'av01.0.08M.08', codedWidth: 1920, codedHeight: 1080})
+// Whether this browser decodes each strong codec, AV1 and HEVC, asked once as the page loads;
+// true where it cannot be asked. A watch takes a full layer in a strong codec its page does not
+// decode in H.264 instead (watch.js's forms).
+const decoded = (codec) => (supported && typeof VideoDecoder.isConfigSupported === 'function'
+	? VideoDecoder.isConfigSupported({codec, codedWidth: 1920, codedHeight: 1080})
 		.then((result) => !!result.supported, () => false)
-	: Promise.resolve(true);
-strongDecoded.then((able) => { if (!able) setPlainOnly(true); });
-// Whether this browser encodes the default rung's strong plan at all, or with `hardware` on a
-// GPU's encoder alone.
-const strongCheck = async (hardware) => {
-	if (typeof VideoEncoder !== 'function' || !VideoEncoder.isConfigSupported) return false;
-	const rung = ladder().rungs[DEFAULT];
-	const config = {codec: rung.strong.codec, width: rung.width, height: rung.height,
-		bitrate: rung.strong.bitrate, framerate: rung.framerate, latencyMode: 'realtime'};
-	if (hardware) config.hardwareAcceleration = 'prefer-hardware';
+	: Promise.resolve(true));
+const strongDecoded = decoded(RUNGS[3].av1), hevcDecoded = decoded(RUNGS[3].hevc);
+strongDecoded.then((able) => { if (!able) cannotDecode('av01'); });
+hevcDecoded.then((able) => { if (!able) cannotDecode('hvc1'); });
+// Whether the browser encodes `config`, on a GPU's encoder alone with `hardware`
+// (`prefer-hardware`, only ever asked).
+const encodes = async (config, hardware) => {
 	try {
-		return !!(await VideoEncoder.isConfigSupported(config)).supported;
+		return !!(await VideoEncoder.isConfigSupported(hardware
+			? Object.assign({}, config, {hardwareAcceleration: 'prefer-hardware'})
+			: config)).supported;
 	} catch (e) {
 		return false;
 	}
 };
+// A rung's strong plan as its encoder is configured, in AV1 or, with `hevc`, in HEVC.
+const strongConfig = (rung, hevc) => {
+	const config = {codec: hevc ? rung.strong.hevc : rung.strong.codec, width: rung.width,
+		height: rung.height, bitrate: rung.strong.bitrate, framerate: rung.framerate,
+		latencyMode: 'realtime'};
+	if (hevc) config.hevc = {format: 'annexb'};
+	return config;
+};
+// Where and in which codec this computer encodes a rung's strong plan, as the share's worker
+// picks it (encoder.worker.js's `strongPick`): AV1 on the GPU, else HEVC on the GPU, else AV1 on
+// the CPU. {place: 'gpu', 'cpu' or '', codec: 'av01', 'hvc1' or ''}.
+const strongPlace = async (rung) => {
+	const av1 = strongConfig(rung, false);
+	if (await encodes(av1, true)) return {place: 'gpu', codec: 'av01'};
+	if (await encodes(strongConfig(rung, true), true)) return {place: 'gpu', codec: 'hvc1'};
+	return (await encodes(av1, false)) ? {place: 'cpu', codec: 'av01'} : {place: '', codec: ''};
+};
+// Whether this browser encodes the default rung's strong plan at all, or with `hardware` on a
+// GPU's encoder alone.
+const strongCheck = async (hardware) => {
+	if (typeof VideoEncoder !== 'function' || !VideoEncoder.isConfigSupported) return false;
+	const {place} = await strongPlace(ladder().rungs[DEFAULT]);
+	return hardware ? place === 'gpu' : !!place;
+};
 
 // Where this computer encodes each rung's plans, as the browser lists it, for the sizes and
-// rates the rung asks for: for each rung, `strong` its AV1 plan (ladder.js's `strong`) and
-// `plain` the one without it (H.264 where the browser has it), each 'gpu' where the GPU's encoder takes it (`prefer-hardware`, only
-// ever asked), 'cpu' where only the browser's own encoder does, and '' where neither does. The
-// plain plan is the first of the rung's codecs the browser encodes, in High where the GPU
-// takes that, as the share's worker picks it (encoder.worker.js's `encoderFor`, `withHigh`).
+// rates the rung asks for: for each rung, `strong` its strong plan (ladder.js's `strong`), with
+// the codec that plan is in here (`codec`: 'av01' or 'hvc1', `strongPlace`), and `plain` the one
+// without it (H.264 where the browser has it), each 'gpu' where the GPU's encoder takes it
+// (`prefer-hardware`, only ever asked), 'cpu' where only the browser's own encoder does, and ''
+// where neither does. The plain plan is the first of the rung's codecs the browser encodes, in
+// High where the GPU takes that, as the share's worker picks it (encoder.worker.js's
+// `encoderFor`, `withHigh`).
 const placesCheck = async () => {
 	if (typeof VideoEncoder !== 'function' || !VideoEncoder.isConfigSupported) return [];
-	const able = async (config, hardware) => {
-		try {
-			return !!(await VideoEncoder.isConfigSupported(hardware
-				? Object.assign({}, config, {hardwareAcceleration: 'prefer-hardware'})
-				: config)).supported;
-		} catch (e) {
-			return false;
-		}
-	};
+	const able = encodes;
 	const configOf = (codec, rung, bitrate) => {
 		const config = {codec, width: rung.width, height: rung.height, bitrate,
 			framerate: rung.framerate, latencyMode: 'realtime'};
@@ -72,9 +90,8 @@ const placesCheck = async () => {
 	};
 	const places = [];
 	for (const rung of ladder().rungs) {
-		const strong = configOf(rung.strong.codec, rung, rung.strong.bitrate);
-		const place = {strong: !(await able(strong)) ? ''
-			: (await able(strong, true)) ? 'gpu' : 'cpu', plain: ''};
+		const strong = await strongPlace(rung);
+		const place = {strong: strong.place, codec: strong.codec, plain: ''};
 		for (const codec of rung.codecs) {
 			const plain = configOf(codec, rung, rung.bitrate);
 			if (!(await able(plain))) continue;
@@ -211,7 +228,8 @@ export const engine = {
 		if (link && link.role === 'share') mute(link, on);
 	},
 	// Whether this browser can encode the default rung's full layer with stronger compression
-	// (ladder.js's `strong`), asked once: false where it has no VideoEncoder.
+	// (ladder.js's `strong`, in AV1 or on a GPU in HEVC), asked once: false where it has no
+	// VideoEncoder.
 	strongSupported() {
 		if (!strongAsked) strongAsked = strongCheck(false);
 		return strongAsked;
@@ -223,16 +241,22 @@ export const engine = {
 		if (!strongHardAsked) strongHardAsked = strongCheck(true);
 		return strongHardAsked;
 	},
-	// Where this computer encodes each rung's AV1 and H.264 plans, 'gpu', 'cpu' or '' (see
-	// `placesCheck`), asked once: what the toolbar's quality menu and Settings show.
+	// Where this computer encodes each rung's strong and H.264 plans, 'gpu', 'cpu' or '', and
+	// the strong plan's codec there (see `placesCheck`), asked once: what the toolbar's quality
+	// menu and Settings show.
 	encodePlaces() {
 		if (!placesAsked) placesAsked = placesCheck();
 		return placesAsked;
 	},
-	// Whether this browser decodes AV1, the stronger compression's codec: a promise, asked once
-	// as the page loads. One that does not makes a full layer it watches go out as H.264.
+	// Whether this browser decodes AV1, the stronger compression's first codec: a promise, asked
+	// once as the page loads. One that does not makes an AV1 full layer it watches go out as
+	// H.264.
 	decodesStrong() {
 		return strongDecoded;
+	},
+	// The same for HEVC, the strong codec of a computer whose GPU encodes it but not AV1.
+	decodesHevc() {
+		return hevcDecoded;
 	},
 	// The room's keys for this link, derived for its stream, as [[id, base64 key], ...]: a
 	// share seals with `current`, and a watch opens whatever it holds, a stashed configuration

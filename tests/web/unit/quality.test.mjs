@@ -39,14 +39,25 @@ test('a share\'s quality says its codec, whether it is strong, its hint and its 
 	{fullLost: 4, directLost: 1, fullSlow: 3, strongBroken: false});
 	assert.deepEqual(qualityStatus(link), {rung: 2, width: 1920, height: 1080, rate: 60,
 		alias: false, lost: 5, codec: 'av01', strong: true, hint: 'text', slow: 3, broken: false,
-		plain: false, layers: 1});
+		plain: false, instead: '', layers: 1});
 	link.plan = {rung: 5, width: 1280, height: 720, framerate: 30, alias: true, codec: 'avc1'};
 	assert.equal(qualityStatus(link).alias, true);
+	// A plan held to H.264 for a viewer says which strong codec it would have been in: AV1
+	// unless the worker says HEVC.
+	const held = (more) => {
+		link.plan = {rung: 2, width: 1920, height: 1080, framerate: 60, codec: 'avc1', ...more};
+		const {plain, instead} = qualityStatus(link);
+		return [plain, instead];
+	};
+	assert.deepEqual(held({plain: true, instead: 'hvc1'}), [true, 'hvc1']);
+	assert.deepEqual(held({plain: true, instead: 'av01'}), [true, 'av01']);
+	assert.deepEqual(held({plain: true}), [true, 'av01']);
+	assert.deepEqual(held({plain: false, instead: 'hvc1'}), [false, '']);
 	link.plan = null;
 	link.strongBroken = true;
 	assert.deepEqual(qualityStatus(link), {rung: -1, width: 0, height: 0, rate: 0, alias: false,
 		lost: 5, codec: '', strong: false, hint: '', slow: 3, broken: true, plain: false,
-		layers: 1});
+		instead: '', layers: 1});
 });
 
 test('a watch\'s quality says its form, and half the frame rate while it skips pictures', () => {

@@ -3,6 +3,7 @@
 
 import {gauge, output} from './audio.js';
 import {replayed} from './direct.js';
+import {STRONG_FAMILIES, familyOf} from './ladder.js';
 import {sealKit} from './seal.js';
 import {
 	AAD_BITS, ACCEPTED, ASK_FULL, ASK_IF, ASK_MS, ASK_PLAIN, ASK_STEPPED, AUDIO, BAND, BUDGET,
@@ -20,10 +21,10 @@ import {syncPicture, syncSlot} from './timing.js';
 // instead, and play.
 export const STALE_MS = 3000;
 // A watch takes the full layer in one of four forms, the best its computer manages: 1, as sent
-// (AV1 on a strong plan); 2, in H.264 (ASK_PLAIN); 3, in H.264 skipping every DROPPABLE
+// (AV1 or HEVC on a strong plan); 2, in H.264 (ASK_PLAIN); 3, in H.264 skipping every DROPPABLE
 // picture, half the frame rate (ASK_STEPPED); 0, not at all, the world layer for a rest.
 // A decoder that cannot keep up with the full layer (SLOW_TIMES full-layer pictures within
-// SLOW_MS that find its queue full) steps down: from a strong layer in AV1 to 2, else to 3, and
+// SLOW_MS that find its queue full) steps down: from a layer in a strong codec to 2, else to 3, and
 // from 3 to 0, or straight to 0 from a source that does not offer FORMS (and from 1 while the
 // page is not attended: below). A watch climbs back one form (0, 3, 2, 1) every REST_MS after
 // its last fall (from 0 straight to 1 while not attended: below), but never into a form sooner
@@ -55,14 +56,14 @@ export const HELD_MS = 120000;
 // at about twice the bits, so only a person at the window may begin asking for one. A page
 // that is not attended steps down from form 1 to 0, the world layer, which costs nobody else
 // anything, instead of to 2 or 3, whatever the full layer's codec is then: a share in H.264
-// anyway can turn to AV1 later, and a request left standing would hold it back. Where form 1
-// is proven its return form is the form the step would otherwise have gone to (2 from AV1,
-// else 3, unless it already has a better one), so a person who comes back is taken at once to
-// the H.264 form this computer needs. A page that is not attended and can decode AV1 also
-// climbs from 0 straight to 1 (`rested`), and a forwarded watch of one names no form of its
-// own while it rests (`request`). A watch already at 2 or 3 began asking while someone was at
-// the window, and steps and climbs as usual; so does a page that cannot decode AV1
-// (`plainOnly`).
+// anyway can turn to a strong codec later, and a request left standing would hold it back.
+// Where form 1 is proven its return form is the form the step would otherwise have gone to (2
+// from a strong codec, else 3, unless it already has a better one), so a person who comes back
+// is taken at once to the H.264 form this computer needs. A page that is not attended and can
+// decode its share's strong codec also climbs from 0 straight to 1 (`rested`), and a forwarded
+// watch of one names no form of its own while it rests (`request`). A watch already at 2 or 3
+// began asking while someone was at the window, and steps and climbs as usual; so does one
+// whose page cannot decode its share's strong codec (`plainBound`).
 //
 // A return is the page becoming attended again: focus gained while shown, or shown again while
 // focused. Shown without focus (a covered window on another monitor uncovered) is no return.
@@ -84,11 +85,10 @@ const better = (form, than) => rank(form) < rank(than);
 // The page becomes attended again at `now`: each watch's return form, at once.
 const returned = (now) => {
 	returnedAt = now;
-	const top = topForm();
 	for (const link of links.values()) {
 		if (link.role !== 'watch') continue;
 		link.slowAt = [];
-		const back = link.returnForm;
+		const back = link.returnForm, top = topForm(link);
 		link.returnForm = -1;
 		if (!(back >= 0) || link.fullRefused) continue;
 		const form = better(back, top) ? top : back;
@@ -133,26 +133,54 @@ if (typeof document !== 'undefined') {
 // A watch that asked for a plain codec and still gets a strong full layer PLAIN_WAIT_MS later has
 // a source that cannot give one (an older sharer): it goes to form 0 for a rest.
 export const PLAIN_WAIT_MS = 5000;
-// This page cannot decode AV1, asked once at load (engine/index.js) or answered so by
-// `isConfigSupported` for a configuration: no watch then asks for the full layer as sent. Falling
-// behind on AV1 never sets it.
+// This page decodes no strong codec at all, neither AV1 nor HEVC: no watch then asks for the
+// full layer as sent. The strong codecs it cannot decode are kept by family (`undecodable`:
+// 'av01', 'hvc1'), each asked once at load (engine/index.js) or answered so by
+// `isConfigSupported` for a configuration; a page that decodes one of the two starts every watch
+// at form 1, and a watch whose share then sends the other is barred from form 1 by itself
+// (`strongNo`, set by `configure`). The bar lifts when the plain layer it gets instead says the
+// share would now send a strong codec the page does decode (`reconfigure`, the sharer's
+// `instead`). Falling behind never sets either.
 let plainOnly = false;
+const undecodable = new Set();
 export const isPlainOnly = () => plainOnly;
+// Whether a watch takes the full layer only in a plain codec: the page decodes no strong codec,
+// or not the one this watch's share sends.
+const plainBound = (link) => plainOnly || !!(link && link.strongNo);
 // The form a watch starts at, and the best it may step up to.
-const topForm = () => (plainOnly ? 2 : 1);
+const topForm = (link) => (plainBound(link) ? 2 : 1);
 // Whether a watch is below its best form because this computer fell behind, not because this
 // browser cannot decode the full layer as sent: what `lowered` calls 'behind'. Only form 0 can
 // be either; below the best form, any other is behind.
-const fellBehind = (link) => !link.fullRefused && link.form !== topForm()
-	&& (link.form !== 0 || link.forwarded || !plainOnly || (link.behind || []).includes(0));
+const fellBehind = (link) => !link.fullRefused && link.form !== topForm(link)
+	&& (link.form !== 0 || link.forwarded || !plainBound(link)
+		|| (link.behind || []).includes(0));
 export const setPlainOnly = (on) => {
 	plainOnly = !!on;
 	if (!plainOnly) return;
 	for (const link of links.values()) if (link.role === 'watch' && link.form === 1) link.form = 2;
 };
+// This page cannot decode the strong codec of `family`. Once it can decode none, it is
+// `plainOnly`.
+export const cannotDecode = (family) => {
+	undecodable.add(familyOf(family));
+	if (STRONG_FAMILIES.every((each) => undecodable.has(each))) setPlainOnly(true);
+};
+export const decodes = (family) => !undecodable.has(familyOf(family));
+// Bars a watch from form 1: its share's strong codec is one this page cannot decode. `unbar`
+// lifts that: a watch whose best form was 2 goes to 1, and one below climbs there as usual.
+const bar = (link) => {
+	link.strongNo = true;
+	if (link.form === 1) link.form = 2;
+};
+const unbar = (link) => {
+	link.strongNo = false;
+	if (link.form === 2) link.form = 1;
+};
 // For tests: the page as it loaded.
 export const resetForms = () => {
 	plainOnly = false;
+	undecodable.clear();
 	shown = focused = true;
 	shownAt = returnedAt = -Infinity;
 	clockFrom = clocked = 0;
@@ -167,8 +195,9 @@ export const freshLadder = () => ({wait: [0, REST_MS, REST_MS, REST_MS], tryAt: 
 // The height of the world layer's picture this watch gets, from that layer's last configuration
 // (encoder.worker.js's `refit` moves it with the sharer's choice): 720 until one arrives.
 export const smallHeight = (link) => (link && link.worldHeight > 0 ? link.worldHeight : 720);
-// Whether the full layer this watch decodes now is AV1, which not every browser decodes.
-const strongCodec = (link) => link.layer === 1 && link.codec === 'av01';
+// Whether the full layer this watch decodes now is in a strong codec (AV1 or HEVC), which not
+// every browser decodes.
+const strongCodec = (link) => link.layer === 1 && STRONG_FAMILIES.includes(familyOf(link.codec));
 // Steps a watch's form down to `form` at `now`: the form it leaves waits before it is tried
 // again (twice as long as last time if it was a retry that failed within HELD_MS of watched
 // time, else REST_MS), and the next step up of any kind is a rest away. One that fell behind
@@ -199,8 +228,8 @@ export const stepDown = (link, form, now, behind) => {
 	if (behind && !link.behind.includes(form)) link.behind.push(form);
 };
 // Counts a full-layer picture the decoder had no room for at `now`; true when the watch stepped
-// down for it. The step is the usual one (1 to 2 on AV1, else 1 to 3; 2 to 3; 3 to 0; to 0 from
-// a source without FORMS), except that a watch at form 1 whose page is not attended goes to 0
+// down for it. The step is the usual one (1 to 2 on a strong codec, else 1 to 3; 2 to 3; 3 to 0;
+// to 0 from a source without FORMS), except that a watch at form 1 whose page is not attended goes to 0
 // instead (above), and its return form is the usual step's where `stepDown` left none better.
 export const slowDecode = (link, now) => {
 	const times = (link.slowAt || []).filter((at) => now - at < SLOW_MS);
@@ -220,12 +249,12 @@ export const slowDecode = (link, now) => {
 // Steps a watch up one form once its rest has passed by `now` and the form above has waited
 // long enough: 0 to 3 (to 1 from a source without FORMS), 3 to 2, 2 to 1, never past `topForm`.
 // Nothing is due at the top. Climbing goes on whether the page is watched or not, but a page
-// that is not attended and can decode AV1 climbs from 0 straight to 1, once form 1's own wait
-// allows, never into H.264 (above).
+// that is not attended and can decode its share's strong codec climbs from 0 straight to 1, once
+// form 1's own wait allows, never into H.264 (above).
 export const rested = (link, now) => {
-	const top = topForm();
+	const top = topForm(link);
 	if (link.form === top || !link.upAt || now < link.upAt) return;
-	const next = link.form === 0 && !plainOnly && !attended() ? top
+	const next = link.form === 0 && !plainBound(link) && !attended() ? top
 		: Math.max(link.form === 0 ? (link.caps & FORMS ? 3 : 1) : link.form - 1, top);
 	if (now < (link.tryAt[next] || 0)) return;
 	link.form = next;
@@ -239,7 +268,7 @@ export const rested = (link, now) => {
 // once, and forgets its return form. It counts as a climb, so falling again soon doubles the
 // top form's wait as usual; the waits themselves are kept. Whether it did anything.
 export const restore = (link, now) => {
-	const top = topForm();
+	const top = topForm(link);
 	if (!link || link.role !== 'watch' || link.fullRefused || link.form === top) return false;
 	link.form = top;
 	link.climbed = true;
@@ -258,7 +287,8 @@ export const plainWait = (link, now) => {
 		&& now - link.plainAt >= PLAIN_WAIT_MS) stepDown(link, 0, now, false);
 };
 // Whether a watch turns away a strong full layer: its own form is all that counts, so a
-// forwarder that asked for a plain codec for a viewer decodes AV1 until the plain layer comes.
+// forwarder that asked for a plain codec for a viewer decodes the strong one until the plain
+// layer comes.
 export const plainWanted = (link) => link.form !== 1;
 // Whether a watch lets go the full layer it is sent: one it refuses for good, one it rests from,
 // or a strong one while it takes the layer only in a plain codec. A forwarded watch is sent
@@ -268,7 +298,8 @@ export const declines = (link) => !!link.fullRefused || (!link.form && !link.for
 	|| (!!link.strongIn && plainWanted(link));
 // What this page's watch gets of a full layer its page wants (`fullScreen`) that is less than it
 // could: null, or {what, cause}. `what` is 'plain' (H.264 for everyone, where the sharer would
-// send AV1), 'half' (half the frame rate), or 'small' (the world layer, with its picture's
+// send a strong codec, whose family is `codec`: 'av01' or 'hvc1'), 'half' (half the frame rate),
+// or 'small' (the world layer, with its picture's
 // `height`: `smallHeight`); `cause` is 'browser' (this browser cannot decode it) or 'behind'
 // (this computer could not keep up). Form 2 on a share in H.264 anyway costs nobody anything,
 // and says nothing.
@@ -283,7 +314,8 @@ export const lowered = (link) => {
 		return {what: 'half', cause: 'behind'};
 	}
 	if (link.form !== 1 && link.layer === 1 && link.plainIn) {
-		return {what: 'plain', cause: plainOnly ? 'browser' : 'behind'};
+		return {what: 'plain', cause: plainBound(link) ? 'browser' : 'behind',
+			codec: link.plainFor || 'av01'};
 	}
 	return null;
 };
@@ -296,8 +328,8 @@ export const lowered = (link) => {
 // not at all. Any other watch asks for the world layer, but a forwarded one, which is sent the
 // full layer whenever another in its branch wants it, names the form it and its viewers could
 // take (ASK_IF; 3 while it rests, but nothing of its own while it rests on a page that is not
-// attended and can decode AV1) without asking for the layer: its source turns its own request
-// to that form only while something wants the layer, so nothing is kept up for it.
+// attended and can decode the strong codec) without asking for the layer: its source turns its
+// own request to that form only while something wants the layer, so nothing is kept up for it.
 export const request = (link, wanted, below, named = below) => {
 	const forms = !!(link.caps & FORMS), least = Math.max(below || 0, named || 0);
 	const own = ownRequest(link, wanted, below);
@@ -318,7 +350,7 @@ const ownRequest = (link, wanted, below) => {
 		return {takes: true, form: link.form};
 	}
 	if (!link.forwarded || !(link.caps & FORMS)) return null;
-	const resting = plainOnly || attended() ? ASK_STEPPED : 0;
+	const resting = plainBound(link) || attended() ? ASK_STEPPED : 0;
 	return {takes: false, form: link.fullRefused ? 0 : !link.form ? resting
 		: link.form >= ASK_PLAIN ? link.form : 0};
 };
@@ -538,13 +570,15 @@ export const decoders = (link) => {
 };
 // A configuration for `layer` (0 world, 1 full). Moving between layers keeps the sound, and
 // with it the clock the picture follows; a full layer without video has stopped until the
-// sharer restores it. One this browser cannot decode is in AV1 (STRONG, or an older sharer's
-// that does not say so), and from a source that offers FORMS the page then takes the full layer
-// only in H.264; any other (a 1440p60 rung on a weaker device) is refused for good. Either way
+// sharer restores it. One this browser cannot decode is in a strong codec (STRONG: AV1 or HEVC;
+// or an older sharer's AV1 that does not say so), and from a source that offers FORMS the watch
+// then takes the full layer only in H.264 (`bar`), as does every later watch of a share in that
+// codec (`cannotDecode`); any other (a 1440p60 rung on a weaker device) is refused for good.
+// Either way
 // the watch keeps its picture and asks again. A full layer's configuration that arrives while
 // the watch `declines` the layer is let go, so the decoder stays where it is; asking again
 // brings the layer back.
-// `strongIn` says the layer last configured is the full layer in AV1.
+// `strongIn` says the layer last configured is the full layer in a strong codec.
 export const configure = (link, body, layer, flags = 0) => {
 	let config;
 	try {
@@ -556,11 +590,13 @@ export const configure = (link, body, layer, flags = 0) => {
 		? {codec: config.video.codec, codedWidth: config.video.width,
 			codedHeight: config.video.height, optimizeForLatency: true} : null;
 	if (!layer && video && config.video.height > 0) link.worldHeight = config.video.height;
+	const family = video ? familyOf(video.codec) : '';
 	if (layer || video) {
-		link.strongIn = !!layer && !!video
-			&& (!!(flags & STRONG) || video.codec.startsWith('av01'));
+		link.strongIn = !!layer && !!video && (!!(flags & STRONG) || family === 'av01');
 	}
 	if (layer) link.plainIn = !!video && config.video.plain === true;
+	// A strong codec this page is already known not to decode bars the watch at once.
+	if (link.strongIn && !decodes(family) && link.caps & FORMS) bar(link);
 	if (layer && declines(link)) return;
 	if (!layer || !video || typeof VideoDecoder.isConfigSupported !== 'function') {
 		return reconfigure(link, config, layer, video);
@@ -569,8 +605,10 @@ export const configure = (link, body, layer, flags = 0) => {
 		() => false).then((decodable) => {
 		if (links.get(link.id) !== link) return;
 		if (decodable) reconfigure(link, config, layer, video);
-		else if (link.strongIn && link.caps & FORMS) setPlainOnly(true);
-		else link.fullRefused = true;
+		else if (link.strongIn && link.caps & FORMS) {
+			cannotDecode(family);
+			bar(link);
+		} else link.fullRefused = true;
 	});
 };
 export const reconfigure = (link, config, layer, setup) => {
@@ -590,6 +628,10 @@ export const reconfigure = (link, config, layer, setup) => {
 	// A full layer in H.264 only because a viewer asked for it while the sharer's strong plan
 	// would have run (encoder.worker.js's `plain`): someone is costing the room bandwidth.
 	link.plainIn = !!setup && layer === 1 && config.video.plain === true;
+	// The strong codec's family that layer would have been in: AV1 unless the sharer says HEVC.
+	// One this page decodes lifts a bar an earlier strong codec of this share set.
+	link.plainFor = !link.plainIn ? '' : config.video.instead === 'hvc1' ? 'hvc1' : 'av01';
+	if (link.plainIn && link.strongNo && !plainOnly && decodes(link.plainFor)) unbar(link);
 	if (setup) {
 		link.codec = setup.codec.split('.')[0];
 		const decoder = new VideoDecoder({
@@ -722,8 +764,9 @@ export const watcher = (options) => {
 		needKey: true, videoDecoder: null, audioDecoder: null, anchor: null, next: null,
 		gain: null, gauge: null, canvas: null, context: null, clock: '', uploaded: 0, caps: 0,
 		asked: 0, askedAt: -1e9, noFull: false, fullRefused: false, slowAt: [],
-		form: topForm(), ...freshLadder(), behind: [], plainAt: 0,
-		strongIn: false, layered: false, plainIn: false, skipped: 0, forwarded: false, audioKey: '',
+		form: topForm(null), ...freshLadder(), behind: [], plainAt: 0, strongNo: false,
+		strongIn: false, layered: false, plainIn: false, plainFor: '', skipped: 0, forwarded: false,
+		audioKey: '',
 		epoch: null,
 		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false,
 		sounds: [], missed: null, staleAt: null});

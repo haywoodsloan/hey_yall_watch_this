@@ -23,7 +23,8 @@ class Person {
 		// member's streams reaches the person here through the relay (a relayed microphone has
 		// no tile to show it on); the viewer's badge while this page gets this member's screen
 		// in less than it could, whose note can try it at its best again; and, on this person's
-		// own row only, the sharer's "H.264" while their screen goes out as H.264 instead of AV1.
+		// own row only, the sharer's "H.264" while their screen goes out as H.264 instead of its
+		// stronger codec.
 		// The tiles show the same ones labelled (ui/tiles.js).
 		this.relay = relayBadge('person-relay', {compact: true});
 		this.lowered = loweredBadge('person-lowered', () => {
@@ -111,7 +112,7 @@ class Person {
 				this[kind] && this[kind].watcher.relayed));
 			this.lowered.show(member.name, this.screen && this.screen.watcher.lowered);
 		}
-		this.plain.show(me && room.plainSent, room.plainFor, room.behindFor);
+		this.plain.show(me && room.plainSent, room.plainFor, room.behindFor, room.plainCodec);
 		const notes = [];
 		if (member.away) notes.push('Reconnecting…');
 		else if (!screen && !mic) notes.push(me ? 'Not sharing anything' : 'Watching');

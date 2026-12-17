@@ -22,8 +22,13 @@ import {$, el, icon} from './dom.js';
 import {toast} from './toast.js';
 
 const SYSTEM_DEFAULT = 'System default';
-const STRONG = 'Sends your screen as AV1 at about half the bitrate.';
-const STRONG_GPU = `${STRONG} Your graphics card (GPU) does the encoding.`;
+// What the switch does, by the codec this computer's stronger compression is in
+// (`engine.encodePlaces`'s `codec`): AV1, or a GPU's HEVC, which is kept for moving pictures (a
+// desktop there goes out as without the switch, engine/encoder.worker.js's `strongPick`).
+const STRONG_AV1 = 'Sends your screen as AV1 at about half the bitrate.';
+const STRONG_HEVC = 'Sends games and video on your screen as HEVC at about half the bitrate.';
+const strongLine = (codec) => (codec === 'hvc1' ? STRONG_HEVC : STRONG_AV1);
+const GPU_DOES = 'Your graphics card (GPU) does the encoding';
 // A quality as the toolbar names it, `1440p · 60 fps`.
 const rungName = (index) => {
 	const [size, rate] = RUNGS[index].id.split('p');
@@ -31,19 +36,18 @@ const rungName = (index) => {
 };
 // The GPU's note where its encoder does not take every quality (`engine.encodePlaces`): those
 // it names are encoded by the CPU.
-const strongGpuExcept = (rungs) => {
+const strongGpuExcept = (codec, rungs) => {
 	const names = rungs.map(rungName);
 	const list = names.length < 3 ? names.join(' and ')
 		: `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
-	return `${STRONG} Your graphics card (GPU) does the encoding, except at ${list}, where your `
-		+ 'processor (CPU) does.';
+	return `${strongLine(codec)} ${GPU_DOES}, except at ${list}, where your processor (CPU) does.`;
 };
 // The warning where the quality chosen is one of those, while stronger compression is on.
 const strongCpuAt = (index) => `Your processor (CPU) does the encoding at ${rungName(index)}, `
 	+ 'the quality you picked. Expect high CPU use, or pick a quality marked GPU.';
-const STRONG_CPU = 'No GPU encoder for AV1 on this computer, so the CPU will encode it. '
+const STRONG_CPU = 'No GPU encoder for AV1 or HEVC on this computer, so the CPU will encode it. '
 	+ 'Expect high CPU use at 1080p and up.';
-const NO_AV1 = 'This browser cannot encode AV1.';
+const NO_STRONG = 'This browser cannot encode AV1 or HEVC.';
 const STRONG_NO_SHARE = `Applies to a screen you share. ${SCREEN_SHARING_ONLY}`;
 const BLOCKED = 'The microphone is blocked for this site. Allow it in the browser\'s address bar '
 	+ 'and try again.';
@@ -144,20 +148,31 @@ export class SettingsDialog {
 				: settings.set('bandwidthSaver', on)),
 		});
 		// Stronger compression is how this browser sends a screen it shares. A browser that may
-		// not share one (browser.js), or cannot encode AV1 (engine.strongSupported), keeps the
-		// switch, off and out of use, with why. Where the GPU has an AV1 encoder
-		// (engine.strongHardware) it is on until the person says otherwise; where the browser's
-		// own encoder would do the work on the CPU it is off until they turn it on, beside a
-		// warning of what that costs (settings.js's `strongOn`).
+		// not share one (browser.js), or cannot encode AV1 or, on a GPU, HEVC
+		// (engine.strongSupported), keeps the switch, off and out of use, with why. Where the GPU
+		// has an AV1 or HEVC encoder (engine.strongHardware) it is on until the person says
+		// otherwise; where the browser's own encoder would do the work on the CPU it is off until
+		// they turn it on, beside a warning of what that costs (settings.js's `strongOn`).
+		// `strongCodecs` is each quality's stronger codec here ('av01', 'hvc1', or '').
 		this.strongAble = mayShareScreen;
 		this.strongGpu = false;
 		this.strongCpu = [];
+		this.strongCodecs = [];
+		// The codec the note names: the chosen quality's where the GPU encodes that, else the
+		// first quality's that the GPU encodes.
+		const strongCodec = () => {
+			const chosen = this.strongCodecs[settings.get('quality')];
+			return chosen && !this.strongCpu.includes(settings.get('quality')) ? chosen
+				: this.strongCodecs.find((codec, index) => codec && !this.strongCpu.includes(index))
+					|| 'av01';
+		};
 		const strong = addSwitch($('settings-section-streaming'), {
 			id: 'settings-strong',
 			label: 'Stronger compression',
-			note: () => (!mayShareScreen ? STRONG_NO_SHARE : !this.strongAble ? NO_AV1
-				: !this.strongGpu ? STRONG : this.strongCpu.length ? strongGpuExcept(this.strongCpu)
-					: STRONG_GPU),
+			note: () => (!mayShareScreen ? STRONG_NO_SHARE : !this.strongAble ? NO_STRONG
+				: !this.strongGpu ? STRONG_AV1
+					: this.strongCpu.length ? strongGpuExcept(strongCodec(), this.strongCpu)
+						: `${strongLine(strongCodec())} ${GPU_DOES}.`),
 			warning: () => {
 				if (!this.strongAble) return '';
 				if (!this.strongGpu) return STRONG_CPU;
@@ -177,6 +192,7 @@ export class SettingsDialog {
 				this.strongGpu = able && gpu;
 				this.strongCpu = places.flatMap((place, index) =>
 					(place.strong === 'cpu' ? [index] : []));
+				this.strongCodecs = places.map((place) => place.codec || '');
 				strong.button.disabled = !able;
 				strong.refresh();
 			});

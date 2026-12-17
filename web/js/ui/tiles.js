@@ -134,10 +134,10 @@ export class SelfTile extends Tile {
 
 	sized() { /* nothing to ask for: the picture is already here */ }
 
-	// `plain` while the share goes out as H.264; `plainFor` names who cannot play AV1, and
-	// `behindFor` whose computers cannot keep up with it.
-	update(viewers, sound, plain, plainFor, behindFor) {
-		this.plain.show(!!plain, plainFor, behindFor);
+	// `plain` while the share goes out as H.264; `plainFor` names who cannot play its stronger
+	// codec (`codec`, 'AV1' or 'HEVC'), and `behindFor` whose computers cannot keep up with it.
+	update(viewers, sound, plain, plainFor, behindFor, codec) {
+		this.plain.show(!!plain, plainFor, behindFor, codec);
 		this.frame.classList.toggle('plain', !!plain);
 		const watching = viewers === 1 ? '1 person watching' : `${viewers} people watching`;
 		set(this.note, 'textContent', `${watching}${sound ? '' : ' · no sound sent'}`);

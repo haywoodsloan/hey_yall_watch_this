@@ -78,9 +78,9 @@ export const settings = (() => {
 	};
 })();
 
-// Whether a shared screen's full layer goes out in AV1 at half the bits: as this person set
-// it, and until they do, on where the computer's GPU encodes AV1 (`gpu`) and off where its CPU
-// would have to.
+// Whether a shared screen's full layer goes out in a stronger codec at half the bits: as this
+// person set it, and until they do, on where the computer's GPU encodes AV1 or HEVC (`gpu`) and
+// off where its CPU would have to.
 export const strongOn = (gpu) => {
 	const choice = settings.get('strongChoice');
 	return choice ? choice === 'on' : !!gpu;

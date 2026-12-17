@@ -1,4 +1,5 @@
-// Whether a shared screen shows a desktop or video, for the strong plan's encoder hint: an AV1
+// Whether a shared screen shows a desktop or video, for the strong plan (an AV1 encoder's hint,
+// and whether a GPU's HEVC is used at all: encoder.worker.js's `strongPick`): an AV1
 // encoder told the picture is text keeps a desktop's letters sharp on under half the data, and
 // on video the same hint costs a fifth to a third more, so it is given only to screens.
 //

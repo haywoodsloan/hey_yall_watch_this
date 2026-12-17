@@ -5,8 +5,9 @@
 // Two pages share a screen three times: as any two visitors would, then with only relayed
 // routes allowed, which a site with a TURN server carries through it, and then with Stronger
 // compression switched on in Settings, which a viewer with a large window must be shown in
-// AV1. It prints what it saw and exits 1 when a stream did not arrive, the TURN server did
-// not carry the second one, or the third one was not AV1.
+// AV1 (or in HEVC, from a computer whose GPU encodes that and not AV1). It prints what it saw
+// and exits 1 when a stream did not arrive, the TURN server did not carry the second one, or
+// the third one was in neither.
 // It needs `npm install` and `npx playwright install chromium`, as the browser tests do.
 
 const {create, join, launch, person, pictured, watches} = require('./helpers.cjs');
@@ -87,7 +88,7 @@ const strongSwitch = (page) => page.evaluate(() => {
 });
 // A share with Stronger compression on, switched on in Settings where it was not already: the
 // codec of the full layer its viewer is shown, on a window large enough to ask for that layer.
-// `skipped` where this browser cannot encode AV1, whose switch is out of use.
+// `skipped` where this browser can encode neither AV1 nor HEVC, whose switch is out of use.
 const strong = async (browser, url) => {
 	const init = `(${visitor})(false)`;
 	const ana = await person(browser, url, {init});
@@ -127,13 +128,14 @@ const main = async (url) => {
 		const turn = relayed.servers.some((each) => each.includes('turn'));
 		const carried = relayed.path === 'direct' && relayed.routes.join() === 'relay-relay';
 		if (turn && !carried) throw new Error('The TURN server did not carry the relay-only stream.');
-		if (!compressed.skipped && compressed.codec !== 'av01') {
-			throw new Error('A share with Stronger compression on did not arrive in AV1.');
+		const arrived = {av01: 'AV1', hvc1: 'HEVC'}[compressed.codec];
+		if (!compressed.skipped && !arrived) {
+			throw new Error('A share with Stronger compression on did not arrive in AV1 or HEVC.');
 		}
 		console.log(turn ? 'OK: streams arrive, and the TURN server carries a pair with no direct route.'
 			: 'OK: streams arrive. This site names no TURN server.');
 		console.log(compressed.skipped ? 'Stronger compression was not tried: this browser cannot '
-			+ 'encode AV1.' : 'OK: a share with Stronger compression on arrives in AV1.');
+			+ 'encode AV1 or HEVC.' : `OK: a share with Stronger compression on arrives in ${arrived}.`);
 	} finally {
 		await browser.close();
 	}

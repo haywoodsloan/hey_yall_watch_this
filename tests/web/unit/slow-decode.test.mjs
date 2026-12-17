@@ -7,13 +7,14 @@ import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
 
 import {
-	ASK_IF, ASK_PLAIN, ASK_STEPPED, DROPPABLE, FORMS, FULL, KEY, LAYERS, links,
+	ASK_IF, ASK_PLAIN, ASK_STEPPED, DROPPABLE, FORMS, FULL, KEY, LAYERS, STRONG, links,
 } from '../../../web/js/engine/state.js';
 import {
 	HELD_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES, WATCHED_GRACE_MS, ask,
-	configure, declines, freshLadder, handle, holds, isPlainOnly, judged, lowered, pageFocused,
-	pageWatched, plainWait,
+	cannotDecode, configure, declines, decodes, freshLadder, handle, holds, isPlainOnly, judged,
+	lowered, pageFocused, pageWatched, plainWait,
 	request, resetForms, restore, rested, setPlainOnly, slowDecode, smallHeight, watchedFor,
+	watcher,
 } from '../../../web/js/engine/watch.js';
 
 const SECOND = 1000, MINUTE = 60000;
@@ -753,23 +754,96 @@ test('a strong full layer still arriving five seconds after asking for H.264 res
 	assert.equal(declines(forwarder), false);
 });
 
-test('a strong configuration this browser cannot decode takes the page to H.264', async () => {
+test('a strong configuration this browser cannot decode takes that watch to H.264', async () => {
 	globalThis.VideoDecoder = {isConfigSupported: async () => ({supported: false})};
 	const body = (codec) => new TextEncoder().encode(JSON.stringify({video: {codec, width: 2560,
 		height: 1440, framerate: 60}}));
 	const link = listed(watchLink({layer: 0, codec: 'avc1', strongIn: false}));
 	await configure(link, body('av01.0.13M.08'), 1);
-	assert.equal(isPlainOnly(), true);
-	assert.equal(link.fullRefused, false);
-	assert.equal(link.strongIn, true);
+	assert.deepEqual([link.form, link.strongNo, link.fullRefused, link.strongIn],
+		[2, true, false, true]);
+	// The page may still decode the other strong codec, so it is not plain for every watch.
+	assert.deepEqual([decodes('av01'), decodes('hvc1'), isPlainOnly()], [false, true, false]);
+	// An HEVC one, marked STRONG, does the same; with neither decoded the page is plain only.
+	const other = listed(watchLink({layer: 0, codec: 'avc1', strongIn: false}));
+	await configure(other, body('hvc1.1.6.L150.B0'), 1, STRONG);
+	assert.deepEqual([other.form, other.strongNo, other.fullRefused, other.strongIn],
+		[2, true, false, true]);
+	assert.deepEqual([decodes('hvc1'), isPlainOnly()], [false, true]);
 	resetForms();
+	assert.deepEqual([decodes('av01'), decodes('hvc1'), isPlainOnly()], [true, true, false]);
 	// From a source without FORMS, or an H.264 one, it is refused for this watch for good.
 	const old = listed(watchLink({layer: 0, caps: LAYERS}));
 	await configure(old, body('av01.0.13M.08'), 1);
-	assert.deepEqual([isPlainOnly(), old.fullRefused], [false, true]);
+	assert.deepEqual([isPlainOnly(), old.fullRefused, !!old.strongNo], [false, true, false]);
 	const big = listed(watchLink({layer: 0}));
 	await configure(big, body('avc1.42e033'), 1);
-	assert.deepEqual([isPlainOnly(), big.fullRefused], [false, true]);
+	assert.deepEqual([isPlainOnly(), big.fullRefused, !!big.strongNo], [false, true, false]);
+	delete globalThis.VideoDecoder;
+});
+
+test('a page that plays one strong codec starts at the top, and is barred only where the '
+	+ 'other is sent', async () => {
+	// As engine/index.js finds at load on a browser with HEVC and no AV1 (an older Safari).
+	cannotDecode('av01');
+	assert.deepEqual([isPlainOnly(), decodes('av01'), decodes('hvc1')], [false, false, true]);
+	assert.equal(watcher({}).form, 1);
+	// Asked whether it decodes a configuration, the browser says yes to all but AV1.
+	let asked = 0;
+	globalThis.VideoDecoder = class {
+		static async isConfigSupported(config) {
+			asked++;
+			return {supported: !config.codec.startsWith('av01')};
+		}
+
+		configure() { this.state = 'configured'; }
+
+		close() { this.state = 'closed'; }
+	};
+	const body = (video) => new TextEncoder().encode(JSON.stringify({video: {width: 1920,
+		height: 1080, framerate: 60, ...video}, audio: null, epoch: 0}));
+	const fresh = () => listed(watchLink({fullScreen: true, layer: 0, codec: 'avc1',
+		strongIn: false, queue: [], sounds: [], audioKey: '', stash: [null, null]}));
+	// A share in HEVC plays as sent.
+	const hevc = fresh();
+	await configure(hevc, body({codec: 'hvc1.1.6.L123.B0'}), 1, STRONG);
+	assert.deepEqual([hevc.form, !!hevc.strongNo, hevc.codec, hevc.layer], [1, false, 'hvc1', 1]);
+	assert.equal(lowered(hevc), null);
+	// A share in AV1 is turned away at once, without asking the browser again, and the watch
+	// asks for H.264.
+	const av1 = fresh();
+	asked = 0;
+	configure(av1, body({codec: 'av01.0.09M.08'}), 1, STRONG);
+	assert.deepEqual([av1.form, av1.strongNo, asked, av1.layer], [2, true, 0, 0]);
+	assert.equal(declines(av1), true);
+	assert.deepEqual(request(av1, true, 0), ASK_PLAIN);
+	// Its return and its rests take it no higher than H.264.
+	assert.equal(restore(av1, 1000), false);
+	await configure(av1, body({codec: 'avc1.64002a', plain: true}), 1);
+	assert.deepEqual([av1.form, av1.strongNo, av1.codec, av1.plainFor], [2, true, 'avc1', 'av01']);
+	assert.deepEqual(lowered(av1), {what: 'plain', cause: 'browser', codec: 'av01'});
+	// The sharer moves to a quality its GPU encodes in HEVC, and says so while it is held to
+	// H.264: the bar lifts, and the watch asks for the layer as sent again.
+	await configure(av1, body({codec: 'avc1.64002a', plain: true, instead: 'hvc1'}), 1);
+	assert.deepEqual([av1.form, av1.strongNo, av1.plainFor], [1, false, 'hvc1']);
+	assert.equal(lowered(av1), null);
+	assert.deepEqual(request(av1, true, 0), 1);
+	// A watch below H.264 for falling behind keeps its form when the bar lifts, and climbs.
+	const slow = fresh();
+	configure(slow, body({codec: 'av01.0.09M.08'}), 1, STRONG);
+	Object.assign(slow, {form: 3, upAt: 5000});
+	await configure(slow, body({codec: 'avc1.64002a', plain: true, instead: 'hvc1'}), 1);
+	assert.deepEqual([slow.form, slow.strongNo], [3, false]);
+	rested(slow, 5000);
+	rested(slow, 5000 + REST_MS);
+	assert.equal(slow.form, 1);
+	// Nothing lifts a bar on a page that plays no strong codec at all.
+	cannotDecode('hvc1');
+	assert.equal(isPlainOnly(), true);
+	const none = fresh();
+	assert.equal(watcher({}).form, 2);
+	await configure(none, body({codec: 'avc1.64002a', plain: true, instead: 'hvc1'}), 1);
+	assert.deepEqual([none.form, !!none.strongNo], [2, false]);
 	delete globalThis.VideoDecoder;
 });
 
@@ -834,11 +908,19 @@ test('a viewer is told what it gets less than it could, and why', () => {
 	// Half the frame rate, only on a layered full layer.
 	assert.deepEqual(seen({form: 3, layered: true}), {what: 'half', cause: 'behind'});
 	assert.equal(seen({form: 3, layer: 0, layered: true}), null);
-	// H.264 for everyone because of this page: a held strong plan.
-	assert.deepEqual(seen({form: 2, plainIn: true}), {what: 'plain', cause: 'behind'});
-	assert.deepEqual(seen({form: 3, plainIn: true}), {what: 'plain', cause: 'behind'});
+	// H.264 for everyone because of this page: a held strong plan, with the codec it would be
+	// in (AV1 where the watch was told nothing).
+	const plain = (cause, codec = 'av01') => ({what: 'plain', cause, codec});
+	assert.deepEqual(seen({form: 2, plainIn: true}), plain('behind'));
+	assert.deepEqual(seen({form: 3, plainIn: true}), plain('behind'));
+	assert.deepEqual(seen({form: 2, plainIn: true, plainFor: 'hvc1'}), plain('behind', 'hvc1'));
+	// A watch barred from its share's strong codec is lowered by the browser, as is every watch
+	// of a page that plays none.
+	assert.deepEqual(seen({form: 2, plainIn: true, plainFor: 'hvc1', strongNo: true}),
+		plain('browser', 'hvc1'));
+	assert.deepEqual(seen({form: 0, strongNo: true}), small('browser'));
 	setPlainOnly(true);
-	assert.deepEqual(seen({form: 2, plainIn: true}), {what: 'plain', cause: 'browser'});
+	assert.deepEqual(seen({form: 2, plainIn: true}), plain('browser'));
 	resetForms();
 	// Form 1, or form 2 on a share in H.264 anyway, costs nobody anything.
 	assert.equal(seen({form: 1}), null);

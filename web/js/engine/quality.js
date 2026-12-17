@@ -15,7 +15,8 @@ export const readLadder = (ladder) =>
 // whether the plan repeats the world layer (`alias`), the plan's codec, whether it is the
 // strong plan and its content hint, how many of the lost pictures the encoder was too slow for
 // (`slow`), whether stronger compression broke for this share, whether the plan is plain only
-// for a viewer that asked (`plain`) and its temporal `layers`. A watch adds its `form`
+// for a viewer that asked (`plain`), with the family of the strong codec it would have been in
+// (`instead`: 'av01' or 'hvc1'), and its temporal `layers`. A watch adds its `form`
 // (watch.js), the forms it fell to (`behind`), the pictures it skipped, what its page gets less
 // than it could (watch.js's `lowered`), whether its own form holds the share to H.264 (`holds`,
 // watch.js's `holds`, as its last `ask` found while it was live), and the height of the world
@@ -27,10 +28,11 @@ export const qualityStatus = (link) => {
 	if (plan) {
 		return {rung: plan.rung, width: plan.width, height: plan.height, rate: plan.framerate,
 			alias: !!plan.alias, lost, codec: plan.codec || '', strong: !!plan.strong,
-			hint: plan.hint || '', slow, broken, plain: !!plan.plain, layers: plan.layers || 1};
+			hint: plan.hint || '', slow, broken, plain: !!plan.plain,
+			instead: plan.plain ? plan.instead || 'av01' : '', layers: plan.layers || 1};
 	}
 	const status = {rung: -1, width: 0, height: 0, rate: 0, alias: false, lost, codec: '',
-		strong: false, hint: '', slow, broken, plain: false, layers: 1};
+		strong: false, hint: '', slow, broken, plain: false, instead: '', layers: 1};
 	if (link.role !== 'watch') return status;
 	const halved = (link.form === 3 || !link.form) && link.layer === 1 && link.layered;
 	return Object.assign(status, {rate: halved ? Math.round((link.rate || 0) / 2) : link.rate || 0,
