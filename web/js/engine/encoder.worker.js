@@ -417,6 +417,9 @@ const sendConfig = (name, size, layer) => {
 	if (video && full && size.layers === 2) video.layers = 2;
 	if (video && full && size.plain) video.plain = true;
 	if (video && full && size.plain && size.instead) video.instead = size.instead;
+	// A strong plan says when its picture is text: a viewer that converts it for others never
+	// makes HEVC of that (codecs.js's `pickTarget`).
+	if (video && full && size.strong && size.hint === 'text') video.hint = 'text';
 	const flags = layer | (full && size.strong ? STRONG : 0);
 	post(CONFIG, flags, new TextEncoder().encode(JSON.stringify({
 		video,

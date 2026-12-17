@@ -1,7 +1,9 @@
 // The amber badge a viewer sees on someone else's screen while this page gets less of it than
 // it could (engine/watch.js's `lowered`): "H.264" while the share goes out to everyone in H.264
-// because of this page, "Half rate" at half the frame rate, and the small picture's height
-// ("720p", or "540p" where the sharer chose a 540p quality) with only the world layer.
+// because of this page, the codec this page gets ("H.264", "HEVC", or "AV1") while another
+// viewer's computer converts the share to it for this page (engine/convert.js), "Half rate" at
+// half the frame rate, and the small picture's height ("720p", or "540p" where the sharer chose
+// a 540p quality) with only the world layer.
 // Its note (hover, focus, or tap) says why: this browser cannot play the stream as sent, or this
 // computer could not keep up, in which case the page tries the better form again by itself, and
 // a "Try again now" button in the note tries it at once (`Watcher.restore`).
@@ -18,8 +20,10 @@ import {closeTip, tip} from './tip.js';
 const LABELS = {plain: 'H.264', half: 'Half rate'};
 // The small picture's height as the person reads it, 720p where the watch does not know it.
 const small = (lowered) => `${lowered.height > 0 ? lowered.height : 720}p`;
+// A converted stream is named by the codec this page gets it in.
 const labelOf = (lowered) => (lowered.what === 'small' ? small(lowered)
-	: LABELS[lowered.what] || '');
+	: lowered.what === 'converted' ? codecName(lowered.to) || 'H.264'
+		: LABELS[lowered.what] || '');
 
 const note = (name, lowered, restore) => {
 	const {what, cause} = lowered;
@@ -31,6 +35,16 @@ const note = (name, lowered, restore) => {
 			: `This computer couldn't keep up with ${codec} video`;
 		lines.push(`${why}, so ${name}'s stream is automatically using H.264 for everyone `
 			+ 'instead, which requires about twice as much bandwidth.');
+		if (cause !== 'browser') {
+			lines.push(`It will automatically try ${codec} again every few minutes.`);
+		}
+	} else if (what === 'converted') {
+		// The codec the stream is in, and the one this page gets instead.
+		const codec = codecName(lowered.codec) || 'AV1', to = codecName(lowered.to) || 'H.264';
+		const why = cause === 'browser' ? `This browser doesn't support ${codec}`
+			: `This computer couldn't keep up with ${codec} video`;
+		lines.push(`${why}, so another viewer's computer is converting ${name}'s stream to ${to} `
+			+ `for it. Everyone else still gets ${codec}.`);
 		if (cause !== 'browser') {
 			lines.push(`It will automatically try ${codec} again every few minutes.`);
 		}

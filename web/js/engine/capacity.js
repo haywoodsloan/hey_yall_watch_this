@@ -3,7 +3,8 @@
 
 import {
 	DIRECT_MOVE, FAN_OUT, LEAVE, LEAVE_MS, MAX_DEPTH, MOVABLE, MOVE_GAP_MS, SETTLE_MS, TAKES,
-	TREE_MS, branchNeeds, control, deliver, dropPeer, pendingAt, serving, sharerFanOut, subtree,
+	TREE_MS, branchNeeds, control, deliver, dropPeer, pendingAt, sendsEach, serving, sharerFanOut,
+	subtree,
 } from './direct.js';
 import {links} from './state.js';
 
@@ -128,6 +129,14 @@ export const uploadOf = (flags) => {
 	const k = (flags >> UPLOAD) & 7;
 	return k ? 2 ** (k - 1) * 1000000 : 0;
 };
+// A wide report (direct.js's TREE_WIDE) says the same measure in a byte of its own, where a
+// bucket rounds an 8 Mbit/s uplink down to 4: 0 unmeasured, else 1 to 255, twenty steps to
+// each doubling from 100 kbit/s, rounded down. `fineOf` reads one back, and `entryUpload` a
+// report entry's upload in bits a second: its fine byte where it has one, else its bucket.
+export const fine = (upload) => (upload
+	? Math.min(255, Math.max(1, Math.floor(20 * Math.log2(upload / 100000) + 1e-9) + 1)) : 0);
+export const fineOf = (value) => (value ? 100000 * 2 ** ((value - 1) / 20) : 0);
+export const entryUpload = (entry) => fineOf(entry[9] || 0) || uploadOf(entry[3]);
 // What the sharer uploads to its direct viewers, those still connecting included.
 export const sharerBits = (link, bits) => {
 	let sum = 0;
@@ -140,7 +149,7 @@ export const sharerBits = (link, bits) => {
 export const OVER_MS = 5000, TOTAL_STEP = 1000000, TOTAL_SHARE = 0.1, SHARE_STEP = 0.1;
 // Each uploader's bits a second (`up`: the sharer, 0, counting its connecting viewers; a
 // forwarder its viewers and those named to it lately), the room's `total`, and each one's
-// `weight`, NOMINAL over its measure (its bucket for a forwarder), so bits x weight is its share
+// `weight`, NOMINAL over its measure (its report's, for a forwarder), so bits x weight is its share
 // of its capacity in NOMINAL bits a second, and an unmeasured one's is its bits. The sharer's
 // is FAN_OUT / SHARER_FAN_OUT of that: with no stream in, its SHARER_FAN_OUT streams weigh as a
 // forwarder's FAN_OUT.
@@ -151,7 +160,7 @@ export const loads = ({link, nodes, bits, sharer, now, parents}) => {
 	for (const node of nodes.values()) {
 		const load = node.children + pendingAt(link, node.id, now, parents);
 		up.set(node.id, load * bits[branchNeeds(node.branch)]);
-		weight.set(node.id, NOMINAL / (uploadOf(node.flags) || NOMINAL));
+		weight.set(node.id, NOMINAL / (node.upload || NOMINAL));
 		total += up.get(node.id);
 	}
 	return {up, weight, total};
@@ -173,7 +182,8 @@ export const overloaded = (link, sharer, now) => {
 // Ties go to the sharer back within SAFE, the fewest levels, the sharer's lowest upload after
 // it, a branch already carrying the moved viewers' layer, the fewest viewers moved, the
 // shallowest, the least loaded for its upload, then round-robin.
-export const overloadMove = ({link, nodes, bits, sharer, seen, moved, now, parents}, fit) => {
+export const overloadMove = (room, fit) => {
+	const {link, nodes, bits, sharer, seen, moved, now, parents, veto} = room;
 	const rank = (one, other) => one.over - other.over || one.levels - other.levels
 		|| one.up - other.up || one.misfit - other.misfit || one.size - other.size
 		|| one.level - other.level || one.share - other.share || one.order - other.order;
@@ -186,13 +196,14 @@ export const overloadMove = ({link, nodes, bits, sharer, seen, moved, now, paren
 		for (const target of nodes.values()) {
 			const load = target.children + pendingAt(link, target.id, now, parents);
 			const needs = branchNeeds(target.branch), carries = needs || full ? 1 : 0;
-			const cap = uploadOf(target.flags), levels = Math.max(rest, target.level + height);
+			const cap = target.upload, levels = Math.max(rest, target.level + height);
 			const up = sharer - rate + bits[carries] - bits[needs];
 			const misfit = bits[needs] === rate && bits[carries] === rate ? 0 : 1;
 			if (inside.has(target.id) || target.shaky || !(target.flags & TAKES)
 				|| (fit && misfit)
 				|| load >= FAN_OUT || levels > MAX_DEPTH || up >= sharer
-				|| !holds(cap, (load + 1) * bits[carries])) continue;
+				|| !holds(cap, (load + 1) * bits[carries])
+				|| (veto && veto(node, target))) continue;
 			const named = link.named.get(target.id);
 			const place = {node, target, levels, up, size, level: target.level,
 				over: holds(uploadFor(link), up) ? 0 : 1, share: (load + 1) / (cap || NOMINAL),
@@ -217,7 +228,8 @@ export const surplusMove = (room) => {
 // them moves there, where its new source's share stays within the room's peak, so the level an
 // overload move added comes back off. Ties go to the new source's lowest share after it, the
 // shallowest, the least loaded, then round-robin.
-export const liftMove = ({link, nodes, deepest, bits, seen, moved, now, parents, up, weight}) => {
+export const liftMove = (given) => {
+	const {link, nodes, deepest, bits, seen, moved, now, parents, up, weight, veto} = given;
 	if (deepest < 3) return null;
 	const peak = Math.max(...[...up].map(([id, value]) => value * weight.get(id)));
 	const kind = (branch) => (bits[0] === bits[1] ? 0 : branchNeeds(branch));
@@ -230,7 +242,7 @@ export const liftMove = ({link, nodes, deepest, bits, seen, moved, now, parents,
 			free[kind(node.branch)]--;
 		}
 		const load = node.children + pendingAt(link, node.id, now, parents);
-		const rate = bits[branchNeeds(node.branch)], cap = uploadOf(node.flags);
+		const rate = bits[branchNeeds(node.branch)], cap = node.upload;
 		if (node.level > deepest - 2 || node.shaky || !(node.flags & TAKES)) continue;
 		let room = 0;
 		while (load + room < FAN_OUT && holds(cap, (load + room + 1) * rate)) room++;
@@ -243,7 +255,8 @@ export const liftMove = ({link, nodes, deepest, bits, seen, moved, now, parents,
 	places.sort((one, other) => one.to - other.to || one.level - other.level
 		|| one.load - other.load || one.order - other.order);
 	for (const node of deep) {
-		const place = places.find((entry) => entry.kind === kind(node.branch) && entry.to <= peak);
+		const place = places.find((entry) => entry.kind === kind(node.branch) && entry.to <= peak
+			&& !(veto && veto(node, entry.target)));
 		if (place) return Object.assign({}, place, {node});
 	}
 	return null;
@@ -257,7 +270,7 @@ export const liftMove = ({link, nodes, deepest, bits, seen, moved, now, parents,
 export const shed = (link) => {
 	if (link.role !== 'watch') return;
 	const open = serving(link), now = performance.now();
-	if (!open.length || holds(uploadFor(link), open.length * (link.inBits || 0))) {
+	if (!open.length || holds(uploadFor(link), open.length * sendsEach(link))) {
 		link.shedSince = 0;
 		return;
 	}

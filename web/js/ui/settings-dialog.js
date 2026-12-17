@@ -142,7 +142,7 @@ export class SettingsDialog {
 		addSwitch($('settings-section-streaming'), {
 			id: 'settings-saver',
 			label: 'Bandwidth saver',
-			note: 'Never pass streams on to other viewers. Uses less upload.',
+			note: 'Never pass on or convert streams for other viewers. Uses less upload.',
 			get: () => settings.get('bandwidthSaver'),
 			set: (on, current) => (current ? current.setBandwidthSaver(on)
 				: settings.set('bandwidthSaver', on)),

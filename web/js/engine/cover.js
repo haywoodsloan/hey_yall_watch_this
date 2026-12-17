@@ -1,0 +1,422 @@
+// Cover: how a sharer's page keeps its share in its strong codec (AV1 or HEVC) while some viewers
+// cannot take the full layer so (a browser that cannot decode it, or a computer that cannot
+// keep up with it).
+//
+// A viewer whose GPU can re-encode the stream says so in its report (convert.js's `offers`,
+// direct.js's wide entries), and every viewer says which strong codecs it takes. A converter
+// serves the viewers under it that do not take the stream as sent a stream of its own making,
+// in the codec with the fewest bits that all of them take (codecs.js's `pickTarget`: the other
+// strong codec, else H.264), and they pass that on to theirs: a sub-tree in another codec under
+// one converter, the rest of the room as sent. The sharer's page, which places every viewer,
+// puts those that need another codec where one covers them: under a converter, or under a
+// viewer already getting a converted stream they take. `model` reads the room that way,
+// `planCover` decides each second whether the room is covered and which viewer moves next,
+// `coverJoin` places a joiner that needs covering, and `veto` keeps the other planned moves
+// (direct.js's `balance`) from undoing it.
+//
+// The whole room in H.264 stays the fallback (Sloan, 2026-12-17): while the room is covered the
+// share is not turned to H.264 by the requests that reach it (`link.absorb`, direct.js's
+// `refresh`), but a viewer nothing can cover within COVER_MS, a request no report explains, or
+// a room without a converter ends that at once, and the share goes out in H.264 for everyone
+// exactly as before converters, until the room is covered again.
+
+import {holds, uploadFor} from './capacity.js';
+import {
+	AV1, H264, STRONG_CODECS, codecBit, naturalRung, pickTarget, targetBits,
+} from './codecs.js';
+import {
+	BUSY, DIRECT_MOVE, FAN_OUT, MAX_DEPTH, MOVABLE, SETTLE_MS, SOUND_BITS, TAKES, branchNeeds,
+	maxDirect, pendingAt, sharerFanOut, subtree,
+} from './direct.js';
+import {ASK_PLAIN} from './state.js';
+
+// A viewer left without a codec it takes has COVER_MS to be covered, by a move or a place being
+// made for one, before the room falls back; its first GRACE_MS pass without judging, while
+// reports that explain it may still be on their way, and a request for a plain codec that no
+// report explains has as long. A viewer is sent to cover at most every COVER_RETRY_MS, and the
+// room makes one such move every COVER_GAP_MS (the other planned moves wait MOVE_GAP_MS).
+export const COVER_MS = 4000, COVER_RETRY_MS = 5000, COVER_GAP_MS = 1000, GRACE_MS = 1500;
+// A share whose plan leaves its strong codec without any viewer asking it to (a computer that
+// sends HEVC plans H.264 while its picture is text) is planned as still strong for KEEP_MS, so
+// the room stays covered for when the codec comes back.
+export const KEEP_MS = 60000;
+
+// The strong codec a share's full layer is in (codecs.js's family bit), or would be but for a
+// viewer asking for a plain codec (the plan's `instead`), or was within KEEP_MS (`strongWas`,
+// which direct.js's `balance` notes each second); 0 for a share with none, the only time
+// nothing needs covering.
+export const strongOf = (link, now = performance.now()) => {
+	const plan = link.plan;
+	if (!plan || plan.alias) return 0;
+	if (plan.strong) return codecBit(plan.codec) || AV1;
+	if (plan.plain) return codecBit(plan.instead) || AV1;
+	const was = link.strongWas;
+	return was && now - was.at < KEEP_MS ? was.codec : 0;
+};
+export const strongPlan = (link, now) => !!strongOf(link, now);
+// The rung a converter would re-encode this share's full layer from (codecs.js).
+export const naturalOf = (link) =>
+	naturalRung(link.plan.width, link.plan.height, link.plan.framerate);
+// What `model` needs to know of a share: its strong codec, the rung its pictures belong to, and
+// whether they are text.
+export const shareOf = (link, now) => ({codec: strongOf(link, now), natural: naturalOf(link),
+	text: link.plan.hint === 'text'});
+
+// How a stream in `got` spreads from `node` down: `visit(node, got, via, stuck, to)` for it and
+// every viewer under it. `via` is the conversion it comes through ({conv, to}: the converter's
+// node and what it makes, with its `bits` a second and the codecs its viewers `accept`), null
+// for the stream as sent; `stuck`, it watches through a direct viewer the sharer turns away
+// from the layer as sent (`root`: `node` is, or would be, a direct viewer), so no full layer
+// reaches it; `to`, what it converts for its own viewers. A converter fed the stream as sent
+// makes one stream (`pickTarget`) for all of its viewers whose requests say they, or those they
+// pass it on to, do not take it (`own`), in a codec everyone under them takes (`all`); where it
+// can make none, they get it as sent.
+const flow = (share, node, got, via, stuck, root, visit) => {
+	const {codec, natural, text} = share;
+	let asking = [], to = null;
+	if (got === codec && !via && node.able && !stuck) {
+		asking = node.kids.filter((kid) => !(kid.own & codec));
+		const accept = asking.reduce((set, kid) => set & kid.all, STRONG_CODECS);
+		to = asking.length ? pickTarget(node.caps, codec, natural, accept, text, false) : null;
+		if (to) Object.assign(to, {bits: targetBits(to) + SOUND_BITS, accept});
+		else asking = [];
+	}
+	visit(node, got, via, stuck, to);
+	const below = stuck || (root && !via && !(node.fit & codec));
+	for (const kid of node.kids) {
+		if (asking.includes(kid)) flow(share, kid, to.codec, {conv: node, to}, false, false, visit);
+		else flow(share, kid, got, via, below, false, visit);
+	}
+};
+// Reads the room's nodes (direct.js's `survey`, parents first) for a share (`shareOf`). Each
+// node gets:
+// `fit`, the codecs it takes (H.264 always); `able`, its GPU would make something of this
+// stream; `all`, the codecs it and everyone under it take; `own`, those its request to its
+// source stands for (a converter answers for the viewers under it itself); `fed`, the codec the
+// full layer would reach it in; `by`, the converter it comes through, or null for the stream as
+// sent, at `pbits` bits a second; `to`, what it converts for its own viewers ({codec, rung,
+// bits, accept}), or null; `blocked`, it watches through a direct viewer the sharer turns away;
+// and `open`, nothing gives it the layer in a codec it takes.
+export const model = (nodes, share) => {
+	const list = [...nodes.values()], {codec, natural, text} = share;
+	for (const node of list) {
+		node.fit = H264 | node.takes;
+		node.able = !!pickTarget(node.caps, codec, natural, STRONG_CODECS, text, false);
+	}
+	for (let at = list.length - 1; at >= 0; at--) {
+		const node = list[at];
+		node.all = node.kids.reduce((set, kid) => set & kid.all, node.fit);
+		node.own = node.able ? node.fit : node.kids.reduce((set, kid) => set & kid.own, node.fit);
+	}
+	for (const top of list) {
+		if (top.parent) continue;
+		flow(share, top, codec, null, false, true, (node, got, via, stuck, to) => {
+			Object.assign(node, {fed: got, by: via ? via.conv : null, pbits: via ? via.to.bits : 0,
+				to, blocked: stuck, open: stuck || !(node.fit & got)});
+		});
+	}
+	return list;
+};
+// A viewer that is not in the reports yet, as `model` would read it: it takes `takes`.
+const stranger = (id, takes) => ({id, parent: -1, level: 0, kids: [], flags: 0, more: 0, takes,
+	caps: null, fit: H264 | takes, all: H264 | takes, own: H264 | takes, able: false, fed: 0,
+	by: null, to: null, blocked: false, open: false});
+const underOpen = (share, node) => node.blocked
+	|| (node.level === 1 && !node.by && !(node.fit & share.codec));
+// What `node` and those it brings would be fed under `target` (null: as the sharer's direct
+// viewer): {got, via, stuck}, with `downs` where the conversion they would join has to change
+// what it makes for them (its other viewers lose the codec they have), and `fresh` where a
+// converter with nothing to convert now would start. null where the conversion they would join
+// could make nothing for them all, and would end for everyone in it.
+const would = (share, node, target) => {
+	const {codec, natural, text} = share;
+	if (!target) return {got: codec, via: null, stuck: false, downs: 0, fresh: false};
+	const stuck = underOpen(share, target);
+	const conv = target.by || (target.fed === codec && target.able && !stuck
+		&& !(node.own & codec) ? target : null);
+	if (!conv) return {got: target.fed, via: null, stuck, downs: 0, fresh: false};
+	const has = conv.to;
+	const to = pickTarget(conv.caps, codec, natural,
+		(has ? has.accept : STRONG_CODECS) & node.all, text, false);
+	if (!to) return null;
+	Object.assign(to, {bits: targetBits(to) + SOUND_BITS});
+	return {got: to.codec, via: {conv, to}, stuck: false,
+		downs: has && (has.codec !== to.codec || has.rung !== to.rung) ? 1 : 0,
+		fresh: !has && !(conv.more & BUSY)};
+};
+// What a feed leaves of `node` and its viewers: [how many get the layer in no codec they take,
+// how many take the stream as sent and get a conversion].
+const tally = (share, node, got, via, stuck, root) => {
+	let open = 0, off = 0;
+	flow(share, node, got, via, stuck, root, (seen, codec, through, held) => {
+		if (held || !(seen.fit & codec)) open++;
+		else if (through && seen.fit & share.codec) off++;
+	});
+	return [open, off];
+};
+// Whether moving `node` under `target` (null: to the sharer) leaves more viewers without a codec
+// they take, or as many and more viewers in a conversion that could have had the stream as
+// sent, or takes it from a strong codec to H.264, or changes what a conversion makes for the
+// viewers it has, or sets a converter to work that has nothing to convert now.
+const worsens = (share) => (node, target) => {
+	const [open, off] = tally(share, node, node.fed, node.by ? {conv: node.by, to: node.by.to}
+		: null, node.blocked, node.level === 1);
+	const next = would(share, node, target);
+	if (!next) return true;
+	const [then, less] = tally(share, node, next.got, next.via, next.stuck, !target);
+	return then > open || (then === open && less > off) || next.downs > 0 || next.fresh
+		|| (next.got === H264 && node.fed !== H264 && !node.open);
+};
+// What a viewer is sent a second: its branch's layer, at its conversion's bits where it gets one.
+const linkBits = ({bits, sent}, node) => (!branchNeeds(node.branch) ? bits[0]
+	: sent && node.by ? node.pbits : bits[1]);
+// What `target` sends now, those named to it lately included.
+const sends = (room, target) => {
+	const {link, bits, now, parents} = room;
+	const load = target.children + pendingAt(link, target.id, now, parents);
+	return target.kids.reduce((sum, kid) => sum + linkBits(room, kid), 0)
+		+ Math.max(0, load - target.kids.length) * bits[branchNeeds(target.branch)];
+};
+const movable = (node) => !!(node.flags & (node.level < 2 ? DIRECT_MOVE : MOVABLE));
+const orderOf = (link, id) => {
+	const named = link.named && link.named.get(id);
+	return named ? named.order : 0;
+};
+// Where a viewer that does not take the stream as sent is covered: under a viewer fed a
+// conversion, or under a converter that gets the stream as sent, where what it would then be
+// fed (`would`) is a codec it takes; with room, not weak, within MAX_DEPTH, whose upload holds
+// what it would then send and, where its branch would start carrying the full layer for it, the
+// sharer's too. `sub` is what the viewer brings (direct.js's `subtree`). The best first: one
+// that keeps no viewer that takes the stream as sent in a conversion for it (`borrowed`), then
+// one whose conversion need not change for it (`downs`), one that brings it a strong codec
+// where it takes one (`dull`: H.264 costs it and its source twice the bits), one that starts no
+// new conversion, the fewest levels, the shallowest, the least loaded, then round-robin.
+export const coverPlaces = (room, node, sub) => {
+	const {link, nodes, bits, sharer, now, parents, share} = room, found = [];
+	for (const target of nodes.values()) {
+		if (sub.inside.has(target.id) || target.shaky || target.blocked || target.open
+			|| !(target.flags & TAKES)) continue;
+		const next = would(share, node, target);
+		if (!next || !next.via || !(node.fit & next.got)) continue;
+		const load = target.children + pendingAt(link, target.id, now, parents);
+		const levels = Math.max(sub.rest, target.level + sub.height);
+		if (load >= FAN_OUT || levels > MAX_DEPTH) continue;
+		const needs = branchNeeds(target.branch), carries = needs || sub.full ? 1 : 0;
+		const per = carries ? next.via.to.bits : bits[0];
+		if (!holds(target.upload, sends(room, target) + per)
+			|| (carries > needs && !holds(uploadFor(link), sharer + bits[1] - bits[0]))) continue;
+		found.push({target, got: next.got,
+			borrowed: target.by && target.fit & share.codec ? 1 : 0, downs: next.downs,
+			dull: next.got === H264 && node.all & STRONG_CODECS ? 1 : 0,
+			fresh: next.fresh ? 1 : 0, levels, level: target.level, load,
+			order: orderOf(link, target.id)});
+	}
+	return found.sort((one, other) => one.borrowed - other.borrowed || one.downs - other.downs
+		|| one.dull - other.dull || one.fresh - other.fresh || one.levels - other.levels
+		|| one.level - other.level || one.load - other.load || one.order - other.order);
+};
+// Where a viewer that takes the stream as sent gets it so: under a viewer that does, not itself
+// in need of covering, with room, not weak, within MAX_DEPTH, whose upload holds it; or,
+// `direct`, a free slot of the sharer's below SHARER_FAN_OUT. One that is no converter first (a
+// converter's places are kept for those that need them), then as `coverPlaces`.
+const sentPlaces = (room, node, sub) => {
+	const {link, nodes, bits, sharer, now, parents, share} = room, found = [];
+	const own = sub.full ? 1 : 0;
+	if (link.peers.size < sharerFanOut(link) && holds(uploadFor(link), sharer + bits[own])) {
+		found.push({target: null, spare: 0, levels: Math.max(sub.rest, sub.height), level: 0,
+			load: 0, order: 0});
+	}
+	for (const target of nodes.values()) {
+		if (sub.inside.has(target.id) || target.id === node.parent || target.shaky
+			|| target.blocked || target.open || target.by || !(target.flags & TAKES)) continue;
+		const load = target.children + pendingAt(link, target.id, now, parents);
+		const levels = Math.max(sub.rest, target.level + sub.height);
+		const needs = branchNeeds(target.branch), carries = needs || sub.full ? 1 : 0;
+		if (load >= FAN_OUT || levels > MAX_DEPTH
+			|| !holds(target.upload, sends(room, target) + bits[carries])
+			|| (carries > needs && !holds(uploadFor(link), sharer + bits[1] - bits[0]))) continue;
+		found.push({target, spare: target.able ? 1 : 0, levels, level: target.level, load,
+			order: orderOf(link, target.id)});
+	}
+	const veto = worsens(share);
+	return found.filter((place) => !veto(node, place.target))
+		.sort((one, other) => one.spare - other.spare || one.levels - other.levels
+			|| one.level - other.level || one.load - other.load || one.order - other.order);
+};
+// A move that makes a place for a viewer that has none (`stuck`, with what each brings): with
+// `promote` (a viewer is left without a codec it takes), a converter kept from the stream as
+// sent by the direct viewer it watches through goes to the sharer itself, to any slot up to
+// MAX_DIRECT the sharer's upload holds (`invite`: the sharer takes it when it asks); else a
+// converter with no room that could cover a stuck viewer lets one viewer that takes the stream
+// as sent go to another place for it (`sentPlaces`).
+const roomMove = (room, stuck, tried, promote) => {
+	const {link, nodes, bits, sharer, share} = room, {codec, natural, text} = share;
+	for (const node of promote ? nodes.values() : []) {
+		if (!node.able || !node.blocked || node.weak || !(node.flags & MOVABLE)
+			|| tried.has(node.id)) continue;
+		if (link.peers.size < maxDirect(link) && holds(uploadFor(link), sharer + bits[1])) {
+			return {node, target: null, invite: true};
+		}
+	}
+	for (const [need, sub] of stuck) {
+		for (const target of nodes.values()) {
+			if (!target.able || target.shaky || target.blocked || target.open || target.by
+				|| target.children < FAN_OUT || sub.inside.has(target.id)
+				|| Math.max(sub.rest, target.level + sub.height) > MAX_DEPTH) continue;
+			const to = pickTarget(target.caps, codec, natural,
+				(target.to ? target.to.accept : STRONG_CODECS) & need.all, text, false);
+			if (!to || !(need.fit & to.codec)) continue;
+			for (const kid of target.kids) {
+				if (kid.by || !(kid.fit & codec) || !(kid.flags & MOVABLE) || tried.has(kid.id)
+					|| kid.id === need.id) continue;
+				const [place] = sentPlaces(room, kid, subtree(kid, nodes));
+				if (place) return {node: kid, target: place.target};
+			}
+		}
+	}
+	return null;
+};
+// A viewer that takes the stream as sent and gets a conversion (it watches through one that is
+// fed one), or no full layer at all (it watches through a direct viewer the sharer turns away),
+// moves, with its own viewers, to where the stream comes as sent (`sentPlaces`), once reported
+// for SETTLE_MS and not moved lately, while the layer is wanted in its branch or among those it
+// brings.
+const fitMove = (room, tried) => {
+	const {nodes, seen, moved, now, share} = room;
+	for (const node of nodes.values()) {
+		if (!(node.fit & share.codec) || !(node.by || node.blocked) || !movable(node)
+			|| node.level < 2 || moved.has(node.id) || tried.has(node.id)
+			|| now - seen.get(node.id).since < SETTLE_MS) continue;
+		const sub = subtree(node, nodes);
+		if (!sub.full && !branchNeeds(node.branch)) continue;
+		const [place] = sentPlaces(room, node, sub);
+		if (place) return {node, target: place.target};
+	}
+	return null;
+};
+// Each TREE_MS on the sharer's page, with the room as `balance` read it. Returns `absorb`
+// (whether requests for a plain codec leave the share as it is), `move` (a viewer to move now:
+// {node, target, invite}), `veto` for the other planned moves, `late` (a move for when no other
+// is due: a viewer that would be left without a codec it takes if its branch took the full
+// layer; one that keeps a viewer that takes the stream as sent in a conversion, or a place made
+// for it; one in H.264 that a place would bring a strong codec; then `fitMove`), and `covered`
+// (the ids of those that do not take the stream as sent and have it from a converter).
+// A share with no strong codec has nothing to cover and nothing is absorbed.
+export const planCover = (room) => {
+	const {link, nodes, branches, seen, moved, now} = room;
+	room.sent = !!(link.plan && link.plan.strong);
+	if (!strongPlan(link, now)) {
+		link.needAt = null;
+		link.looseAt = 0;
+		return {absorb: false, move: null, veto: null, late: () => null, covered: []};
+	}
+	const share = room.share = shareOf(link, now), {codec} = share;
+	const list = model(nodes, share);
+	const needAt = link.needAt || (link.needAt = new Map());
+	const tried = link.coverAt || (link.coverAt = new Map());
+	for (const [id, at] of [...tried]) if (now - at >= COVER_RETRY_MS) tried.delete(id);
+	const open = list.filter((node) => node.open);
+	const urgent = open.filter((node) => branchNeeds(node.branch));
+	for (const node of urgent) if (!needAt.has(node.id)) needAt.set(node.id, now);
+	for (const id of [...needAt.keys()]) {
+		if (!urgent.some((node) => node.id === id)) needAt.delete(id);
+	}
+	// A direct viewer asks for a plain codec and no report says who for. While the share's own
+	// plan leaves its strong codec, converters make nothing and pass their viewers' requests on
+	// (convert.js's `absorbs`), so then, and for GRACE_MS after, any viewer in the branch that
+	// does not take the codec explains it.
+	if (!room.sent && !link.plan.plain) link.passedAt = now;
+	const passes = now - (link.passedAt ?? -Infinity) < GRACE_MS;
+	const loose = branches.some((branch) => branch.peer.want >= ASK_PLAIN
+		&& !list.some((node) => node.branch === branch
+			&& (node.open || (passes && !(node.fit & codec)))));
+	link.looseAt = loose ? link.looseAt || now : 0;
+	const places = new Map(), subs = new Map();
+	for (const node of open) {
+		const sub = subtree(node, nodes);
+		subs.set(node.id, sub);
+		const [place] = movable(node) ? coverPlaces(room, node, sub) : [];
+		if (place) places.set(node.id, {node, target: place.target});
+	}
+	const stuck = urgent.filter((node) => !places.has(node.id))
+		.map((node) => [node, subs.get(node.id)]);
+	const makes = stuck.length ? roomMove(room, stuck, tried, true) : null;
+	const making = now - (link.roomAt || -Infinity) < COVER_MS;
+	const way = (node) => {
+		const age = now - needAt.get(node.id), last = tried.get(node.id);
+		return age < GRACE_MS || (age < COVER_MS && (places.has(node.id) || !!makes || making
+			|| (last !== undefined && now - last < COVER_MS)));
+	};
+	const able = list.some((node) => node.able && !node.shaky && !node.blocked);
+	const explained = !loose || now - link.looseAt < GRACE_MS;
+	const absorb = able && explained && (link.absorb ? urgent.every(way) : !urgent.length);
+	let move = null;
+	if (now - (link.coveredAt || -Infinity) >= COVER_GAP_MS) {
+		const first = urgent.filter((node) => places.has(node.id) && !tried.has(node.id))
+			.sort((one, other) => needAt.get(one.id) - needAt.get(other.id))[0];
+		if (first) move = places.get(first.id);
+		else if (makes && !making) {
+			move = makes;
+			link.roomAt = now;
+		}
+		if (move) {
+			link.coveredAt = now;
+			tried.set(move.node.id, now);
+		}
+	}
+	const due = (node) => movable(node) && !tried.has(node.id) && !moved.has(node.id)
+		&& now - seen.get(node.id).since >= SETTLE_MS;
+	const send = (found) => {
+		if (found) tried.set(found.node.id, now);
+		return found;
+	};
+	const late = () => {
+		for (const node of open) {
+			if (!branchNeeds(node.branch) && places.has(node.id) && due(node)) {
+				return send(places.get(node.id));
+			}
+		}
+		// A viewer covered only through one that takes the stream as sent, which gets the
+		// conversion on its account, goes where it keeps nobody from the stream as sent, or a
+		// place is made for it there.
+		const pinned = [];
+		for (const node of list) {
+			const up = node.parent ? nodes.get(node.parent) : null;
+			if (node.fit & codec || node.open || !up || !(up.fit & codec) || !up.by
+				|| !due(node)) continue;
+			const sub = subtree(node, nodes);
+			const place = coverPlaces(room, node, sub).find((found) => !found.borrowed
+				&& !found.downs && found.target !== up);
+			if (place) return send({node, target: place.target});
+			pinned.push([node, sub]);
+		}
+		const made = pinned.length ? roomMove(room, pinned, tried, false) : null;
+		if (made) return send(made);
+		// A viewer in H.264 that takes a strong codec goes where a conversion brings it one,
+		// without anyone else paying for it.
+		for (const node of list) {
+			if (node.fed !== H264 || !node.by || node.open || !(node.all & STRONG_CODECS)
+				|| !due(node)) continue;
+			const [place] = coverPlaces(room, node, subtree(node, nodes));
+			if (place && !place.dull && !place.borrowed && !place.downs) {
+				return send({node, target: place.target});
+			}
+		}
+		return send(fitMove(room, tried));
+	};
+	return {absorb, move, veto: worsens(share), late,
+		covered: list.filter((node) => !(node.fit & codec) && !node.open).map((node) => node.id)};
+};
+// Where the sharer first sends a joiner (or a viewer re-attaching) that does not take the
+// stream as sent, while the share has a strong codec: the id of the best place that covers it
+// (`coverPlaces`), or 0 for none, when it is placed like anyone else and `planCover` takes it
+// from there. `room` is the room as joins.js's `coverView` read it, and `takes` the strong
+// codecs the viewer takes, for one the reports do not list yet.
+export const coverJoin = (room, from, takes) => {
+	const {nodes, deepest} = room, known = nodes.get(from);
+	const node = known || stranger(from, takes);
+	const sub = known ? subtree(known, nodes)
+		: {inside: new Set([from]), height: 1, full: 0, rest: deepest, size: 1};
+	const [place] = coverPlaces(room, node, sub);
+	return place ? place.target.id : 0;
+};

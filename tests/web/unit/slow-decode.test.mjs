@@ -6,15 +6,18 @@
 import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
 
+import {AV1, H264, HEVC} from '../../../web/js/engine/codecs.js';
+import {setCaps} from '../../../web/js/engine/convert.js';
 import {
-	ASK_IF, ASK_PLAIN, ASK_STEPPED, DROPPABLE, FORMS, FULL, KEY, LAYERS, STRONG, links,
+	ASK_AV1, ASK_HEVC, ASK_IF, ASK_PLAIN, ASK_STEPPED, CONVERTS, DROPPABLE, FORMS, FULL, KEY,
+	LAYERS, STRONG, links,
 } from '../../../web/js/engine/state.js';
 import {
 	HELD_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES, WATCHED_GRACE_MS, ask,
-	cannotDecode, configure, declines, decodes, freshLadder, handle, holds, isPlainOnly, judged,
-	lowered, pageFocused, pageWatched, plainWait,
-	request, resetForms, restore, rested, setPlainOnly, slowDecode, smallHeight, watchedFor,
-	watcher,
+	awaits, cannotDecode, configure, declines, decodes, freshLadder, handle, holds, isPlainOnly,
+	judged, lowered, pageFocused, pageWatched, plainWait,
+	request, resetForms, restore, rested, setPlainOnly, slowDecode, smallHeight, takesNow,
+	watchedFor, watcher,
 } from '../../../web/js/engine/watch.js';
 
 const SECOND = 1000, MINUTE = 60000;
@@ -41,6 +44,7 @@ const listed = (link) => {
 afterEach(() => {
 	resetForms();
 	links.clear();
+	setCaps(null);
 });
 
 test('three slow pictures within ten seconds step a strong full layer down to H.264', () => {
@@ -846,6 +850,166 @@ test('a page that plays one strong codec starts at the top, and is barred only w
 	assert.deepEqual([none.form, !!none.strongNo], [2, false]);
 	delete globalThis.VideoDecoder;
 });
+
+// The full layer as a converter sends it (watch.js's `fullVideo`), in family `codec`.
+const convertedIn = (codec, more = {}) => ({strongIn: codec !== H264, convertedIn: true,
+	codec: codec === HEVC ? 'hvc1' : codec === AV1 ? 'av01' : 'avc1',
+	fullVideo: {width: 1920, height: 1080, framerate: 60, kind: 'converted', codec, text: false},
+	...more});
+
+test('a watch says which strong codecs it takes: all it plays, but not after falling behind', () => {
+	// At its best form, every strong codec the page plays.
+	assert.equal(takesNow(watchLink()), AV1 | HEVC);
+	// Behind on AV1, it takes HEVC only where its GPU decodes it: never another strong codec
+	// for the CPU of a computer that could not keep up with one.
+	const link = watchLink();
+	fallBehind(link, 0);
+	assert.deepEqual([link.form, link.slowOn], [2, AV1]);
+	assert.equal(takesNow(link), 0, 'no GPU decoder known');
+	setCaps(null, AV1 | HEVC);
+	assert.equal(takesNow(link), HEVC);
+	setCaps(null, AV1);
+	assert.equal(takesNow(link), 0);
+	// With pictures it may skip, none: strong codecs are never layered.
+	setCaps(null, AV1 | HEVC);
+	assert.equal(takesNow(watchLink({form: 3, slowOn: AV1})), 0);
+	// Back at its best form it takes them all again, and a new fall starts afresh.
+	Object.assign(link, {form: 1, codec: 'hvc1'});
+	assert.equal(takesNow(link), AV1 | HEVC);
+	fallBehind(link, 60000);
+	assert.deepEqual([link.form, link.slowOn, takesNow(link)], [2, HEVC, AV1]);
+	// A watch only barred from its share's codec takes the other the page plays, on the GPU
+	// or not: its computer fell behind on nothing.
+	setCaps(null);
+	cannotDecode('av01');
+	assert.equal(takesNow(watchLink()), HEVC);
+	assert.equal(takesNow(watchLink({form: 2, strongNo: true})), HEVC);
+	// A forwarded watch resting where it is sent the layer all the same takes none, nor does
+	// any watch of a page that plays no strong codec.
+	assert.equal(takesNow(watchLink({form: 0, forwarded: true, strongNo: true})), 0);
+	cannotDecode('hvc1');
+	assert.equal(takesNow(watchLink({form: 2})), 0);
+});
+
+test('a watch behind on a converter\'s strong layer gives that codec up before its form', () => {
+	setCaps(null, AV1 | HEVC);
+	const link = watchLink({caps: LAYERS | FORMS | CONVERTS});
+	let now = fallBehind(link, 0);
+	assert.equal(takesNow(link), HEVC);
+	// A converter sends it HEVC, which it takes: it decodes that at form 2, and waiting for a
+	// plain codec does not rest it.
+	Object.assign(link, convertedIn(HEVC), {plainAt: now});
+	assert.equal(declines(link), false);
+	plainWait(link, now + PLAIN_WAIT_MS);
+	assert.equal(link.form, 2);
+	// Behind on that too: it stays at form 2 and takes no strong codec any more, so its
+	// request brings H.264, and the HEVC still coming is turned away.
+	now = fallBehind(link, now + 20000);
+	assert.deepEqual([link.form, link.slowOn, takesNow(link)], [2, AV1 | HEVC, 0]);
+	assert.deepEqual(link.slowAt, [], 'H.264 starts with a clean count');
+	assert.equal(declines(link), true);
+	// Behind on H.264 as well, it goes on down as ever.
+	Object.assign(link, convertedIn(H264));
+	fallBehind(link, now + 20000);
+	assert.equal(link.form, 3);
+	// A strong layer it did not say it takes (the share's own, still arriving) is no reason to
+	// stay: at form 2 that falls to form 3 as before.
+	const plain = watchLink({form: 2, slowOn: AV1, fullVideo: {codec: AV1, kind: 'strong'}});
+	fallBehind(plain, 0);
+	assert.equal(plain.form, 3);
+});
+
+test('a watch that asked for another codec decodes what still comes only where one is on its '
+	+ 'way', () => {
+	// Forwarded, from a source new enough to convert or pass the request on: it keeps
+	// decoding the strong layer it plays until another codec comes.
+	const strong = {fullVideo: {codec: AV1, kind: 'strong'}};
+	const waiting = watchLink({form: 2, forwarded: true, caps: LAYERS | FORMS | CONVERTS,
+		...strong});
+	assert.deepEqual([awaits(waiting), declines(waiting)], [true, false]);
+	// From the sharer or the relay, or an older source, it lets the layer go as before.
+	assert.equal(declines(watchLink({form: 2, caps: LAYERS | FORMS | CONVERTS, ...strong})), true);
+	assert.equal(declines(watchLink({form: 2, forwarded: true, ...strong})), true);
+	// One whose page cannot play that codec has nothing to decode it with.
+	cannotDecode('av01');
+	assert.deepEqual([awaits(waiting), declines(waiting)], [false, true]);
+});
+
+test('a request says which strong codecs are taken, to a source that converts, never the relay',
+	() => {
+		const sent = [];
+		const out = {readyState: 'open', send: (bytes) => sent.push([...bytes])};
+		const link = watchLink({caps: LAYERS | FORMS | CONVERTS, accepted: true, dc: out});
+		ask(link, true, 0, 0, 1000);
+		assert.deepEqual(sent.at(-1), [2, 5, 0, 1 | ASK_AV1 | ASK_HEVC]);
+		// For a viewer below that asks for a plain codec and takes only HEVC (direct.js's
+		// `takenBelow`): what both take.
+		ask(link, true, ASK_PLAIN, ASK_PLAIN, 3000, HEVC);
+		assert.deepEqual(sent.at(-1), [2, 5, 0, ASK_PLAIN | ASK_HEVC]);
+		ask(link, true, ASK_PLAIN, ASK_PLAIN, 5000, 0);
+		assert.deepEqual(sent.at(-1), [2, 5, 0, ASK_PLAIN]);
+		// Its own form: behind on AV1 with no GPU decoder for HEVC, it takes neither.
+		link.form = 2;
+		link.slowOn = AV1;
+		ask(link, true, 0, 0, 7000);
+		assert.deepEqual(sent.at(-1), [2, 5, 0, ASK_PLAIN]);
+		// A source that does not read the bits, and the relay, get the form alone.
+		const old = watchLink({accepted: true, dc: out});
+		ask(old, true, 0, 0, 1000);
+		assert.deepEqual(sent.at(-1), [2, 5, 0, 1]);
+		const relayed = watchLink({caps: LAYERS | FORMS | CONVERTS, accepted: true,
+			ws: {readyState: 1, send: (bytes) => sent.push([...bytes])}});
+		ask(relayed, true, 0, 0, 1000);
+		assert.deepEqual(sent.at(-1), [2, 5, 0, 1]);
+	});
+
+test('a converted layer leaves a bar where it is, and tells the viewer what it was made from',
+	async () => {
+		// A browser with HEVC and no AV1, watching a share in AV1.
+		cannotDecode('av01');
+		globalThis.VideoDecoder = class {
+			static async isConfigSupported(config) {
+				return {supported: !config.codec.startsWith('av01')};
+			}
+
+			configure() { this.state = 'configured'; }
+
+			close() { this.state = 'closed'; }
+		};
+		const body = (video) => new TextEncoder().encode(JSON.stringify({video: {width: 1920,
+			height: 1080, framerate: 60, ...video}, audio: null, epoch: 0}));
+		const link = listed(watchLink({fullScreen: true, layer: 0, codec: 'avc1', strongIn: false,
+			forwarded: true, caps: LAYERS | FORMS | CONVERTS, queue: [], sounds: [],
+			audioKey: '', stash: [null, null]}));
+		configure(link, body({codec: 'av01.0.09M.08', hint: 'text'}), 1, STRONG);
+		assert.deepEqual([link.form, link.strongNo, link.layer], [2, true, 0]);
+		assert.deepEqual(link.fullVideo, {width: 1920, height: 1080, framerate: 60, kind: 'strong',
+			codec: AV1, text: true});
+		assert.equal(takesNow(link), HEVC);
+		// A converter makes HEVC of it: the watch plays that at form 2, still barred from the
+		// share's own codec, and its page says what it gets and why.
+		await configure(link, body({codec: 'hvc1.1.6.L123.B0', converted: true, from: 'av01'}), 1,
+			STRONG);
+		assert.deepEqual([link.form, link.strongNo, link.layer, link.codec, link.convertedFor],
+			[2, true, 1, 'hvc1', 'av01']);
+		assert.equal(link.fullVideo.kind, 'converted');
+		assert.deepEqual(lowered(link), {what: 'converted', cause: 'browser', codec: 'av01',
+			to: 'hvc1'});
+		// H.264 from a converter says the same of itself.
+		await configure(link, body({codec: 'avc1.64002a', converted: true, from: 'av01'}), 1);
+		assert.deepEqual(lowered(link), {what: 'converted', cause: 'browser', codec: 'av01',
+			to: 'avc1'});
+		// The share itself moving to HEVC lifts the bar.
+		await configure(link, body({codec: 'hvc1.1.6.L123.B0'}), 1, STRONG);
+		assert.deepEqual([link.form, link.strongNo, link.convertedFor], [1, false, '']);
+		assert.equal(lowered(link), null);
+		// A computer that fell behind is told so, with the codec an HEVC share was made from.
+		const slow = watchLink({fullScreen: true, form: 2, ...convertedIn(H264),
+			convertedFor: 'hvc1'});
+		assert.deepEqual(lowered(slow), {what: 'converted', cause: 'behind', codec: 'hvc1',
+			to: 'avc1'});
+		delete globalThis.VideoDecoder;
+	});
 
 test('at half the frame rate droppable pictures are skipped before decoding', () => {
 	const decoded = [];

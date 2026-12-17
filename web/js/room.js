@@ -97,6 +97,13 @@ export class Room {
 			get mediaUrl() { return self.mediaUrl; },
 			// Whether every watch of this page is an end of the relay tree: read each tick.
 			get bandwidthSaver() { return settings.get('bandwidthSaver'); },
+			// The members here whose browsers cannot play AV1 (their join said `no_av1`), and
+			// those that cannot play HEVC (`no_hevc`), by id: a screen share places them where
+			// another viewer converts it for them.
+			noAv1: () => this.others().filter((member) => !member.away && member.no_av1)
+				.map((member) => member.id),
+			noHevc: () => this.others().filter((member) => !member.away && member.no_hevc)
+				.map((member) => member.id),
 			requestTicket: (sharer, kind, role) =>
 				this.net.send({type: 'media_ticket', sharer, kind, role}),
 			signal: (sharer, kind, to, signal, payload) =>
@@ -139,22 +146,32 @@ export class Room {
 		return !!(this.plainCodec === 'HEVC' ? member.no_hevc : member.no_av1);
 	}
 
+	// The ids of the viewers another viewer's computer converts this page's screen for (the
+	// share's `covered`, engine/cover.js): they are not why it goes out in H.264.
+	get covered() {
+		const screen = this.streams && this.streams.shares.get('screen');
+		const quality = screen && screen.stats && screen.stats.quality;
+		return (quality && quality.covered) || [];
+	}
+
 	// The names of the other members here whose browsers cannot play this page's stronger
-	// codec, in roster order: whom the badge's note names.
+	// codec, in roster order, leaving out those `covered`: whom the badge's note names.
 	get plainFor() {
-		return this.others().filter((member) => !member.away && this.cannotPlay(member))
-			.map((member) => member.name);
+		const covered = this.covered;
+		return this.others().filter((member) => !member.away && this.cannotPlay(member)
+			&& !covered.includes(member.id)).map((member) => member.name);
 	}
 
 	// The names of the other members here whose computers said lately that they cannot keep up
 	// with that codec (a screen share's `behind`, streams.js), in roster order, leaving out
-	// those `plainFor` names: the badge's note names them apart.
+	// those `plainFor` names and those `covered`: the badge's note names them apart.
 	get behindFor() {
 		const screen = this.streams && this.streams.shares.get('screen');
 		if (!screen) return [];
-		const behind = screen.behindNow();
+		const behind = screen.behindNow(), covered = this.covered;
 		return this.others().filter((member) => !member.away && !this.cannotPlay(member)
-			&& behind.includes(member.id)).map((member) => member.name);
+			&& behind.includes(member.id) && !covered.includes(member.id))
+			.map((member) => member.name);
 	}
 
 	others() {

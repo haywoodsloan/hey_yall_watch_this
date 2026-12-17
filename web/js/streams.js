@@ -685,6 +685,8 @@ export class Share {
 				: this.auto.tick(delta, this.choice, this.stats);
 			const options = {tree: !this.voice, quality, choice: this.choice};
 			if (!this.voice) options.strong = this.strong;
+			if (!this.voice && this.env.noAv1) options.plain = this.env.noAv1();
+			if (!this.voice && this.env.noHevc) options.noHevc = this.env.noHevc();
 			this.stats = engine.tick(this.link, options);
 			engine.mute(this.link, this.muted);
 		}

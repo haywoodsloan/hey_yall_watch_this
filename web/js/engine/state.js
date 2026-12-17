@@ -21,12 +21,21 @@ export const AAD_BITS = KEY | FULL;
 // A source's capabilities in ACCEPTED: LAYERS, it sends the full layer; FORMS, it takes the
 // ASK_PLAIN and ASK_STEPPED requests.
 export const LAYERS = 1, FORMS = 16;
+// CONVERTS: a source that reads the wide reports of direct.js (TREE_WIDE), which say which
+// codecs each viewer takes the full layer in and who can convert it (convert.js), and the
+// ASK_AV1 and ASK_HEVC bits of a request. Only another page offers it, never the relay.
+export const CONVERTS = 32;
 // A viewer's LAYER requests: the world layer, the full layer as sent, the full layer only in a
 // codec every browser decodes, and that with pictures it may drop. To a forwarder, whose viewers
 // get whatever layer it receives, ASK_IF with ASK_PLAIN or ASK_STEPPED names the form a viewer
 // takes the full layer in without asking for the layer: it is never sent to a sharer or the
 // relay.
 export const ASK_WORLD = 0, ASK_FULL = 1, ASK_PLAIN = 2, ASK_STEPPED = 3, ASK_IF = 4;
+// To a source that offers CONVERTS, a request also says which strong codecs the viewer and
+// everyone it passes the stream on to take now (decode and keep up with): ASK_AV1 and ASK_HEVC,
+// codecs.js's family bits moved up ASK_TAKES. With ASK_PLAIN they are what the layer may come
+// in besides H.264; a request without them means what it always did. Never sent to the relay.
+export const ASK_TAKES = 3, ASK_AV1 = 8, ASK_HEVC = 16;
 // Decoded frames wait out the sound's lead, or in step the room's delay of up to 0.5 s
 // (sync.js's SYNC_MAX_MS): 15 frames at 30 a second, 30 at 60, so the queues hold more.
 export const LEAD = 0.3, TRIM = 0.005, BAND = 0.08, QUEUE = 16, FULL_QUEUE = 32, ASK_MS = 300;

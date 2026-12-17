@@ -1,11 +1,31 @@
 // Where a sharer sends a viewer that offers: itself, forwarders, a wait, or the relay.
 // Ported from Untitled Friends Game (scripts/media/web_media_joins.gd).
 
-import {NOMINAL, holds, sharerBits, uploadFor, uploadOf} from './capacity.js';
+import {NOMINAL, entryUpload, holds, sharerBits, uploadFor} from './capacity.js';
+import {STRONG_CODECS} from './codecs.js';
+import {coverJoin, model, shareOf, strongPlan} from './cover.js';
 import {
 	CONNECT_MS, FAN_OUT, MAX_DEPTH, MAX_VIA, OWN_FULL, REJOIN_MS, SIGNALS, SLOW_MS, STAY_MS, TAKES,
-	WAIT_MS, WEAK, claim, layerBits, maxDirect, pendingAt, serving, sharerFanOut, weak,
+	WAIT_MS, WEAK, claim, layerBits, maxDirect, pendingAt, serving, sharerFanOut, survey, weak,
 } from './direct.js';
+
+// The room as cover.js reads it (`model`), for placing a viewer while the share has a strong
+// codec; null while it has none, when nobody needs covering.
+export const coverView = (link, now) => {
+	if (!strongPlan(link, now)) return null;
+	const view = survey(link, now), bits = layerBits(link), share = shareOf(link, now);
+	model(view.nodes, share);
+	const parents = new Map([...view.nodes.values()].map((node) => [node.id, node.parent]));
+	return Object.assign(view, {link, bits, sharer: sharerBits(link, bits), now, parents, share,
+		sent: !!link.plan.strong});
+};
+// The strong codecs the viewer `from` takes the full layer in, as far as the sharer knows: what
+// its reports said within STAY_MS (direct.js's `balance`), else every one but those the room's
+// list says its browser cannot decode.
+export const joinTakes = (link, from) => {
+	const last = link.tookSeen && link.tookSeen.get(from);
+	return last ? last.takes : STRONG_CODECS & ~((link.cannot && link.cannot.get(from)) || 0);
+};
 
 // The forwarders a sharer names for a viewer, from its direct viewers' reports, ranked as the
 // balance spec ranks the tree each makes: the fewest levels (counting the subtree a
@@ -22,12 +42,21 @@ import {
 // A strict call (with a slot to `spare`) names only reported forwarders with room down to
 // MAX_DEPTH whose bucket holds the viewer too; `route` places the viewer elsewhere only when
 // there are none.
+// While the share has a strong codec (cover.js), a viewer that does not take it is named the
+// place that covers it first (`coverJoin`), and for any other a forwarder where the stream
+// comes as sent ranks before one where it does not (`away`: it is fed a conversion, or watches
+// through a direct viewer the sharer turns away), and, after the layer, one that is no
+// converter before one that is (`kept`), so a converter's places stay free for the viewers
+// that need them.
 export const forwarders = (link, from, spare) => {
 	const now = performance.now();
 	if (!link.named) {
 		link.named = new Map();
 		link.namings = 0;
 	}
+	const view = coverView(link, now), takes = joinTakes(link, from);
+	const plain = !!view && !(takes & view.share.codec);
+	const cover = plain ? coverJoin(view, from, takes) : 0;
 	const depth = new Map(), blocked = new Set(), mine = new Set(), found = [];
 	const parents = new Map();
 	for (const peer of serving(link)) {
@@ -38,7 +67,8 @@ export const forwarders = (link, from, spare) => {
 	let deepest = 0, top = 0, carried = 1, layer = 0;
 	for (const peer of serving(link)) {
 		const branch = peer.want ? 1 : 0, told = !!peer.tree;
-		for (const [id, parent, children, flags] of peer.tree || [[peer.id, 0, 0, TAKES]]) {
+		for (const entry of peer.tree || [[peer.id, 0, 0, TAKES]]) {
+			const [id, parent, children, flags] = entry;
 			if (depth.has(id) || (parent && !depth.has(parent))) continue;
 			const level = parent ? depth.get(parent) + 1 : 1;
 			depth.set(id, level);
@@ -56,8 +86,11 @@ export const forwarders = (link, from, spare) => {
 			}
 			if (level >= MAX_DEPTH || !(flags & TAKES)) continue;
 			const named = link.named.get(id), load = children + pendingAt(link, id, now, parents);
+			const seen = view && !plain ? view.nodes.get(id) : null;
 			found.push({id, level, load, full: load >= FAN_OUT ? 1 : 0, told,
-				order: named ? named.order : 0, branch, up: uploadOf(flags)});
+				order: named ? named.order : 0, branch, up: entryUpload(entry),
+				away: seen && (seen.by || seen.blocked || seen.open) ? 1 : 0,
+				kept: seen && seen.able ? 1 : 0});
 		}
 	}
 	for (const id of [...link.named.keys()]) if (!depth.has(id)) link.named.delete(id);
@@ -70,10 +103,11 @@ export const forwarders = (link, from, spare) => {
 	}
 	const ranked = spare ? found.filter((entry) => entry.told && !entry.full && entry.fits
 		&& entry.levels <= MAX_DEPTH) : found;
-	ranked.sort((one, other) => one.full - other.full || one.levels - other.levels
-		|| one.other - other.other || one.level - other.level || one.share - other.share
-		|| one.order - other.order);
-	const via = ranked.slice(0, MAX_VIA).map((entry) => entry.id);
+	ranked.sort((one, other) => one.full - other.full || one.away - other.away
+		|| one.levels - other.levels || one.other - other.other || one.kept - other.kept
+		|| one.level - other.level || one.share - other.share || one.order - other.order);
+	const rest = ranked.map((entry) => entry.id).filter((id) => id !== cover);
+	const via = (cover ? [cover, ...rest] : rest).slice(0, MAX_VIA);
 	if (via.length) claim(link, via[0], from, now);
 	return via;
 };
@@ -108,7 +142,8 @@ export const soon = (link, from) => {
 	return false;
 };
 // Where the sharer sends an ask `waited` ms old: to a
-// free direct slot below SHARER_FAN_OUT its measured upload holds (`holds`); else to forwarders
+// free direct slot below SHARER_FAN_OUT its measured upload holds (`holds`), unless the viewer
+// does not take the share's strong codec and a place covers it (`forwarders`); else to forwarders
 // (`forwarders`: with a slot to spare up to MAX_DIRECT, only reported ones with room); else,
 // while one may soon take it (`soon`), nowhere yet, for up to WAIT_MS (REJOIN_MS for a viewer
 // re-attaching); then, only as a last resort, to that spare slot, else to the relay. A viewer
@@ -128,7 +163,11 @@ export const route = (link, from, waited, back, blind) => {
 		return back && held < SIGNALS ? 'wait' : 'relay';
 	}
 	if (back && link.peers.size > sharerFanOut(link)) return held < SIGNALS ? 'wait' : 'relay';
-	if (spare && link.peers.size < sharerFanOut(link)) return 'direct';
+	// A viewer that does not take the share's strong codec goes where a converter covers it,
+	// ahead of a slot of the sharer's own, which would send it the layer as sent.
+	const view = coverView(link, now), takes = joinTakes(link, from);
+	const covered = !!view && !(takes & view.share.codec) && !!coverJoin(view, from, takes);
+	if (spare && link.peers.size < sharerFanOut(link) && !covered) return 'direct';
 	const via = forwarders(link, from, spare || back);
 	if (via.length) return via;
 	if (back) return held < SIGNALS ? 'wait' : 'relay';

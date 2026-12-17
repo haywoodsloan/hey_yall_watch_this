@@ -1,0 +1,407 @@
+// Converting: a watch that re-encodes the strong full layer it is sent (AV1 or HEVC) for the
+// viewers it serves that cannot take it so: in H.264, which every browser decodes, or in the
+// other strong codec where every one of them takes that. They pass it on to their own viewers
+// like any stream, so a room with browsers that cannot decode the share's codec, or computers
+// that cannot keep up with it, keeps that codec for everyone else: without a converter, one
+// such viewer makes the sharer send H.264 to the whole room at about twice the bits
+// (encoder.worker.js's holds), which is still what happens when no converter is there.
+//
+// Only a GPU converts. A page offers to (`offers`, in its reports: direct.js's wide entries)
+// what the browser lists its GPU for (`probe`, asked once with `prefer-hardware`): the strong
+// families it decodes, and for each family the rungs it encodes. The converter's encoder is
+// configured with `prefer-hardware` too: it then fails rather than fall back to the browser's
+// software encoder, so nobody's CPU is put to work for someone else's picture. (A share's own
+// encoders are never given a preference: there the software fallback is wanted.) A page
+// converts one stream at a time, never as a leaf (the bandwidth saver), and only while its own
+// watch decodes the stream at its best form.
+//
+// The pictures come from the watch's own decoder (watch.js hands each decoded full-layer frame
+// to `convertFrame`), so a converter decodes once for its screen and its viewers. Each keeps
+// the stamp its sharer gave it, so the converted stream plays in step with the rest of the
+// room. What is encoded is sealed under the room's key the sharer seals with now, cut into
+// messages like the sharer's worker's, and handed to direct.js's `fanout` as the link's third
+// layer (CONVERTED), which only the viewers that need it are moved onto (`needs`).
+//
+// What it makes is codecs.js's `pickTarget`: the rung the picture belongs to, or the next rung
+// down the GPU is listed for, never scaling a picture up, in the codec with the fewest bits
+// that every viewer it converts for says it takes (their requests' ASK_AV1 and ASK_HEVC:
+// `peer.takes`), at that rung's bits for the codec. A viewer that needs pictures it may skip
+// gets H.264 with two temporal layers, and so does everyone converted with it. A share nothing
+// worth it can be made of is left to the sharer's own H.264. A change that costs a viewer
+// nothing it has (a better codec once the one that kept it from it left) waits HOLD_MS; any
+// other is made at once.
+// A converter that cannot keep up (its encoder's queue backs up, its decoder falls behind, or
+// the encoder fails) stops offering for a while, twice as long each time up to MAX_BROKEN_MS;
+// its viewers' requests then climb the tree as before, and the sharer's page finds them another
+// converter or sends the room H.264 (cover.js).
+
+import {
+	AV1, H264, HEVC, STRONG_CODECS, familyOfBit, naturalRung, pickTarget, targetBits,
+} from './codecs.js';
+import {SOUND_BITS, clearLayer, fanout, serving} from './direct.js';
+import {RUNGS, highOf} from './ladder.js';
+import {
+	AAD_BITS, ASK_PLAIN, ASK_STEPPED, CONFIG, DROPPABLE, END, FULL, KEY, START, STRONG, VIDEO, WIRE,
+	fitted, links, supported,
+} from './state.js';
+import {lagging} from './timing.js';
+import {isPlainOnly} from './watch.js';
+
+// The slot in a watch's `layers` for what it converts, beside the world layer (0) and the full
+// layer as its source sends it (1).
+export const CONVERTED = 2;
+// A converter runs on for HOLD_MS after its last viewer stopped asking, and encodes with two
+// temporal layers that long after the last asked for the stream stepped, as the sharer's worker
+// holds its plans (FORM_HOLD_MS).
+export const HOLD_MS = 10000;
+// SLOW_TIMES pictures within SLOW_MS that the encoder's queue had no room for, or that the
+// decoder fell behind on, are a converter that cannot keep up.
+export const SLOW_TIMES = 5, SLOW_MS = 10000, BROKEN_MS = 60000, MAX_BROKEN_MS = 480000;
+// A converted chunk goes out in messages of at most MAX bytes, as the sharer's worker's do.
+const MAX = 16384;
+// A test lets the browser's software coders convert (`__hywtMediaConvert = true`), or keeps a
+// page from ever offering (`false`).
+const FORCED = globalThis.__hywtMediaConvert;
+const hard = FORCED === true ? {} : {hardwareAcceleration: 'prefer-hardware'};
+// What this page's GPU converts (codecs.js's `caps`: {dec, enc}): null until `probe` has asked,
+// and for good where it cannot. `decoding` is the strong families its GPU decodes, whether or
+// not it converts: what a watch that fell behind on one of them may still take of another
+// (watch.js's `takesNow`).
+let caps = null, probing = null, gens = 0, decoding = 0;
+
+const able = async (coder, config) => {
+	try {
+		return !!(await coder.isConfigSupported(Object.assign({}, config, hard))).supported;
+	} catch (e) {
+		return false;
+	}
+};
+// A rung's codec strings in a family, as a converter tries them. H.264: High, which a GPU keeps
+// a moving picture sharper in, then the rung's own Constrained Baseline.
+const codecsOf = (family, rung) => {
+	if (family === AV1) return rung.av1 ? [rung.av1] : [];
+	if (family === HEVC) return rung.hevc ? [rung.hevc] : [];
+	const plain = rung.codecs.find((name) => name.startsWith('avc1'));
+	return plain ? [highOf(plain), plain].filter(Boolean) : [];
+};
+// An encoder's configuration for rung `at` in a family: its parameter sets in band (annexb), so
+// a viewer's decoder needs no description; two temporal layers only ever in H.264.
+const encodeConfig = (family, codec, width, height, at, layers) => {
+	const rung = RUNGS[at];
+	const config = {codec, width, height, bitrate: targetBits({codec: family, rung: at}),
+		framerate: rung.framerate, latencyMode: 'realtime'};
+	if (family === H264) config.avc = {format: 'annexb'};
+	if (family === HEVC) config.hevc = {format: 'annexb'};
+	if (family === H264 && layers === 2) config.scalabilityMode = 'L1T2';
+	return config;
+};
+const measure = async () => {
+	if (FORCED === false || !supported || typeof VideoEncoder.isConfigSupported !== 'function'
+		|| typeof VideoDecoder.isConfigSupported !== 'function') return null;
+	// The largest picture a share sends: a GPU that decodes it decodes every smaller one.
+	const top = RUNGS[0];
+	let dec = 0;
+	for (const family of [AV1, HEVC]) {
+		const [codec] = codecsOf(family, top);
+		if (codec && await able(VideoDecoder, {codec, codedWidth: top.width,
+			codedHeight: top.height})) dec |= family;
+	}
+	decoding = dec;
+	if (!dec) return null;
+	const enc = {[AV1]: 0, [HEVC]: 0, [H264]: 0};
+	for (const family of [H264, HEVC, AV1]) {
+		for (let at = 0; at < RUNGS.length; at++) {
+			const rung = RUNGS[at];
+			for (const codec of codecsOf(family, rung)) {
+				if (await able(VideoEncoder, encodeConfig(family, codec, rung.width, rung.height,
+					at, 1))) {
+					enc[family] |= 1 << at;
+					break;
+				}
+			}
+		}
+	}
+	return enc[AV1] || enc[HEVC] || enc[H264] ? {dec, enc} : null;
+};
+// Asks the browser once what this page's GPU converts; the answer is `pageCaps` from then on.
+export const probe = () => {
+	if (!probing) {
+		probing = measure().then((found) => {
+			caps = found;
+			return found;
+		}, () => null);
+	}
+	return probing;
+};
+export const pageCaps = () => caps;
+export const gpuDecodes = () => decoding;
+// For tests: the page as if `probe` had answered `value` ({dec, enc}, or null for a page that
+// converts nothing), its GPU decoding `decoded`.
+export const setCaps = (value, decoded = value ? value.dec : 0) => {
+	caps = value ? {dec: value.dec & STRONG_CODECS, enc: Object.assign({[AV1]: 0, [HEVC]: 0,
+		[H264]: 0}, value.enc)} : null;
+	decoding = decoded & STRONG_CODECS;
+	probing = Promise.resolve(caps);
+};
+// Whether a viewer takes the full layer only in a plain codec, or in a strong one it names: its
+// request (asked, or named with ASK_IF) is for one.
+export const wantsPlain = (peer) => Math.max(peer.asked || 0, peer.named || 0) >= ASK_PLAIN;
+const wantsStepped = (peer) => Math.max(peer.asked || 0, peer.named || 0) === ASK_STEPPED;
+// What this watch offers to convert now (its report's `caps`): the page's, while the watch is
+// live on a source it hears, takes viewers, decodes the stream at its best form, is not reached
+// late (`lagging`), has not lately failed to keep up, and no other watch of the page converts.
+// null otherwise.
+export const offers = (link, now = performance.now()) => {
+	if (!caps || link.role !== 'watch' || !link.direct || !link.tree || link.leaf || link.voice
+		|| link.state !== 'live' || link.form !== 1 || link.fullRefused || isPlainOnly()
+		|| lagging(link)) return null;
+	if (link.convBroken && now < link.convBroken.until) return null;
+	for (const other of links.values()) if (other !== link && other.conv) return null;
+	return caps;
+};
+// Whether `peer` needs this watch's full layer converted: its request is for a plain codec,
+// and does not say it takes the family the layer is in (watch.js's `fullVideo`).
+export const needs = (link, peer) => wantsPlain(peer)
+	&& !((peer.takes || 0) & (link.fullVideo ? link.fullVideo.codec : 0));
+// The strong full layer this watch decodes now, as its configuration said it (watch.js's
+// `fullVideo`: {width, height, framerate, kind, codec, text}), or null while it gets anything
+// else.
+const sourceOf = (link) => (link.layer === 1 && link.upstream === 1 && link.layers[1].strong
+	&& link.fullVideo && link.fullVideo.kind === 'strong' ? link.fullVideo : null);
+// What this watch would make of `source` for the viewers that need it converted now: {codec,
+// rung} (`pickTarget`), or null. With nobody needing it yet, what it would make for a viewer
+// that takes anything.
+const targetFor = (link, source, now, stepped) => {
+	const asking = serving(link).filter((peer) => needs(link, peer));
+	const accept = asking.reduce((set, peer) => set & (peer.takes || 0), STRONG_CODECS);
+	return pickTarget(offers(link, now), source.codec,
+		naturalRung(source.width, source.height, source.framerate), accept, !!source.text,
+		stepped || asking.some(wantsStepped));
+};
+// Whether this watch answers its viewers' requests for a plain codec itself, instead of passing
+// them up the tree (direct.js's `wantsFull` and `namedBelow`): it offers, and the full layer is
+// one it makes something of for them, or would once the sharer sends it strong again ('held':
+// the sharer's fallback to H.264 ends only when nobody asks it for a plain codec any more), or
+// is not known yet (it gets the world layer). H.264 by the sharer's own plan, or a layer
+// already converted above, needs no converting: those requests pass, and cost nobody anything.
+export const absorbs = (link, now = performance.now()) => {
+	if (!offers(link, now)) return false;
+	const full = link.fullVideo;
+	if (!full) return true;
+	return full.kind !== 'plain' && full.kind !== 'converted' && !!targetFor(link, full, now);
+};
+// Whether `peer` is served this watch's converted layer rather than what its source sends.
+export const converted = (link, peer) => !!link.conv && link.conv.state === 'ready'
+	&& link.upstream === 1 && link.layers[1].strong && needs(link, peer);
+// The converted layer's bits a second with its sound, 0 while nothing is converted.
+export const convertBits = (link) => (link.conv && link.conv.state === 'ready'
+	? link.conv.bitrate + SOUND_BITS : 0);
+const closeCoder = (coder) => {
+	if (coder && coder.state !== 'closed') {
+		try { coder.close(); } catch (e) { /* already closed */ }
+	}
+};
+// Ends a watch's conversion: its viewers go back to the layer its source sends at that layer's
+// next keyframe (direct.js's `switchPeer`).
+export const stopConvert = (link) => {
+	const conv = link.conv;
+	if (!conv) return;
+	link.conv = null;
+	closeCoder(conv.encoder);
+	if (link.layers && link.layers[CONVERTED]) {
+		clearLayer(link.layers[CONVERTED]);
+		link.layers[CONVERTED].config = null;
+	}
+};
+// The converter could not keep up, or its encoder failed: it stops, and offers again only after
+// a wait that doubles each time.
+const broke = (link, now = performance.now()) => {
+	const wait = link.convBroken ? Math.min(link.convBroken.wait * 2, MAX_BROKEN_MS) : BROKEN_MS;
+	link.convBroken = {until: now + wait, wait};
+	stopConvert(link);
+};
+// Counts a picture the converter had no room or time for at `now`; too many stop it.
+export const convertSlow = (link, now = performance.now()) => {
+	const conv = link.conv;
+	if (!conv) return;
+	conv.slowAt = conv.slowAt.filter((at) => now - at < SLOW_MS);
+	conv.slowAt.push(now);
+	conv.slow++;
+	if (conv.slowAt.length >= SLOW_TIMES) broke(link, now);
+};
+// Seals `plain` under key `id` and hands it to the viewers as one chunk of the converted layer.
+const post = (link, conv, id, kind, flags, plain) => {
+	const aad = new Uint8Array([WIRE, kind, flags & AAD_BITS]);
+	conv.chain = conv.chain.then(() => link.kit.seal(id, aad, plain)).then((body) => {
+		if (!body || link.conv !== conv || links.get(link.id) !== link) return;
+		let offset = 0;
+		do {
+			const length = Math.min(MAX - 3, body.length - offset);
+			const out = new Uint8Array(3 + length);
+			out[0] = WIRE;
+			out[1] = kind;
+			out[2] = (flags & (FULL | STRONG | DROPPABLE))
+				| (offset === 0 ? START | (flags & KEY) : 0)
+				| (offset + length >= body.length ? END : 0);
+			out.set(body.subarray(offset, offset + length), 3);
+			fanout(link, out, CONVERTED);
+			offset += length;
+		} while (offset < body.length);
+	}, () => { /* the next chunk */ });
+};
+// The converted layer's configuration: its video, marked `converted` with the family it was
+// made `from` (and STRONG where it is AV1 or HEVC, so a page that cannot decode it says so as
+// for a share's own), with the sound and clock of the stream it was made from, which its
+// viewers keep hearing as the sharer sent it.
+const announce = (link, conv, id) => {
+	const video = {codec: conv.name, width: conv.width, height: conv.height,
+		framerate: conv.framerate, converted: true, from: familyOfBit(conv.from)};
+	if (conv.layers === 2) video.layers = 2;
+	let audio = null;
+	try {
+		audio = JSON.parse(link.audioKey || 'null');
+	} catch (e) { /* no sound */ }
+	const epoch = typeof link.epoch === 'number' ? link.epoch : null;
+	post(link, conv, id, CONFIG, FULL | (conv.codec === H264 ? 0 : STRONG),
+		new TextEncoder().encode(JSON.stringify({video, audio, epoch})));
+};
+const encoded = (link, conv, chunk, metadata) => {
+	if (link.conv !== conv || links.get(link.id) !== link) return;
+	// The key the sharer seals with now, as the last body this watch opened says.
+	const id = link.sealWith || 0;
+	if (!id) return;
+	const key = chunk.type === 'key';
+	if (id !== conv.sealed) {
+		conv.sealed = id;
+		announce(link, conv, id);
+		if (!key) conv.wantKey = true;
+	}
+	const svc = metadata && metadata.svc;
+	const droppable = conv.layers === 2 && !key && !!svc && svc.temporalLayerId > 0;
+	const plain = new Uint8Array(8 + chunk.byteLength);
+	new DataView(plain.buffer).setFloat64(0, chunk.timestamp, true);
+	chunk.copyTo(plain.subarray(8));
+	conv.made++;
+	post(link, conv, id, VIDEO, FULL | (key ? KEY : 0) | (droppable ? DROPPABLE : 0), plain);
+};
+const setup = async (link, conv) => {
+	let encoder = null, name = '';
+	for (const layers of conv.layers === 2 ? [2, 1] : [1]) {
+		for (const codec of codecsOf(conv.codec, RUNGS[conv.rung])) {
+			const config = Object.assign(encodeConfig(conv.codec, codec, conv.width, conv.height,
+				conv.rung, layers), hard);
+			try {
+				if (!(await VideoEncoder.isConfigSupported(config)).supported) continue;
+				if (link.conv !== conv) return;
+				encoder = new VideoEncoder({
+					output: (chunk, metadata) => encoded(link, conv, chunk, metadata),
+					error: () => { if (link.conv === conv) broke(link); },
+				});
+				encoder.configure(config);
+				name = codec;
+				conv.layers = layers;
+				break;
+			} catch (e) {
+				closeCoder(encoder);
+				encoder = null;
+			}
+		}
+		if (encoder) break;
+	}
+	if (link.conv !== conv) return closeCoder(encoder);
+	if (!encoder) return broke(link);
+	Object.assign(conv, {encoder, name, state: 'ready'});
+};
+const sourceKey = (source) => `${source.codec}:${source.width}x${source.height}@${source.framerate}`;
+const start = (link, source, to, layers, now) => {
+	const rung = RUNGS[to.rung];
+	const [width, height] = fitted(source.width, source.height, rung.width, rung.height);
+	const conv = {gen: ++gens, state: 'setting', encoder: null, name: '', codec: to.codec,
+		from: source.codec, rung: to.rung, width, height, framerate: rung.framerate,
+		bitrate: targetBits(to),
+		layers: to.codec === H264 ? layers : 1, source: sourceKey(source),
+		// A rung slower than the pictures come is paced on their stamps.
+		gap: rung.framerate < source.framerate ? 1000 / rung.framerate : 0, next: -Infinity,
+		wantKey: true, sinceKey: 0, keyEvery: rung.framerate * 2, sealed: 0,
+		chain: Promise.resolve(), neededAt: now, viewers: 0, keyedAt: -Infinity, slowAt: [],
+		slow: 0, fed: 0, made: 0, betterAt: 0};
+	link.conv = conv;
+	setup(link, conv);
+};
+// Paces a rung slower than its source on the pictures' own stamps (ms), as the sharer's worker
+// paces a layer: on average one picture a gap, one up to a quarter gap early still on time.
+const paced = (conv, at) => {
+	let next = conv.next;
+	if (at < next - 2 * conv.gap) next = -Infinity;
+	if (at < next - conv.gap / 4) return false;
+	conv.next = (at - next > conv.gap ? at : next) + conv.gap;
+	return true;
+};
+// A full-layer picture this watch decoded, for its converter while one runs. The frame is the
+// watch's to close: an encoder keeps what it needs of a frame it was given.
+export const convertFrame = (link, frame, now = performance.now()) => {
+	const conv = link.conv;
+	if (!conv || conv.state !== 'ready' || !conv.encoder || conv.encoder.state !== 'configured') {
+		return;
+	}
+	if (conv.gap && !paced(conv, frame.timestamp / 1000)) return;
+	if (conv.encoder.encodeQueueSize > 2) return convertSlow(link, now);
+	const key = conv.wantKey || ++conv.sinceKey >= conv.keyEvery;
+	if (key) {
+		conv.sinceKey = 0;
+		conv.wantKey = false;
+	}
+	try {
+		conv.encoder.encode(frame, {keyFrame: key});
+		conv.fed++;
+	} catch (e) {
+		broke(link, now);
+	}
+};
+// Whether a watch must decode the full layer whatever its own page shows: it converts it.
+export const converting = (link) => !!link.conv;
+// Each tick: a watch starts converting once a viewer it serves needs the strong full layer it
+// decodes converted, starts over when the picture, or what it should make of it (codec, rung or
+// layering), changes, gives a new viewer a keyframe to start at (at most one a second), and
+// stops HOLD_MS after the last such viewer, or at once when it may no longer convert.
+export const convertTick = (link, now = performance.now()) => {
+	if (link.role !== 'watch' || !link.direct || !link.peers) return;
+	const conv = link.conv, source = sourceOf(link);
+	const asking = serving(link).filter((peer) => needs(link, peer));
+	if (asking.some(wantsStepped)) link.steppedAt = now;
+	const stepped = now - (link.steppedAt ?? -Infinity) < HOLD_MS, layers = stepped ? 2 : 1;
+	const to = source ? targetFor(link, source, now, stepped) : null;
+	if (!to) {
+		// Moving to another source, its stream is back in a moment: the converter waits it out.
+		if (conv && !(link.orphan === 'moving' && now - conv.neededAt < HOLD_MS)) stopConvert(link);
+		return;
+	}
+	if (!asking.length) {
+		if (conv && now - conv.neededAt >= HOLD_MS) stopConvert(link);
+		return;
+	}
+	if (conv && conv.source === sourceKey(source) && (conv.codec !== to.codec
+		|| conv.rung !== to.rung)) {
+		// What it makes still suits every viewer it has (it is only no longer the best, since
+		// the viewer that kept them from better left): that change waits HOLD_MS.
+		const suits = conv.rung === to.rung && (conv.codec === H264
+			|| (!stepped && asking.every((peer) => (peer.takes || 0) & conv.codec)));
+		conv.betterAt = suits ? conv.betterAt || now : 0;
+		if (!suits || now - conv.betterAt >= HOLD_MS) stopConvert(link);
+	} else if (conv) conv.betterAt = 0;
+	if (link.conv && (conv.source !== sourceKey(source) || (conv.state === 'ready'
+		&& conv.codec === H264 && conv.layers !== layers && (layers === 1 || !conv.flat)))) {
+		stopConvert(link);
+	}
+	if (!link.conv) return start(link, source, to, layers, now);
+	const running = link.conv;
+	running.neededAt = now;
+	// Layers were asked for and the GPU's encoder has none: not asked for again this run.
+	if (running.state === 'ready' && layers === 2 && running.layers === 1
+		&& running.codec === H264) running.flat = true;
+	if (asking.length > running.viewers && now - running.keyedAt >= 1000) {
+		running.wantKey = true;
+		running.keyedAt = now;
+	}
+	running.viewers = asking.length;
+};

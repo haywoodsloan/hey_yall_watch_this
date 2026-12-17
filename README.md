@@ -9,7 +9,7 @@ talk, and share a screen of their own.
   no longer gets anyone in. Browsers are not asked to remember room passwords.
 - **Settings.** Change your name in or out of a room, pick the microphone and speakers (with
   a test tone; Chrome, Edge, and Firefox), and turn on the bandwidth saver, which keeps your
-  page from passing streams on to other viewers. An invite link takes you straight into the room under the last name you
+  page from passing streams on to other viewers or converting them for anyone. An invite link takes you straight into the room under the last name you
   used, unless you switch on "Always ask for my name before joining".
 - **Many screens at once.** Several people can share, and the stage tiles every screen as
   large as the window allows. Hide any screen you do not want to look at.
@@ -41,10 +41,12 @@ talk, and share a screen of their own.
   HEVC encoder to do the work; elsewhere it is off, with a warning that the CPU would encode it
   at about three times the cost. It is tuned to whether the screen shows a desktop or a video,
   switches during a share, and the choice is remembered. Its switch is in Settings, under
-  Streaming. While a viewer whose browser cannot play the codec watches large, the large picture goes out in H.264, and
-  a viewer's computer that cannot keep up steps down (H.264, then half the frame rate, then the
-  smaller picture) and says so. The person sharing is told who their screen goes out in H.264
-  for.
+  Streaming. A viewer whose browser cannot play the codec, or whose computer cannot keep up
+  with it, gets the large picture converted for it by another viewer's graphics card where the
+  room has one that can (never by anyone's processor), and everyone else keeps the stronger
+  codec. With none, the large picture goes out in H.264 for everyone while that viewer watches
+  large, and the person sharing is told who it is for. A computer that still cannot keep up
+  steps down (half the frame rate, then the smaller picture) and says so.
 - **Private.** Pictures and sound are encrypted in the browser. The server passes sealed
   bytes along and cannot watch or listen.
 

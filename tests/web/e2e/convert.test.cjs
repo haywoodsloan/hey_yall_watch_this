@@ -1,0 +1,182 @@
+// Converters, in real browsers: a viewer that re-encodes the sharer's AV1 for one whose browser
+// cannot play it, so the share stays AV1 for everyone else, and the whole room in H.264 as soon
+// as nobody can convert. The pages convert with the browser's software coders
+// (`__hywtMediaConvert = true`: this machine has no GPU; a real page converts only on one).
+// Its own server and browser, as the compression tests have. Run with `npm run test:e2e`.
+
+const assert = require('node:assert/strict');
+const {after, before, test} = require('node:test');
+const {
+	create, join, launch, person, pickQuality, pictured, room, sleep, startServer, watches, watching,
+} = require('./helpers.cjs');
+
+let server, browser;
+const open = [];
+const visit = async (options = {}) => {
+	const visitor = await person(browser, (options.hash ? `${server.url}#${options.hash}`
+		: server.url), options);
+	open.push(visitor);
+	return visitor;
+};
+const scene = (name, run) => test(name, async () => {
+	try {
+		await run();
+	} finally {
+		const errors = open.flatMap((visitor) => visitor.errors);
+		await Promise.all(open.splice(0).map((visitor) => visitor.close()));
+		assert.deepEqual(errors, [], 'no page threw');
+	}
+});
+
+before(async () => {
+	server = await startServer();
+	browser = await launch();
+});
+after(async () => {
+	if (browser) await browser.close();
+	if (server) await server.stop();
+});
+
+// Stands in for the picker with a 1280x720 canvas at 30 frames a second: shapes moving over a
+// gradient, which every codec here keeps up with in software.
+const fakeScreen = () => {
+	navigator.mediaDevices.getDisplayMedia = async () => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 1280;
+		canvas.height = 720;
+		const pen = canvas.getContext('2d');
+		let step = 0;
+		setInterval(() => {
+			step++;
+			const shade = pen.createLinearGradient(0, 0, 1280, 720);
+			shade.addColorStop(0, '#203050');
+			shade.addColorStop(1, '#507030');
+			pen.fillStyle = shade;
+			pen.fillRect(0, 0, 1280, 720);
+			for (let shape = 0; shape < 5; shape++) {
+				pen.fillStyle = `hsl(${(step * 5 + shape * 70) % 360} 80% 55%)`;
+				pen.fillRect((step * (4 + shape * 2) + shape * 240) % 1280,
+					120 + shape * 110, 90, 70);
+			}
+		}, 33);
+		return new MediaStream([canvas.captureStream(30).getVideoTracks()[0]]);
+	};
+};
+// A browser that cannot decode AV1, as the page asks it and as a watch asks of each
+// configuration; it never converts either.
+const noAv1 = () => {
+	window.__hywtMediaConvert = false;
+	const real = VideoDecoder.isConfigSupported.bind(VideoDecoder);
+	VideoDecoder.isConfigSupported = (config) => (String(config.codec).startsWith('av01')
+		? Promise.resolve({supported: false, config}) : real(config));
+};
+const converter = 'window.__hywtMediaConvert = true;';
+const large = {width: 1920, height: 1200};
+const me = (page) => room(page, () => window.__hywtTest.room().me);
+// The sharer's screen share: its full layer's plan as its stats say it.
+const sent = (page) => room(page, () => {
+	const share = window.__hywtTest.room().streams.shares.get('screen');
+	return share && share.stats ? share.stats.quality : null;
+});
+// The one watch on a viewer's page, as its stats say it.
+const seen = (page) => page.evaluate(() => {
+	const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+	const stats = watcher && watcher.stats;
+	return stats ? {codec: stats.codec, layer: stats.layer, frames: stats.frames, path: watcher.path,
+		peer: watcher.peer, quality: stats.quality} : null;
+});
+// Waits until the viewer's watch shows the full layer in `codec`.
+const showing = (page, codec, timeout = 30000) => page.waitForFunction((wanted) => {
+	const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+	return !!watcher && watcher.live && watcher.stats.layer === 1
+		&& watcher.stats.codec === wanted;
+}, codec, {timeout});
+// Waits until the sharer's full layer is planned in `codec`, held to H.264 (`plain`) or not.
+const planned = (page, codec, plain, timeout = 30000) => page.waitForFunction(([wanted, held]) => {
+	const share = window.__hywtTest.room().streams.shares.get('screen');
+	return !!share.stats && share.stats.quality.codec === wanted
+		&& share.stats.quality.plain === held;
+}, [codec, plain], {timeout});
+// Waits until the viewer's full layer is H.264 another viewer converted (`on`), or is not.
+const converted = (page, on, timeout = 30000) => page.waitForFunction((wanted) => {
+	const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+	return !!watcher && watcher.live && watcher.stats.layer === 1
+		&& watcher.stats.codec === 'avc1' && watcher.stats.quality.converted === wanted;
+}, on, {timeout});
+const moving = async (page, name) => {
+	const then = await watching(page, name);
+	await sleep(2000);
+	const now = await watching(page, name);
+	return now.live && now.frames > then.frames + 10;
+};
+
+scene('a viewer that cannot play AV1 gets H.264 from another viewer, and the share stays AV1',
+	async () => {
+		const ana = await visit({init: `(${fakeScreen})();`});
+		const code = await create(ana.page, 'Ana');
+		// 720p60: a full layer the world layer does not already carry, so worth converting.
+		await pickQuality(ana.page, '720p · 60 fps');
+		await room(ana.page, () => window.__hywtTest.room().setStrongCompression(true));
+		await ana.page.click('#tool-screen');
+		const ben = await visit({hash: code, viewport: large, init: converter});
+		await join(ben.page, 'Ben');
+		await watches(ben.page, 'Ana', 'screen', 'direct');
+		await showing(ben.page, 'av01');
+		const benId = await me(ben.page);
+		// Ben's report tells Ana's page his computer converts.
+		await sleep(2500);
+		// Cy's browser cannot play AV1: Ana's page sends it to watch through Ben, who converts.
+		const cy = await visit({hash: code, viewport: large, init: `(${noAv1})();`});
+		await join(cy.page, 'Cy');
+		await watches(cy.page, 'Ana', 'screen', 'forwarded');
+		const cyId = await me(cy.page);
+		await converted(cy.page, true);
+		assert.equal((await seen(cy.page)).peer, benId, 'Cy watches through Ben');
+		assert.ok(await pictured(cy.page, 'Ana'));
+		assert.ok(await moving(cy.page, 'Ana'), 'the converted picture keeps moving');
+		// Ben still has AV1, and says what he converts.
+		const through = await seen(ben.page);
+		assert.equal(through.codec, 'av01');
+		const {converts} = through.quality;
+		assert.ok(converts, 'Ben converts');
+		assert.deepEqual([converts.width, converts.height, converts.codec.slice(0, 4),
+			converts.viewers], [1280, 720, 'avc1', 1]);
+		assert.ok(converts.made > 30, `made ${converts.made} pictures`);
+		// The share was never turned to H.264, and its page knows who is covered.
+		const share = await sent(ana.page);
+		assert.deepEqual([share.codec, share.strong, share.plain, share.absorb],
+			['av01', true, false, true]);
+		assert.deepEqual(share.covered, [cyId]);
+		assert.deepEqual(await room(ana.page, () => window.__hywtTest.room().plainFor), [],
+			'nobody holds the room to H.264');
+		// Cy's own badge names the codec he gets and says why; nobody else is shown one.
+		await cy.page.waitForSelector('.tile-lowered:not([hidden])');
+		assert.equal(await cy.page.textContent('.tile-lowered:not([hidden])'), 'H.264');
+		await cy.page.hover('.tile-lowered:not([hidden])');
+		await cy.page.waitForSelector('#tip:not([hidden])');
+		assert.deepEqual(await cy.page.$$eval('#tip p', (nodes) =>
+			nodes.map((node) => node.textContent)), ['This browser doesn\'t support AV1, so '
+			+ 'another viewer\'s computer is converting Ana\'s stream to H.264 for it. Everyone '
+			+ 'else still gets AV1.']);
+		assert.equal(await cy.page.$$eval('#tip button', (nodes) => nodes.length), 0);
+		await cy.page.mouse.move(0, 0);
+		for (const {page} of [ana, ben]) {
+			assert.equal(await page.$$eval('.lowered-badge:not([hidden]), .plain-badge:not([hidden])',
+				(nodes) => nodes.length), 0);
+		}
+		// Ben turns his bandwidth saver on: he passes nothing on, nobody else converts, and the
+		// whole room drops to H.264, as before converters.
+		await room(ben.page, () => window.__hywtTest.room().setBandwidthSaver(true));
+		await planned(ana.page, 'avc1', true);
+		await converted(cy.page, false);
+		await showing(ben.page, 'avc1');
+		assert.ok(await moving(cy.page, 'Ana'));
+		assert.deepEqual(await room(ana.page, () => window.__hywtTest.room().plainFor), ['Cy']);
+		// He turns it off again: once he offers, Cy is moved back under him and AV1 returns.
+		await room(ben.page, () => window.__hywtTest.room().setBandwidthSaver(false));
+		await planned(ana.page, 'av01', false, 60000);
+		await showing(ben.page, 'av01');
+		await converted(cy.page, true);
+		assert.ok(await moving(cy.page, 'Ana'));
+		assert.deepEqual((await sent(ana.page)).covered, [cyId]);
+	});

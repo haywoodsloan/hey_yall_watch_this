@@ -1,6 +1,6 @@
 // The move that takes a viewer out from under a weak source.
 
-import {holds, uploadFor, uploadOf} from './capacity.js';
+import {holds, uploadFor} from './capacity.js';
 import {
 	FAN_OUT, MAX_DEPTH, MOVABLE, SETTLE_MS, TAKES, branchNeeds, pendingAt, sharerFanOut, subtree,
 } from './direct.js';
@@ -15,10 +15,10 @@ import {
 // upload holds what the move adds to it and the tree stays within MAX_DEPTH. Of several, the
 // one bringing the most viewers along goes first; ties go to the fewest levels, the
 // shallowest place, the least loaded, then round-robin.
-export const rescueMove = ({link, nodes, bits, sharer, seen, moved, now, parents}) => {
+export const rescueMove = ({link, nodes, bits, sharer, seen, moved, now, parents, veto}) => {
 	const rank = (one, other) => other.size - one.size || one.levels - other.levels
 		|| one.level - other.level || one.load - other.load || one.order - other.order;
-	let best = null;
+	let best = null, last = null;
 	for (const node of nodes.values()) {
 		const source = node.parent ? nodes.get(node.parent) : null;
 		if (!source || !source.weak || !(node.flags & MOVABLE) || moved.has(node.id)
@@ -32,15 +32,19 @@ export const rescueMove = ({link, nodes, bits, sharer, seen, moved, now, parents
 			const needs = branchNeeds(target.branch), carries = needs || full ? 1 : 0;
 			const levels = Math.max(rest, target.level + height);
 			if (inside.has(target.id) || target.shaky || !(target.flags & TAKES) || load >= FAN_OUT
-				|| levels > MAX_DEPTH || !holds(uploadOf(target.flags), (load + 1) * bits[carries])
+				|| levels > MAX_DEPTH || !holds(target.upload, (load + 1) * bits[carries])
 				|| (carries > needs && !holds(uploadFor(link), sharer + bits[1] - bits[0]))) continue;
 			const named = link.named.get(target.id);
 			places.push({target, level: target.level, load, order: named ? named.order : 0, levels});
 		}
 		for (const place of places) {
 			Object.assign(place, {node, size});
-			if (!best || rank(place, best) < 0) best = place;
+			// A place that keeps everyone in the codec they take first (cover.js's `veto`);
+			// any other only when there is none: being live comes before the codec.
+			if (veto && veto(node, place.target)) {
+				if (!last || rank(place, last) < 0) last = place;
+			} else if (!best || rank(place, best) < 0) best = place;
 		}
 	}
-	return best;
+	return best || last;
 };

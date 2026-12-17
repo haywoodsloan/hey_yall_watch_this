@@ -20,7 +20,11 @@ export const readLadder = (ladder) =>
 // (watch.js), the forms it fell to (`behind`), the pictures it skipped, what its page gets less
 // than it could (watch.js's `lowered`), whether its own form holds the share to H.264 (`holds`,
 // watch.js's `holds`, as its last `ask` found while it was live), and the height of the world
-// layer's picture it gets (`small`, watch.js's `smallHeight`).
+// layer's picture it gets (`small`, watch.js's `smallHeight`), whether the full layer it gets
+// is H.264 another viewer converted (`converted`), and what it converts itself for its own
+// viewers (`converts`, convert.js: null while it converts nothing). A share adds whether the
+// room's converters cover everyone that needs H.264 (`absorb`, cover.js) and who they cover
+// (`covered`, ids).
 export const qualityStatus = (link) => {
 	const sharing = link.role === 'share', plan = sharing ? link.plan : null;
 	const lost = sharing ? (link.fullLost || 0) + (link.directLost || 0) : 0;
@@ -29,16 +33,21 @@ export const qualityStatus = (link) => {
 		return {rung: plan.rung, width: plan.width, height: plan.height, rate: plan.framerate,
 			alias: !!plan.alias, lost, codec: plan.codec || '', strong: !!plan.strong,
 			hint: plan.hint || '', slow, broken, plain: !!plan.plain,
-			instead: plan.plain ? plan.instead || 'av01' : '', layers: plan.layers || 1};
+			instead: plan.plain ? plan.instead || 'av01' : '', layers: plan.layers || 1,
+			absorb: !!link.absorb, covered: [...(link.covered || [])]};
 	}
 	const status = {rung: -1, width: 0, height: 0, rate: 0, alias: false, lost, codec: '',
 		strong: false, hint: '', slow, broken, plain: false, instead: '', layers: 1};
 	if (link.role !== 'watch') return status;
 	const halved = (link.form === 3 || !link.form) && link.layer === 1 && link.layered;
+	const conv = link.conv;
 	return Object.assign(status, {rate: halved ? Math.round((link.rate || 0) / 2) : link.rate || 0,
 		form: link.form, behind: [...(link.behind || [])], skipped: link.skipped || 0,
 		lowered: lowered(link), holds: link.state === 'live' && !!link.holds,
-		small: smallHeight(link)});
+		small: smallHeight(link), converted: !!link.convertedIn,
+		converts: conv && conv.state === 'ready' ? {rung: conv.rung, width: conv.width,
+			height: conv.height, rate: conv.framerate, codec: conv.name, layers: conv.layers,
+			viewers: conv.viewers, made: conv.made, slow: conv.slow} : null});
 };
 // Hands a worker's relay-wire message to the direct viewers (direct.js's `fanout`), then
 // counts a share's full-layer picture that every direct full-screen viewer fell behind for: the

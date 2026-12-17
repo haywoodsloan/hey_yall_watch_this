@@ -297,7 +297,10 @@ between rooms.
   and nothing is kept up once nobody watches it. One resting at form 0 names 3 (nothing of its
   own while its page is not attended and can decode AV1: below) and decodes what it is sent as at
   form 3 rather than show nothing new; it is never moved for its form, which is the tree's to
-  plan (a watch moving itself would circle the forwarders).
+  plan (a watch moving itself would circle the forwarders). A viewer whose GPU can re-encode
+  the stream answers such requests itself, with a stream of its own making for the viewers
+  under it, and the sharer plans the tree around who takes which codec
+  ([converters](#converters)).
 - **One upload per person** (`capacity.js`). Everything a page sends leaves by one uplink:
   its own screen and voice, and each stream it passes on. So the upload is measured once,
   for the page, as what all its links sent together in a second when the viewers of one of
@@ -438,7 +441,7 @@ sends are what they are without it.
   | Form | The full layer it gets | Taken when |
   | --- | --- | --- |
   | 1 | As sent | The start |
-  | 2 | H.264, same size and rate (asks 2) | The browser cannot decode the share's strong codec, or its decoder fell behind on it while the page was attended |
+  | 2 | Another codec than the share's strong one, same size and rate (asks 2): H.264, or the other strong codec from a [converter](#converters) | The browser cannot decode the share's strong codec, or its decoder fell behind on it while the page was attended |
   | 3 | H.264 at half the frame rate (asks 3) | Its decoder fell behind in H.264 |
   | 0 | None: the world layer, for a rest | It fell behind at form 3, or at form 1 while the page was not attended, or a source cannot give H.264 |
 
@@ -461,7 +464,8 @@ sends are what they are without it.
   A source that does not offer FORMS (an older page) is asked at most for 1, and a watch at
   form 2 or 3 goes straight to the world layer there. A watch at form 2 or 3 that asked for it
   and is still sent AV1 five seconds later (an older sharer) goes to form 0 for a rest; a
-  forwarder that asked only for a viewer keeps its own form and the AV1 it decodes.
+  forwarder that asked only for a viewer keeps its own form and the AV1 it decodes, and a
+  converter's strong layer in a codec the watch said it takes is what it asked for.
 
   A watch steps back up one form (0, 3, 2, 1) once REST_MS (30 seconds) has passed since its
   last step either way (from 0 straight to 1 while the page is not attended: below), and only
@@ -487,7 +491,8 @@ sends are what they are without it.
   return (`returnForm`). A proven mark lapses once the form held: a step-down out of a form that
   was not a failed retry (stepped into and left within `HELD_MS`) clears its mark first.
 
-  While any viewer asks for form 2 or 3 the sharer sends the full layer to everyone in H.264,
+  While any viewer asks for form 2 or 3, and no [converter](#converters) answers it, the
+  sharer sends the full layer to everyone in H.264,
   at about twice the bits, so only a person at the window may begin asking for one. A watch at
   form 1 whose page is not attended steps down for falling behind to form 0 instead of 2 or 3
   (`slowDecode`), whatever the full layer's codec is then: the world layer costs nobody else
@@ -541,8 +546,11 @@ sends are what they are without it.
   wait as usual; the waits themselves are kept. A full layer refused for good is not tried. A
   watch at form 2 on a share that is H.264 anyway
   costs nobody anything and shows nothing; the sharer, and everyone else watching, are shown
-  no viewer's badge.
-- **The holds.** While any viewer asks for 2 or 3 (the relay's and the direct counts), and for
+  no viewer's badge. A watch that gets the share from a [converter](#converters) is shown the
+  codec it gets instead, with a note of its own.
+- **The holds.** While any viewer asks for 2 or 3 (the relay's and the direct counts; a
+  request a [converter](#converters) answers, or one the room's converters cover, is not
+  counted), and for
   ten seconds after the last stops, the worker plans the full layer as without the setting:
   H.264 for every viewer, and back to AV1 or HEVC by itself once the hold runs out. The plan
   says which strong codec it would have been in (`plan.instead`, 'av01' or 'hvc1'; the
@@ -574,7 +582,8 @@ sends are what they are without it.
   the mode (`layerable` in `ladder.js`): Chromium would then encode in software, and the
   sharer's CPU must not pay for a viewer's step. With no viewer asking 2 or 3, every encoder
   configuration and every byte is as without them, but for `FLAG_STRONG` on a strong plan's
-  configuration (`plain` and `layers` are only ever set while one does). Measured on Chromium's software decoders, a 1080p60 game costs 535 CPU-ms a
+  configuration and `hint: 'text'` in an AV1 plan's while its picture is text (`plain` and
+  `layers` are only ever set while one does). Measured on Chromium's software decoders, a 1080p60 game costs 535 CPU-ms a
   second in AV1, 202 in H.264 and 110 in H.264 at half rate.
 
 Its limits: only the full layer is ever AV1 or HEVC; the world layer is H.264 for every browser. A
@@ -589,6 +598,165 @@ to 54%, and an HEVC plan is kept as simple.
 Nor is the world layer, or a full layer that repeats it, so a viewer held to H.264 at a 720p30
 choice gets no half rate: at form 3 it decodes the same pictures as at form 2, and falling
 behind there takes it to the world layer.
+
+### Converters
+
+Sloan's ask (2026-12-17): a room whose viewers do not all play the same codec should keep the
+strong one for those that do, by having some viewers re-encode it for a sub-tree of those that
+cannot, on a GPU only; the tree is planned around AV1, HEVC, and H.264 together; and the whole
+room in H.264 stays possible whenever no good conversion is. Without converters one viewer
+whose browser cannot play the share's codec, or whose computer cannot keep up with it, turns
+the full layer to H.264 for everyone at about twice the bits
+([the holds](#stronger-compression)). With them, that viewer watches through another viewer
+whose computer converts the layer for it, and the share stays as it is.
+
+- **Who converts** (`convert.js`). A page asks the browser once (`probe`, with
+  `prefer-hardware`) which strong codecs its GPU decodes at the largest rung, and for H.264,
+  HEVC, and AV1 which rungs its GPU encodes (a byte each, bit `at` for rung `at`). A watch
+  offers that (`offers`) while it is live in a tree room on a source it hears, takes viewers
+  (so never with the bandwidth saver on, which is the way to opt out), decodes the stream at
+  form 1, is not reached late, has not lately failed to keep up, and no other watch of the page
+  converts: a page converts one stream at a time. The converter's encoder is configured with
+  `hardwareAcceleration: 'prefer-hardware'`, so it fails rather than fall back to the browser's
+  software encoder: nobody's CPU is put to work for someone else's picture. (A share's own
+  encoders are still never given a preference: there the software fallback is wanted.)
+- **What it makes** (`pickTarget` in `codecs.js`, the one rule the converter's page follows and
+  the sharer's page plans by). Codec families are bits: AV1 1, HEVC 2, H.264 4. For the viewers
+  it converts for, a converter makes one stream: at the rung the picture belongs to
+  (`naturalRung`: a window smaller than the sharer's choice belongs to a smaller rung), or the
+  next rung down that is no larger and no faster where its GPU does not encode that one (a GPU
+  the browser lists to 30 frames a second above 1080p turns a 1440p60 share into 1440p30),
+  never scaling a picture up, and never a rung the world layer already gives (720p30 or 540p30:
+  `pastWorld`); the best picture first, then the codec with the fewest bits that every one of
+  those viewers takes: the other strong codec at half the rung's bits, else H.264 at the
+  rung's (in High where the GPU takes it). Never HEVC for a picture of text (it spends more
+  bits there than H.264 does; a strong plan's configuration says `hint: 'text'` while its
+  picture is text), and only H.264, with two temporal layers, where one of them needs pictures
+  it may skip (form 3). A change that costs no viewer anything it has (a better codec once the
+  viewer that kept the rest from it left) waits ten seconds (`HOLD_MS`); any other is made at
+  once.
+- **How** (`convertTick`, `convertFrame`). The pictures come from the watch's own decoder: it
+  hands each decoded full-layer frame to the converter before drawing it, so a converter
+  decodes once for its own screen and its viewers. Each picture keeps the stamp its sharer gave
+  it, so the converted stream plays in step with the rest of the room, and the sound is passed
+  on untouched. What is encoded is sealed under the room key the sharer seals with now (the
+  key id of the last body the watch opened, `sealWith`), cut into 16 KB messages, and handed to
+  `fanout` as the link's third layer (`CONVERTED`), beside the world layer and the full layer
+  as its source sends it. Its configuration says `converted: true` and the family it was made
+  `from` (and carries `FLAG_STRONG` where it is HEVC or AV1), with the sound and clock of the
+  stream it was made from. A keyframe every two seconds, and one for each new viewer (at most
+  one a second). A target slower than its source is paced on the pictures' stamps. The
+  conversion starts with its first viewer and stops ten seconds after its last.
+- **What a viewer takes** (`takesNow` in `watch.js`). Every watch says which strong codecs it
+  takes the full layer in. At form 1, those its page decodes. At form 2, what is left of them
+  after why it is there: a watch only barred from its share's codec takes the other one its
+  page decodes (a browser with HEVC and no AV1 takes a share's AV1 converted to HEVC); one
+  that fell behind on a strong codec (`slowOn`) takes only another, and only where its page's
+  GPU decodes it (`gpuDecodes`), so a computer that could not keep up with one strong codec is
+  never handed another for its CPU; one there for any other reason takes none. At form 3
+  none: strong codecs are never layered. A watch at form 2 plays a converter's strong layer
+  in a codec it said it takes (`takenIn`); falling behind on that gives the codec up before
+  the form, so its next request brings H.264, and from there it steps as ever. A forwarded
+  watch that asked for another codec keeps decoding the strong layer it still gets, where its
+  page plays it, until the other codec comes (`awaits`): a picture that stutters for a moment
+  beats one that stands still, and its slow pictures count for nothing meanwhile.
+- **Who gets it** (`needs`, `holdsBack`, `targetLayer` in `direct.js`). A viewer of the
+  converter whose request is for a plain codec (asked 2 or 3, or named with `ASK_IF`) and does
+  not say it takes the family the layer is in is kept from the layer as sent and moved onto
+  the converted one at its first keyframe; everyone else the converter serves gets what its
+  source sends, as before. Those viewers pass the converted stream on to their own viewers
+  like any stream, so one converter serves a whole sub-tree.
+- **Requests** (`ask` in `watch.js`, `fromViewer` in `direct.js`). A source that offers
+  `CONVERTS` (32 in `ACCEPTED`; every page does, the relay never) is told in each request
+  which strong codecs the viewer and those it passes the stream to take: `ASK_AV1` (8) and
+  `ASK_HEVC` (16) beside the form. A request without them means what it always did, and the
+  relay still refuses any request above 3. A direct watch asks from the moment its source
+  takes it, not only once it is live: one sent a full layer it cannot decode has nothing to go
+  live on until its request brings another. A converter answers requests for a plain codec
+  itself (`absorbs`): the most it passes up for its viewers is the layer as sent, so the
+  sharer's worker never hears of them. It stops answering, and the requests climb the tree as
+  before, when it may not convert, when the layer is H.264 by the sharer's own plan or was
+  already converted above it, or when nothing worth it can be made of the picture.
+- **Reports** (`treeBytes`, `readTree`). A source that offers `CONVERTS` is sent the wide
+  report (`TREE_WIDE`, 16 bytes an entry: the narrow entry and six more): whose word the entry
+  is (`SAID` the viewer's own, `TOLD` its source's for a viewer on an older page: what its
+  request said), whether it converts now (`BUSY`) or needs pictures it may skip (`STEPPED`),
+  the strong codecs it takes and those its GPU decodes, the three rung masks, and its upload in
+  finer steps than the narrow entry's bucket (`fine` in `capacity.js`). A wide report from a
+  viewer that was not offered one sends it to the relay like any malformed message. The
+  sharer's page also knows from the roster whose browser plays neither AV1 nor HEVC (`no_av1`,
+  `no_hevc`, as `link.cannot`), for a viewer that has not reported yet.
+- **Placing viewers** (`cover.js`; `route` in `joins.js`; `balance` in `direct.js`). The
+  sharer's page reads the room from the reports (`model`): which codecs each viewer takes, who
+  could convert, what the full layer would reach each viewer in, and who is left `open`, with
+  no codec it takes. A viewer that does not take the share's codec is first sent where one
+  covers it (`coverJoin`): under a viewer already fed a conversion it takes, or under a
+  converter that gets the stream as sent; the best place keeps no viewer that takes the
+  stream as sent in a conversion on its account, leaves a running conversion as it is, brings
+  a strong codec where the viewer takes one, starts no new conversion, and is shallow and
+  lightly loaded. Each second `planCover` decides whether the room is covered and moves one
+  viewer at most: a viewer left open goes to a place that covers it (ahead of every other
+  planned move, one a second); where none has room, a converter kept from the stream as sent
+  by the direct viewer it watches through is taken by the sharer itself, or a viewer that
+  takes the stream as sent leaves a full converter for it. When nothing else is due, a viewer
+  that takes the stream as sent but gets a conversion (it watches through one that needs it)
+  moves to where the stream comes as sent, and one in H.264 that takes a strong codec moves to
+  where a conversion brings it one. Every other planned move (overload, rescue, surplus,
+  layer, peak, lift) is checked against the same reading (`veto`): none may leave a viewer
+  without a codec it takes, put one that takes the stream as sent into a conversion, take one
+  from a strong codec to H.264, change what a running conversion makes, or set an idle
+  converter to work. A rescue may still use a vetoed place when it has no other. A
+  converter's upload counts what it sends each viewer at the larger of the stream as sent and
+  its conversion (`sendsEach`).
+- **The fallback** (`absorb`, `refresh`). While the room is covered the sharer's page tells
+  its worker of no plain request, so the share stays in its strong codec; the direct viewer
+  that passes one on keeps the layer as sent (`passing`), and one that itself cannot take it
+  waits on the world layer for its move. The moment that fails, the worker is told as before
+  converters and the whole room gets H.264: with no converter in the room; when a viewer has
+  been open for a second and a half (`GRACE_MS`, while reports are on their way) with no place
+  found or being made for it, or for four seconds (`COVER_MS`) with one; or when a direct
+  viewer asks for a plain codec and no report says who for. The share returns to its strong
+  codec once the room is covered again and the worker's ten second hold has run out. A
+  converter that cannot keep up (five pictures in ten seconds that its encoder's queue had no
+  room for or its decoder fell behind on, or an encoder error) stops offering for a minute,
+  twice as long each time up to eight minutes, and its viewers are covered elsewhere or the
+  room falls back.
+- **A share that changes codec by itself.** A share in HEVC plans H.264 while its picture is
+  text. Converters then make nothing and pass requests on, and the sharer's page goes on
+  reading the room as covered for a minute (`KEEP_MS`, `strongOf`) without telling the worker
+  of those requests, so HEVC and its conversions are back the moment the picture moves again.
+- **What people see.** The sharer's "H.264" badge and note do not count a covered viewer
+  (`Room.covered`, from the share's `quality.covered`): nothing is going out in H.264 on its
+  account. The covered viewer's own amber badge names the codec it gets ("H.264", "HEVC", or
+  "AV1": `lowered`'s `what: 'converted'`, with the share's codec and the one it gets), and its
+  note says another viewer's computer is converting the stream for it and that everyone else
+  still gets the share's codec; where its computer fell behind, the note has the usual "Try
+  again now". A converter is shown nothing. The bandwidth saver's line in Settings says it
+  also keeps the computer from converting.
+
+Measured on an RTX 5070 Ti (Chrome 159, eight-second runs of a game-like scene, the share
+played into a decoder whose pictures go straight into an encoder configured as the
+converter's): the GPU converted in real time at every size. AV1 at 1080p60 (3.0 Mbit/s,
+37.8 dB) became H.264 High at 6.1 Mbit/s and 37.1 dB, where H.264 made straight from the
+screen at those bits was 38.2 dB, for 5 ms more delay at the median (9 at the 95th
+percentile), 479 of 480 pictures, 8% of the GPU's encoder, and 5% of its decoder; to HEVC at
+half the bits it was 36.7 dB for 10 ms and 24% of the encoder. HEVC at 1080p60 became H.264
+at 37.4 dB and AV1 at 37.1 dB in 3 to 4 ms. A 1440p60 share, which that card encodes on the
+CPU, became 1440p30 on the GPU (36.9 dB at 5.5 Mbit/s, against the CPU's own 1440p60 H.264 at
+36.3 dB and 9.4 Mbit/s). A converted code editor took 1.7 Mbit/s where H.264 from the screen
+took 1.0. A decoder given no colour space read every stream as one given the encoder's did.
+In the sandbox's software coders (Chromium 158, four cores) AV1 to H.264 added 7 ms at
+720p30 and 14 ms at 1080p60.
+
+Its limits: a conversion is a second encode, so its picture is about 1 dB softer than the
+sharer's own H.264 would be and reaches its viewers a few milliseconds later, well inside
+the delay the room already shares. Only a viewer with a GPU that the browser lists for the job
+converts, so a room of laptops without one falls back as before. A converter serves at most
+two viewers itself like any forwarder; more are served through those. Nothing is converted for
+a slow network (a lower bitrate of the same codec), only for a codec. A viewer on the server's
+relay is never covered: the relay passes on only what the sharer sends. Not seen yet: a real
+room with a converter on a real GPU end to end (the browser test converts in software), a
+second vendor's GPU, or Safari and Firefox as viewers of a converted stream.
 
 ### What the stage does
 
@@ -834,7 +1002,9 @@ viewer go at once, as a forwarder over its upload lets one go (`becomeLeaf` in `
 LEAVE, then the channel closes; one still connecting is told `relay`), and each moves to
 another source keeping its picture, as when a forwarder leaves. The page's own shares are
 not watches, and a voice was a leaf already, so neither changes. Turned off, the next report
-offers places again.
+offers places again. A leaf never [converts](#converters) either, so the saver is also how a
+person keeps their GPU out of it; turned on while the page converts, its viewers are covered
+by another converter or the room falls back to H.264.
 
 ### Microphone icons
 
@@ -1063,7 +1233,7 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay, the limits and the real listener (208 tests with
+- `server/tests` drive rooms, the relay, the limits and the real listener (210 tests with
   `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's, or the two would not take the
   same names (`tests/names.json`, which the page's unit tests read too). `test_privacy.py`
@@ -1090,7 +1260,17 @@ code. None of the game's UI came across.
   Advanced noise cancelling's files against the sizes and hashes the page checks, the
   delay its worklet and worker copy from the model, and its worker, run with the real
   network, keeping a quiet voice the network alone mutes while handing loud sound to it
-  untouched.
+  untouched. Converters have three files of their own: `codecs.test.mjs` (the rung a picture
+  belongs to and what a converter makes of it), `convert.test.mjs` (who offers, whose requests
+  a converter answers, the wide reports and the request's codec bits, and a conversion from
+  its first viewer to its last, with a stand-in for the browser's encoder), and
+  `cover.test.mjs`, which plays whole rooms through `room-sim.mjs`: a simulator that runs the
+  real planning (`balance`, `planCover`, `route`) over made-up viewers that join, leave, fall
+  behind, and turn the saver on, a second at a time, and counts moves, codec changes, and
+  viewers left without a picture (ten viewers of two kinds settling with no move, the fallback
+  with no converter and the way back, a converter leaving, HEVC and H.264 viewers of one AV1
+  share, an HEVC share's text phase). The watch's side (what it takes at each form, a
+  converted layer it falls behind on, the badge's facts) is in `slow-decode.test.mjs`.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual
@@ -1158,16 +1338,22 @@ code. None of the game's UI came across.
   while it shows a desktop and back, with Settings and the quality menu saying so; and a viewer
   without HEVC taking the share to H.264 for everyone while it watches large, named in the
   sharer's badge and told on its own, and HEVC again after.
+  `convert.test.cjs` has one room of three: a viewer that cannot decode AV1 joins a share in
+  AV1 and gets H.264 that another viewer's page converts for it (in software there, by the
+  seam below) while the share stays AV1 and the sharer's badge names nobody; the converter
+  turns the bandwidth saver on and the whole room falls back to H.264 with the viewer named;
+  off again, AV1 and the conversion return.
 
 The tree's reactions to a weak uplink, a slow viewer or a lost route are tested with
 stand-ins for the channels and the clock, and the browser tests run on one machine where
 nothing is ever slow: none of it has been tried yet on a real slow or lossy network.
 
-Five globals exist only for those tests: `__hywtTest` (the page exposes its room),
+Globals that exist only for those tests include `__hywtTest` (the page exposes its room),
 `__hywtMediaDirectLimit` and `__hywtMediaForwardLimit` (lower the fan-out so a small room
 exercises forwarding), `__hywtMediaNoRoute` (members this page's connections find no
-route to) and `__hywtMediaTurnOnly` (members reached only through the TURN servers it
-names). `turn.test.cjs` uses the last with a real coturn on the same machine and is skipped
+route to), `__hywtMediaTurnOnly` (members reached only through the TURN servers it
+names), and `__hywtMediaConvert` (`true` lets a page convert with the browser's software
+coders, since the test machine has no GPU; `false` keeps it from ever offering). `turn.test.cjs` uses the last with a real coturn on the same machine and is skipped
 where `turnserver` is not installed (`apt-get install coturn`).
 
 ## Limits

@@ -9,9 +9,10 @@
 // Ported from Untitled Friends Game (scripts/media/web_media_link.gd).
 
 import {loudness} from './audio.js';
+import {AV1, HEVC} from './codecs.js';
 import {
 	attach, balance, becomeLeaf, closeDirect, direct, inbound, namedBelow, reattach, report,
-	serving, signals, upkeep, wantsFull, watchDirect,
+	serving, signals, takenBelow, upkeep, wantsFull, watchDirect,
 } from './direct.js';
 import * as peers from './peers.js';
 import {DEFAULT, RUNGS, highOf, ladder} from './ladder.js';
@@ -160,12 +161,13 @@ export const engine = {
 	// whether this watch takes no viewers of its own (one that becomes a leaf lets those it has
 	// go); `quality` the rung a share sends, and `choice` the rung its sharer picked, which its
 	// capture is held to (`quality` itself when not given); `strong` whether a share's full
-	// layer uses stronger compression.
+	// layer uses stronger compression; `plain` and `noHevc` the ids of the members whose
+	// browsers cannot decode AV1 and HEVC, as the room knows them.
 	tick(id, options) {
 		const link = links.get(id);
 		if (!link) return null;
 		const {level = 1, full = false, videoOff = false, tree = false, leaf = false,
-			quality} = options || {};
+			quality, plain, noHevc} = options || {};
 		const choice = options && Number.isInteger(options.choice) ? options.choice : quality;
 		const sharing = link.role === 'share';
 		link.level = level;
@@ -175,9 +177,22 @@ export const engine = {
 			becomeLeaf(link, !!leaf || !!link.voice);
 			link.fullScreen = !!full && !videoOff;
 			pictureOff(link, videoOff);
-			if (link.state === 'live') {
+			// A direct watch asks from the moment its source takes it, not only once live: one
+			// sent a full layer it cannot decode has nothing to go live on until its request
+			// brings H.264.
+			if (link.state === 'live' || (link.state === 'connecting' && link.direct
+				&& link.accepted)) {
 				reclock(link);
-				ask(link, link.fullScreen, wantsFull(link), namedBelow(link));
+				ask(link, link.fullScreen, wantsFull(link), namedBelow(link), undefined,
+					takenBelow(link));
+			}
+		}
+		// The strong codecs each member's browser cannot decode, by id, for placing them
+		// (cover.js): a viewer says what it takes itself once it reports.
+		if (sharing && (Array.isArray(plain) || Array.isArray(noHevc))) {
+			link.cannot = new Map((plain || []).map((member) => [member, AV1]));
+			for (const member of noHevc || []) {
+				link.cannot.set(member, (link.cannot.get(member) || 0) | HEVC);
 			}
 		}
 		if (sharing && Number.isInteger(quality)

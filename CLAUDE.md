@@ -46,9 +46,9 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   none). Only the full layer is ever AV1 or HEVC: the world layer stays H.264 for every
   browser, and a full layer that repeats it (`alias`) does too. A strong plan is never layered
   (`scalabilityMode`): AV1 overshoots its bitrate so. Never set
-  `hardwareAcceleration` on an encoder: Chromium then uses the GPU's encoder where it has one
-  and falls back to software by itself (`prefer-hardware` is only ever asked of
-  `isConfigSupported`). H.264 High is only ever asked for where `prefer-hardware` says the
+  `hardwareAcceleration` on a share's encoder (`encoder.worker.js`): Chromium then uses the
+  GPU's encoder where it has one and falls back to software by itself (there `prefer-hardware`
+  is only ever asked of `isConfigSupported`). H.264 High is only ever asked for where `prefer-hardware` says the
   GPU takes it, so a software encoder's configuration stays as it was. Use the GPU only for
   the sizes and rates the browser lists it for: no workaround that tells an encoder another
   frame rate to get the GPU (Sloan's decision, 2026-12-14).
@@ -61,6 +61,17 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   turned away (`plan.instead`, `Room.plainCodec`). A hello's `no_av1` and `no_hevc` are only
   ever `true`. The browser tests have no HEVC: they stand VP9 in for it (`hevcGpu`,
   `hevcPlays` in `compression.test.cjs`), so a real HEVC share is only ever checked on a GPU.
+- **Converters.** A viewer whose GPU re-encodes a share for the viewers under it
+  (`engine/convert.js`) always configures its encoder with `prefer-hardware`, the one encoder
+  that is: it must fail rather than run on someone's CPU for another person's picture
+  (Sloan, 2026-12-17). `pickTarget` in `engine/codecs.js` is the one rule for what a converter
+  makes; the converter's page follows it and the sharer's page plans by it (`cover.js`), so a
+  change to it changes both. The whole room in H.264 stays the fallback: `link.absorb` only
+  ever keeps plain requests from the worker while `planCover` says every viewer is covered.
+  A planned move goes through `veto`. Reports and requests grew by bytes and bits only a page
+  offering `CONVERTS` is sent, so an older page and the relay see what they always did. Play a
+  change to the planning through `tests/web/unit/room-sim.mjs` (`cover.test.mjs`) before a
+  browser: the browser tests have no GPU and convert in software (`__hywtMediaConvert`).
 - **Logs.** A log line is a fixed sentence with only numbers filled in, from
   `logging.getLogger("hywt")`: never an address, name, room code, password, message or an
   error's text (`logs.py`; `test_privacy.py` reads the source and a real run for it). Do not

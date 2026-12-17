@@ -39,7 +39,10 @@ test('a share\'s quality says its codec, whether it is strong, its hint and its 
 	{fullLost: 4, directLost: 1, fullSlow: 3, strongBroken: false});
 	assert.deepEqual(qualityStatus(link), {rung: 2, width: 1920, height: 1080, rate: 60,
 		alias: false, lost: 5, codec: 'av01', strong: true, hint: 'text', slow: 3, broken: false,
-		plain: false, instead: '', layers: 1});
+		plain: false, instead: '', layers: 1, absorb: false, covered: []});
+	// While the room's converters cover everyone that needs another codec, and whom.
+	Object.assign(link, {absorb: true, covered: new Set([7, 9])});
+	assert.deepEqual([qualityStatus(link).absorb, qualityStatus(link).covered], [true, [7, 9]]);
 	link.plan = {rung: 5, width: 1280, height: 720, framerate: 30, alias: true, codec: 'avc1'};
 	assert.equal(qualityStatus(link).alias, true);
 	// A plan held to H.264 for a viewer says which strong codec it would have been in: AV1
