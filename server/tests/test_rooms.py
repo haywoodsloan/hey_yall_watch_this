@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import Any
 
 from hywt import media_relay, peer_signal, protocol, rooms
-from hywt.limits import FAILED_JOINS, RENAMES, SIGNALING, UNLIMITED, Allowance, Limits
+from hywt.limits import CHAT, FAILED_JOINS, RENAMES, SIGNALING, UNLIMITED, Allowance, Limits
 from hywt.media_signal import MAX_SIGNALS_PER_PAIR, SIGNAL_REFILL_MS
 from hywt.rooms import Rooms
 
@@ -17,6 +17,7 @@ PUB = "A" * protocol.PUBLIC_KEY_LENGTH
 AUTH = "p" * protocol.AUTH_LENGTH
 WRONG = "w" * protocol.AUTH_LENGTH
 SDP = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\n"
+BOX = "c2VhbGVkLWNoYXQ"
 CANDIDATE = {
     "media": "0",
     "index": 0,
@@ -560,6 +561,186 @@ class KeysTest(RoomsTestCase):
         self.assertEqual(bo.count("key_request") + ann.count("error"), 0)
 
 
+def chat(box: str = BOX) -> dict[str, Any]:
+    return {"type": "chat", "box": box}
+
+
+def card(to: Any, box: str = BOX) -> dict[str, Any]:
+    return {"type": "card", "to": to, "box": box}
+
+
+class ChatTest(RoomsTestCase):
+    def test_a_chat_reaches_everyone_present_with_its_sender_the_sender_too(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        cy = self.join()
+        cy.drop()
+        ann.send(chat())
+        told = {"type": "chat", "from": 1, "box": BOX}
+        self.assertEqual((ann.last("chat"), bo.last("chat")), (told, told))
+        self.assertEqual(cy.count("chat"), 0)
+        self.assertEqual(ann.count("error"), 0)
+
+    def test_a_malformed_chat_is_an_error_that_sends_nothing(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        for message in (
+            {**chat(), "extra": 1},
+            {"type": "chat"},
+            {"type": "chat", "box": 7},
+            chat(""),
+            chat("c2Vh+bGVk"),
+            chat("c2VhbGVk="),
+            chat("x" * (protocol.MAX_CHAT_BOX_LENGTH + 1)),
+        ):
+            ann.clear()
+            bo.clear()
+            ann.send(message)
+            self.assertEqual(
+                ann.socket.messages(), [{"type": "error", "reason": "invalid_message"}], message
+            )
+            self.assertEqual(ann.socket.closed, 0)
+            self.assertEqual(bo.socket.sent, [])
+        self.assertEqual(len(self.rooms.room("HYWT22").chat), 0)
+
+    def test_a_chat_box_at_the_longest_is_taken(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        longest = "x" * protocol.MAX_CHAT_BOX_LENGTH
+        ann.send(chat(longest))
+        self.assertEqual(bo.last("chat"), {"type": "chat", "from": 1, "box": longest})
+
+
+class CardTest(RoomsTestCase):
+    def test_a_card_reaches_only_its_member_with_its_sender(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        cy = self.join()
+        ann.send(card(2))
+        self.assertEqual(bo.last("card"), {"type": "card", "from": 1, "box": BOX})
+        self.assertEqual((ann.count("card"), cy.count("card")), (0, 0))
+        # Not to itself, nobody, or someone whose socket dropped; none of those is an error.
+        cy.drop()
+        for to in (1, 9, 3):
+            ann.send(card(to))
+        self.assertEqual((ann.count("card"), bo.count("card"), cy.count("card")), (0, 1, 0))
+        self.assertEqual(ann.count("error"), 0)
+
+    def test_a_malformed_card_is_an_error_that_sends_nothing(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        for message in (
+            {**card(2), "extra": 1},
+            {"type": "card", "box": BOX},
+            {"type": "card", "to": 2},
+            card("2"),
+            card(0),
+            card(2, ""),
+            card(2, "c2VhbGVk="),
+            card(2, "x" * (protocol.MAX_CARD_BOX_LENGTH + 1)),
+        ):
+            ann.clear()
+            bo.clear()
+            ann.send(message)
+            self.assertEqual(
+                ann.socket.messages(), [{"type": "error", "reason": "invalid_message"}], message
+            )
+            self.assertEqual(ann.socket.closed, 0)
+            self.assertEqual(bo.socket.sent, [])
+        longest = "x" * protocol.MAX_CARD_BOX_LENGTH
+        ann.send(card(2, longest))
+        self.assertEqual(bo.last("card"), {"type": "card", "from": 1, "box": longest})
+
+
+class HeldChatTest(RoomsTestCase):
+    def boxes(self, member: Member) -> list[str]:
+        return [message["box"] for message in member.socket.messages_of("chat")]
+
+    def test_a_resume_is_sent_what_was_passed_on_after_its_welcome_in_order(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        ann.send(chat("one"))
+        token = bo.last("welcome")["resume"]
+        bo.drop()
+        ann.send(chat("two"))
+        self.clock.now_ms += 1000
+        ann.send(chat("three"))
+        back = self.join(key=pub("B"), resume=token)
+        kinds = [message["type"] for message in back.socket.messages()]
+        self.assertEqual(kinds, ["welcome", "chat", "chat", "chat"])
+        # Every one still held, the one it had too: the page knows them again by their ids.
+        self.assertEqual(self.boxes(back), ["one", "two", "three"])
+        self.assertEqual(back.last("chat"), {"type": "chat", "from": 1, "box": "three"})
+        self.assertEqual(self.boxes(ann), ["one", "two", "three"])
+
+    def test_a_resume_on_a_socket_not_yet_noticed_dead_is_sent_the_recent_ones(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        ann.send(chat("one"))
+        bo.send(chat("two"))
+        back = self.join(key=pub("B"), resume=bo.last("welcome")["resume"])
+        self.assertEqual(back.socket.messages()[0]["type"], "welcome")
+        self.assertEqual(
+            back.socket.messages_of("chat"),
+            [
+                {"type": "chat", "from": 1, "box": "one"},
+                {"type": "chat", "from": 2, "box": "two"},
+            ],
+        )
+
+    def test_a_message_older_than_the_hold_is_not_sent(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        token = bo.last("welcome")["resume"]
+        ann.send(chat("old"))
+        self.clock.now_ms += 1
+        ann.send(chat("new"))
+        self.clock.now_ms += protocol.CHAT_HELD_MS - 1
+        back = self.join(key=pub("B"), resume=token)
+        self.assertEqual(self.boxes(back), ["new"])
+        self.clock.now_ms += 1
+        again = self.join(key=pub("B"), resume=back.last("welcome")["resume"])
+        self.assertEqual(self.boxes(again), [])
+        self.assertEqual(len(self.rooms.room("HYWT22").chat), 0)
+
+    def test_a_room_holds_only_so_many_messages(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        sent = [f"box{number}" for number in range(protocol.CHAT_HELD_MESSAGES + 3)]
+        for box in sent:
+            ann.send(chat(box))
+        back = self.join(key=pub("B"), resume=bo.last("welcome")["resume"])
+        self.assertEqual(self.boxes(back), sent[3:])
+
+    def test_a_room_holds_only_so_many_bytes(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        sent = [str(number) * protocol.MAX_CHAT_BOX_LENGTH for number in range(10)] * 4
+        for box in sent:
+            ann.send(chat(box))
+        size = len(protocol.encode({"type": "chat", "from": 1, "box": sent[0]}))
+        held = protocol.CHAT_HELD_BYTES // size
+        back = self.join(key=pub("B"), resume=bo.last("welcome")["resume"])
+        self.assertEqual(self.boxes(back), sent[-held:])
+
+    def test_a_fresh_join_is_sent_no_messages(self) -> None:
+        ann = self.create()
+        ann.send(chat())
+        cy = self.join()
+        self.assertEqual(cy.count("chat"), 0)
+        self.assertEqual(len(self.rooms.room("HYWT22").chat), 1)
+
+    def test_a_room_that_empties_forgets_its_messages(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        ann.send(chat())
+        bo.send({"type": "leave"})
+        self.assertEqual(len(self.rooms.room("HYWT22").chat), 1)
+        ann.send({"type": "leave"})
+        self.assertEqual(len(self.rooms.room("HYWT22").chat), 0)
+        self.assertEqual(self.join().count("chat"), 0)
+
+
 class StreamsTest(RoomsTestCase):
     def test_a_member_gets_a_ticket_to_share_only_its_own_streams(self) -> None:
         ann = self.create()
@@ -881,13 +1062,14 @@ class VisitorLimitsTest(unittest.TestCase):
         self.assertTrue(self.limits.has(SIGNALING, b"ann", left))
         self.assertFalse(self.limits.has(SIGNALING, b"ann", left + 1))
 
-    def balance(self, visitor: bytes) -> int:
-        """What is left of `visitor`'s signaling allowance, found by asking."""
+    def balance(self, visitor: bytes, kind: str = SIGNALING) -> int:
+        """What is left of one of `visitor`'s allowances, signaling unless named, found by
+        asking."""
         low, high = 0, 1 << 40
         while low < high:
             middle = (low + high + 1) // 2
             low, high = (
-                (middle, high) if self.limits.has(SIGNALING, visitor, middle) else (low, middle - 1)
+                (middle, high) if self.limits.has(kind, visitor, middle) else (low, middle - 1)
             )
         return low
 
@@ -907,6 +1089,50 @@ class VisitorLimitsTest(unittest.TestCase):
         # Those who were only told pay nothing for it.
         self.assertEqual(self.balance(b"ann"), before[b"ann"])
         self.assertEqual(self.balance(b"cy"), before[b"cy"])
+
+    def test_a_chat_costs_its_bytes_times_everyone_it_is_sent_to(self) -> None:
+        self.serve(chat=Allowance(100_000, 0))
+        ann = self.create(b"ann")
+        self.join(b"bo")
+        cy = self.join(b"cy")
+        cy.drop()
+        ann.send(chat())
+        told = len(protocol.encode(ann.last("chat")))
+        self.assertEqual(self.balance(b"ann", CHAT), 100_000 - 2 * told)
+        # Those who were only sent it pay nothing for it.
+        self.assertEqual(self.balance(b"bo", CHAT), 100_000)
+
+    def test_a_visitor_past_its_chat_allowance_is_told_so_and_stays(self) -> None:
+        cost = 2 * len(protocol.encode({"type": "chat", "from": 1, "box": BOX}))
+        self.serve(chat=Allowance(2 * cost, cost / 10))
+        ann = self.create(b"ann")
+        bo = self.join(b"bo")
+        ann.send(chat()).send(chat())
+        for member in (ann, bo):
+            member.clear()
+        ann.send(chat())
+        self.assertEqual(ann.socket.messages(), [{"type": "error", "reason": "chat_too_fast"}])
+        self.assertEqual(ann.socket.closed, 0)
+        self.assertEqual(bo.socket.sent, [])
+        self.assertEqual(len(self.rooms.room("HYWT22").chat), 2)
+        self.assertEqual(self.limits.stats()["refused_chat"], 1)
+        # Someone else's allowance is their own, and hers comes back.
+        bo.send(chat())
+        self.assertEqual(ann.last("chat")["from"], 2)
+        self.clock.now_ms += 10_000
+        ann.send(chat())
+        self.assertEqual(bo.last("chat")["from"], 1)
+
+    def test_the_signaling_allowance_counts_a_chat_like_any_message(self) -> None:
+        self.serve(signaling=Allowance(100_000, 0))
+        ann = self.create(b"ann")
+        bo = self.join(b"bo")
+        before = self.balance(b"ann")
+        for member in (ann, bo):
+            member.clear()
+        ann.send(chat())
+        told = sum(len(data) for member in (ann, bo) for data in member.socket.sent)
+        self.assertEqual(self.balance(b"ann"), before - len(protocol.encode(chat())) - told)
 
     def test_a_visitor_changes_names_only_so_often_and_is_told_when_it_is_too_often(self) -> None:
         self.serve(renames=Allowance(2, 1 / 60))

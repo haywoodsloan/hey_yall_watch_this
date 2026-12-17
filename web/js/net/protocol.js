@@ -1,7 +1,7 @@
 // The signaling protocol's constants, mirrored from `server/hywt/protocol.py`
 // (`server/tests/test_protocol_drift.py` compares the two).
 
-export const VERSION = 3;
+export const VERSION = 4;
 export const SIGNAL_PATH = '/ws';
 export const MEDIA_PATH = '/media';
 export const STREAM_KINDS = ['screen', 'mic'];
@@ -19,11 +19,14 @@ export const NAME_UNSEEN = '34f 115f-1160 200c-200d 2800 3164 fe00-fe0f ffa0 e00
 export const PUBLIC_KEY_LENGTH = 87;
 export const AUTH_LENGTH = 43;
 export const MAX_KEY_BOX_LENGTH = 4096;
+export const MAX_CHAT_BOX_LENGTH = 8192;
+export const MAX_CARD_BOX_LENGTH = 1024;
 export const PING_INTERVAL_MS = 2000;
 export const SOCKET_TIMEOUT_MS = 10000;
 export const RESUME_GRACE_MS = 30000;
 export const LEAVE_CLOSE_CODE = 4001;
 export const RENAME_ERRORS = ['invalid_name', 'too_many_renames'];
+export const CHAT_ERRORS = ['chat_too_fast'];
 
 // A room code as typed or pasted: spaces and dashes dropped, letters upper-cased. A whole
 // invite link gives its code too.
@@ -63,6 +66,7 @@ export const ERROR_TEXT = {
 	slow_down: 'Too many tries from your network. Wait a few minutes and try again.',
 	invalid_name: 'The server did not take that name. Try another.',
 	too_many_renames: 'Too many name changes. Wait a minute and try again.',
+	chat_too_fast: 'You are sending messages too fast. Wait a moment and try again.',
 	rate: 'The server closed the connection: too many messages.',
 	unreachable: 'The server could not be reached.',
 };

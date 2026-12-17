@@ -52,7 +52,7 @@ Python on the `websockets` library, one process, one port.
 | Module | What it does |
 | --- | --- |
 | `transport.py` | The listener: static files over HTTP, `/ws` and `/media` WebSockets, `/healthz`. |
-| `rooms.py` | Rooms, members, the owner, passwords, resume after a dropped socket. |
+| `rooms.py` | Rooms, members, the owner, passwords, resume after a dropped socket, sealed chat and cards passed along. |
 | `media_signal.py` | Which members may ask which for a stream, and be answered. |
 | `peer_signal.py` | The WebRTC handshake two members make their one connection with. |
 | `media_relay.py` | The relay: tickets, the two video layers, the keyframe cache, slow viewers. |
@@ -60,7 +60,7 @@ Python on the `websockets` library, one process, one port.
 | `static.py` | The site's files from memory, with a strict Content-Security-Policy. |
 | `turn.py` | A day's pass to the TURN server for each welcome, made from a secret coturn shares. |
 | `visitors.py` | Whose connection is whose, as a keyed hash instead of an address. |
-| `limits.py` | What one visitor may have: requests, signaling, rooms, relayed data. |
+| `limits.py` | What one visitor may have: requests, signaling, rooms, chat, relayed data. |
 | `logs.py` | The one log handler, which cannot hold anyone's data. |
 | `config.py`, `app.py` | Settings and the process entry point. |
 
@@ -73,6 +73,8 @@ Python on the `websockets` library, one process, one port.
 | `set_password {auth \| null}` | Owner only: set, change or remove the password. |
 | `rename {name}` | Take another display name; the same name again does nothing. One that cannot be a name, or one name too many in a short while, is answered `error` with `invalid_name` or `too_many_renames`, and nothing changes. |
 | `key {to, box}` / `key_request` | A sealed key box for one member; a member asking the owner for one. |
+| `chat {box}` | A sealed message for the room, base64url, at most 8192 characters (`MAX_CHAT_BOX_LENGTH`). One past the sender's [chat allowance](#holding-one-visitor-back) is answered `error` with `chat_too_fast`, and nothing is sent. |
+| `card {to, box}` | A sealed card for one member, saying who the sender is across names and visits; base64url, at most 1024 characters (`MAX_CARD_BOX_LENGTH`). |
 | `media_ticket {sharer, kind, role}` | Ask for a one-use relay ticket to share or watch a stream. |
 | `media_signal {sharer, kind, to, signal, …}` | A viewer asking a source for a stream (`ask`), and the source's answer: `accept`, `relay`, `forward` (try these members), `end`. A viewer also tells the sharer itself (never a forwarder) that its computer cannot keep up and it is asking for H.264 (`behind`, no other keys), every 4 seconds while it does; any other `behind` is dropped. |
 | `peer_signal {to, signal, …}` | The WebRTC handshake between two members: `call`, `offer`, `answer`, `candidate`, `bye`. |
@@ -80,7 +82,17 @@ Python on the `websockets` library, one process, one port.
 
 The server answers with `welcome` (the roster, the streams being shared, STUN servers, a
 day's pass to the TURN server where there is one (`turn.py`), a resume token), and broadcasts `member_joined`, `member_left`, `member_away`, `member_renamed` (to the sender too), `room` (owner
-and whether it is locked) and `stream` (someone started or stopped sharing).
+and whether it is locked), `stream` (someone started or stopped sharing) and `chat` (to
+everyone present, the sender too, so every page shows the same order). It passes `key`,
+`key_request` and `card` to one member, with who sent it. A malformed `chat` or `card` is
+answered `error` with `invalid_message`, and the member stays. The server opens neither.
+
+**Held messages.** The server sends nothing to a member that is away, so a room keeps its
+last `chat` messages, sealed, for 40 seconds (`CHAT_HELD_MS`: the resume grace and the time a
+dead socket takes to be noticed), at most 64 of them and 256 KB. A member that resumes is
+sent every one still held, after its welcome and in order, whether or not the server had
+noticed it was gone; the page drops those it already has by their id. A member that joins
+afresh is sent none, and a room that empties forgets them.
 
 A stream is named by **who shares it and what kind it is**: `screen` or `mic`. Each member
 can share one of each.
@@ -156,20 +168,27 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | Module | What it does |
 | --- | --- |
 | `main.js` | Lobby until in a room, then the room; the 50 ms upkeep tick and the draw loop. |
-| `room.js` | One membership: signaling, the roster, the keys, captures, streams. |
+| `room.js` | One membership: signaling, the roster, the keys, captures, streams, who each member is (`room.cards`), the messages (`room.chat`), and applying and saving what this person set for others. |
 | `net/signaling.js` | The signaling socket, with reconnect and resume. |
 | `room-keys.js`, `crypto/keys.js` | The room's secrets and the boxes that carry them. |
 | `crypto/password.js` | The strong password the owner's dialog can generate. |
+| `crypto/person.js` | This browser's lasting key pair, the person ID made from it, and making and reading a card. |
+| `cards.js` | Who is who: sends this page's card to each member, holds each member's verified person ID, and asks again for a missing one. |
+| `chat.js` | The room's messages on this page: cleaning, sealing and sending, receiving, waiting for keys, and whose name each shows. |
+| `chat-store.js` | A room's messages kept in this browser, for a reload or a return. |
+| `person-prefs.js` | What this person set for others (volume, mute, a hidden screen), by person ID. |
 | `streams.js` | A share link per capture and a watch link per stream others share. |
 | `return.js` | Trying the direct route again after falling back to the relay. |
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
 | `capture.js` | The browser's screen picker and the microphone, with its noise cancelling. |
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen, and talk. |
-| `settings.js` | What is remembered in `localStorage`: name, whether the people panel is out, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
+| `settings.js` | What is remembered in `localStorage` (besides the person, the kept messages, and the choices for others, [below](#privacy)): name, whether the people panel is out, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
 | `devices.js` | The microphones and speakers for Settings, and the speakers the page's sound plays on ([below](#devices-and-the-bandwidth-saver)). |
 | `version.js` | Whether the site was deployed again since the page loaded (below). |
 | `engine/` | The streaming engine (below). |
 | `ui/` | The lobby, the stage and its tiles, the people panel, the toolbar, full screen. |
+| `ui/chat-view.js` | The Chat section: the list, the box, the way down to new messages, and the unread count ([below](#chat)). |
+| `ui/markdown.js` | A message's markdown as a tree of plain objects, the words a preview shows, and which addresses are links ([below](#chat)). |
 | `ui/settings-dialog.js` | Settings: the name, the microphone and speakers, the bandwidth saver, stronger compression ([below](#settings)). |
 
 A page keeps the version it loaded for as long as it is open, and a room ending does not
@@ -1025,6 +1044,185 @@ icon. The fill rises at once and falls over 300 ms, so it does not flicker betwe
 syllables. The filled shape is a rectangle clipped to the microphone's body in the icon
 sprite (`#i-mic-body` in `index.html`).
 
+### Chat
+
+The side panel that holds People has a second section, **Chat**, under it
+(`ui/chat-view.js`). People takes the height its list needs, up to 45% of the panel, and
+scrolls past that; Chat takes the rest. The People button in the top bar hides and shows both,
+and its tip says so: "Show or hide the people and the chat". On a narrow screen the panel
+covers the stage as before, and in full screen the floating panel holds both
+([below](#full-screen)).
+
+- **A message** shows under a name line with the sender's name and the time it arrived, in
+  the browser's language (with the month and day for another day). Messages one person sends
+  within five minutes of each other share a name line. This person's own name is in the
+  accent colour. Messages under one name line sit 4px apart. The text is markdown, read when
+  it is drawn ([below](#chat)), with its line breaks kept and a long word
+  wrapped anywhere.
+- **Names follow the person.** A name line always shows the sender's name now, through a
+  rename and on messages kept from before a reload. Someone who has left keeps the last name
+  this page knew them by.
+- **Writing.** The box at the bottom says "Message the room". Enter sends, Shift+Enter makes a
+  new line (and Enter during an input method's composition belongs to the composition), and
+  the box grows to five lines, then scrolls. Inside a code block that is still open (a fence
+  before the caret with no closing one), Enter adds a line instead. Send beside it sends too,
+  and the focus stays in the box. A message holds 1000 characters, and the box never cuts what
+  is pasted into it (it takes up to 20,000 UTF-16 units, only as a sanity bound): past 900
+  characters a count shows under it, `940 / 1,000`, and past 1,000 the count is in the error
+  colour, the box is `aria-invalid`, and Send and Enter do nothing (`send` answers `'long'`). While the page reconnects or does not hold the room's
+  keys yet, the box is switched off and says "Connecting…".
+- **The same order for everyone.** A message shows when the server has passed it back, for
+  its sender as for everyone. One sent as the connection drops is sent again on the way back,
+  and nobody sees it twice. A message from someone who has left by the time it arrives (the
+  server sends a room's last messages again after a resume, [above](#signaling-ws-json)) is still
+  shown as theirs: `Chat.left` keeps who each member was, 64 of them at most.
+- **Too fast.** A message the server does not take (`chat_too_fast`) comes back into the box,
+  if the box is empty, with "You are sending messages too fast. Wait a moment and try again."
+  under it until the box changes or a message goes.
+- **The newest message.** The list stays at the newest message unless the person has
+  scrolled up to read; then a "New messages" button at the bottom of the list jumps down. A
+  message of one's own goes to the newest.
+- **Unread.** A message from someone else that arrives while the chat is not in view (the
+  panel away, or out of sight in full screen, the list scrolled up, or the tab hidden) is
+  counted. The count shows in an accent bubble on the People button while the panel is away
+  (99, then 99+, and in the button's name for a screen reader), and before the page's title
+  while the tab is hidden, as `(3) CODE · Hey Y'all Watch This`. It clears when the newest
+  message is in view.
+- **Previews.** With the panel away, or in full screen with the panel out of sight, a message
+  from someone else shows for five seconds as a toast, `Ana: ok starting the movie`, on one
+  line, as its words without the markdown (`plainText`), and cut to 120 characters. Nothing
+  is toasted while the tab is hidden.
+- **Empty.** "No messages yet. Messages are encrypted, so only people in this room can read
+  them. Someone who joins later does not see earlier messages."
+- **Coming back.** After a reload or a return to the same room, the messages kept for it show
+  at once, then a thin line, "Messages sent while you were away are not shown.", then what
+  arrives now.
+
+**Markdown in messages** (`ui/markdown.js`). A message's text is markdown, read only when
+it is drawn: what goes over the wire and into the cache is the text as written, so nothing
+changes for the server or the protocol. It is pure, with no page and no library, and turns
+the text into a small tree of plain objects, which `chat-view.js` builds with `createElement`
+and text nodes, never `innerHTML`, `insertAdjacentHTML`, `outerHTML`, or `DOMParser`. It is a
+chat's markdown, not a document's:
+
+- **Inline:** `**bold**` and `__bold__`, `*italic*` and `_italic_`, `~~struck~~`, code
+  between equal runs of backticks, `[words](address)`, `<https://…>`, and a picture,
+  `![words](address)`, which is only ever a link to it (a picture's address would tell its
+  host who is in the room). A backslash takes the punctuation after it literally. Emphasis is
+  paired as CommonMark pairs delimiter runs, so `**bold *and italic***` nests; `*` and `~~`
+  open only before a character that is not white space and close only after one, and `_`
+  never opens or closes inside a word (`snake_case_name`). Nothing in code is formatted or
+  linked. Bare addresses are found before emphasis: `http://` and `https://` anywhere but
+  after a letter or digit, and `www.` at the start of a word with a dot in its host after it
+  (to `https://`). A full stop, comma, a bracket the address did not open, or a run of `*`,
+  `_`, or `~` the address does not hold earlier stays outside it, and a `]` it did not open
+  ends it.
+- **Blocks:** a line break is a line break and a blank line starts a paragraph; `# ` to
+  `###### ` headings (a paragraph with a class, so a message never joins the page's heading
+  outline); `- `, `* `, and `+ ` lists; `1. ` and `1) ` lists of 1 to 3 digits, starting at
+  the first number; `> ` quotes; fenced code blocks of three or more backticks or tildes (the
+  language dropped, an unclosed one running to the end); and `---`, `***`, or `___` rules.
+  Any of them may follow a paragraph line directly. An item's own lines are indented two or
+  more columns (a tab to the next multiple of four), so items hold nested lists, code, and
+  quotes; a line that is not indented and not an item ends the list. Lists and quotes nest 4
+  deep and inline formatting 8 deep; past that, markers show as typed. Anything else
+  (tables, raw HTML, reference links, underlined headings, indented code) shows as typed, and
+  so do empty constructs.
+- **The elements a message can make**, in full: `p`, `strong`, `em`, `s`, `code`, `pre`, `a`,
+  `blockquote`, `ul`, `ol`, `li`, `hr`, inside the `div.chat-text` that holds one message. The
+  only attributes that come from a message are a link's `href` and `title` and a numbered
+  list's `start` (0 to 999).
+- **Links** go only to an address the browser's `URL` parser takes as http or https with a
+  host; anything else (`javascript:`, `data:`, `mailto:`, a relative path) leaves the whole
+  `[words](…)` as typed. The `href` is the parsed URL's own, every link opens in a new tab with
+  `rel="noopener noreferrer"`, and one whose words are not its address says the address in its
+  `title`. A link cannot dress up as another site: when its words name one that the
+  destination is not, or is not part of (`example.com` for `www.example.com` or
+  `clips.example.com`), there is no link with those words, and each address shows linked to
+  where it says. The words name a site by an address (`https://…`, `www.…`) or by a bare
+  host with an ending sites commonly have and files do not (`SITE_ENDINGS`: `.com`, `.tv`,
+  and so on, so `[readme.md](…)` is still a link). They are read as they will show, without
+  their markers and without characters that show as nothing, so `exam**ple**.com` is caught
+  too. Letters from another alphabet that look the same are not caught; the `title` and the
+  browser's own status line still say where a link goes.
+- **Bounded.** `parseMarkdown` never throws (anything unexpected is one paragraph of plain
+  text), text over 4,000 UTF-16 units is one paragraph with only bare addresses linked, and
+  nothing in it can backtrack badly: the slowest inputs known parse in a few milliseconds.
+
+The room's view redraws several times a second, so the section does nothing while the list's
+version, whether a message can be sent, whether the chat is on screen, and whether the tab is
+visible are as they were, and appends when only new messages arrived.
+
+**The messages themselves** (`chat.js`). `send` cleans the text, refuses an empty one or one
+while the page is not connected or holds no keys, seals `{id, text}` under the room's current
+secret ([Encryption](#encryption)) and sends `chat`. It waits for its own echo, and after any
+welcome whatever still waits is sealed and sent again under the same id. A box that arrives
+from someone not in the roster is dropped; one sealed under a secret this page does not hold
+yet waits up to 15 seconds (32 at most) for the keys to change; an id already shown is never
+shown twice. Cleaning (`cleanChat`, on what goes out and on what comes in, since the server
+cannot see the text) makes every line break `\n`, keeps a tab (pasted code keeps its indent;
+the page shows it four wide), drops other control characters, lone surrogates, and the marks
+that override or isolate the text's direction, keeps at most two line breaks in a row, trims
+the ends, and cuts at 1000 characters, never through one. `send` never cuts: a text longer
+than that (`chatLength`, characters once cleaned) is refused as `'long'`, so the cut only
+meets a message another page made longer.
+
+**Kept in the browser** (`chat-store.js`). What a page received is written after every
+message to `localStorage` under `hywt.chat.v1.<CODE>`, with the last name it knew each sender
+by, and read when a membership begins: the newest 200 messages and 100,000 characters of text
+a room, six rooms (the one written longest ago goes first), seven days since a room was last
+written. A join answered `room_not_found` forgets the room's entry, and so does creating a
+room. A browser that refuses storage keeps the messages for the page load only.
+
+### The same person across names and visits
+
+A **person** is a key pair the browser makes the first time it needs one
+(`crypto/person.js`): ECDSA P-256, which every browser's WebCrypto has, kept in
+`localStorage` under `hywt.person.v1` as `{v: 1, key, pub}` (the private key as PKCS#8, the
+public key raw, both base64url). Later visits import it; a browser that refuses storage has
+one for the page load only. The **person ID** is the first 16 bytes of SHA-256 over
+`hywt-person/1|` and the raw public key, as base64url, and is the same in every room. The
+private key is readable by the site's own scripts and nothing else (the CSP allows no other
+script), and is worth an anonymous identity and nothing more. Clearing the site's data makes
+a new person.
+
+A **card** is how a member tells another who it is: `{pub, sig}`, where `sig` is the person
+key's signature over `hywt-card/1|<room code>|<member id>|<the member's session public key>`.
+Bound to this membership's ECDH key, its member id, and the room, a card copied by someone
+else proves nothing for them. `readCard` checks it against the sender's roster entry and
+gives the person ID, or nothing.
+
+**How cards travel** (`cards.js`). A card goes to one member at a time in a **card box**,
+sealed with AES-256-GCM under a key both derive from their session keys' ECDH exchange,
+salted with the room's `kex` (from the password; zeros for an open room), with its own label,
+so a card box never opens as a key box or the reverse. The server passes `card {to, box}` to
+that member alone, unread. A page sends its card to everyone present after a welcome that
+starts a membership, to a member who joins, to a member back from away, and to everyone again
+after its own resume. A present member whose card is still missing after 3 seconds is sent
+this page's card with `want` in it, up to three times; a card that says `want` is answered
+with a card that never says it, at most once every 2 seconds for one member. This heals a card
+lost to a password changed at that moment or to a dropped socket. Cards and messages share
+one queue, so a card leaves before a message typed after it. A member whose card never
+verifies is still a member: its messages show under its roster name, tagged for this visit,
+and nothing is remembered for it.
+
+**Why the server cannot follow anyone.** It never receives the person ID, the public key, or
+the signature in a form it can read: with a password it cannot derive the card boxes' keys,
+and without one it could only by actively swapping members' keys, the limit the streams
+already have ([Encryption](#encryption)). A server that watches and writes logs learns
+nothing it could match to an ID read off a page. Other members do learn the ID, and would
+know the same browser in another room; that is what lets their choices follow a person.
+
+**What someone set for a person** (`person-prefs.js`). A screen's volume, mute, and hidden
+picture, and a microphone's volume and mute, are remembered by person ID under
+`hywt.people.v1`: only what differs from the defaults, at most 200 people (the one seen
+longest ago goes first, and when each was last seen is written at most once a day). `room.js` applies them to a
+watch the moment the watch and its sharer's card are both here, and twice a second saves what
+changed on any watch, so every control is covered without knowing of this. Ana's microphone
+at 150% is at 150% when she returns under another name, and in the next room; a screen hidden
+stays hidden when its owner shares again, and the stage's "1 screen hidden · Show" chip says
+so.
+
 ### Full screen
 
 **Full screen** in the toolbar (`ui/immersive.js`) leaves only the grid, edge to edge on
@@ -1047,14 +1245,19 @@ for:
   panel out, though the note may reach past the panel's side.
 - A tap on a touch screen brings both panels and the next tap sends them away.
 - Focus the keyboard moved into a panel holds it out. Focus a click left there does not, or
-  a panel would never go once something in it was clicked.
+  a panel would never go once something in it was clicked, except in the chat's box: the
+  panel stays out while the box has focus, however it got there, and goes once the focus
+  leaves it. A press on Send keeps the focus in the box.
 
 After 2.5 seconds without the pointer moving, a panel the pointer is not on goes: the whole
 right side calls the people panel, and a pointer left lying there would otherwise hold it
 over the pictures for good. A panel the keyboard holds, or a tap brought, stays. Then the
 names and badges on the tiles fade and the pointer hides, unless a panel is still out or
 the pointer is on a badge. The pictures carry no bar of controls in this mode, because the
-people panel has each stream's volume and hide controls. Esc, the browser's own way out,
+people panel has each stream's volume and hide controls. The floating panel is 640 pixels
+tall (less on a short screen, and ending above the toolbar while that is out), so the chat
+has room under the people. A message from someone else while the panel is out of sight
+shows as a toast over the pictures ([Chat](#chat)). Esc, the browser's own way out,
 **Exit full screen** in the toolbar or two clicks on a picture all leave. A tile's own
 full-screen button still shows that one screen alone.
 
@@ -1099,17 +1302,28 @@ and opened only in the viewers' browsers. Forwarders and the relay pass sealed b
 - **Repair.** A viewer whose keys do not open a stream asks the owner again; an owner in
   that spot starts everyone over with a new secret.
 
+- **Chat.** A message is sealed in the sender's browser with AES-256-GCM under a key HKDF
+  derives from the room's current secret, bound to the room and the sender's member id
+  (`hywt-chat/1|<room>|<sender>`), as `[secret id][IV][ciphertext and tag]`. It travels over
+  the signaling socket and opens only in the members' browsers; a box replayed under another
+  member's id does not open. A member that left holds none of the secrets made after it.
+- **Cards.** Who someone is across names and visits passes member to member in card boxes,
+  sealed under a key from the two members' ECDH exchange, salted with `kex` like the key
+  boxes, with a label of their own ([above](#the-same-person-across-names-and-visits)).
+
 What that does and does not promise:
 
 - With a password, the server cannot read the keys, even if it tampered with the public
   keys it passes along, because it does not know `kex`.
 - Without a password, the exchange protects against a server that only watches. A server
-  that actively swapped public keys could put itself in the middle. Set a password, shared
-  by some other channel, for rooms where that matters.
+  that actively swapped public keys could put itself in the middle, and then read the
+  messages and the cards as well as the streams. Set a password, shared by some other
+  channel, for rooms where that matters.
 - The server always knows who is in a room, their names, who shares and when, and, for
   relayed streams, how much data flows. [Privacy](#privacy) says what it keeps of that.
 - Anyone in the room can record what they can see. A member also holds the room's secrets,
-  so the protection is against outsiders, not against the people invited.
+  so the protection is against outsiders, not against the people invited. Members learn each
+  other's person IDs, and could recognise the same browser in another room.
 
 ## Privacy
 
@@ -1121,6 +1335,8 @@ The server is built to know as little as it can and to write down less.
 | A room's password | Never. A SHA-256 of its verifier, while the room exists | Never |
 | Network addresses | Never kept. A keyed hash of each, for the limits below | Never |
 | Names, room codes, key boxes, WebRTC descriptions | While the room exists | Never |
+| Chat messages | Never opened: they pass sealed, and a room keeps its last ones sealed for 40 seconds for a member that resumes | Never |
+| A person's lasting ID | Never seen: it passes sealed between members | Never |
 | How much is going on | Counts | Counts |
 
 - **Addresses.** `visitors.py` turns the address a connection came from into a keyed hash at
@@ -1145,13 +1361,21 @@ The server is built to know as little as it can and to write down less.
   it is carrying while they last, as it must, and writes nothing at all. The firewall rule
   behind the TURN allowance keeps a keyed hash of each address, never the address. The
   server's lines go to the machine's journal, kept 30 days.
+- **The browser.** The page keeps in `localStorage`, and sends to nobody: the settings
+  (`hywt.settings.v1`); this browser's person key pair (`hywt.person.v1`, one); each room's
+  messages it received (`hywt.chat.v1.<CODE>`: the newest 200 and 100,000 characters a room,
+  six rooms, seven days, and forgotten when the room is found gone or this page creates a room);
+  and what this person set for others (`hywt.people.v1`: at most 200 people, only what differs
+  from the defaults). The kept messages are plain text in the browser's own storage, as any web
+  chat's cache is: readable by someone using that browser profile, and gone with the site's
+  data.
 - **Azure.** `infra/azure-vm` makes no log workspace, flow log or diagnostic setting, so
   Azure collects nothing from the machine or its network, and a test keeps it that way.
 
 `server/tests/test_privacy.py` runs the real server with every kind of failure at once (a
 handler, the relay, a socket's end, asyncio, a Python warning) while people's data is in
 flight, and fails if an address, a name, a room code, a verifier, a token, a key box, a
-description or a stream's bytes reach the log. It also reads the package's source: every
+chat or card box, a description or a stream's bytes reach the log. It also reads the package's source: every
 log call must pass a literal sentence.
 
 ## Holding one visitor back
@@ -1169,6 +1393,7 @@ carries on. An allowance saves up to a burst and comes back steadily:
 | Joins that fail (no such room, wrong password, lost place) | 20 | One in 10 seconds | Refused: `slow_down` |
 | Rooms created | 30 | One in 20 seconds | Refused: `slow_down` |
 | Changes of name, each told to the whole room | 30 | One in 10 seconds | Not taken: `too_many_renames` |
+| A chat message's bytes times everyone it is sent to | 1 MB | 4 KB a second | Not passed on: `chat_too_fast` |
 | Relayed stream data received | 15 GB | 5 GB a day | Not relayed until 5% is back |
 | Stream data received through TURN | 15 GB | All of it, three days after the first byte | Dropped; the page goes on over the relay |
 
@@ -1177,7 +1402,10 @@ and the server holds a signaling socket for every place in every room plus 64.
 
 - **Signaling is charged to whoever caused it.** A message the server passes on, or tells
   the whole room about, costs its sender every copy, so a room's broadcasts cannot be used
-  to multiply what someone sends.
+  to multiply what someone sends. A chat message is also counted on its own allowance, at
+  half the signaling rate, so chat alone never reaches the limit that closes the socket: a
+  room of 16 takes a short message a second from one address for good, and about 300 at
+  once.
 - **The relay is charged to whoever receives.** Each byte the relay sends a viewer is
   counted against the address that viewer's socket came from. A viewer out of allowance is
   closed and gets no ticket until some is back, while the page keeps trying the direct
@@ -1233,14 +1461,25 @@ code. None of the game's UI came across.
 
 ## Testing
 
-- `server/tests` drive rooms, the relay, the limits and the real listener (210 tests with
-  `infra/tests`), and `test_protocol_drift.py` fails when the page's copy of the protocol
+- `server/tests` drive rooms, chat and cards (passed on, held for a resume, and counted),
+  the relay, the limits and the real listener (227 tests with `infra/tests`), and
+  `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's, or the two would not take the
   same names (`tests/names.json`, which the page's unit tests read too). `test_privacy.py`
   holds the logs
   to [what they may say](#privacy).
 - `tests/web/unit` cover the pure modules with `node --test`: the key exchange played
-  between pages over a message hub, the one connection two members share played the same
+  between pages over a message hub, the chat and the cards played the same way (a message's
+  echo, its resend after a welcome, a box waiting for a key, duplicates, a refusal, a card on
+  a join, on a return from away, and asked for again), sealing and opening a chat and a card
+  (refused for another sender, member, room, or session key), the person kept across loads,
+  cleaning a message, the kept messages' limits, forgetting, and the line for an absence,
+  the choices for others with their defaults and cap, a message's markdown (every inline and
+  block construct, nesting, the bare-address rules, refused destinations and the dressed-up
+  link, the depth caps, markup as text, the 4,000-unit fence, 2,000 random strings never
+  throwing, the slowest inputs timed, the words a preview shows, and Enter inside an open
+  code block), what the Chat section makes of a
+  message (name lines, the time's words, the preview's cut, and the unread count), the one connection two members share played the same
   way over a stand-in for WebRTC, the page's one upload measure, weak viewers and the
   moves that rescue theirs, the cryptography, generated passwords, the grid, quality
   stepping and what made it step, the ladder's AV1 and HEVC plans, codec families and their
@@ -1290,6 +1529,25 @@ code. None of the game's UI came across.
   keyboard), and a page that gives Firefox's name being kept from sharing a screen while it
   still watches and talks. That page is still Chromium underneath, so the tests show what
   the site decides, not that Firefox itself can decode a stream or send a microphone.
+  `chat.test.cjs`, with its own server, covers the chat and the same person across visits:
+  two people seeing their messages in one order with their own names marked, a later joiner
+  seeing nothing earlier, a rename changing every earlier name line on both pages, a reload
+  and a return showing the kept messages, the line for the absence, and nothing said while
+  away, someone who leaves and returns under another name keeping their messages, what one
+  person set for another (a microphone's volume, a screen muted and hidden) holding through
+  that other's return under another name and into a new room while someone else gets the
+  defaults, a link being a link and markup being text, markdown shown formatted on every
+  page, a hostile message making only the allowed elements and http or https links, pasted
+  markdown going as one message and drawn again after a reload, the count under the box and
+  a text past 1,000 characters kept and not sent, Enter inside an open code block, a
+  formatted message's preview, Shift+Enter and Enter and the box
+  growing to five lines, the unread bubble, the title of a hidden tab and the previews, the
+  "New messages" button, a preview in full screen and the floating panel staying out while
+  the box has focus, a room with a password (and a page never handed its keys reading
+  nothing), a dropped connection getting what was said while it was down exactly once, an
+  ended room's kept messages going when its link is opened again, and, last because it
+  spends the address's chat allowance, a message refused as too fast coming back into the
+  box with the reason.
   `settings-plumbing.test.cjs` drives what Settings calls (a rename reaching the room once
   the server has taken it, one it does not take changing nothing, one lost with the socket
   asked again, the
@@ -1373,6 +1631,12 @@ where `turnserver` is not installed (`apt-get install coturn`).
 - **A voice goes to every listener directly.** In a room where everyone talks, every two
   people hold a connection (one, whatever passes between them). Fine for a room of friends,
   not for a conference.
+- **Chat has no history for a newcomer.** Someone who joins sees only what is said after;
+  nothing is kept on the server beyond 40 seconds for a member whose connection dropped.
+  What a page received is kept in that browser as plain text, readable by anyone using that
+  browser profile. A room code names a room only while it lives, so a later room given the
+  same code would show a page the earlier one's kept messages; codes are drawn from 887
+  million and a page keeps six rooms, so this is left alone.
 - **An owner trusts a newer key set from any member**, which is how a stand-in hands the
   room back. A misbehaving member could use that to disrupt streams (not to read anything
   they could not already).

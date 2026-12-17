@@ -5,9 +5,10 @@
 // Two pages share a screen three times: as any two visitors would, then with only relayed
 // routes allowed, which a site with a TURN server carries through it, and then with Stronger
 // compression switched on in Settings, which a viewer with a large window must be shown in
-// AV1 (or in HEVC, from a computer whose GPU encodes that and not AV1). It prints what it saw
-// and exits 1 when a stream did not arrive, the TURN server did not carry the second one, or
-// the third one was in neither.
+// AV1 (or in HEVC, from a computer whose GPU encodes that and not AV1). The first two also
+// send a chat message, which must arrive formatted and be kept by the browser that got it.
+// It prints what it saw and exits 1 when a stream did not arrive, the TURN server did not
+// carry the second one, the third one was in neither, or the message did not arrive.
 // It needs `npm install` and `npx playwright install chromium`, as the browser tests do.
 
 const {create, join, launch, person, pictured, watches} = require('./helpers.cjs');
@@ -53,6 +54,27 @@ const routes = (page) => page.evaluate(async () => {
 	return [...new Set(found)];
 });
 
+// A chat message from one page as the other shows it: whether its bold word and its link
+// arrived formatted, and whether the browser that got it kept it for a return to the room.
+const chatted = async (from, to, code) => {
+	try {
+		await from.waitForSelector('#chat-input:not([disabled])', {timeout: 10000});
+		await from.fill('#chat-input', '**live** check https://example.com/');
+		await from.press('#chat-input', 'Enter');
+	} catch (error) {
+		return {arrived: false, kept: false};
+	}
+	const arrived = await to.waitForFunction(() => {
+		const text = document.querySelector('#chat-list .chat-text');
+		const bold = text && text.querySelector('strong');
+		return !!bold && bold.textContent === 'live'
+			&& !!text.querySelector('a[href="https://example.com/"]');
+	}, null, {timeout: 10000}).then(() => true, () => false);
+	const kept = await to.evaluate((room) =>
+		(localStorage.getItem(`hywt.chat.v1.${room}`) || '').includes('**live** check'), code);
+	return {arrived, kept};
+};
+
 const look = async (browser, url, relayOnly) => {
 	const init = `(${visitor})(${relayOnly})`;
 	const ana = await person(browser, url, {init});
@@ -67,9 +89,10 @@ const look = async (browser, url, relayOnly) => {
 		const seen = await watches(ben.page, 'Ana', 'screen');
 		const badge = await ben.page.waitForSelector('.relay-badge:not([hidden])',
 			{timeout: relayOnly ? 15000 : 1000}).then(() => true, () => false);
+		const chat = await chatted(ana.page, ben.page, code);
 		return {
 			servers, path: seen.path, frames: seen.frames, picture: await pictured(ben.page, 'Ana'),
-			routes: await routes(ben.page), badge, errors: [...ana.errors, ...ben.errors],
+			routes: await routes(ben.page), badge, chat, errors: [...ana.errors, ...ben.errors],
 		};
 	} finally {
 		await ana.close();
@@ -128,12 +151,17 @@ const main = async (url) => {
 		const turn = relayed.servers.some((each) => each.includes('turn'));
 		const carried = relayed.path === 'direct' && relayed.routes.join() === 'relay-relay';
 		if (turn && !carried) throw new Error('The TURN server did not carry the relay-only stream.');
+		for (const each of [open, relayed]) {
+			if (!each.chat.arrived) throw new Error('A chat message did not arrive formatted.');
+			if (!each.chat.kept) throw new Error('A chat message was not kept by the browser.');
+		}
 		const arrived = {av01: 'AV1', hvc1: 'HEVC'}[compressed.codec];
 		if (!compressed.skipped && !arrived) {
 			throw new Error('A share with Stronger compression on did not arrive in AV1 or HEVC.');
 		}
 		console.log(turn ? 'OK: streams arrive, and the TURN server carries a pair with no direct route.'
 			: 'OK: streams arrive. This site names no TURN server.');
+		console.log('OK: chat messages arrive formatted and are kept.');
 		console.log(compressed.skipped ? 'Stronger compression was not tried: this browser cannot '
 			+ 'encode AV1 or HEVC.' : `OK: a share with Stronger compression on arrives in ${arrived}.`);
 	} finally {

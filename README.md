@@ -27,7 +27,16 @@ talk, and share a screen of their own.
   CPU, and a 19 MB download the first time you choose it, which the browser keeps. One click
   turns it off, for music or an instrument. Both choices are remembered.
 - **Your own mix.** Mute anyone, or set each screen's and each microphone's volume from 0% to
-  500%.
+  500%. What you set for someone, and a screen you hid, stays set for that person when they
+  change their name, leave and come back, or meet you in another room.
+- **Chat.** Write to the room under People in the side panel. Messages are encrypted in the
+  browser like the streams, so the server passes them without being able to read them.
+  Someone who joins later does not see earlier messages. After a reload or a return to the
+  same room, your browser shows again what you received before, with a line where you were
+  away. Messages take basic markdown, typed or pasted: bold, italic, struck text, code and
+  code blocks, links, lists, quotes, and headings. Addresses become links by themselves. A
+  name always shows as the sender's current one, and with the panel away or in full screen a
+  new message shows briefly at the bottom and is counted on the People button.
 - **Rooms wait for you.** A room stays open for 30 seconds after the last person leaves,
   password and all, so a reload or everyone stepping out at once does not lose it.
 - **See your own screen, or don't.** A sharer chooses whether their own screen shows as a
@@ -47,8 +56,9 @@ talk, and share a screen of their own.
   codec. With none, the large picture goes out in H.264 for everyone while that viewer watches
   large, and the person sharing is told who it is for. A computer that still cannot keep up
   steps down (half the frame rate, then the smaller picture) and says so.
-- **Private.** Pictures and sound are encrypted in the browser. The server passes sealed
-  bytes along and cannot watch or listen.
+- **Private.** Pictures, sound, and chat are encrypted in the browser. The server passes
+  sealed bytes along and cannot watch, listen, or read. It never learns who someone is
+  across names and rooms either: that passes sealed from member to member.
 
 The streaming engine is taken from [Untitled Friends Game](https://github.com/haywoodsloan/untitled-friends-game),
 which shares screens between players the same way. [How it works](docs/architecture.md)
@@ -122,8 +132,8 @@ so one address cannot run up the bill, and its logs
 npm install                         # dev tooling only: ESLint and Playwright
 npx playwright install chromium
 npm run lint
-npm run test:unit                   # key exchange, layout, quality and timing maths
-npm run test:e2e                    # several browsers in one room, through the real server
+npm run test:unit                   # key exchange, chat sealing, layout, quality and timing maths
+npm run test:e2e                    # several browsers in one room, through the real server, chat included
 ```
 
 The browser tests start the server themselves and drive Chromium with fake capture devices,

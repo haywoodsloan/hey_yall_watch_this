@@ -1,0 +1,404 @@
+// The Chat section under People in the side panel: the room's messages (chat.js), the box to
+// write one in, a button down to the newest while the list is scrolled up, and how many
+// messages from other people arrived while the chat was not in view.
+//
+// A message is shown under its sender's name line, which holds the name they have now and the
+// time the first message under it arrived. Messages one person sends within GROUP_MS of each
+// other share a name line. A message's text is markdown (markdown.js), drawn from its tree with
+// `createElement` and text nodes only, from a fixed list of elements: never as markup. A link
+// only ever goes to an http or https address and opens in a new tab. The line that marks an
+// absence (chat-store.js) separates what was kept from what arrives now.
+//
+// The box counts what is in it once that nears MAX_CHAT_LENGTH, and past it says so and sends
+// nothing, rather than cutting what was pasted. Enter sends, except inside a code block that is
+// still open, where it adds a line.
+//
+// The room's view redraws several times a second, so `render` does nothing while the list's
+// version, whether a message can be sent, and whether the chat is on screen are as they were,
+// and only appends when all that changed is that messages arrived.
+
+import {MAX_CHAT_LENGTH, chatLength} from '../chat.js';
+import {ERROR_TEXT} from '../net/protocol.js';
+import {$, el, set} from './dom.js';
+import {linkTitle, openFence, parseMarkdown, plainText} from './markdown.js';
+
+// Messages from one sender this close together share a name line.
+export const GROUP_MS = 5 * 60 * 1000;
+// How much of a message a preview shows, in characters.
+export const PREVIEW_LENGTH = 120;
+// Past this many characters the box shows its count.
+export const COUNT_FROM = 900;
+// The most lines the box grows to before it scrolls.
+const BOX_LINES = 5;
+// How near the end, in CSS pixels, the list counts as at the newest message.
+const NEAR_END = 16;
+const PLACEHOLDER = 'Message the room', CONNECTING = 'Connecting…';
+// A heading is a paragraph with a class, so a message never joins the page's heading outline.
+const HEADINGS = [1, 2, 3, 4, 5, 6].map((level) => `chat-heading chat-heading-${level}`);
+const FORMATS = {strong: 'strong', em: 'em', strike: 's'};
+
+// A message's inline nodes (markdown.js) as elements and text nodes.
+const inlineNodes = (nodes) => nodes.map((node) => {
+	if (node.type === 'text') return document.createTextNode(node.text);
+	if (node.type === 'code') return el('code', {text: node.text});
+	if (node.type === 'link') {
+		const link = el('a', {href: node.href, target: '_blank', rel: 'noopener noreferrer'},
+			...inlineNodes(node.children));
+		const title = linkTitle(node);
+		if (title) link.title = title;
+		return link;
+	}
+	if (FORMATS[node.type]) return el(FORMATS[node.type], null, ...inlineNodes(node.children));
+	return document.createTextNode(plainText([{type: 'paragraph', children: [node]}]));
+});
+
+// A message's blocks (markdown.js) as elements.
+const blockNodes = (blocks) => blocks.map((block) => {
+	if (block.type === 'paragraph') return el('p', null, ...inlineNodes(block.children));
+	if (block.type === 'heading') {
+		return el('p', {className: HEADINGS[block.level - 1] || HEADINGS[5]},
+			...inlineNodes(block.children));
+	}
+	if (block.type === 'code') return el('pre', null, el('code', {text: block.text}));
+	if (block.type === 'quote') return el('blockquote', null, ...blockNodes(block.children));
+	if (block.type === 'list') {
+		const list = el(block.ordered ? 'ol' : 'ul', null,
+			...block.items.map((item) => el('li', null, ...blockNodes(item))));
+		if (block.ordered && block.start !== 1) list.start = block.start;
+		return list;
+	}
+	if (block.type === 'rule') return el('hr');
+	return el('p', {text: plainText([block])});
+});
+
+// A message's text as the elements that show it.
+export const messageNodes = (text) => blockNodes(parseMarkdown(text));
+
+// Whether `message` starts a new name line after `previous`: it does after nothing, after the
+// line that marks an absence, after another sender, and more than GROUP_MS after the last.
+export const startsGroup = (previous, message) => !previous || !!previous.gap || !!message.gap
+	|| previous.who !== message.who || message.at - previous.at > GROUP_MS;
+
+const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()
+	&& a.getDate() === b.getDate();
+const formats = new Map();
+const format = (locale, options) => {
+	const key = `${locale || ''}|${JSON.stringify(options)}`;
+	if (!formats.has(key)) formats.set(key, new Intl.DateTimeFormat(locale, options));
+	return formats.get(key);
+};
+
+// The time a message arrived, in the browser's language: the hour and minute, with the month
+// and day for a message from another day than `now`'s.
+export const timeWords = (at, now = Date.now(), locale = undefined) => {
+	const when = new Date(at);
+	const clock = {hour: 'numeric', minute: '2-digit'};
+	return format(locale, sameDay(when, new Date(now)) ? clock
+		: {month: 'short', day: 'numeric', ...clock}).format(when);
+};
+
+// A message as a toast shows it: `Name: words` on one line, the words without their markdown
+// (`plainText`), cut to PREVIEW_LENGTH characters with `…` where it was cut.
+export const previewText = (name, text) => {
+	const line = plainText(parseMarkdown(text)).replace(/\s+/g, ' ').trim();
+	const characters = [...line];
+	const cut = characters.length > PREVIEW_LENGTH
+		? `${characters.slice(0, PREVIEW_LENGTH).join('').trimEnd()}…` : line;
+	return `${name}: ${cut}`;
+};
+
+// The unread count as the People button's bubble shows it.
+export const unreadWords = (count) => (count > 99 ? '99+' : String(count));
+
+export class ChatView {
+	// `changed` runs when the unread count changes; `preview(message)` decides whether a message
+	// from someone else is shown as a toast, and shows it.
+	constructor({changed, preview}) {
+		this.changed = changed;
+		this.preview = preview;
+		this.room = null;
+		this.list = $('chat-list');
+		this.input = $('chat-input');
+		this.send = $('chat-send');
+		this.error = $('chat-error');
+		this.counter = $('chat-count');
+		this.newer = $('chat-new');
+		// What is drawn: one entry for each message shown, {message, start}, and each name line,
+		// {name, first}.
+		this.items = [];
+		this.groups = [];
+		this.version = -1;
+		this.drawn = '';
+		// Whether the list follows the newest message, and whether it was on screen last time.
+		this.stuck = true;
+		this.onScreen = false;
+		this.unread = 0;
+		// Whether the box had the focus when it was switched off, to give it back after, whether
+		// a message can be sent now, and whether what is in the box is too long to send.
+		this.refocus = false;
+		this.ready = false;
+		this.long = false;
+		this.boxMost = 0;
+		this.bind();
+	}
+
+	bind() {
+		$('chat-form').addEventListener('submit', (event) => {
+			event.preventDefault();
+			this.submit();
+		});
+		this.input.addEventListener('keydown', (event) => {
+			if (event.key !== 'Enter' || event.shiftKey || event.isComposing
+				|| event.keyCode === 229) return;
+			// Inside a code block still open, Enter adds a line, as it would in the code.
+			const input = this.input;
+			if (openFence(input.value.slice(0, input.selectionStart))) return;
+			event.preventDefault();
+			this.submit();
+		});
+		this.input.addEventListener('input', () => {
+			this.fit();
+			this.measure();
+			this.clearError();
+		});
+		// A press on Send leaves the focus in the box, where the next message is written.
+		this.send.addEventListener('mousedown', (event) => event.preventDefault());
+		this.list.addEventListener('scroll', () => {
+			this.stuck = this.atEnd();
+			// What is scrolled past fades under the heading rather than being cut by it.
+			this.list.classList.toggle('scrolled', this.list.scrollTop > 0);
+			if (this.stuck) set(this.newer, 'hidden', true);
+			this.seen();
+		});
+		this.newer.addEventListener('click', () => {
+			this.stuck = true;
+			this.toEnd();
+			set(this.newer, 'hidden', true);
+			this.seen();
+		});
+		// Shown again, resized, or squeezed by the box growing: still at the newest message.
+		new ResizeObserver(() => {
+			if (this.stuck) this.toEnd();
+		}).observe(this.list);
+	}
+
+	open(room) {
+		this.room = room;
+		this.items = [];
+		this.groups = [];
+		this.list.replaceChildren();
+		this.version = -1;
+		this.drawn = '';
+		this.stuck = true;
+		this.onScreen = false;
+		this.unread = 0;
+		this.input.value = '';
+		this.fit();
+		this.measure();
+		this.clearError();
+		set(this.newer, 'hidden', true);
+		const chat = room.chat;
+		chat.onMessage = (message) => this.arrived(message);
+		chat.onRefused = (reason, text) => this.refused(reason, text);
+	}
+
+	close() {
+		if (this.room) {
+			const chat = this.room.chat;
+			chat.onMessage = () => {};
+			chat.onRefused = () => {};
+			chat.onChange = () => {};
+		}
+		this.room = null;
+		this.unread = 0;
+	}
+
+	// Whether the newest message is on screen now.
+	get inView() {
+		return this.onScreen && this.stuck && document.visibilityState === 'visible';
+	}
+
+	// Brings the section in line with the room's messages. `onScreen` is whether the list is
+	// on screen: the panel out and, in full screen, in sight.
+	render(onScreen) {
+		const room = this.room;
+		if (!room) return;
+		const chat = room.chat, ready = chat.ready;
+		const drawn = `${chat.version}|${ready}|${onScreen}|${document.visibilityState}`;
+		if (drawn === this.drawn) return;
+		this.drawn = drawn;
+		const shown = onScreen && !this.onScreen;
+		this.onScreen = onScreen;
+		if (chat.version !== this.version) {
+			this.version = chat.version;
+			this.draw(chat);
+		}
+		if (shown) {
+			this.fit();
+			if (this.stuck) this.toEnd();
+		}
+		this.box(ready);
+		this.seen();
+	}
+
+	// The list: appended to when messages only arrived, drawn again when anything before them
+	// changed (the oldest went, or a card joined two name lines). Every name line shows its
+	// sender's name now.
+	draw(chat) {
+		const messages = chat.messages;
+		const starts = messages.map((message, index) => startsGroup(messages[index - 1], message));
+		const kept = this.items.length <= messages.length && this.items.every((item, index) =>
+			item.message === messages[index] && item.start === starts[index]);
+		if (!kept) {
+			this.items = [];
+			this.groups = [];
+			this.list.replaceChildren();
+		}
+		const added = messages.length - this.items.length;
+		const now = Date.now();
+		for (let index = this.items.length; index < messages.length; index++) {
+			this.add(messages[index], starts[index], now);
+		}
+		for (const group of this.groups) {
+			set(group.name, 'textContent', chat.nameOf(group.first));
+			group.head.classList.toggle('mine', chat.mine(group.first));
+		}
+		set($('chat-empty'), 'hidden', messages.length > 0);
+		if (this.stuck) this.toEnd();
+		else if (kept && added > 0) set(this.newer, 'hidden', false);
+	}
+
+	add(message, start, now) {
+		this.items.push({message, start});
+		if (message.gap) {
+			this.list.append(el('div', {className: 'chat-gap'},
+				el('span', {text: 'Messages sent while you were away are not shown.'})));
+			return;
+		}
+		const text = el('div', {className: 'chat-text'}, ...messageNodes(message.text));
+		if (start) {
+			const name = el('span', {className: 'chat-name'});
+			const time = el('time', {className: 'chat-time', text: timeWords(message.at, now)});
+			time.dateTime = new Date(message.at).toISOString();
+			const head = el('div', {className: 'chat-head'}, name, time);
+			const group = el('div', {className: 'chat-group'}, head, text);
+			this.groups.push({name, head, first: message});
+			this.list.append(group);
+		} else {
+			this.list.lastElementChild.append(text);
+		}
+	}
+
+	// The box and its button: switched off, saying so, while a message cannot be sent. The
+	// box gets the focus back when it is on again, if it had it.
+	box(ready) {
+		if (!ready && document.activeElement === this.input) this.refocus = true;
+		this.ready = ready;
+		set(this.input, 'disabled', !ready);
+		set(this.send, 'disabled', !ready || this.long);
+		set(this.input, 'placeholder', ready ? PLACEHOLDER : CONNECTING);
+		if (ready && this.refocus) {
+			this.refocus = false;
+			this.input.focus();
+		}
+	}
+
+	submit() {
+		const room = this.room;
+		if (!room) return;
+		const result = room.chat.send(this.input.value);
+		if (result === '') {
+			this.input.value = '';
+			this.fit();
+			this.measure();
+			this.clearError();
+			this.stuck = true;
+		}
+		this.input.focus();
+	}
+
+	// One message arrived live. Another person's counts as unread while the newest message is
+	// not in view, and may show as a toast.
+	arrived(message) {
+		const chat = this.room && this.room.chat;
+		if (!chat) return;
+		if (chat.mine(message)) {
+			this.stuck = true;
+			return;
+		}
+		if (this.inView) return;
+		this.unread++;
+		this.preview(message);
+		this.changed();
+	}
+
+	// The server did not take a message: its text comes back into an empty box, with why.
+	refused(reason, text) {
+		if (!this.input.value) {
+			this.input.value = text;
+			this.fit();
+			this.measure();
+		}
+		set(this.error, 'textContent', ERROR_TEXT[reason] || ERROR_TEXT.unreachable);
+		set(this.error, 'hidden', false);
+	}
+
+	// The count under the box, shown past COUNT_FROM characters; past MAX_CHAT_LENGTH it is in
+	// the error colour, the box is marked invalid, and Send is off until the text is shorter.
+	measure() {
+		const length = chatLength(this.input.value);
+		const long = length > MAX_CHAT_LENGTH;
+		set(this.counter, 'hidden', length <= COUNT_FROM);
+		if (length > COUNT_FROM) {
+			set(this.counter, 'textContent',
+				`${length.toLocaleString()} / ${MAX_CHAT_LENGTH.toLocaleString()}`);
+		}
+		this.counter.classList.toggle('over', long);
+		if (long) this.input.setAttribute('aria-invalid', 'true');
+		else this.input.removeAttribute('aria-invalid');
+		this.long = long;
+		set(this.send, 'disabled', !this.ready || long);
+	}
+
+	clearError() {
+		set(this.error, 'hidden', true);
+	}
+
+	// The newest message is in view: nothing is unread.
+	seen() {
+		if (!this.unread || !this.inView) return;
+		this.unread = 0;
+		this.changed();
+	}
+
+	atEnd() {
+		const list = this.list;
+		return list.scrollHeight - list.scrollTop - list.clientHeight <= NEAR_END;
+	}
+
+	toEnd() {
+		this.list.scrollTop = this.list.scrollHeight;
+	}
+
+	// The box grows with what is in it, up to BOX_LINES lines, then scrolls.
+	fit() {
+		const box = this.input;
+		// Out of sight it has no size to measure, and one line is what it shows next.
+		if (!box.offsetParent || !box.value) {
+			box.style.height = '';
+			box.style.overflowY = '';
+			return;
+		}
+		if (!this.boxMost) {
+			const look = getComputedStyle(box);
+			const border = parseFloat(look.borderTopWidth) + parseFloat(look.borderBottomWidth);
+			this.boxEdges = border;
+			this.boxMost = (parseFloat(look.lineHeight) || 20) * BOX_LINES
+				+ parseFloat(look.paddingTop) + parseFloat(look.paddingBottom) + border;
+		}
+		box.style.height = 'auto';
+		const wanted = box.scrollHeight + this.boxEdges;
+		box.style.height = `${Math.min(wanted, this.boxMost)}px`;
+		box.style.overflowY = wanted > this.boxMost ? 'auto' : 'hidden';
+	}
+}

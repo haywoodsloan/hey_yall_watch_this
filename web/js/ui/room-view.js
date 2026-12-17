@@ -1,5 +1,5 @@
-// The room page: the stage of tiled screens, the people panel, the bar of things this person
-// can share, and the room's code, invite link and password along the top.
+// The room page: the stage of tiled screens, the side panel of people and the chat, the bar of
+// things this person can share, and the room's code, invite link and password along the top.
 
 import {SCREEN_SHARING_ONLY, mayShareScreen} from '../browser.js';
 import {canShareMic, canShareScreen} from '../capture.js';
@@ -10,6 +10,7 @@ import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
 import {settings} from '../settings.js';
 import {streamKey} from '../streams.js';
+import {ChatView, previewText, unreadWords} from './chat-view.js';
 import {$, el, icon, set, swap} from './dom.js';
 import {bestGrid} from './grid.js';
 import {Immersive} from './immersive.js';
@@ -87,7 +88,13 @@ export class RoomView {
 		this.immersive = new Immersive(this.root, {tools: $('toolbar'), people: $('people')}, () => {
 			this.render();
 			this.layout(true);
-		});
+		}, () => this.render());
+		this.chat = new ChatView({changed: () => this.render(), preview: (message) => {
+			if (document.visibilityState !== 'visible' || this.chatOnScreen() || !this.room) return;
+			toast(previewText(this.room.chat.nameOf(message), message.text));
+		}});
+		// The page's title, which carries the unread count while the tab is hidden.
+		this.title = document.title;
 		this.hinted = false;
 		// The password Generate last made and copied, until its dialog closes.
 		this.generated = '';
@@ -104,6 +111,7 @@ export class RoomView {
 			this.render();
 		});
 		NARROW.addEventListener('change', () => this.render());
+		document.addEventListener('visibilitychange', () => this.render());
 		$('tool-screen').addEventListener('click', () => this.toggleScreen());
 		$('tool-mic').addEventListener('click', () => this.toggleMic());
 		// Noise cancelling: on, one click turns it off; off, a click asks at which level to turn it
@@ -199,6 +207,8 @@ export class RoomView {
 		this.peopleOver = false;
 		this.clearTiles();
 		this.people.open(room);
+		this.chat.open(room);
+		room.chat.onChange = () => this.render();
 		this.root.hidden = false;
 		$('room-code').textContent = room.code;
 		$('tool-mic').disabled = !canShareMic();
@@ -212,6 +222,7 @@ export class RoomView {
 	}
 
 	close() {
+		this.chat.close();
 		this.room = null;
 		this.clearTiles();
 		this.busy.clear();
@@ -240,6 +251,36 @@ export class RoomView {
 		this.renderTools(room);
 		this.renderStage(room);
 		this.people.render();
+		this.chat.render(this.chatOnScreen());
+		this.renderUnread(room);
+	}
+
+	// Whether the panel, and with it the chat, is on screen: out beside the stage, or in full
+	// screen, in sight.
+	panelOpen() {
+		return this.immersive.on || (NARROW.matches ? this.peopleOver : settings.get('people'));
+	}
+
+	chatOnScreen() {
+		return this.immersive.on ? this.immersive.shown.people : this.panelOpen();
+	}
+
+	// Messages from other people not seen yet: on the People button while the panel is away,
+	// and before the page's title while the tab is hidden.
+	renderUnread(room) {
+		const unread = this.chat.unread, away = !this.panelOpen();
+		const bubble = $('room-chat-unread'), toggle = $('room-people-toggle');
+		set(bubble, 'hidden', !(unread && away));
+		set(bubble, 'textContent', unread ? unreadWords(unread) : '');
+		const label = unread && away ? `${$('room-people-count').textContent}, ${unread} unread `
+			+ `${unread === 1 ? 'message' : 'messages'}` : '';
+		if ((toggle.getAttribute('aria-label') || '') !== label) {
+			if (label) toggle.setAttribute('aria-label', label);
+			else toggle.removeAttribute('aria-label');
+		}
+		const base = `${room.code} · ${this.title}`;
+		set(document, 'title', unread && document.visibilityState === 'hidden'
+			? `(${unread}) ${base}` : base);
 	}
 
 	// A few times a second: what changes without the room saying so (a stream going live, a
@@ -271,7 +312,7 @@ export class RoomView {
 		set($('room-connection'), 'hidden', room.connection !== 'reconnecting');
 		// On a narrow screen the panel covers the stage, so it opens only when asked for. In
 		// full screen it is always there, floating out of sight until the pointer calls it.
-		const open = this.immersive.on || (NARROW.matches ? this.peopleOver : settings.get('people'));
+		const open = this.panelOpen();
 		set($('people'), 'hidden', !open);
 		$('room-people-toggle').setAttribute('aria-expanded', String(open));
 		swap($('room-people-icon'), open ? 'panel-hide' : 'panel-show');

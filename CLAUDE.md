@@ -83,6 +83,14 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   or rename refusal needs its words in `ERROR_TEXT`. The visitor is the last
   `X-Forwarded-For` entry (`HYWT_PROXY_HOPS=1` on Azure); the browser tests all come from one
   address, so a tighter default can fail them.
+- **Chat and cards.** A message and a card are sealed in the browser (`crypto/keys.js`), and
+  the server only ever passes the boxes: never add a field that would carry text or a
+  person's ID in the clear. Text is cleaned on the page on the way out and on the way in
+  (`cleanChat`). Its markdown is drawn with `createElement` and text nodes from
+  `ui/markdown.js`'s tree, as a fixed list of elements (`ui/chat-view.js`), never `innerHTML`,
+  and a link only ever goes to http or https through the `URL` parser. A new thing kept in the
+  browser has a cap and a row in the Privacy section. The CHAT allowance counts a message's
+  bytes times its recipients.
 - **Browser test waits.** `page.waitForFunction` takes a returned promise for a yes, so its
   function must not be `async`: load what it needs in a `page.evaluate` first. The headless
   browser gives every page load new device ids; a test of remembered devices runs Chromium on

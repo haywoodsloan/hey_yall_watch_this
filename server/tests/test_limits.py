@@ -5,8 +5,9 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 
-from hywt import limits
+from hywt import limits, protocol
 from hywt.limits import (
+    CHAT,
     EVERYONE,
     FAILED_JOINS,
     MEDIA_SOCKETS,
@@ -180,6 +181,34 @@ class RelayAllowanceTest(unittest.TestCase):
         self.assertNotIn("relay_left_mb", Limits(self.clock, Policy()).stats())
         everyone = Limits(self.clock, relay_policy(5000, 8000))
         self.assertEqual(everyone.stats()["relay_left_mb"], 48_000)
+
+
+class ChatAllowanceTest(unittest.TestCase):
+    def test_a_full_room_can_talk_and_chat_alone_never_closes_a_socket(self) -> None:
+        chat, signaling = Policy().chat, Policy().signaling
+        assert chat is not None and signaling is not None
+        room = protocol.DEFAULT_MAX_MEMBERS
+        told = {"type": "chat", "from": protocol.MAX_MEMBER_ID, "box": ""}
+        # A short message (some 100 characters sealed) a second for good, and 300 at once.
+        short = len(protocol.encode({**told, "box": "x" * 100})) * room
+        self.assertGreaterEqual(chat.per_second, short)
+        self.assertGreaterEqual(chat.burst, 300 * short)
+        # Seven at the longest at once.
+        longest = len(protocol.encode({**told, "box": "x" * protocol.MAX_CHAT_BOX_LENGTH}))
+        self.assertGreaterEqual(chat.burst, 7 * longest * room)
+        # The signaling allowance counts every chat too, and comes back twice as fast.
+        self.assertEqual(signaling.per_second, 2 * chat.per_second)
+        self.assertLess(chat.burst, signaling.burst)
+
+    def test_past_it_a_visitor_is_refused_and_counted(self) -> None:
+        clock = Clock()
+        held = Limits(clock, replace(UNLIMITED, chat=Allowance(1000, 100)))
+        self.assertTrue(held.take(CHAT, ANN, 800))
+        self.assertFalse(held.take(CHAT, ANN, 800))
+        self.assertTrue(held.take(CHAT, BO, 800))
+        clock.now_ms += 6000
+        self.assertTrue(held.take(CHAT, ANN, 800))
+        self.assertEqual(held.stats()["refused_chat"], 1)
 
 
 class ReportTest(unittest.TestCase):

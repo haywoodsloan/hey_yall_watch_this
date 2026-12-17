@@ -1190,21 +1190,23 @@ scene('full screen shows only the screens, and the edges bring the controls and 
 	// from its right side, at any height, and not before: the panel is 320 wide, 16 from the
 	// edge.
 	const reach = drawn.wide - 16 - 320 * 0.75;
-	await page.mouse.move(reach - 12, 600);
+	// Below the panel, which is 640 tall (for the chat in it), and above where the controls
+	// answer.
+	await page.mouse.move(reach - 12, 690);
 	await sleep(500);
 	assert.deepEqual(await classes(page), ['room', 'immersive']);
-	await page.mouse.move(reach + 4, 600);
+	await page.mouse.move(reach + 4, 690);
 	await fades(page, '#people', 1);
 	const panel = await page.locator('#people').boundingBox();
 	assert.ok(panel.y > 8 && panel.x + panel.width < drawn.wide - 8, 'the people float');
 	assert.ok(Math.abs(panel.x + panel.width * 0.25 - reach) < 1, 'measured by the panel itself');
-	assert.ok(panel.y + panel.height < 560, 'the pointer is beside the panel, not on it');
+	assert.ok(panel.y + panel.height + 24 < 690, 'the pointer is beside the panel, not on it');
 	// A pointer left lying there does not keep them over the picture: once it rests they go,
 	// and the names with them, until it moves again.
 	await page.waitForFunction(() => document.getElementById('room').classList.contains('idle'));
 	assert.deepEqual(await classes(page), ['room', 'immersive', 'idle']);
 	await fades(page, '#people', 0);
-	await page.mouse.move(reach + 6, 602);
+	await page.mouse.move(reach + 6, 692);
 	await fades(page, '#people', 1);
 	// Resting on them keeps them, and so does the gap between them and the screen's edge.
 	await page.mouse.move(drawn.wide - 2, panel.y + 30);

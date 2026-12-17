@@ -13,6 +13,12 @@ unique in its room, a display name and an ECDH public key the others use to hand
 media keys (the server only passes those sealed boxes along). The owner is the present member
 with the lowest id, usually the creator: it sets the password and hands out the keys.
 
+Members also pass each other chat messages, sealed for the room, and cards, sealed for one
+member, that say who each is across names and visits; the server opens neither. A room keeps
+its last chat messages, still sealed, for CHAT_HELD_MS (at most CHAT_HELD_MESSAGES and
+CHAT_HELD_BYTES of them), and sends them again to a member that resumes; one that joins afresh
+is sent none.
+
 A password never reaches the server. The browser derives a verifier from it and the room code
 (PBKDF2, then HKDF), and the server keeps only that verifier's SHA-256, so a join proves it
 knows the password without revealing it, and the same password also authenticates the members'
@@ -25,7 +31,8 @@ Its relayed media plays on for MEDIA_HOLD_MS of that, so a short network cut cos
 Each connection belongs to a visitor (``visitors.py``), and what it does is counted against
 that visitor's allowances (``limits.py``): a message costs its own bytes plus every byte the
 server sends on because of it, so nobody can use the room's broadcasts to multiply what they
-send; rooms created, joins that fail and changes of name are counted too.
+send; rooms created, joins that fail, changes of name and chat messages (their bytes times
+everyone they are sent to) are counted too.
 """
 
 from __future__ import annotations
@@ -38,7 +45,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from . import protocol
-from .limits import FAILED_JOINS, NEW_ROOMS, RENAMES, SIGNALING, Limits
+from .limits import CHAT, FAILED_JOINS, NEW_ROOMS, RENAMES, SIGNALING, Limits
 from .media_relay import MediaRelay
 from .media_signal import MediaSignals
 from .peer_signal import PeerSignals
@@ -112,6 +119,15 @@ class Member:
 
 
 @dataclass
+class HeldChat:
+    """A sealed chat message as it was passed on, kept for members that resume."""
+
+    at_ms: int
+    message: Message
+    size: int
+
+
+@dataclass
 class Room:
     code: str
     # The visitor that created it, which may hold only so many rooms at once.
@@ -123,6 +139,28 @@ class Room:
     wrong_passwords: deque[int] = field(default_factory=deque)
     # When its last member went, or -1 while it has any.
     empty_since_ms: int = -1
+    # Its last sealed chat messages, oldest first, for a member whose socket dropped.
+    chat: deque[HeldChat] = field(default_factory=deque)
+    chat_bytes: int = 0
+
+    def hold_chat(self, now_ms: int, message: Message, size: int) -> None:
+        """Keeps a message just passed on, and lets go of the oldest past the limits."""
+        self.chat.append(HeldChat(now_ms, message, size))
+        self.chat_bytes += size
+        while self.chat and (
+            len(self.chat) > protocol.CHAT_HELD_MESSAGES
+            or self.chat_bytes > protocol.CHAT_HELD_BYTES
+        ):
+            self.forget_chat()
+        self.age_chat(now_ms)
+
+    def age_chat(self, now_ms: int) -> None:
+        """Lets go of the messages held CHAT_HELD_MS or longer."""
+        while self.chat and now_ms - self.chat[0].at_ms >= protocol.CHAT_HELD_MS:
+            self.forget_chat()
+
+    def forget_chat(self) -> None:
+        self.chat_bytes -= self.chat.popleft().size
 
     def owner(self) -> int:
         """The present member with the lowest id, else the lowest held one, else 0."""
@@ -275,7 +313,8 @@ class Rooms:
         handler(self, room, member, message)
 
     def tick(self) -> None:
-        """Runs the deadlines: silent sockets, held members and their media, empty rooms."""
+        """Runs the deadlines: silent sockets, held members and their media, held chat
+        messages, empty rooms."""
         self.limits.tick()
         now_ms = self.clock()
         for connection_id, connection in list(self._connections.items()):
@@ -289,6 +328,7 @@ class Rooms:
                 if now_ms - room.empty_since_ms >= self.empty_room_ms:
                     del self._rooms[room.code]
                 continue
+            room.age_chat(now_ms)
             for member in list(room.members.values()):
                 if not member.away:
                     continue
@@ -457,6 +497,11 @@ class Rooms:
                 room, {"type": "member_away", "id": member.id, "away": False}, member.id
             )
         self._welcome(room, member, resumed=True)
+        # What the room said lately, whether or not the server had noticed this member was
+        # gone: a socket can be dead well before that, and the page knows again what it had.
+        room.age_chat(self.clock())
+        for held in room.chat:
+            self._send_member(room, member.id, held.message)
         self._announce_room(room, owner_before, member.id)
 
     def _ice(self) -> list[dict[str, Any]]:
@@ -538,6 +583,42 @@ class Rooms:
                 room,
                 int(to),  # type: ignore[arg-type]
                 {"type": "key", "from": member.id, "box": message["box"]},
+            )
+
+    def _chat(self, room: Room, member: Member, message: Message) -> None:
+        """A sealed message for the room: passed along unread to everyone present, its sender
+        too, so every page shows the same order, and held a while for those that resume."""
+        box = message.get("box")
+        if not protocol.only_keys(message, ["type", "box"]) or not protocol.safe_token(
+            box, 1, protocol.MAX_CHAT_BOX_LENGTH
+        ):
+            self._error(member.connection_id, "invalid_message")
+            return
+        passed: Message = {"type": "chat", "from": member.id, "box": box}
+        size = len(protocol.encode(passed))
+        present = sum(1 for other in room.members.values() if not other.away)
+        connection = self._connections.get(member.connection_id)
+        if connection is None or not self.limits.take(CHAT, connection.visitor, size * present):
+            self._error(member.connection_id, "chat_too_fast")
+            return
+        room.hold_chat(self.clock(), passed, size)
+        self._broadcast(room, passed)
+
+    def _card(self, room: Room, member: Member, message: Message) -> None:
+        """A sealed card from one member to another, saying who it is: passed along unread."""
+        to = message.get("to")
+        if (
+            not protocol.only_keys(message, ["type", "to", "box"])
+            or not protocol.valid_integer(to, 1, protocol.MAX_MEMBER_ID)
+            or not protocol.safe_token(message.get("box"), 1, protocol.MAX_CARD_BOX_LENGTH)
+        ):
+            self._error(member.connection_id, "invalid_message")
+            return
+        if int(to) != member.id and int(to) in room.members:  # type: ignore[arg-type]
+            self._send_member(
+                room,
+                int(to),  # type: ignore[arg-type]
+                {"type": "card", "from": member.id, "box": message["box"]},
             )
 
     def _key_request(self, room: Room, member: Member, message: Message) -> None:
@@ -624,6 +705,8 @@ class Rooms:
         if not room.members:
             # Kept for a while for its people to come back to; nothing in it to relay.
             room.empty_since_ms = self.clock()
+            room.chat.clear()
+            room.chat_bytes = 0
             self.media.close_room(room.code)
             self.signals.close_room(room.code)
             self.peers.close_room(room.code)
@@ -705,6 +788,8 @@ _HANDLERS: dict[str, Callable[[Rooms, Room, Member, Message], None]] = {
     "rename": Rooms._rename,
     "key": Rooms._key,
     "key_request": Rooms._key_request,
+    "chat": Rooms._chat,
+    "card": Rooms._card,
     "media_ticket": Rooms._media_ticket,
     "media_signal": Rooms._media_signal,
     "peer_signal": Rooms._peer_signal,

@@ -1,11 +1,19 @@
-// One membership of one room: the signaling socket, the roster, the room's keys, and the
-// streams shared and watched. The pages in ui/ read it and call it; it calls `onChange` when
-// what they show may have changed, `onNotice` with something to tell the person, and
-// `onClosed` when the membership is over.
+// One membership of one room: the signaling socket, the roster, the room's keys, the streams
+// shared and watched, who each member is (`cards`), and the room's messages (`chat`). The pages
+// in ui/ read it and call it; it calls `onChange` when what they show may have changed,
+// `onNotice` with something to tell the person, and `onClosed` when the membership is over.
+//
+// What this person set for someone's screen or microphone (a watch's `level`, `muted`, and
+// `videoOff`) is remembered by that someone's person ID (person-prefs.js), and applied to a
+// watch as soon as both the watch and its sharer's card are here.
 
 import {captureMic, captureScreen} from './capture.js';
+import {Cards, serial} from './cards.js';
+import {Chat} from './chat.js';
+import {ChatStore} from './chat-store.js';
 import {MEDIA_URL, SIGNAL_URL} from './config.js';
 import {newIdentity, passwordKeys} from './crypto/keys.js';
+import {loadPerson} from './crypto/person.js';
 // For its side effect too: the speakers remembered in Settings play the room from the start.
 import './devices.js';
 import {audioContext, loudness, resumeAudio} from './engine/audio.js';
@@ -13,14 +21,17 @@ import {loadAdvanced} from './engine/deepfilter.js';
 import {canDenoise} from './engine/denoise.js';
 import {engine} from './engine/index.js';
 import {RUNGS, codecName} from './engine/ladder.js';
-import {ERROR_TEXT, RENAME_ERRORS, cleanName} from './net/protocol.js';
+import {CHAT_ERRORS, ERROR_TEXT, RENAME_ERRORS, cleanName} from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
+import {PersonPrefs} from './person-prefs.js';
 import {RoomKeys} from './room-keys.js';
 import {settings, strongOn} from './settings.js';
 import {Streams, streamKey} from './streams.js';
 
 // A returning owner waits this long for whoever stood in to hand the secrets back.
 const HANDOVER_MS = 1000;
+// How many ticks pass between looks at what this person changed on a watch (twice a second).
+const PREFS_TICKS = 10;
 const SHARE_TROUBLE = {
 	unsupported: 'This browser cannot share here. Chrome or Edge on a computer works best.',
 	codec: 'This browser could not encode the stream.',
@@ -33,6 +44,18 @@ export class Room {
 		this.keys = null;
 		this.streams = null;
 		this.identity = null;
+		// This browser's person (crypto/person.js), who is who, and the room's messages: all
+		// made in `join`.
+		this.person = null;
+		this.cards = null;
+		this.chat = null;
+		this.store = new ChatStore();
+		this.prefs = new PersonPrefs();
+		// watch -> {person, level, muted, off}: what was last applied to it or saved for it.
+		this.applied = new WeakMap();
+		this.ticks = 0;
+		// Whether the next welcome is of the room this page asked to create.
+		this.creating = false;
 		this.code = '';
 		this.me = 0;
 		this.owner = 0;
@@ -81,6 +104,7 @@ export class Room {
 	// message is a reason from protocol.ERROR_TEXT.
 	async join({name, room, password}) {
 		this.identity = await newIdentity();
+		this.person = await loadPerson();
 		const secret = room && password ? await passwordKeys(password, room) : null;
 		const hello = {name, pub: this.identity.pub};
 		if (room) hello.room = room;
@@ -112,10 +136,34 @@ export class Room {
 			keysFor: (kind, sharer) => this.keys.keysFor(kind, sharer),
 			repairKeys: (now) => this.keys.repair(now, this.others()),
 		});
+		// One queue seals and opens cards and messages, so a card leaves before a message
+		// written after it, and one that arrives is read before the messages behind it.
+		const queue = serial();
+		this.cards = new Cards({person: this.person, queue,
+			get identity() { return self.identity; },
+			get kex() { return self.keys.kex; },
+			send: (message) => this.net.send(message)});
+		this.cards.onChange = (id, person) => this.personKnown(id, person);
+		this.chat = new Chat({person: this.person, keys: this.keys, store: this.store, queue,
+			get me() { return self.me; },
+			get connected() { return self.net.connected; },
+			send: (message) => this.net.send(message),
+			member: (id) => this.members.get(id),
+			members: () => [...this.members.values()],
+			personOf: (id) => this.cards.personOf(id)});
+		this.keys.onChange = () => this.chat.keysChanged();
 		this.net.onMessage = (message) => this.receive(message);
 		this.net.onState = (state, why) => this.netState(state, why);
 		this.connection = 'joining';
-		const welcome = await this.net.open(hello);
+		this.creating = !room;
+		let welcome;
+		try {
+			welcome = await this.net.open(hello);
+		} catch (e) {
+			// The room is gone, so nothing can come back to it: what was kept for it goes.
+			if (room && e.message === 'room_not_found') this.store.forget(room);
+			throw e;
+		}
 		this.welcomed(welcome, secret ? secret.kex : null);
 		if (!room && password) await this.setPassword(password);
 		return welcome;
@@ -211,6 +259,7 @@ export class Room {
 
 	netState(state, why) {
 		if (state === 'closed') {
+			if (why === 'room_not_found' && this.code) this.store.forget(this.code);
 			this.connection = 'closed';
 			this.shutdown();
 			this.onClosed(why);
@@ -224,7 +273,7 @@ export class Room {
 	// after the place was lost.
 	welcomed(welcome, kex) {
 		const resumed = !!welcome.resumed && welcome.id === this.me && this.code === welcome.room;
-		const before = new Set(this.members.keys());
+		const before = new Set(this.members.keys()), old = this.members;
 		this.code = welcome.room;
 		this.me = welcome.id;
 		this.owner = welcome.owner;
@@ -238,6 +287,9 @@ export class Room {
 			// this page captures is shared again.
 			this.streams.stop();
 			this.keys.begin(this.code, this.me, this.owner, kex || (before.size ? this.keys.kex : null));
+			this.cards.begin(this.code, this.me);
+			this.chat.begin(this.code, this.creating);
+			this.creating = false;
 			this.streams.reset(welcome.streams || []);
 			for (const [kind, capture] of this.captures) this.shareCapture(kind, capture);
 			this.leftPending = false;
@@ -245,13 +297,21 @@ export class Room {
 			this.syncKeys(this.others(), false);
 		} else {
 			const gone = [...before].filter((id) => !this.members.has(id));
-			for (const id of gone) this.streams.memberLeft(id);
+			for (const id of gone) {
+				this.streams.memberLeft(id);
+				this.chat.left(old.get(id));
+			}
 			this.streams.reset(welcome.streams || []);
 			this.joinedPending.push(...this.others().filter((member) => !before.has(member.id)));
 			if (gone.length) this.leftPending = true;
 			// Whoever stood in as owner hands the secrets back first.
 			this.rosterAt = performance.now() + HANDOVER_MS;
 		}
+		// Cards go to everyone here, who may have missed this page's, and messages still
+		// waiting for their echo go again.
+		this.cards.welcomed(this.others());
+		this.chat.welcomed();
+		this.applyPrefs();
 		// The roster's name for this person is the one that counts. A rename asked for as the
 		// socket dropped may not have reached the server: one that did not is asked again.
 		const me = this.members.get(this.me);
@@ -292,12 +352,16 @@ export class Room {
 		} else if (type === 'member_joined' && message.member) {
 			this.members.set(message.member.id, {...message.member});
 			this.syncKeys([message.member], false);
+			this.cards.joined(message.member);
 			this.onNotice(`${message.member.name} joined.`);
 			this.onChange();
 		} else if (type === 'member_left') {
 			const member = this.members.get(message.id);
 			this.members.delete(message.id);
 			this.streams.memberLeft(message.id);
+			// While the card is still held: a message of theirs on its way is still theirs.
+			this.chat.left(member);
+			this.cards.left(message.id);
 			this.syncKeys([], true);
 			if (member) this.onNotice(`${member.name} left.`);
 			this.onChange();
@@ -311,14 +375,18 @@ export class Room {
 			} else if (old !== member.name) {
 				this.onNotice(`${old} is now ${member.name}.`);
 			}
+			this.chat.namesChanged();
 			this.onChange();
 		} else if (type === 'error' && RENAME_ERRORS.includes(message.reason)) {
 			// The name asked for was not taken: this person keeps the one they have.
 			this.renaming = null;
 			this.onRenameRefused(message.reason);
+		} else if (type === 'error' && CHAT_ERRORS.includes(message.reason)) {
+			this.chat.refused(message.reason);
 		} else if (type === 'member_away') {
 			const member = this.members.get(message.id);
 			if (member) member.away = !!message.away;
+			this.cards.away(message.id, !!message.away);
 			this.onChange();
 		} else if (type === 'room') {
 			this.owner = message.owner;
@@ -327,9 +395,14 @@ export class Room {
 			this.onChange();
 		} else if (type === 'stream') {
 			this.streams.announce(message.sharer, message.kind, !!message.on);
+			this.applyPrefs();
 			this.onChange();
 		} else if (type === 'key') {
 			this.keys.received(this.members.get(message.from), message.box);
+		} else if (type === 'chat') {
+			this.chat.received(message.from, message.box);
+		} else if (type === 'card') {
+			this.cards.received(this.members.get(message.from), message.box);
 		} else if (type === 'key_request') {
 			this.keys.requested(this.members.get(message.from));
 		} else if (type === 'media_ticket') {
@@ -571,8 +644,13 @@ export class Room {
 			this.rosterAt = 0;
 			this.syncKeys([], false);
 		}
-		if (this.net.connected) this.keys.tick(now);
+		if (this.net.connected) {
+			this.keys.tick(now);
+			this.cards.tick(now);
+		}
+		this.chat.tick();
 		this.streams.tick(now);
+		if (++this.ticks % PREFS_TICKS === 0) this.savePrefs();
 		for (const [kind, share] of this.streams.shares) {
 			const trouble = share.error || share.trouble;
 			if (trouble === (this.told.get(kind) || '')) continue;
@@ -596,6 +674,58 @@ export class Room {
 				+ 'is going out to everyone as H.264 for now.');
 		}
 		this.tellForms();
+	}
+
+	// Member `id`'s card arrived: its messages and name are the person's, and what this person
+	// set for them applies to their streams.
+	personKnown(id, person) {
+		this.chat.known(id, person);
+		this.prefs.seen(person);
+		this.applyPrefs();
+		this.onChange();
+	}
+
+	// What a watch is set to now, as person-prefs.js keeps it.
+	choiceOf(watcher) {
+		return {level: watcher.level, muted: watcher.muted,
+			off: !watcher.voice && watcher.videoOff};
+	}
+
+	// Gives each watch whose sharer's person is known, and that has not had it yet, what this
+	// person set for that person. A watch whose sharer has no card is left alone.
+	applyPrefs() {
+		if (!this.streams || !this.cards) return;
+		let changed = false;
+		for (const watcher of this.streams.watchers.values()) {
+			const person = this.cards.personOf(watcher.sharer);
+			const last = this.applied.get(watcher);
+			if (!person || (last && last.person === person)) continue;
+			const choice = this.prefs.get(person, watcher.kind);
+			if (this.prefs.has(person, watcher.kind)) {
+				watcher.level = choice.level;
+				watcher.muted = choice.muted;
+				if (!watcher.voice) watcher.videoOff = choice.off;
+				changed = true;
+			}
+			// Against what is remembered, so a change made before the card arrived is saved.
+			this.applied.set(watcher, {person, level: choice.level, muted: choice.muted,
+				off: !watcher.voice && choice.off});
+		}
+		if (changed) this.onChange();
+	}
+
+	// Saves what this person changed on a watch since it was applied or last saved. The
+	// controls set a watch directly, so every control is covered without knowing of this.
+	savePrefs() {
+		for (const watcher of this.streams.watchers.values()) {
+			const last = this.applied.get(watcher);
+			if (!last) continue;
+			const now = this.choiceOf(watcher);
+			if (now.level === last.level && now.muted === last.muted
+				&& now.off === last.off) continue;
+			this.prefs.set(last.person, watcher.kind, now);
+			this.applied.set(watcher, {person: last.person, ...now});
+		}
 	}
 
 	// A watch whose computer could not keep up with a screen's full layer says so once for each

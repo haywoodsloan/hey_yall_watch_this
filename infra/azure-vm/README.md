@@ -121,7 +121,8 @@ To check a deployment from your own computer, `node tests/web/e2e/live.cjs https
 opens two browser pages on it and shares a screen between them: once as any visitors would,
 once with only relayed routes allowed, which the TURN server has to carry, and once with
 Stronger compression switched on, which has to arrive in AV1 (or in HEVC, from a computer whose
-GPU encodes that and not AV1).
+GPU encodes that and not AV1). The first two also send a chat message, which has to arrive
+formatted and be kept by the browser that got it.
 
 ## A custom domain
 

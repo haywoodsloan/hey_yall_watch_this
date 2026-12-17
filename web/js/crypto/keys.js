@@ -12,6 +12,12 @@
 //   from an ECDH exchange of the public keys the server passed along, salted with `kex` (a
 //   join box) or with a secret both already hold (a rekey box). A server that swapped the
 //   public keys to sit in the middle could not open either without the password.
+// - Chat. A message is sealed under a key derived from a room secret for its sender: HKDF-SHA256
+//   with an all-zero salt and the info `hywt-chat/1|<room>|<sender id>`, so a box replayed under
+//   another member's id does not open.
+// - Card boxes. A member's card (crypto/person.js) goes to one member at a time, sealed like a
+//   join box under the pair's ECDH exchange salted with `kex`, but with its own label, so a card
+//   box never opens as a key box or the reverse.
 //
 // Derived from Untitled Friends Game's media keys (scripts/media/media_keys.gd), whose secrets
 // travelled over the game's own encrypted links instead.
@@ -128,6 +134,90 @@ export const openBox = async (identity, theirPub, room, from, to, kex, secrets, 
 		const key = await boxKey(identity, theirPub, salt, info);
 		const plain = await crypto.subtle.decrypt({name: 'AES-GCM', iv: box.subarray(5, 17),
 			additionalData: encoder.encode(info)}, key, box.subarray(17));
+		return JSON.parse(new TextDecoder().decode(plain));
+	} catch (e) {
+		return null;
+	}
+};
+
+const chatInfo = (room, sender) => `hywt-chat/1|${room}|${sender}`;
+
+// The key member `sender`'s messages in `room` are sealed with, from one room secret.
+export const chatKey = async (secret, room, sender) => crypto.subtle.importKey('raw',
+	await hkdf(secret, ZERO_SALT, chatInfo(room, sender)), 'AES-GCM', false,
+	['encrypt', 'decrypt']);
+
+// What openChat gives for a box sealed under a secret this page does not hold (yet): one
+// object, so a payload that happens to look the same is never taken for it.
+export const LATER = Object.freeze({later: true});
+
+// Seals `payload` (a JSON value) from member `sender` under room secret `id`:
+// [secret id u32 LE][12-byte IV][ciphertext and tag], base64url.
+export const sealChat = async (id, secret, room, sender, payload) => {
+	const info = chatInfo(room, sender);
+	const iv = randomBytes(12);
+	const sealed = new Uint8Array(await crypto.subtle.encrypt(
+		{name: 'AES-GCM', iv, additionalData: encoder.encode(info)},
+		await chatKey(secret, room, sender), encoder.encode(JSON.stringify(payload))));
+	const box = new Uint8Array(16 + sealed.length);
+	new DataView(box.buffer).setUint32(0, id, true);
+	box.set(iv, 4);
+	box.set(sealed, 16);
+	return toBase64Url(box);
+};
+// Opens a message from member `sender`: its payload; LATER when it names a secret not in
+// `secrets` (id -> bytes); null for anything else.
+export const openChat = async (secrets, room, sender, text) => {
+	let box;
+	try {
+		box = fromBase64Url(String(text));
+	} catch (e) {
+		return null;
+	}
+	if (box.length < 32) return null;
+	const secret = secrets.get(new DataView(box.buffer).getUint32(0, true));
+	if (!secret) return LATER;
+	const info = chatInfo(room, sender);
+	try {
+		const plain = await crypto.subtle.decrypt({name: 'AES-GCM', iv: box.subarray(4, 16),
+			additionalData: encoder.encode(info)}, await chatKey(secret, room, sender),
+		box.subarray(16));
+		return JSON.parse(new TextDecoder().decode(plain));
+	} catch (e) {
+		return null;
+	}
+};
+
+const cardInfo = (room, from, to) => `hywt-card/1|${room}|${from}|${to}`;
+
+// Seals a card (a JSON value) from member `from` to member `to`, salted with the room's `kex`:
+// [12-byte IV][ciphertext and tag], base64url.
+export const sealCard = async (identity, theirPub, room, from, to, kex, payload) => {
+	const info = cardInfo(room, from, to);
+	const key = await boxKey(identity, theirPub, kex, info);
+	const iv = randomBytes(12);
+	const sealed = new Uint8Array(await crypto.subtle.encrypt(
+		{name: 'AES-GCM', iv, additionalData: encoder.encode(info)}, key,
+		encoder.encode(JSON.stringify(payload))));
+	const box = new Uint8Array(12 + sealed.length);
+	box.set(iv, 0);
+	box.set(sealed, 12);
+	return toBase64Url(box);
+};
+// Opens a card box from member `from` to this member `to`: the payload, or null.
+export const openCard = async (identity, theirPub, room, from, to, kex, text) => {
+	let box;
+	try {
+		box = fromBase64Url(String(text));
+	} catch (e) {
+		return null;
+	}
+	if (box.length < 28) return null;
+	const info = cardInfo(room, from, to);
+	try {
+		const key = await boxKey(identity, theirPub, kex, info);
+		const plain = await crypto.subtle.decrypt({name: 'AES-GCM', iv: box.subarray(0, 12),
+			additionalData: encoder.encode(info)}, key, box.subarray(12));
 		return JSON.parse(new TextDecoder().decode(plain));
 	} catch (e) {
 		return null;

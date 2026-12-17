@@ -216,6 +216,8 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
     PUB = ("pubCANARY" * 10)[: protocol.PUBLIC_KEY_LENGTH]
     AUTH = ("verifierCANARY" * 4)[: protocol.AUTH_LENGTH]
     BOX = "boxCANARY" * 20
+    CHAT_BOX = "chatBoxCANARY" * 20
+    CARD_BOX = "cardBoxCANARY" * 20
     SDP = "v=0\r\no=- 1 2 IN IP4 192.0.2.55\r\ns=sdpCANARY\r\nc=IN IP4 192.0.2.55\r\n"
     STREAM = b"streamCANARY" * 50
 
@@ -226,7 +228,14 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
         policy = replace(UNLIMITED, requests=Allowance(40, 0))
         service = await self.start(policy)
         headers = {"X-Forwarded-For": self.ADDRESS}
-        seen: list[str] = [self.ADDRESS, "127.0.0.1", self.NAME, "CANARY"]
+        seen: list[str] = [
+            self.ADDRESS,
+            "127.0.0.1",
+            self.NAME,
+            "CANARY",
+            self.CHAT_BOX,
+            self.CARD_BOX,
+        ]
 
         def broken(*told: Any, **_named: Any) -> None:
             raise RuntimeError(f"cannot handle {told!r} from {self.ADDRESS}")
@@ -247,6 +256,13 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
             join = {**hello, "type": "join", "room": welcome["room"], "auth": self.AUTH}
             await bo.send(json.dumps(join))
             seen.append((await receive(bo, "welcome"))["resume"])
+            # A chat message and a card pass through as they would.
+            chat = {"type": "chat", "box": self.CHAT_BOX}
+            card = {"type": "card", "to": 2, "box": self.CARD_BOX}
+            await ann.send(json.dumps(chat))
+            self.assertEqual((await receive(bo, "chat"))["box"], self.CHAT_BOX)
+            await ann.send(json.dumps(card))
+            self.assertEqual((await receive(bo, "card"))["box"], self.CARD_BOX)
             ticket = {"type": "media_ticket", "sharer": 1, "kind": "screen", "role": "share"}
             await ann.send(json.dumps(ticket))
             token = (await receive(ann, "media_ticket"))["ticket"]
@@ -257,7 +273,11 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
             # A handler, the relay's step and a socket's end each fail holding people's data.
             rooms._HANDLERS["key"] = broken
             rooms._HANDLERS["peer_signal"] = broken
+            rooms._HANDLERS["chat"] = broken
+            rooms._HANDLERS["card"] = broken
             await ann.send(json.dumps({"type": "key", "to": 2, "box": self.BOX}))
+            await ann.send(json.dumps(chat))
+            await ann.send(json.dumps(card))
             description = {"type": "offer", "sdp": self.SDP}
             offer = {"type": "peer_signal", "to": 2, "session": 7}
             await ann.send(json.dumps({**offer, "signal": "offer", "description": description}))
@@ -277,7 +297,7 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
                 await self.get("/", headers)
             service.transport._report_limits()
             for _ in range(200):
-                if out.getvalue().count("\n") >= 7:
+                if out.getvalue().count("\n") >= 9:
                     break
                 await asyncio.sleep(0.01)
             del service.rooms.closed  # type: ignore[method-assign]
@@ -294,11 +314,11 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
             r" test_privacy\.py:\d+ in broken\)$",
             r"^WARNING: py\.warnings: message withheld \(",
             r"^WARNING: visitors held back by a limit in the last minute: 1 \(requests 8,"
-            r" page files 0, signaling 0, joins 0, new rooms 0, renames 0, relayed streams 0,"
-            r" sockets 0\)$",
+            r" page files 0, signaling 0, joins 0, new rooms 0, renames 0, chat messages 0,"
+            r" relayed streams 0, sockets 0\)$",
         ):
             self.assertRegex(log, re.compile(expected, re.M))
-        self.assertEqual(log.count("signaling message failed"), 2)
+        self.assertEqual(log.count("signaling message failed"), 4)
         for line in log.splitlines():
             self.assertRegex(line, f"^{LINE.pattern}$")
             self.assertIsNone(ADDRESS.search(line), line)

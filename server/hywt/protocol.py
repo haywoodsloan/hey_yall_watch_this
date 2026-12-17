@@ -15,7 +15,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 # Signaling protocol version. A client offering another version is told to reload.
-VERSION: int = 3
+VERSION: int = 4
 
 SIGNAL_PATH: str = "/ws"
 MEDIA_PATH: str = "/media"
@@ -56,6 +56,8 @@ JOIN_ERRORS: tuple[str, ...] = (
 )
 # Why a rename was refused. The member stays in the room under the name it had.
 RENAME_ERRORS: tuple[str, ...] = ("invalid_name", "too_many_renames")
+# Why a chat message was not passed on. The member stays in the room.
+CHAT_ERRORS: tuple[str, ...] = ("chat_too_fast",)
 
 DEFAULT_MAX_ROOMS: int = 64
 DEFAULT_MAX_MEMBERS: int = 16
@@ -88,6 +90,12 @@ PUBLIC_KEY_LENGTH: int = 87
 AUTH_LENGTH: int = 43
 # A sealed room-key box: a few kept secrets and their envelope, base64url.
 MAX_KEY_BOX_LENGTH: int = 4096
+# A sealed chat message, base64url: the page takes 1000 characters of text, which fit with room
+# to spare however they are spelled. The server never opens one.
+MAX_CHAT_BOX_LENGTH: int = 8192
+# A sealed card, base64url: who a member is across names and visits, for one other member
+# (`web/js/cards.js`). The server never opens one either.
+MAX_CARD_BOX_LENGTH: int = 1024
 
 SIGNAL_BYTES: int = 65536
 SDP_BYTES: int = 49152
@@ -103,6 +111,12 @@ RESUME_GRACE_MS: int = 30_000
 MEDIA_HOLD_MS: int = 15_000
 # How long a room stays once nobody is in it, password and all, for its people to come back to.
 EMPTY_ROOM_MS: int = 30_000
+# How long a room keeps its last sealed chat messages for a member whose socket dropped to be
+# sent on its resume (the grace and the time a dead socket takes to be noticed), and the most
+# it keeps.
+CHAT_HELD_MS: int = RESUME_GRACE_MS + SOCKET_TIMEOUT_MS
+CHAT_HELD_MESSAGES: int = 64
+CHAT_HELD_BYTES: int = 262_144
 # A member who chose to leave closes with this code and is held for nothing.
 LEAVE_CLOSE_CODE: int = 4001
 # Wrong passwords a room takes in WRONG_PASSWORD_WINDOW_MS before it answers `try_later`.

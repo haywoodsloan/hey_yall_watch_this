@@ -31,6 +31,7 @@ from websockets.protocol import State
 
 from . import media_relay, protocol
 from .limits import (
+    CHAT,
     FAILED_JOINS,
     MEDIA_SOCKETS,
     NEW_ROOMS,
@@ -435,7 +436,8 @@ class Transport:
         refused, visitors = report
         _ERRORS.warning(
             "visitors held back by a limit in the last minute: %d (requests %d, page files %d,"
-            " signaling %d, joins %d, new rooms %d, renames %d, relayed streams %d, sockets %d)",
+            " signaling %d, joins %d, new rooms %d, renames %d, chat messages %d, relayed streams"
+            " %d, sockets %d)",
             visitors,
             refused[REQUESTS],
             refused[PAGE_BYTES],
@@ -443,6 +445,7 @@ class Transport:
             refused[FAILED_JOINS],
             refused[NEW_ROOMS],
             refused[RENAMES],
+            refused[CHAT],
             refused[RELAY],
             refused[SIGNAL_SOCKETS] + refused[MEDIA_SOCKETS],
         )

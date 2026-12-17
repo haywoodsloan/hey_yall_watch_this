@@ -20,6 +20,7 @@ a month would draw about 240 GB, some $21 at $0.087 a GB, most of it relayed vid
 | FAILED_JOINS | Joins that named no room, a wrong password or a lost place | `slow_down` |
 | NEW_ROOMS | Rooms created | `slow_down` |
 | RENAMES | Changes of a member's name, each told to its whole room | `too_many_renames` |
+| CHAT | A chat message's bytes times everyone it is sent to | `chat_too_fast` |
 | RELAY | Stream bytes the relay sends the visitor | not relayed until some comes back |
 | RELAY_ALL | Stream bytes the relay sends anyone (off unless configured) | nobody is relayed |
 
@@ -40,6 +41,7 @@ SIGNALING: str = "signaling"
 FAILED_JOINS: str = "failed_joins"
 NEW_ROOMS: str = "new_rooms"
 RENAMES: str = "renames"
+CHAT: str = "chat"
 RELAY: str = "relay"
 RELAY_ALL: str = "relay_all"
 SIGNAL_SOCKETS: str = "signal_sockets"
@@ -51,6 +53,7 @@ KINDS: tuple[str, ...] = (
     FAILED_JOINS,
     NEW_ROOMS,
     RENAMES,
+    CHAT,
     RELAY,
     SIGNAL_SOCKETS,
     MEDIA_SOCKETS,
@@ -114,6 +117,12 @@ class Policy:
     # Each one is a line on the screen of everyone in the room. A person changes their name a
     # few times at most; a classroom is one address.
     renames: Allowance | None = Allowance(30, 1 / 10)
+    # A chat message is sent to everyone in the room, so it costs its bytes times all of them:
+    # a room of 16 takes a short message a second from one address for good and about 300 at
+    # once, and a message at the longest in a full room costs about 130 KB. It comes back at
+    # half the signaling allowance's rate, which counts each message too, so chat alone never
+    # reaches the limit that closes the socket.
+    chat: Allowance | None = Allowance(1 << 20, 4 << 10)
     relay: Allowance | None = _DEFAULT_RELAY
     relay_all: Allowance | None = None
     signal_sockets: int = 32
@@ -123,7 +132,7 @@ class Policy:
     rooms: int = 6
 
 
-UNLIMITED = Policy(None, None, None, None, None, None, None, None, 0, 0, 0)
+UNLIMITED = Policy(None, None, None, None, None, None, None, None, None, 0, 0, 0)
 
 
 def relay_policy(mb_per_visitor_day: int, mb_per_day: int, base: Policy | None = None) -> Policy:

@@ -2,9 +2,9 @@
 // came from. The toolbar and the people panel float over the pictures and stay out of sight
 // until asked for: the pointer near the bottom edge calls the toolbar in, the pointer far
 // enough right to be over most of where the people panel lies calls that panel in, and on a
-// touch screen a tap calls both. Keyboard focus inside a panel shows it too. While the pointer
-// rests, the names on the tiles and the pointer itself go, and so does a panel the pointer is
-// not on.
+// touch screen a tap calls both. Keyboard focus inside a panel shows it too, and so does the
+// focus in a box being typed in (the chat's), however it got there. While the pointer rests,
+// the names on the tiles and the pointer itself go, and so does a panel the pointer is not on.
 //
 // The whole page goes full screen, not the stage, so toasts and dialogs still show. Where
 // the browser has no full screen to give (an iPhone), the same layout fills the window.
@@ -27,14 +27,18 @@ const DWELL_MS = 100, LINGER_MS = 350, IDLE_MS = 2500;
 // pinned open) is not at rest, and is not asking for an edge's panel, which would slide in over
 // the very thing reached for.
 const OVERLAY = '.chip, .tile-frame > :not(canvas, video), .tip.acts';
+// What is typed in: focus here holds its panel out, even focus a click left.
+const TYPED = 'textarea, input[type="text"]';
+const typing = (node) => !!node && !!node.matches && node.matches(TYPED);
 
 export class Immersive {
 	// `panels` is {tools, people}, the two elements that float; `changed` runs when the mode
-	// turns on or off.
-	constructor(root, panels, changed) {
+	// turns on or off, and `shown` when a panel comes into sight or goes.
+	constructor(root, panels, changed, shown = () => {}) {
 		this.root = root;
 		this.panels = panels;
 		this.changed = changed;
+		this.shownChanged = shown;
 		this.on = false;
 		// Whether the browser's own full screen is behind the mode, so leaving one leaves both.
 		this.native = false;
@@ -54,9 +58,11 @@ export class Immersive {
 			this.keyboard = false;
 			this.touch = event.pointerType === 'touch';
 			// A press puts the pointer in charge: focus the keyboard left in a panel holds it
-			// out no longer.
-			this.held.tools = false;
-			this.held.people = false;
+			// out no longer. A box being typed in still does, until the focus leaves it.
+			for (const name of NAMES) {
+				const focus = document.activeElement;
+				this.held[name] = typing(focus) && this.panels[name].contains(focus);
+			}
 			if (!this.on || this.touch) return;
 			this.wake();
 			this.point(event.clientX, event.clientY, event.target);
@@ -74,7 +80,7 @@ export class Immersive {
 		root.addEventListener('click', (event) => this.tapped(event));
 		for (const name of NAMES) {
 			const panel = panels[name];
-			panel.addEventListener('focusin', () => this.focused(name, true));
+			panel.addEventListener('focusin', (event) => this.focused(name, true, event.target));
 			panel.addEventListener('focusout', (event) => {
 				if (!panel.contains(event.relatedTarget)) this.focused(name, false);
 			});
@@ -140,6 +146,7 @@ export class Immersive {
 		}
 		this.root.classList.toggle(`show-${name}`, on);
 		this.release(name);
+		this.shownChanged();
 	}
 
 	// A control that is out of sight should not still answer the keyboard, and a note pinned
@@ -210,7 +217,7 @@ export class Immersive {
 		if (!this.on || !this.touch) return;
 		const target = event.target;
 		if (NAMES.some((name) => this.panels[name].contains(target))) return;
-		if (target.closest && target.closest('button, input, select, a')) return;
+		if (target.closest && target.closest('button, input, select, textarea, a')) return;
 		const show = !(this.shown.tools || this.shown.people);
 		for (const name of NAMES) {
 			clearTimeout(this.timers[name]);
@@ -221,10 +228,11 @@ export class Immersive {
 	}
 
 	// Focus that the keyboard moved into a panel holds it out; a click's focus does not, or
-	// every panel would stay for good once something in it was clicked.
-	focused(name, inside) {
+	// every panel would stay for good once something in it was clicked. Focus in a box being
+	// typed in holds it however it came, or the panel would go from under the words.
+	focused(name, inside, target) {
 		const was = this.held[name];
-		this.held[name] = inside && this.keyboard;
+		this.held[name] = inside && (this.keyboard || typing(target));
 		if (this.on && (was || this.held[name])) this.want(name, false);
 	}
 
