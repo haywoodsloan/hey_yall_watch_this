@@ -21,10 +21,10 @@ export const readLadder = (ladder) =>
 // than it could (watch.js's `lowered`), whether its own form holds the share to H.264 (`holds`,
 // watch.js's `holds`, as its last `ask` found while it was live), and the height of the world
 // layer's picture it gets (`small`, watch.js's `smallHeight`), whether the full layer it gets
-// is H.264 another viewer converted (`converted`), and what it converts itself for its own
+// is one another viewer converted (`converted`), and what it converts itself for its own
 // viewers (`converts`, convert.js: null while it converts nothing). A share adds whether the
-// room's converters cover everyone that needs H.264 (`absorb`, cover.js) and who they cover
-// (`covered`, ids).
+// room's converters cover everyone that does not take its codec (`absorb`, cover.js) and who
+// they cover (`covered`, ids).
 export const qualityStatus = (link) => {
 	const sharing = link.role === 'share', plan = sharing ? link.plan : null;
 	const lost = sharing ? (link.fullLost || 0) + (link.directLost || 0) : 0;

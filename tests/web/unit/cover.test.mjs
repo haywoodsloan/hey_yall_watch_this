@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
 
 import {
-	AV1, GPU, GPU_ALL, GPU_HEVC, H264, HEVC, codecOf, converted, gets, join, makeRoom, part, picture,
-	run, saver, second, sim, trouble,
+	AV1, GPU, GPU_ALL, GPU_HEVC, H264, HEVC, codecOf, converted, drops, gets, join, makeRoom, part,
+	picture, run, saver, second, sim, trouble,
 } from './room-sim.mjs';
 
 const {KEEP_MS, strongOf} = await import('../../../web/js/engine/cover.js');
@@ -92,6 +92,22 @@ test('a converter that turns its bandwidth saver on hands its viewers to another
 		assert.equal(gets(room, viewer).by, [...room.viewers.values()]
 			.find((one) => one.name === 'A2').id);
 	}
+});
+
+test('a viewer that left its converter is not sent back to it on reports a second old', () => {
+	const room = makeRoom();
+	const {A1, P1} = fill(room, [['A1', {caps: GPU}], ['P1', plain]]);
+	settled(room);
+	assert.equal(P1.parent, A1.id);
+	// A1's bandwidth saver goes on, and P1 asks the sharer before A1's next report says so: the
+	// sharer still reads A1 as the place that covers P1.
+	A1.leaf = true;
+	drops(room, P1);
+	assert.ok(!room.relayed.has(P1.id), 'not the relay while the sharer has a slot');
+	assert.equal(P1.parent, 0, 'the sharer takes it itself');
+	run(room, 3);
+	assert.equal(room.share.plan.plain, true, 'and with no converter the room is in H.264');
+	assert.deepEqual(served(room), {A1: 'h264', P1: 'h264'});
 });
 
 test('without a converter the whole room drops to H.264 at once', () => {

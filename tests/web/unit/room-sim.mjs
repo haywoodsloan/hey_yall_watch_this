@@ -153,7 +153,7 @@ const leave = (room, viewer) => {
 	if (!viewer.parent) direct.dropPeer(room.share, viewer.id);
 };
 // Asks the sharer where `viewer` goes, as direct.js's `asked` does, and puts it there.
-const ask = (room, viewer, waited = 0) => {
+const ask = (room, viewer, waited = 0, avoid = -1) => {
 	const {share} = room;
 	leave(room, viewer);
 	viewer.parent = -1;
@@ -166,7 +166,8 @@ const ask = (room, viewer, waited = 0) => {
 	if (way === 'relay') return room.relayed.add(viewer.id);
 	for (const id of way) {
 		const source = room.viewers.get(id);
-		if (source && source.parent >= 0 && !source.leaf && kids(room, id).length < FAN_OUT) {
+		if (id !== avoid && source && source.parent >= 0 && !source.leaf
+			&& kids(room, id).length < FAN_OUT) {
 			viewer.parent = id;
 			room.relayed.delete(viewer.id);
 			return;
@@ -187,6 +188,10 @@ export const join = (room, name, {plain = false, takes = plain ? 0 : AV1 | HEVC,
 	ask(room, viewer);
 	return viewer;
 };
+// `viewer` lets go of its source and asks the sharer at once, on the reports the sharer has by
+// then: a watch that left a source takes no place under it again (streams.js's `avoid`), so one
+// named nothing else goes to the relay.
+export const drops = (room, viewer) => ask(room, viewer, 0, viewer.parent);
 // The viewers of `viewer` lose it as their source, and ask the sharer again within a second.
 const orphan = (room, viewer) => {
 	for (const kid of kids(room, viewer.id)) kid.parent = -1;

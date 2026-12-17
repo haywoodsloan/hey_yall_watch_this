@@ -321,6 +321,36 @@ scene('a viewer without WebRTC watches through the server relay, and is told so'
 	assert.match(await tipText(cy.page), /Ana's screen is reaching you/);
 });
 
+scene('a viewer that fell back to the server relay comes back to the direct route', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	await ana.page.click('#tool-screen');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	await watches(ben.page, 'Ana', 'screen', 'direct');
+	// The watch gives its direct route up, as it does when that route fails.
+	await ben.page.evaluate(() => {
+		const [watcher] = window.__hywtTest.room().streams.watchers.values();
+		watcher.endWatch();
+		watcher.toRelay(performance.now());
+	});
+	await watches(ben.page, 'Ana', 'screen', 'relay');
+	await ben.page.waitForSelector('.tile-relay:not([hidden])');
+	// Its first try at the direct route, ten seconds on, shows the stream and takes the watch
+	// over: a try whose pictures were never played would never be seen to show one.
+	await ben.page.waitForFunction(() => {
+		const [watcher] = window.__hywtTest.room().streams.watchers.values();
+		return watcher.live && watcher.path === 'direct' && watcher.stats.frames > 5;
+	}, null, {timeout: 30000});
+	assert.equal(await ben.page.evaluate(() => {
+		const [watcher] = window.__hywtTest.room().streams.watchers.values();
+		return watcher.ret.tries;
+	}), 1, 'the first try brought it back');
+	assert.ok(await pictured(ben.page, 'Ana'));
+	await ben.page.waitForSelector('.tile-relay', {state: 'hidden'});
+	assert.deepEqual(await relayBadges(ben.page), [], 'the server relays nothing any more');
+});
+
 scene('a password set by the owner is needed to join, and its streams open', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');

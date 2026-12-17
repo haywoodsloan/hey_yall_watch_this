@@ -411,12 +411,17 @@ export const planCover = (room) => {
 // stream as sent, while the share has a strong codec: the id of the best place that covers it
 // (`coverPlaces`), or 0 for none, when it is placed like anyone else and `planCover` takes it
 // from there. `room` is the room as joins.js's `coverView` read it, and `takes` the strong
-// codecs the viewer takes, for one the reports do not list yet.
+// codecs the viewer takes, for one the reports do not list yet. One they still list under a
+// source has left that source to ask, or lost it (a converter whose bandwidth saver went on a
+// moment ago still reads as one), and takes no place under it again for now (streams.js's
+// `avoid`): that place is never the answer, or a viewer named it alone would go to the relay
+// past a free slot of the sharer's.
 export const coverJoin = (room, from, takes) => {
 	const {nodes, deepest} = room, known = nodes.get(from);
 	const node = known || stranger(from, takes);
 	const sub = known ? subtree(known, nodes)
 		: {inside: new Set([from]), height: 1, full: 0, rest: deepest, size: 1};
-	const [place] = coverPlaces(room, node, sub);
+	const place = coverPlaces(room, node, sub).find((entry) => !known
+		|| entry.target.id !== known.parent);
 	return place ? place.target.id : 0;
 };

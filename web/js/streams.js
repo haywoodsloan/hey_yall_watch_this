@@ -247,9 +247,11 @@ export class Watcher {
 		this.signal(this.sharer, 'behind', {});
 	}
 
-	// Draws the due picture; call once a display frame.
+	// Draws the due picture; call once a display frame. A return's probe plays its pictures too,
+	// on no canvas: return.js takes the first one it plays for the stream showing there.
 	show() {
 		if (this.link) engine.show(this.link);
+		if (this.ret.link) engine.show(this.ret.link);
 	}
 
 	// Whether a watch may start: once it holds the stream's keys, or has waited KEYS_WAIT_MS

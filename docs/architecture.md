@@ -343,7 +343,10 @@ between rooms.
 - **Back from the relay** (`return.js`). Sloan's rule: nobody stays on the server relay for
   good. A viewer on it tries the direct route again after ten seconds, then twice as long
   after each try that fails, but never more than a minute apart, for as long as the share
-  lasts. A try costs a handful of small signals.
+  lasts. A try costs a handful of small signals. The try is a second, muted watch beside the
+  relay's, and takes over at the first picture it plays: the page plays its pictures each
+  display frame like the watch's own, on no canvas (`Watcher.show`), or it would never be
+  seen to show one.
 - **Live first.** Sloan's rule: a viewer that falls behind jumps to what is live, and
   nothing it missed is replayed. A source stops sending pictures to a viewer that is behind
   until its channel holds under an eighth of that mark, then starts again at a keyframe
@@ -713,7 +716,10 @@ whose computer converts the layer for it, and the share stays as it is.
   converter that gets the stream as sent; the best place keeps no viewer that takes the
   stream as sent in a conversion on its account, leaves a running conversion as it is, brings
   a strong codec where the viewer takes one, starts no new conversion, and is shallow and
-  lightly loaded. Each second `planCover` decides whether the room is covered and moves one
+  lightly loaded. Never the source the reports still list the asking viewer under: it left
+  that one to ask (a converter whose bandwidth saver just went on still reads as one for a
+  second), and a viewer named only the source it left would go to the relay past a free slot
+  of the sharer's. Each second `planCover` decides whether the room is covered and moves one
   viewer at most: a viewer left open goes to a place that covers it (ahead of every other
   planned move, one a second); where none has room, a converter kept from the stream as sent
   by the direct viewer it watches through is taken by the sharer itself, or a viewer that
@@ -1507,7 +1513,8 @@ code. None of the game's UI came across.
   real planning (`balance`, `planCover`, `route`) over made-up viewers that join, leave, fall
   behind, and turn the saver on, a second at a time, and counts moves, codec changes, and
   viewers left without a picture (ten viewers of two kinds settling with no move, the fallback
-  with no converter and the way back, a converter leaving, HEVC and H.264 viewers of one AV1
+  with no converter and the way back, a converter leaving, a viewer that left its converter
+  asking before the reports say so, HEVC and H.264 viewers of one AV1
   share, an HEVC share's text phase). The watch's side (what it takes at each form, a
   converted layer it falls behind on, the badge's facts) is in `slow-decode.test.mjs`.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
@@ -1515,7 +1522,8 @@ code. None of the game's UI came across.
   between two pages that may only use TURN, through a real coturn running the virtual
   machine's own configuration (`turn_machine.test.cjs`, skipped where coturn is not installed), four
   streams between two people on one connection, a viewer cut off from the sharer watching
-  through another viewer, silence costing next to nothing, passwords
+  through another viewer, a viewer on the relay coming back to the direct route at its first
+  try, silence costing next to nothing, passwords
   (typed and generated, in fields a browser does not offer to save), sound on and off,
   volume, a microphone's icons filling with how loud it is for its owner and a listener,
   noise cancelling taking a microphone's hiss out and switching while it is shared (and the
