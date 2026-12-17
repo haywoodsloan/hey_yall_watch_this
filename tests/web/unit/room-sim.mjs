@@ -114,10 +114,13 @@ const feed = (room) => {
 	const visit = (viewer, got) => {
 		viewer.got = got;
 		const to = got.layer === 'sent' && absorbs(room, viewer) ? target(room, viewer) : null;
-		viewer.makes = to;
-		for (const kid of kids(room, viewer.id)) {
-			const needs = wantsPlain(kid) && !(kid.says & room.codec);
-			visit(kid, to && needs ? {layer: 'conv', codec: to.codec, by: viewer.id} : got);
+		const needs = (kid) => wantsPlain(kid) && !(kid.says & room.codec);
+		const below = kids(room, viewer.id);
+		// It converts only while a viewer under it needs it (convert.js's `link.conv`, which its
+		// report's BUSY says; the ten seconds a real one holds on after the last is left out).
+		viewer.makes = to && below.some(needs) ? to : null;
+		for (const kid of below) {
+			visit(kid, to && needs(kid) ? {layer: 'conv', codec: to.codec, by: viewer.id} : got);
 		}
 	};
 	for (const viewer of room.viewers.values()) {

@@ -61,9 +61,15 @@ test('half a room cannot play AV1: the share stays AV1 and converters serve the 
 	assert.equal(count(room, 'h264*'), 5);
 	assert.deepEqual(converted(room), {h264: 5});
 	assert.deepEqual(room.share.covered.length, 5);
+	// One conversion serves all five: a place where one already runs comes before a converter
+	// that would have to start one, so the second GPU stays idle.
+	const converting = () => [...room.viewers.values()].filter((viewer) => viewer.makes)
+		.map((viewer) => viewer.name);
+	assert.deepEqual(converting(), ['A1']);
 	run(room, 40);
 	settled(room);
 	assert.deepEqual(room.moves, [], 'and nothing moves once the room is covered');
+	assert.deepEqual(converting(), ['A1']);
 });
 
 test('viewers that need H.264 came first: the room returns to AV1 once converters cover them', () => {
