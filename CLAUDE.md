@@ -84,6 +84,12 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   third slow. While any share or watch exists the page keeps an analyser with nothing after
   it, which stops that (`steady` in `audio.js`, from `create` to `drop` in `state.js`): take a
   link out of `links` only through `drop`, and never connect that analyser to anything.
+- **Staying awake.** In a room the computer and its screen stay awake until the person leaves
+  (Sloan, 2026-12-18; `awake.js`, from `main.js`'s join to `onClosed`). The screen is a wake
+  lock, which a browser gives only to a showing page and takes back when it hides: ask again
+  on `visibilitychange`, never assume it is held. The computer is that same silent sound
+  source, held for the room too (`steady(on, 'room')`), because a hidden page gets no lock:
+  a new way out of a room must go through `onClosed`, or the computer never sleeps again.
 - **Logs.** A log line is a fixed sentence with only numbers filled in, from
   `logging.getLogger("hywt")`: never an address, name, room code, password, message or an
   error's text (`logs.py`; `test_privacy.py` reads the source and a real run for it). Do not

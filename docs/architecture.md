@@ -185,6 +185,7 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `settings.js` | What is remembered in `localStorage` (besides the person, the kept messages, and the choices for others, [below](#privacy)): name, whether the people panel is out, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
 | `devices.js` | The microphones and speakers for Settings, and the speakers the page's sound plays on ([below](#devices-and-the-bandwidth-saver)). |
 | `version.js` | Whether the site was deployed again since the page loaded (below). |
+| `awake.js` | Keeping the computer and its screen awake from joining a room to leaving it (below). |
 | `engine/` | The streaming engine (below). |
 | `ui/` | The lobby, the stage and its tiles, the people panel, the toolbar, full screen. |
 | `ui/chat-view.js` | The Chat section: the list, the box, the way down to new messages, and the unread count ([below](#chat)). |
@@ -199,6 +200,30 @@ keeping the lobby's message and the room's code. The version is the response's E
 Static Web App gives every file of one deployment the same one, and the room server each
 file its content's hash. A room that is open keeps its version: the page changes only
 between rooms.
+
+**Staying awake.** A person in a room wants its streams at some point, also while the page is
+minimised or behind another tab for a while. So from joining a room until it ends, however it
+ends, the computer and its screen do not go to sleep by themselves; a person who wants their
+sleep timers back leaves the room (Sloan, 2026-12-18). A page has no one call for that, so
+`awake.js` does two things (`stayAwake`, from `main.js`):
+
+- **The screen**: a screen wake lock (`navigator.wakeLock`). A browser gives one only to a
+  page that is showing and takes it back when the page is hidden, so the page asks again each
+  time it is shown, and every five seconds while the browser refuses (a battery saver does) or
+  has taken it back for a reason of its own (`awakeTick`, from the upkeep tick).
+- **The computer**, also while the page is hidden: sound going to the device, which the
+  system counts as the computer being in use. It is the engine's own silent source ([the
+  sound clock](#the-engine-webjsengine), `steady` in `audio.js`), held for the room as well
+  as for its streams, so it lasts until the last of the two lets go. Like a stream's sound it
+  needs the click that starts the page's sound: a join straight from a link has it from the
+  first click in the room.
+
+Nothing keeps the screen on for a page that is hidden: no browser lets a page do that. A
+Chromium page that shares a screen is the one exception, and it is the browser's own doing:
+it holds the screen on for as long as a capture runs (`RequestWakeLock` in its
+`desktop_capture_device.cc` and `frame_sink_video_capture_device.cc`). After leaving, the
+lock is given back at once, and Chromium lets the sound device go once the page has been
+silent for 30 seconds.
 
 ### The engine (`web/js/engine`)
 
@@ -281,7 +306,8 @@ between rooms.
   `drop` in `state.js`) the page keeps one such analyser, fed by a source no speaker hears
   (`steady` in `audio.js`). The device then stays in use for as long as a stream is up, as it
   does on any page with a microphone open, and a computer does not go to sleep by itself
-  meanwhile.
+  meanwhile: which is wanted, and why the room holds the same source from joining to leaving
+  ([staying awake](#the-page-webjs)).
 - **Watching** (`watch.js`, `timing.js`, `sync.js`). Decodes with WebCodecs, plays sound
   through one shared `AudioContext`, and draws each picture on the tile's canvas when the
   sound clock says it is due, so picture and sound stay together. Viewers of one screen
@@ -1608,6 +1634,11 @@ code. None of the game's UI came across.
   converting while its page shows nothing (`convert.test.cjs`). `sound-clock.test.mjs` holds
   the page to its analyser from the first stream to the last, with a stand-in for the
   `AudioContext`; a clock that runs slow is only ever seen on a real Windows computer.
+  `awake.test.mjs` plays a browser's wake locks (given only to a page that is showing, taken
+  back when it hides, refused, late) and the room's hold on the sound source; the headless
+  browser refuses every wake lock, so `room.test.cjs` gives the page a stand-in and sees it
+  asked for on joining, again when the page is shown, and given back on leaving. Whether a
+  system then really stays awake is only ever seen on a real computer.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual

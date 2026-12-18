@@ -55,9 +55,16 @@ export const audioContext = () => {
 // analyser with sound coming in and nothing connected after it is: a microphone's gauge
 // (capture.js) is one already, so a room where everyone's microphone was open never showed
 // it. This one hears a source nobody else does, and no speaker hears either.
+//
+// Sound going to the device is also what keeps a computer from going to sleep while the page
+// is hidden, where a browser gives it no wake lock: so the room holds this from joining to
+// leaving as well (`who`: awake.js), and it lasts until the last of its holders lets go.
 let keeper = null;
-export const steady = (on) => {
-	const ctx = on ? audioContext() : null;
+const holders = new Set();
+export const steady = (on, who = 'streams') => {
+	if (on) holders.add(who);
+	else holders.delete(who);
+	const ctx = holders.size ? audioContext() : null;
 	if (keeper && keeper.context !== ctx) {
 		try {
 			keeper.source.stop();
@@ -73,6 +80,8 @@ export const steady = (on) => {
 		keeper = {context: ctx, source, node};
 	} catch (e) { /* a browser without one: its clock is its own */ }
 };
+// Whether that source runs now.
+export const steadied = () => !!keeper;
 
 // Moves `ctx`'s sound to device `id`. Resolves true once it plays there, or false where it
 // cannot (a device unplugged, or the permission to use it gone, or no way to choose in this

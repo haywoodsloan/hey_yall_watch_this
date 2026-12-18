@@ -87,6 +87,61 @@ scene('a room is created, joined from its invite link, and lists both people', a
 	await ana.page.waitForFunction(() => document.querySelectorAll('.person').length === 1);
 });
 
+// The headless browser refuses every wake lock, so a stand-in gives them and counts them: what
+// the page asked for and how many it holds now. `hide` hides the page as a browser does, which
+// takes its locks back first.
+const wakeLocks = () => {
+	const held = new Set();
+	let shown = true;
+	Object.defineProperty(document, 'visibilityState', {configurable: true,
+		get: () => (shown ? 'visible' : 'hidden')});
+	Object.defineProperty(document, 'hidden', {configurable: true, get: () => !shown});
+	window.__locks = {asked: [], held: () => held.size, hide(hidden) {
+		shown = !hidden;
+		if (hidden) for (const lock of [...held]) lock.taken();
+		document.dispatchEvent(new Event('visibilitychange'));
+	}};
+	Object.defineProperty(navigator, 'wakeLock', {configurable: true, value: {async request(type) {
+		window.__locks.asked.push(type);
+		const lock = Object.assign(new EventTarget(), {type, released: false});
+		lock.taken = () => {
+			if (lock.released) return;
+			lock.released = true;
+			held.delete(lock);
+			lock.dispatchEvent(new Event('release'));
+		};
+		lock.release = async () => lock.taken();
+		held.add(lock);
+		return lock;
+	}}});
+};
+
+scene('in a room the screen is kept on and the sound device in use, until the person leaves',
+	async () => {
+		const ana = await visit({init: wakeLocks});
+		const kept = (page) => page.evaluate(async () => {
+			const {audioContext, steadied} = await import('/js/engine/audio.js');
+			return {asked: window.__locks.asked.join(), held: window.__locks.held(),
+				sound: steadied() && audioContext().state};
+		});
+		assert.deepEqual(await kept(ana.page), {asked: '', held: 0, sound: false},
+			'the lobby keeps nothing awake');
+		await create(ana.page, 'Ana');
+		await ana.page.waitForFunction(() => window.__locks.held() === 1);
+		assert.deepEqual(await kept(ana.page), {asked: 'screen', held: 1, sound: 'running'});
+		// Minimised or behind another tab the browser takes the screen's lock back; the sound
+		// device stays in use, which is what keeps the computer itself awake meanwhile.
+		await ana.page.evaluate(() => window.__locks.hide(true));
+		assert.deepEqual(await kept(ana.page), {asked: 'screen', held: 0, sound: 'running'});
+		await ana.page.evaluate(() => window.__locks.hide(false));
+		await ana.page.waitForFunction(() => window.__locks.held() === 1);
+		assert.deepEqual(await kept(ana.page), {asked: 'screen,screen', held: 1, sound: 'running'});
+		await ana.page.click('#room-leave');
+		await ana.page.waitForSelector('#lobby:not([hidden])');
+		assert.deepEqual(await kept(ana.page), {asked: 'screen,screen', held: 0, sound: false},
+			'leaving lets the computer sleep again');
+	});
+
 scene('the people switch says which way it moves the panel, and the choice is kept', async () => {
 	// What the switch shows and whether the panel is out.
 	const people = (page) => page.evaluate(() => {

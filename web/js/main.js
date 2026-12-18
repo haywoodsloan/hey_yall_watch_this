@@ -1,6 +1,7 @@
 // The page: the lobby until the person is in a room, then the room until they leave or the
 // room is lost. Settings opens over either.
 
+import {awakeTick, stayAwake} from './awake.js';
 import {resumeAudio} from './engine/audio.js';
 import {engine} from './engine/index.js';
 import {Room, errorText} from './room.js';
@@ -45,9 +46,12 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	next.onRenameRefused = (reason) => settingsDialog.refused(reason);
 	await next.join({name, room: code, password});
 	room = next;
+	// In a room the computer and its screen stay awake, until the room ends (awake.js).
+	stayAwake(true);
 	next.onChange = () => view.render();
 	next.onClosed = async (why) => {
 		room = null;
+		stayAwake(false);
 		view.close();
 		document.title = TITLE;
 		// Leaving on purpose forgets the room; losing it keeps its code to join again.
@@ -86,7 +90,9 @@ $('lobby-settings').addEventListener('click', () => settingsDialog.open());
 // own timers are slowed to once a second or worse: the sharer is usually looking elsewhere.
 const upkeep = () => {
 	if (!room) return;
-	room.tick(performance.now());
+	const now = performance.now();
+	room.tick(now);
+	awakeTick(now);
 	if (++ticks % REFRESH_TICKS === 0 && !document.hidden) view.refresh();
 };
 try {
