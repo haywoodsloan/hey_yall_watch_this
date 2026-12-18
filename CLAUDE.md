@@ -83,6 +83,10 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   or rename refusal needs its words in `ERROR_TEXT`. The visitor is the last
   `X-Forwarded-For` entry (`HYWT_PROXY_HOPS=1` on Azure); the browser tests all come from one
   address, so a tighter default can fail them.
+- **Nothing to buy.** The site never points anyone at something that costs money (Sloan,
+  2026-12-18). Edge's HEVC notice opens only Microsoft's free listing of the HEVC Video
+  Extensions (`HEVC_STORE` in `browser.js`); neither the page nor its scripts name the paid
+  one, and `browser.test.mjs` reads them for it.
 - **Chat and cards.** A message and a card are sealed in the browser (`crypto/keys.js`), and
   the server only ever passes the boxes: never add a field that would carry text or a
   person's ID in the clear. Text is cleaned on the page on the way out and on the way in

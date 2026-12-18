@@ -39,10 +39,10 @@ export const mayShareScreen = canWatch && isChromium(globalThis.navigator);
 // this route whatever its settings, and Safari plays AV1 only where the device has the chip.
 
 // The Store's page for the extensions, opened in the Store app: the listing Microsoft's own
-// help for Edge links, free where the Store offers it for the PC. Where it does not, the paid
-// listing, on the web, is the same thing.
+// help for Edge links, which is free. It is the only one the site names: Microsoft sells the
+// same thing under another listing, and the site never points anyone at something to buy
+// (Sloan, 2026-12-18).
 export const HEVC_STORE = 'ms-windows-store://pdp/?ProductId=9N4WGH0Z6VHQ';
-export const HEVC_STORE_PAID = 'https://apps.microsoft.com/detail/9nmzlz57r3t7';
 // Opens the Store on them, as following a link to it does: the browser asks the person first,
 // and the page stays where it is.
 export const openHevcStore = () => {

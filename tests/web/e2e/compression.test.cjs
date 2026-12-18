@@ -1139,8 +1139,11 @@ scene('Edge on Windows without the HEVC extensions is offered them in the lobby,
 	assert.equal(await ben.page.textContent('#lobby-get-hevc p'), GET_HEVC);
 	assert.equal(await ben.page.getAttribute('#lobby-hevc-store', 'href'), STORE);
 	assert.equal(await ben.page.textContent('#lobby-hevc-store'), 'Open the Microsoft Store');
-	assert.equal(await ben.page.getAttribute('#lobby-hevc-paid', 'href'),
-		'https://apps.microsoft.com/detail/9nmzlz57r3t7');
+	// They are free, and the Store's button is the notice's only link: nothing to buy.
+	assert.equal(await ben.page.textContent('#lobby-get-hevc .notice-fine'),
+		'They are free from the Microsoft Store. Restart Edge once they are installed.');
+	assert.deepEqual(await ben.page.$$eval('#lobby-get-hevc a', (links) =>
+		links.map((link) => link.id)), ['lobby-hevc-store']);
 	// The words fit the card, and the button is one a pointer can hit.
 	assert.ok(await ben.page.$eval('#lobby-get-hevc', (notice) =>
 		notice.scrollWidth <= notice.clientWidth));

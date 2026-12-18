@@ -1,10 +1,11 @@
 // Which browsers the site lets share a screen: Chromium's, told by brand or by user agent.
 
 import assert from 'node:assert/strict';
+import {readFile, readdir} from 'node:fs/promises';
 import {test} from 'node:test';
 
 import {
-	HEVC_STORE, HEVC_STORE_PAID, SCREEN_SHARING_ONLY, codecFix, desktop, isChromium, isEdge,
+	HEVC_STORE, SCREEN_SHARING_ONLY, codecFix, desktop, isChromium, isEdge,
 	settingsAddress,
 } from '../../../web/js/browser.js';
 
@@ -135,7 +136,16 @@ test('a browser with nothing to switch on is offered nothing', () => {
 	}
 });
 
-test('the Store links name Microsoft\'s two listings of the HEVC extensions', () => {
+test('the Store link names Microsoft\'s free listing of the HEVC extensions, and the page '
+	+ 'names nothing to buy', async () => {
 	assert.equal(HEVC_STORE, 'ms-windows-store://pdp/?ProductId=9N4WGH0Z6VHQ');
-	assert.equal(HEVC_STORE_PAID, 'https://apps.microsoft.com/detail/9nmzlz57r3t7');
+	// Microsoft sells the same extensions under another listing. The site never points anyone
+	// at something to buy (Sloan, 2026-12-18): neither the page nor its scripts name that one.
+	const web = new URL('../../../web/', import.meta.url);
+	const texts = [await readFile(new URL('index.html', web), 'utf8')];
+	for (const name of await readdir(new URL('js/', web), {recursive: true})) {
+		if (name.endsWith('.js')) texts.push(await readFile(new URL(`js/${name}`, web), 'utf8'));
+	}
+	assert.ok(texts.length > 20);
+	for (const text of texts) assert.doesNotMatch(text, /9nmzlz57r3t7|paid version/i);
 });

@@ -489,8 +489,9 @@ sends are what they are without it.
   asks for H.264 with `prefer-hardware`). Edge on Windows plays HEVC through Windows' own
   decoder, which is there only once Microsoft's HEVC Video Extensions are installed: the lobby
   offers them (`#lobby-get-hevc`) with a link that opens the Microsoft Store on the listing
-  Microsoft's help for Edge names (`ms-windows-store://pdp/?ProductId=9N4WGH0Z6VHQ`, free where
-  the Store offers it) and one to the paid listing, and the viewer's badge note has a
+  Microsoft's help for Edge names (`ms-windows-store://pdp/?ProductId=9N4WGH0Z6VHQ`, the free
+  one, and the only one the site names: it never points anyone at something to buy), and the
+  viewer's badge note has a
   button for the same while an HEVC share is held to H.264 for that browser, or converted for
   it. A browser whose
   graphics card decodes no video has graphics acceleration switched off: HEVC cannot play and
