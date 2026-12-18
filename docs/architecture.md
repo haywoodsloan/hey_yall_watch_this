@@ -499,7 +499,11 @@ sends are what they are without it.
   extensions change nothing until it is on. Either notice is put away for good by its "Don't
   show this again" (`codecHelp` in `settings.js`). Chrome needs nothing installed, and nothing
   a person can switch on helps Firefox or Safari. Not seen on a real Edge without the
-  extensions: SLOAN-PC has them, so the tests fake the browser's answers.
+  extensions: SLOAN-PC has them, so the tests fake the browser's answers. The settings
+  addresses are each browser's own System page (`settingsAddress`); Chromium has a settings
+  redesign in the works (`kSettingsRefresh2026`, off by default in December 2026) that moves
+  that page to `/general`, and an address Chrome does not know lands on its main settings
+  page, so the notice needs the new address once that ships.
   A source that does not offer FORMS (an older page) is asked at most for 1, and a watch at
   form 2 or 3 goes straight to the world layer there. A watch at form 2 or 3 that asked for it
   and is still sent AV1 five seconds later (an older sharer) goes to form 0 for a rest; a
