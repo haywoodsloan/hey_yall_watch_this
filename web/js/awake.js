@@ -13,8 +13,10 @@
 //   same silent source that keeps the sound clock in real time). It needs the click that
 //   starts the page's sound, as every stream does.
 // Nothing keeps the screen on for a page that is hidden: no browser lets a page do that.
+// Leaving gives both back at once: the lock, and the sound device by stopping the sound clock
+// (audio.js's `rest`), which the next join's click starts again.
 
-import {steady} from './engine/audio.js';
+import {rest, steady} from './engine/audio.js';
 
 // How long a refused or lost lock waits to be asked for again.
 export const RETRY_MS = 5000;
@@ -61,6 +63,8 @@ export const stayAwake = (on, now = performance.now()) => {
 		const held = lock;
 		lock = null;
 		if (held) giveBack(held);
+		// The sound device is let go at once, not when the browser next finds the page silent.
+		rest();
 		return;
 	}
 	if (!listening && typeof document === 'object') {

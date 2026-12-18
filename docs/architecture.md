@@ -221,9 +221,15 @@ sleep timers back leaves the room (Sloan, 2026-12-18). A page has no one call fo
 Nothing keeps the screen on for a page that is hidden: no browser lets a page do that. A
 Chromium page that shares a screen is the one exception, and it is the browser's own doing:
 it holds the screen on for as long as a capture runs (`RequestWakeLock` in its
-`desktop_capture_device.cc` and `frame_sink_video_capture_device.cc`). After leaving, the
-lock is given back at once, and Chromium lets the sound device go once the page has been
-silent for 30 seconds.
+`desktop_capture_device.cc` and `frame_sink_video_capture_device.cc`).
+
+Leaving gives both back at once. The lock is released, and the sound clock is stopped
+(`rest` in `audio.js`, an `AudioContext.suspend`), because a clock that runs keeps the sound
+device in use, silent or not: Chromium lets a silent one go only after 30 seconds, and Windows
+still counted the computer as in use 43 seconds after a room was left (measured on Windows 11,
+Chrome 159, 2026-12-18). Only the room ending stops the clock, and never while a stream still
+holds it; the click that joins the next room starts it again (`resumeAudio`), also where a
+browser has not yet said that it stopped.
 
 ### The engine (`web/js/engine`)
 
@@ -1635,10 +1641,12 @@ code. None of the game's UI came across.
   the page to its analyser from the first stream to the last, with a stand-in for the
   `AudioContext`; a clock that runs slow is only ever seen on a real Windows computer.
   `awake.test.mjs` plays a browser's wake locks (given only to a page that is showing, taken
-  back when it hides, refused, late) and the room's hold on the sound source; the headless
-  browser refuses every wake lock, so `room.test.cjs` gives the page a stand-in and sees it
-  asked for on joining, again when the page is shown, and given back on leaving. Whether a
-  system then really stays awake is only ever seen on a real computer.
+  back when it hides, refused, late), the room's hold on the sound source, and the clock
+  stopped on leaving and started by the next join; the headless browser refuses every wake
+  lock, so `room.test.cjs` gives the page a stand-in and sees it asked for on joining, again
+  when the page is shown, and given back on leaving, with the clock stopped until the next
+  room. Whether a system then really stays awake, and sleeps again afterwards, is only ever
+  seen on a real computer.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual

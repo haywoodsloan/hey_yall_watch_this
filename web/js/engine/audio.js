@@ -182,11 +182,37 @@ export const outputId = () => {
 	return typeof context.sinkId === 'string' ? context.sinkId : '';
 };
 
+// Stops the clock once nothing holds it: the room is over and no stream is left (awake.js).
+// A clock that runs keeps the sound device in use, silent or not (Chromium lets a silent one
+// go only after 30 seconds, and Windows still counted the computer as in use 43 seconds after
+// a room was left, 2026-12-18), and a computer does not go to sleep by itself meanwhile. An
+// element playing the page's sound holds a device the same way, so it is paused and the sound
+// goes back to the clock's own output. The next join's click starts both again
+// (`resumeAudio`).
+let resting = 0;
+export const rest = async () => {
+	const ctx = context;
+	if (holders.size || !ctx) return;
+	if (piped && piped.live) {
+		piped.live = false;
+		route(ctx);
+		piped.element.pause();
+	}
+	if (ctx.state !== 'running' || typeof ctx.suspend !== 'function') return;
+	resting++;
+	try {
+		await ctx.suspend();
+	} catch (e) { /* closed already */ }
+	resting--;
+};
+
 // Starts the clock; call from a click or a key press. True once it runs.
 export const resumeAudio = async () => {
 	const ctx = audioContext();
 	if (!ctx) return false;
-	if (ctx.state !== 'running') {
+	// A browser may still call a clock running that `rest` has just told to stop: a join right
+	// after leaving starts it all the same, and the browser does the two in the order asked.
+	if (ctx.state !== 'running' || resting) {
 		try {
 			await ctx.resume();
 		} catch (e) { /* still suspended: the next gesture tries again */ }

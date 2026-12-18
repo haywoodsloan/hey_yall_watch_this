@@ -90,6 +90,9 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   on `visibilitychange`, never assume it is held. The computer is that same silent sound
   source, held for the room too (`steady(on, 'room')`), because a hidden page gets no lock:
   a new way out of a room must go through `onClosed`, or the computer never sleeps again.
+  Leaving also stops the sound clock (`rest` in `audio.js`), since a running one keeps the
+  sound device in use: anything that needs the clock outside a room starts it first
+  (`resumeAudio`, as the speaker test does).
 - **Logs.** A log line is a fixed sentence with only numbers filled in, from
   `logging.getLogger("hywt")`: never an address, name, room code, password, message or an
   error's text (`logs.py`; `test_privacy.py` reads the source and a real run for it). Do not

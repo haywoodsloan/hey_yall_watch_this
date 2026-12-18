@@ -51,9 +51,28 @@ const wakeLock = {
 };
 const browser = {wakeLock};
 Object.defineProperty(globalThis, 'navigator', {configurable: true, get: () => browser});
-const sources = [];
+const sources = [], clocks = [];
 globalThis.AudioContext = class {
-	constructor() { this.state = 'running'; }
+	constructor() {
+		this.state = 'running';
+		this.asked = [];
+		// `slow` is a browser that says what a clock does only once it does it (Firefox); the
+		// others say so as soon as they are asked. Either does what it is asked in that order.
+		this.slow = false;
+		this.done = Promise.resolve();
+		clocks.push(this);
+	}
+
+	turn(state) {
+		this.asked.push(state);
+		if (!this.slow) this.state = state;
+		this.done = this.done.then(() => { this.state = state; });
+		return this.done;
+	}
+
+	suspend() { return this.turn('suspended'); }
+
+	resume() { return this.turn('running'); }
 
 	createConstantSource() {
 		const source = {running: false, connect() {}, disconnect() {},
@@ -66,6 +85,7 @@ globalThis.AudioContext = class {
 };
 
 const {RETRY_MS, awake, awakeTick, stayAwake} = await import('../../../web/js/awake.js');
+const audio = await import('../../../web/js/engine/audio.js');
 const state = await import('../../../web/js/engine/state.js');
 
 // Lets the promises a request and a release go through settle.
@@ -83,6 +103,7 @@ beforeEach(async () => {
 	Object.assign(locks, {asked: [], given: [], refuse: false, answer: null});
 	page.visibilityState = 'visible';
 	sources.length = 0;
+	await audio.resumeAudio();
 });
 
 test('in a room the screen is kept on, and let go when the room ends', async () => {
@@ -219,3 +240,50 @@ test('the sound device is in use from joining to leaving, with or without a stre
 	state.drop(share.id);
 	assert.equal(sounding(), 0);
 });
+
+test('leaving stops the sound clock, so the sound device is let go at once', async () => {
+	stayAwake(true, 0);
+	const [clock] = clocks;
+	assert.equal(clock.state, 'running');
+	// A stream ending in the room stops nothing: the room still wants the computer awake.
+	const watch = state.create('watch');
+	state.drop(watch.id);
+	await settle();
+	assert.equal(clock.state, 'running');
+	stayAwake(false);
+	await settle();
+	assert.equal(clock.state, 'suspended', 'no browser is left to notice the silence by itself');
+	// The next join starts it again, as main.js does at the click that joins.
+	await audio.resumeAudio();
+	stayAwake(true, 0);
+	assert.equal(clock.state, 'running');
+	assert.equal(sounding(), 1);
+});
+
+test('a stream that outlives the room keeps its clock running', async () => {
+	stayAwake(true, 0);
+	const share = state.create('share');
+	stayAwake(false);
+	await settle();
+	assert.equal(clocks[0].state, 'running');
+	state.drop(share.id);
+	await settle();
+	assert.equal(clocks[0].state, 'running', 'only the room ending stops the clock');
+});
+
+test('a join right after leaving starts the clock again, where a browser is slow to say it stopped',
+	async () => {
+		stayAwake(true, 0);
+		const [clock] = clocks;
+		clock.slow = true;
+		clock.asked.length = 0;
+		stayAwake(false);
+		assert.equal(clock.state, 'running', 'told to stop, and not saying so yet');
+		const started = audio.resumeAudio();
+		stayAwake(true, 0);
+		assert.equal(await started, true);
+		await settle();
+		assert.deepEqual(clock.asked, ['suspended', 'running']);
+		assert.equal(clock.state, 'running');
+		clock.slow = false;
+	});

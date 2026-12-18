@@ -126,7 +126,7 @@ scene('in a room the screen is kept on and the sound device in use, until the pe
 		});
 		assert.deepEqual(await kept(ana.page), {asked: '', held: 0, sound: false},
 			'the lobby keeps nothing awake');
-		await create(ana.page, 'Ana');
+		const code = await create(ana.page, 'Ana');
 		await ana.page.waitForFunction(() => window.__locks.held() === 1);
 		assert.deepEqual(await kept(ana.page), {asked: 'screen', held: 1, sound: 'running'});
 		// Minimised or behind another tab the browser takes the screen's lock back; the sound
@@ -140,6 +140,20 @@ scene('in a room the screen is kept on and the sound device in use, until the pe
 		await ana.page.waitForSelector('#lobby:not([hidden])');
 		assert.deepEqual(await kept(ana.page), {asked: 'screen,screen', held: 0, sound: false},
 			'leaving lets the computer sleep again');
+		// The sound clock is stopped as well, which lets the sound device go at once: a clock
+		// that runs keeps it in use, silent or not.
+		const clock = (page) => page.evaluate(async () => {
+			const {audioContext} = await import('/js/engine/audio.js');
+			return audioContext().state;
+		});
+		await ana.page.waitForFunction(() => window.__hywtTest.room() === null);
+		assert.equal(await clock(ana.page), 'suspended');
+		// The click that joins a room starts it again. It is the room just left, which stays
+		// open for a while: one more new room would not fit this file's allowance of them.
+		assert.equal(await join(ana.page, 'Ana', {code}), '');
+		await ana.page.waitForFunction(() => window.__locks.held() === 1);
+		assert.deepEqual(await kept(ana.page),
+			{asked: 'screen,screen,screen', held: 1, sound: 'running'});
 	});
 
 scene('the people switch says which way it moves the panel, and the choice is kept', async () => {
