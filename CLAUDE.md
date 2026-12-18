@@ -79,6 +79,11 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   stops until the page closes one, and the page keeps them for the room's delay. Every
   decoded `VideoFrame` must be closed, or that decoder stops for good. The browser tests have
   no GPU: `pooled` in `tests/web/e2e/helpers.cjs` stands in for one.
+- **Sound clock.** A stream is stamped and played on the page's `AudioContext`, and Chromium
+  runs a context that has been silent for 30 seconds from a timer, which on Windows can be a
+  third slow. While any share or watch exists the page keeps an analyser with nothing after
+  it, which stops that (`steady` in `audio.js`, from `create` to `drop` in `state.js`): take a
+  link out of `links` only through `drop`, and never connect that analyser to anything.
 - **Logs.** A log line is a fixed sentence with only numbers filled in, from
   `logging.getLogger("hywt")`: never an address, name, room code, password, message or an
   error's text (`logs.py`; `test_privacy.py` reads the source and a real run for it). Do not

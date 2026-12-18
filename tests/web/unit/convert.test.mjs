@@ -475,8 +475,10 @@ test('a converter that cannot keep up stops offering, twice as long each time', 
 	const link = watch(), one = viewer(link, {layer: 1, want: 1});
 	asks(one, ASK_PLAIN);
 	await tick(link);
+	// Its encoder has made a picture, so it is no longer starting.
+	convert.convertFrame(link, frame(1), clock);
 	coders[0].encodeQueueSize = 3;
-	for (let at = 0; at < convert.SLOW_TIMES - 1; at++) convert.convertFrame(link, frame(at), clock);
+	for (let at = 2; at <= convert.SLOW_TIMES; at++) convert.convertFrame(link, frame(at), clock);
 	assert.ok(link.conv);
 	convert.convertFrame(link, frame(9), clock);
 	assert.equal(link.conv, null);
@@ -496,6 +498,65 @@ test('a converter that cannot keep up stops offering, twice as long each time', 
 	convert.convertSlow(link, clock);
 	for (let at = 0; at < convert.SLOW_TIMES; at++) convert.convertSlow(link, clock);
 	assert.equal(link.convBroken.wait, convert.MAX_BROKEN_MS);
+});
+
+test('an encoder that has made nothing yet is starting, not falling behind', async () => {
+	const link = watch(), one = viewer(link, {layer: 1, want: 1});
+	asks(one, ASK_PLAIN);
+	await tick(link);
+	const [encoder] = coders, conv = link.conv;
+	// A GPU's encoder takes a moment to begin, longer on a busy one: the pictures it was given
+	// wait in its queue, and those that come meanwhile are left out without a count.
+	encoder.encodeQueueSize = 3;
+	for (let at = 1; at <= 30; at++) {
+		clock += 16;
+		convert.convertFrame(link, frame(at), clock);
+	}
+	assert.equal(link.conv, conv, 'still converting');
+	assert.deepEqual([conv.slow, conv.slowAt.length, encoder.frames.length], [0, 0, 0]);
+	assert.equal(link.convBroken, undefined);
+	// It begins: from its first picture on, a queue with no room is a converter behind.
+	encoder.encodeQueueSize = 0;
+	convert.convertFrame(link, frame(40), clock);
+	assert.deepEqual(encoder.frames, [true]);
+	encoder.encodeQueueSize = 3;
+	convert.convertFrame(link, frame(41), clock);
+	assert.equal(conv.slow, 1);
+});
+test('an encoder that never begins is a converter that broke', async () => {
+	const link = watch(), one = viewer(link, {layer: 1, want: 1});
+	asks(one, ASK_PLAIN);
+	await tick(link);
+	coders[0].encodeQueueSize = 3;
+	clock += convert.START_MS - 1;
+	convert.convertFrame(link, frame(1), clock);
+	assert.ok(link.conv);
+	clock += 1;
+	convert.convertFrame(link, frame(2), clock);
+	assert.equal(link.conv, null);
+	assert.deepEqual(link.convBroken, {until: clock + convert.BROKEN_MS, wait: convert.BROKEN_MS});
+});
+test('a conversion\'s decoder that has made nothing yet is starting too', async () => {
+	const link = watch({fullSetup: SETUP}), one = viewer(link, {layer: 1, want: 1});
+	asks(one, ASK_PLAIN);
+	await tick(link);
+	stalled = true;
+	chunk(link, true, 1);
+	const [decoder] = decoders, conv = link.conv;
+	// Its chunks wait in its queue: they are given all the same, or it would have to start
+	// again at a keyframe it has not made a picture of yet.
+	decoder.decodeQueueSize = 9;
+	for (let at = 2; at <= 30; at++) {
+		clock += 16;
+		chunk(link, false, at);
+	}
+	assert.equal(decoder.chunks.length, 30);
+	assert.deepEqual([link.conv, conv.slow], [conv, 0]);
+	// One that never begins broke.
+	clock += convert.START_MS;
+	chunk(link, false, 31);
+	assert.equal(link.conv, null);
+	assert.ok(link.convBroken);
 });
 
 // The full layer's decoder configuration as watch.js keeps it for a conversion (`fullSetup`).

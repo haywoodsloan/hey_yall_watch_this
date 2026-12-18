@@ -43,6 +43,37 @@ export const audioContext = () => {
 	return context;
 };
 
+// Keeps the clock on the speakers while a stream needs it (`on`: from the first share or watch
+// to the last, state.js). Chromium stops sending a context's sound to the device once it has
+// been silent for 30 seconds and runs the context from a timer instead, every 10 ms (its
+// SilentSinkSuspender). Where Windows gives the page's timers only its usual 15.6 ms tick
+// (it did in some runs of windows lying behind one another, and not in others), each firing
+// still plays just 10 ms. The clock then runs at 64% of real time: a share stamped on it
+// reaches every viewer later by a third of a second each second, and captured sound is pulled
+// a third too slowly (measured on Windows 11, Chrome 159, 2026-12-18). Chromium never does
+// that to a graph with a node it must pull by itself, which an
+// analyser with sound coming in and nothing connected after it is: a microphone's gauge
+// (capture.js) is one already, so a room where everyone's microphone was open never showed
+// it. This one hears a source nobody else does, and no speaker hears either.
+let keeper = null;
+export const steady = (on) => {
+	const ctx = on ? audioContext() : null;
+	if (keeper && keeper.context !== ctx) {
+		try {
+			keeper.source.stop();
+			keeper.source.disconnect();
+		} catch (e) { /* already over */ }
+		keeper = null;
+	}
+	if (!ctx || keeper) return;
+	try {
+		const source = ctx.createConstantSource(), node = ctx.createAnalyser();
+		source.connect(node);
+		source.start();
+		keeper = {context: ctx, source, node};
+	} catch (e) { /* a browser without one: its clock is its own */ }
+};
+
 // Moves `ctx`'s sound to device `id`. Resolves true once it plays there, or false where it
 // cannot (a device unplugged, or the permission to use it gone, or no way to choose in this
 // browser): the system default then plays, never nothing. `sink` may have moved on meanwhile,

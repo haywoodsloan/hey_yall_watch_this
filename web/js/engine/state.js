@@ -2,7 +2,7 @@
 // tuning, the table of links, and the clocks.
 // Ported from Untitled Friends Game (scripts/media/web_media_link.gd).
 
-import {audioContext} from './audio.js';
+import {audioContext, steady} from './audio.js';
 
 const subtle = typeof crypto === 'object' && crypto.subtle
 	&& typeof crypto.subtle.encrypt === 'function';
@@ -75,7 +75,15 @@ export const create = (role) => {
 		audio: 0, bytes: 0, codec: '', width: 0, height: 0, lead: 0, level: 0, accepted: false,
 		layer: 0, fullFrames: 0, latency: 0, unopened: 0};
 	links.set(id, link);
+	// Every stream is stamped and played on the sound clock: it stays on the speakers
+	// meanwhile (audio.js).
+	steady(true);
 	return link;
+};
+// Takes a link out of the table; the last one lets the sound clock go.
+export const drop = (id) => {
+	links.delete(id);
+	if (!links.size) steady(false);
 };
 export const fail = (link, code) => {
 	if (link.state === 'connecting' || link.state === 'live') {

@@ -18,7 +18,7 @@ import * as peers from './peers.js';
 import {DEFAULT, RUNGS, highOf, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
 import {clock, mute, regrab, requalify, share, stopShare, strengthen} from './share.js';
-import {CONFIG, links, supported} from './state.js';
+import {CONFIG, drop, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
 import {
 	ask, cannotDecode, decoders, opened, pictureOff, present, reclock, restore, watch,
@@ -309,7 +309,7 @@ export const engine = {
 	stop(id) {
 		const link = links.get(id);
 		if (!link) return;
-		links.delete(id);
+		drop(id);
 		closeDirect(link);
 		if (link.role === 'share') return stopShare(link);
 		if (link.ws && link.ws.readyState < 2) link.ws.close(1000);

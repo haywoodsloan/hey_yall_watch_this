@@ -260,6 +260,28 @@ between rooms.
   size in its status (`world`), which the page grabs its pictures at where it grabs them itself
   and which `layerBits` counts. A window the person resizes during a share is kept for the next
   plan, as before; it does not move the world layer by itself.
+- **The sound clock** (`audio.js`, `audible` in `state.js`). Every share is stamped on the
+  page's one `AudioContext` and every watch is played on it, so a picture and its sound stay
+  together; that only works while the clock runs in real time, which a browser does not
+  promise of a silent one. Chromium stops sending a context's sound to the device once it has
+  been silent for 30 seconds and runs the context from a timer instead, every 10 ms (its
+  `SilentSinkSuspender`, `media/base`), and a late timer's missed turns are not made up. Where
+  Windows gives the page's timers only its usual tick of 15.6 ms, which it did in some runs
+  of windows lying behind one another and not in others, the clock then runs at 64% of real
+  time. A share stamped on it reaches every viewer a third of a
+  second later each second: their timing follows the sharer's once a second, so each sees a
+  need of about 390 ms, the room's delay climbs towards its most, about two of three pictures
+  are shown, nobody offers to convert (a late viewer does not), and captured sound is pulled a
+  third too slowly. Measured on Windows 11, Chrome 159 (2026-12-18): three of five runs of a
+  room with no sound in it. Chromium never does this to a graph that holds a node it must
+  pull by itself (`SetDetectSilenceIfNecessary` in Blink's
+  `realtime_audio_destination_handler.cc`), which an analyser with sound coming in and
+  nothing connected after it is. A microphone's gauge is one, so a room where everyone had a
+  microphone open never showed it. So from the first share or watch to the last (`create` and
+  `drop` in `state.js`) the page keeps one such analyser, fed by a source no speaker hears
+  (`steady` in `audio.js`). The device then stays in use for as long as a stream is up, as it
+  does on any page with a microphone open, and a computer does not go to sleep by itself
+  meanwhile.
 - **Watching** (`watch.js`, `timing.js`, `sync.js`). Decodes with WebCodecs, plays sound
   through one shared `AudioContext`, and draws each picture on the tile's canvas when the
   sound clock says it is due, so picture and sound stay together. Viewers of one screen
@@ -795,7 +817,11 @@ whose computer converts the layer for it, and the share stays as it is.
   codec once the room is covered again and the worker's ten second hold has run out. A
   converter that cannot keep up (five pictures in ten seconds that its encoder's queue had no
   room for or the conversion's decoder fell behind on, or an error from either) stops offering
-  for a minute,
+  for a minute. A coder that has made nothing yet is starting, which on a GPU takes a moment
+  and on a busy one longer: what it is given meanwhile does not count, and one that has still
+  made nothing two seconds on (`START_MS`) is broken. (Counted, an encoder configured as
+  another closed lost five pictures in 110 ms and broke a conversion that had done nothing
+  wrong.) The wait is a minute,
   twice as long each time up to eight minutes, and its viewers are covered elsewhere or the
   room falls back.
 - **A share that changes codec by itself.** A share in HEVC plans H.264 while its picture is
@@ -1579,7 +1605,9 @@ code. None of the game's UI came across.
   have no GPU, so `pooled` in `helpers.cjs` gives a page a GPU's way with decoded pictures (a
   decoder that lends out a few and stops until one is closed): a viewer of a 60 a second share
   with it is not taken for slow (`compression.test.cjs`), and a converter with it goes on
-  converting while its page shows nothing (`convert.test.cjs`).
+  converting while its page shows nothing (`convert.test.cjs`). `sound-clock.test.mjs` holds
+  the page to its analyser from the first stream to the last, with a stand-in for the
+  `AudioContext`; a clock that runs slow is only ever seen on a real Windows computer.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual

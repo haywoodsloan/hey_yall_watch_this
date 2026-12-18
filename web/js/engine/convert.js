@@ -65,6 +65,12 @@ export const HOLD_MS = 10000;
 // SLOW_TIMES pictures within SLOW_MS that the encoder's queue had no room for, or that the
 // decoder fell behind on, are a converter that cannot keep up.
 export const SLOW_TIMES = 5, SLOW_MS = 10000, BROKEN_MS = 60000, MAX_BROKEN_MS = 480000;
+// A coder that has made nothing yet is starting, which on a GPU takes a moment and on a busy
+// one longer (seen on an RTX 5070 Ti: an encoder configured as another closed counted five
+// pictures in 110 ms and broke a conversion that had done nothing wrong). What it is given
+// meanwhile is not a picture it fell behind on; one that has still made nothing START_MS on
+// is broken.
+export const START_MS = 2000;
 // A converted chunk goes out in messages of at most MAX bytes, as the sharer's worker's do.
 const MAX = 16384;
 // A test lets the browser's software coders convert (`__hywtMediaConvert = true`), or keeps a
@@ -279,6 +285,7 @@ const announce = (link, conv, id) => {
 		new TextEncoder().encode(JSON.stringify({video, audio, epoch})));
 };
 const encoded = (link, conv, chunk, metadata) => {
+	conv.began = true;
 	if (link.conv !== conv || links.get(link.id) !== link) return;
 	// The key the sharer seals with now, as the last body this watch opened says.
 	const id = link.sealWith || 0;
@@ -323,7 +330,7 @@ const setup = async (link, conv) => {
 	}
 	if (link.conv !== conv) return closeCoder(encoder);
 	if (!encoder) return broke(link);
-	Object.assign(conv, {encoder, name, state: 'ready'});
+	Object.assign(conv, {encoder, name, state: 'ready', readyAt: performance.now()});
 };
 const sourceKey = (source) => `${source.codec}:${source.width}x${source.height}@${source.framerate}`;
 const start = (link, source, to, layers, now) => {
@@ -337,7 +344,7 @@ const start = (link, source, to, layers, now) => {
 		gap: rung.framerate < source.framerate ? 1000 / rung.framerate : 0, next: -Infinity,
 		wantKey: true, sinceKey: 0, keyEvery: rung.framerate * 2, sealed: 0,
 		chain: Promise.resolve(), neededAt: now, viewers: 0, keyedAt: -Infinity, slowAt: [],
-		slow: 0, fed: 0, made: 0, betterAt: 0, last: -Infinity};
+		slow: 0, fed: 0, made: 0, betterAt: 0, last: -Infinity, began: false, readyAt: now};
 	link.conv = conv;
 	setup(link, conv);
 };
@@ -363,7 +370,12 @@ export const convertFrame = (link, frame, now = performance.now()) => {
 	if (frame.timestamp <= conv.last && conv.last - frame.timestamp < 1e6) return;
 	conv.last = frame.timestamp;
 	if (conv.gap && !paced(conv, frame.timestamp / 1000)) return;
-	if (conv.encoder.encodeQueueSize > 2) return convertSlow(link, now);
+	// No room: a picture the encoder fell behind on, or one left out while it starts (START_MS).
+	if (conv.encoder.encodeQueueSize > 2) {
+		if (conv.began) return convertSlow(link, now);
+		if (now - conv.readyAt >= START_MS) broke(link, now);
+		return;
+	}
 	const key = conv.wantKey || ++conv.sinceKey >= conv.keyEvery;
 	if (key) {
 		conv.sinceKey = 0;
@@ -385,7 +397,7 @@ export const convertOwn = (link) => !!link.convIn && link.convIn.live;
 // `fullSetup`), on the GPU, or not at all: a converter's page said its GPU decodes the family.
 const openDecoder = (link, now) => {
 	if (link.convIn) closeCoder(link.convIn.decoder);
-	const input = {decoder: null, setup: link.fullSetup, needKey: true, live: false};
+	const input = {decoder: null, setup: link.fullSetup, needKey: true, live: false, at: now};
 	link.convIn = input;
 	const decoder = new VideoDecoder({
 		output: (frame) => {
@@ -409,8 +421,8 @@ const openDecoder = (link, now) => {
 };
 // A full-layer chunk as it arrives at a watch that converts, with its stamp: decoded at once
 // for the conversion, from the first keyframe after the conversion began or the layer was
-// configured anew. A decoder with no room is a converter falling behind, and starts again at
-// the next keyframe.
+// configured anew. A decoder with no room that has made pictures is a converter falling
+// behind, and starts again at the next keyframe; one that has made none yet is starting.
 export const convertChunk = (link, key, stamp, data, now = performance.now()) => {
 	if (!link.conv || !link.fullSetup) return;
 	if (key && (!link.convIn || link.convIn.setup !== link.fullSetup
@@ -418,9 +430,14 @@ export const convertChunk = (link, key, stamp, data, now = performance.now()) =>
 	const input = link.convIn;
 	if (!input || !link.conv || input.setup !== link.fullSetup
 		|| input.decoder.state !== 'configured' || (input.needKey && !key)) return;
+	// No room: a decoder that fell behind, which starts again at the next keyframe. One still
+	// starting (START_MS) is given its chunks all the same: they are its only way to a picture.
 	if (input.decoder.decodeQueueSize > 8) {
-		input.needKey = true;
-		return convertSlow(link, now);
+		if (input.live) {
+			input.needKey = true;
+			return convertSlow(link, now);
+		}
+		if (now - input.at >= START_MS) return broke(link, now);
 	}
 	input.needKey = false;
 	try {
