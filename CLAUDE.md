@@ -66,12 +66,19 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   that is: it must fail rather than run on someone's CPU for another person's picture
   (Sloan, 2026-12-17). `pickTarget` in `engine/codecs.js` is the one rule for what a converter
   makes; the converter's page follows it and the sharer's page plans by it (`cover.js`), so a
-  change to it changes both. The whole room in H.264 stays the fallback: `link.absorb` only
+  change to it changes both. A conversion decodes the stream with a decoder of its own
+  (`convertChunk`), never from the pictures its page shows: those wait for their time to play,
+  and a hidden page shows none. The whole room in H.264 stays the fallback: `link.absorb` only
   ever keeps plain requests from the worker while `planCover` says every viewer is covered.
   A planned move goes through `veto`. Reports and requests grew by bytes and bits only a page
   offering `CONVERTS` is sent, so an older page and the relay see what they always did. Play a
   change to the planning through `tests/web/unit/room-sim.mjs` (`cover.test.mjs`) before a
   browser: the browser tests have no GPU and convert in software (`__hywtMediaConvert`).
+- **Decoder queues.** A long `decodeQueueSize` is not a slow decoder while the page holds
+  decoded pictures (`HELD_FREE` in `watch.js`): a GPU's decoder lends out a few pictures and
+  stops until the page closes one, and the page keeps them for the room's delay. Every
+  decoded `VideoFrame` must be closed, or that decoder stops for good. The browser tests have
+  no GPU: `pooled` in `tests/web/e2e/helpers.cjs` stands in for one.
 - **Logs.** A log line is a fixed sentence with only numbers filled in, from
   `logging.getLogger("hywt")`: never an address, name, room code, password, message or an
   error's text (`logs.py`; `test_privacy.py` reads the source and a real run for it). Do not

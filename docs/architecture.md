@@ -268,9 +268,22 @@ between rooms.
   refused for good, and the watch keeps the world layer, unless it is in a strong codec, AV1 or
   HEVC (below). One its
   decoder cannot keep up with (three full-layer pictures within ten seconds that find more
-  than eight waiting to be decoded) is taken in a lighter form instead, one step at a time
+  than eight waiting to be decoded while the page has fewer than two decoded ones waiting to
+  play, `HELD_FREE`) is taken in a lighter form instead, one step at a time
   ([what viewers get](#stronger-compression)), and climbs back one form every 30 seconds
-  (`slowDecode` and `rested` in `watch.js`; the waits are below). Only a visible page is
+  (`slowDecode` and `rested` in `watch.js`; the waits are below). The second half of that
+  test is there for GPUs. A GPU's decoder lends out a few pictures at a time and decodes no
+  more until the page closes one (in Chromium's `d3d_video_decoder.cc` the stream's reference
+  pictures and six more: ten for H.264 at 1080p, twelve for HEVC, fourteen for AV1), and the
+  page keeps each decoded picture until its time to play, which at 60 pictures a second and
+  the room's delay is 9 to 30 of them. So on a GPU the decoder's queue is long for as long as
+  the share lasts, the picture is on time all the same, and the page holding decoded pictures
+  is how to tell that from a decoder that fell behind, which leaves the page with none.
+  Without it every 1080p60 watch on a GPU was taken for slow about once per keyframe, froze
+  until the next one each time, and stepped down within seconds (measured on an RTX 5070 Ti,
+  2026-12-18). A queue the page's own pictures explain is let grow to what the page's queue
+  holds (`FULL_QUEUE` in all); past that the oldest decoded picture goes unseen, which is
+  what keeps a hidden page's decoder running. Only a visible page is
   judged (`!document.hidden`), whether or not its window has focus, so a stream on a second
   monitor steps down as one in the focused window does. Slow pictures while the page is hidden
   (a background tab, or a window the browser reports as minimized or covered), or in the five
@@ -509,7 +522,12 @@ sends are what they are without it.
   form 2 or 3 goes straight to the world layer there. A watch at form 2 or 3 that asked for it
   and is still sent AV1 five seconds later (an older sharer) goes to form 0 for a rest; a
   forwarder that asked only for a viewer keeps its own form and the AV1 it decodes, and a
-  converter's strong layer in a codec the watch said it takes is what it asked for.
+  converter's strong layer in a codec the watch said it takes is what it asked for. The five
+  seconds run from the request, or from the moment a strong layer the watch does not take
+  came back after one it did (`unwantedIn` in `configure`: its converter stopped, and the
+  room needs the same few seconds to find it another or to turn to H.264); counted from a
+  request made minutes before, a viewer whose converter stopped went to the small picture
+  for 30 seconds at once.
 
   A watch steps back up one form (0, 3, 2, 1) once REST_MS (30 seconds) has passed since its
   last step either way (from 0 straight to 1 while the page is not attended: below), and only
@@ -679,9 +697,20 @@ whose computer converts the layer for it, and the share stays as it is.
   it may skip (form 3). A change that costs no viewer anything it has (a better codec once the
   viewer that kept the rest from it left) waits ten seconds (`HOLD_MS`); any other is made at
   once.
-- **How** (`convertTick`, `convertFrame`). The pictures come from the watch's own decoder: it
-  hands each decoded full-layer frame to the converter before drawing it, so a converter
-  decodes once for its own screen and its viewers. Each picture keeps the stamp its sharer gave
+- **How** (`convertTick`, `convertChunk`, `convertFrame`). A conversion decodes the stream
+  itself: the watch hands it every full-layer chunk as it arrives, a decoder of its own (on
+  the GPU, like its encoder) turns each into a picture, and the picture goes to the encoder
+  and is closed at once. So a converter's GPU decodes the stream twice, once for its screen
+  and once for its viewers (5% of an RTX 5070 Ti's decoder for AV1 at 1080p60). The watch's
+  own decoder is no source for it: that one's pictures wait on the page for their time to
+  play, and a GPU's decoder stops until the page gives pictures back
+  ([above](#the-engine-webjsengine)), so the conversion would run as late as the room's
+  delay, and would stop on a page nobody shows (a tab behind another gets no display frames).
+  Only until the conversion's decoder has its first keyframe, up to two seconds, are the
+  watch's pictures what it has (`convertOwn`). The decoder is the watch's, not the target's:
+  it outlives a change of codec or rung, and is opened anew when the full layer is configured
+  anew. One that does not open, or fails, is a converter that broke. Each picture keeps the
+  stamp its sharer gave
   it, so the converted stream plays in step with the rest of the room, and the sound is passed
   on untouched. What is encoded is sealed under the room key the sharer seals with now (the
   key id of the last body the watch opened, `sealWith`), cut into 16 KB messages, and handed to
@@ -765,7 +794,8 @@ whose computer converts the layer for it, and the share stays as it is.
   viewer asks for a plain codec and no report says who for. The share returns to its strong
   codec once the room is covered again and the worker's ten second hold has run out. A
   converter that cannot keep up (five pictures in ten seconds that its encoder's queue had no
-  room for or its decoder fell behind on, or an encoder error) stops offering for a minute,
+  room for or the conversion's decoder fell behind on, or an error from either) stops offering
+  for a minute,
   twice as long each time up to eight minutes, and its viewers are covered elsewhere or the
   room falls back.
 - **A share that changes codec by itself.** A share in HEVC plans H.264 while its picture is
@@ -1544,7 +1574,12 @@ code. None of the game's UI came across.
   with no converter and the way back, a converter leaving, a viewer that left its converter
   asking before the reports say so, HEVC and H.264 viewers of one AV1
   share, an HEVC share's text phase). The watch's side (what it takes at each form, a
-  converted layer it falls behind on, the badge's facts) is in `slow-decode.test.mjs`.
+  converted layer it falls behind on, the badge's facts, a long decoder queue the page's own
+  pictures explain, a converter that stopped) is in `slow-decode.test.mjs`. The browser tests
+  have no GPU, so `pooled` in `helpers.cjs` gives a page a GPU's way with decoded pictures (a
+  decoder that lends out a few and stops until one is closed): a viewer of a 60 a second share
+  with it is not taken for slow (`compression.test.cjs`), and a converter with it goes on
+  converting while its page shows nothing (`convert.test.cjs`).
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual

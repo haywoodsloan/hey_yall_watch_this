@@ -40,6 +40,37 @@ globalThis.VideoEncoder = class {
 	}
 };
 
+// The browser's decoder, as far as a conversion uses its own: each chunk given comes back as
+// one picture with the chunk's stamp, unless `stalled`, and says when it is closed.
+const decoders = [], pictures = [];
+let stalled = false;
+globalThis.EncodedVideoChunk = class { constructor(init) { Object.assign(this, init); } };
+globalThis.VideoDecoder = class {
+	constructor(init) {
+		Object.assign(this, {init, state: 'unconfigured', decodeQueueSize: 0, config: null,
+			chunks: []});
+		decoders.push(this);
+	}
+
+	configure(config) {
+		this.config = config;
+		this.state = 'configured';
+	}
+
+	decode(chunk) {
+		this.chunks.push(chunk.type);
+		if (stalled) return;
+		const picture = {timestamp: chunk.timestamp, closed: false,
+			close() { this.closed = true; }};
+		pictures.push(picture);
+		this.init.output(picture);
+	}
+
+	close() {
+		this.state = 'closed';
+	}
+};
+
 const direct = await import('../../../web/js/engine/direct.js');
 const convert = await import('../../../web/js/engine/convert.js');
 const capacity = await import('../../../web/js/engine/capacity.js');
@@ -115,6 +146,9 @@ beforeEach(() => {
 	convert.setCaps(GPU);
 	refuse = () => false;
 	coders.length = 0;
+	decoders.length = 0;
+	pictures.length = 0;
+	stalled = false;
 });
 afterEach(() => {
 	for (const link of links.values()) convert.stopConvert(link);
@@ -462,6 +496,107 @@ test('a converter that cannot keep up stops offering, twice as long each time', 
 	convert.convertSlow(link, clock);
 	for (let at = 0; at < convert.SLOW_TIMES; at++) convert.convertSlow(link, clock);
 	assert.equal(link.convBroken.wait, convert.MAX_BROKEN_MS);
+});
+
+// The full layer's decoder configuration as watch.js keeps it for a conversion (`fullSetup`).
+const SETUP = {codec: 'av01.0.09M.08', codedWidth: 1920, codedHeight: 1080,
+	optimizeForLatency: true};
+const chunk = (link, key, at) => convert.convertChunk(link, key, at * 1000, new Uint8Array(4),
+	clock);
+
+test('a conversion decodes the stream itself, whatever its page shows of it', async () => {
+	const link = watch({fullSetup: SETUP}), one = viewer(link, {layer: 1, want: 1});
+	asks(one, ASK_PLAIN);
+	// Nothing is decoded for a conversion that has not begun.
+	chunk(link, true, 1);
+	assert.equal(decoders.length, 0);
+	await tick(link);
+	const [encoder] = coders;
+	// Its own decoder starts at the stream's next keyframe, on the GPU like its encoder: until
+	// then the watch's pictures are what it has (`convertFrame`).
+	assert.equal(convert.convertOwn(link), false);
+	chunk(link, false, 2);
+	assert.equal(decoders.length, 0);
+	convert.convertFrame(link, frame(2), clock);
+	assert.deepEqual(encoder.frames, [true]);
+	chunk(link, true, 3);
+	const [decoder] = decoders;
+	assert.deepEqual(decoder.config, {...SETUP, hardwareAcceleration: 'prefer-hardware'});
+	assert.deepEqual(decoder.chunks, ['key']);
+	assert.equal(convert.convertOwn(link), true);
+	assert.deepEqual(encoder.frames, [true, false]);
+	assert.deepEqual(pictures.map((picture) => picture.closed), [true],
+		'a picture is given back as soon as the encoder has it');
+	// From then on the watch's own pictures, late or never on a page nobody shows, are not
+	// wanted (watch.js asks `convertOwn`), and one the conversion already encoded while the
+	// two decoders overlapped is not encoded twice.
+	convert.convertFrame(link, frame(3), clock);
+	convert.convertFrame(link, frame(2), clock);
+	assert.deepEqual(encoder.frames, [true, false]);
+	chunk(link, false, 4);
+	chunk(link, false, 5);
+	assert.deepEqual(decoder.chunks, ['key', 'delta', 'delta']);
+	assert.deepEqual(encoder.frames, [true, false, false, false]);
+	await settle();
+	const stamps = one.dc.sent.filter((bytes) => bytes[1] === VIDEO)
+		.map((bytes) => new DataView(bytes.buffer).getFloat64(3, true));
+	assert.deepEqual(stamps, [2000, 3000, 4000, 5000]);
+	// A decoder with no room waits for the next keyframe, and counts as a picture missed.
+	decoder.decodeQueueSize = 9;
+	chunk(link, false, 6);
+	chunk(link, false, 7);
+	assert.equal(link.conv.slow, 1, 'once: the pictures after it wait for a keyframe unasked');
+	decoder.decodeQueueSize = 0;
+	chunk(link, true, 8);
+	assert.deepEqual(decoder.chunks, ['key', 'delta', 'delta', 'key']);
+});
+
+test('a conversion\'s decoder outlives a change of what it makes, and follows the stream', async () => {
+	convert.setCaps(GPU_ALL);
+	const link = watch({fullSetup: SETUP}), one = viewer(link, {layer: 1, want: 1});
+	asks(one, ASK_PLAIN, HEVC);
+	await tick(link);
+	chunk(link, true, 1);
+	assert.equal(link.conv.codec, HEVC);
+	// The picture turns to text: H.264 from now on, from the same decoder, with no wait for a
+	// keyframe of the stream's.
+	link.fullVideo = {...SOURCE, text: true};
+	await tick(link);
+	await tick(link, HOLD_MS);
+	await settle();
+	assert.equal(link.conv.codec, H264);
+	assert.equal(decoders.length, 1);
+	assert.equal(decoders[0].state, 'configured');
+	assert.equal(convert.convertOwn(link), true);
+	chunk(link, false, 2);
+	assert.deepEqual(coders.at(-1).frames, [true]);
+	// The sharer's encoder starts over (a new configuration): a new decoder from its keyframe.
+	link.fullSetup = {...SETUP};
+	chunk(link, false, 3);
+	assert.equal(decoders.length, 1, 'nothing of the new stream before its keyframe');
+	assert.deepEqual(coders.at(-1).frames, [true]);
+	chunk(link, true, 4);
+	assert.equal(decoders.length, 2);
+	assert.equal(decoders[0].state, 'closed');
+	assert.deepEqual(coders.at(-1).frames, [true, false]);
+	// Its last viewer gone for good, the decoder goes with the conversion.
+	asks(one, 1, STRONG_CODECS);
+	await tick(link);
+	await tick(link, HOLD_MS);
+	assert.equal(link.conv, null);
+	assert.equal(decoders[1].state, 'closed');
+	assert.equal(convert.convertOwn(link), false);
+});
+
+test('a GPU that does not decode the stream after all is a converter that broke', async () => {
+	const link = watch({fullSetup: SETUP}), one = viewer(link, {layer: 1, want: 1});
+	asks(one, ASK_PLAIN);
+	await tick(link);
+	chunk(link, true, 1);
+	decoders[0].init.error(new Error('no decoder'));
+	assert.equal(link.conv, null);
+	assert.equal(decoders[0].state, 'closed');
+	assert.deepEqual(link.convBroken, {until: clock + convert.BROKEN_MS, wait: convert.BROKEN_MS});
 });
 
 test('a GPU without the encoder after all is a converter that broke, never the CPU', async () => {

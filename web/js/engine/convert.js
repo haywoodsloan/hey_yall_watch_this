@@ -15,8 +15,16 @@
 // converts one stream at a time, never as a leaf (the bandwidth saver), and only while its own
 // watch decodes the stream at its best form.
 //
-// The pictures come from the watch's own decoder (watch.js hands each decoded full-layer frame
-// to `convertFrame`), so a converter decodes once for its screen and its viewers. Each keeps
+// A conversion decodes the stream itself (`convertChunk`: watch.js hands it every full-layer
+// chunk as it arrives), on the GPU like its encoder, and gives each picture back as soon as the
+// encoder has it. The watch's own decoder is no source for it: that one's pictures wait on the
+// page for their time to play, and a GPU's decoder lends out only a few at a time and stops
+// until one comes back (watch.js's HELD_FREE), so it runs as late as the room's delay, and not
+// at all on a page nobody shows (a hidden tab draws nothing). Only until the conversion's own
+// decoder has its first keyframe (up to two seconds) are the watch's pictures what it has
+// (`convertFrame`, `convertOwn`), so a viewer is not kept waiting where they do come. The
+// decoder belongs to the watch, not to what is made: it outlives a change of codec or rung.
+// Each picture keeps
 // the stamp its sharer gave it, so the converted stream plays in step with the rest of the
 // room. What is encoded is sealed under the room's key the sharer seals with now, cut into
 // messages like the sharer's worker's, and handed to direct.js's `fanout` as the link's third
@@ -202,9 +210,14 @@ const closeCoder = (coder) => {
 	}
 };
 // Ends a watch's conversion: its viewers go back to the layer its source sends at that layer's
-// next keyframe (direct.js's `switchPeer`).
-export const stopConvert = (link) => {
+// next keyframe (direct.js's `switchPeer`). Its decoder goes too, unless another conversion
+// of the same stream starts at once (`keep`).
+export const stopConvert = (link, keep = false) => {
 	const conv = link.conv;
+	if (!keep && link.convIn) {
+		closeCoder(link.convIn.decoder);
+		link.convIn = null;
+	}
 	if (!conv) return;
 	link.conv = null;
 	closeCoder(conv.encoder);
@@ -324,7 +337,7 @@ const start = (link, source, to, layers, now) => {
 		gap: rung.framerate < source.framerate ? 1000 / rung.framerate : 0, next: -Infinity,
 		wantKey: true, sinceKey: 0, keyEvery: rung.framerate * 2, sealed: 0,
 		chain: Promise.resolve(), neededAt: now, viewers: 0, keyedAt: -Infinity, slowAt: [],
-		slow: 0, fed: 0, made: 0, betterAt: 0};
+		slow: 0, fed: 0, made: 0, betterAt: 0, last: -Infinity};
 	link.conv = conv;
 	setup(link, conv);
 };
@@ -337,13 +350,18 @@ const paced = (conv, at) => {
 	conv.next = (at - next > conv.gap ? at : next) + conv.gap;
 	return true;
 };
-// A full-layer picture this watch decoded, for its converter while one runs. The frame is the
-// watch's to close: an encoder keeps what it needs of a frame it was given.
+// A decoded full-layer picture for the conversion that runs: from its own decoder, or from
+// the watch's until that one has begun. The frame is the caller's to close: an encoder keeps
+// what it needs of a frame it was given. A picture already encoded (the two decoders overlap
+// for a moment) is not encoded again; one more than a second back is a sharer's clock that
+// started over.
 export const convertFrame = (link, frame, now = performance.now()) => {
 	const conv = link.conv;
 	if (!conv || conv.state !== 'ready' || !conv.encoder || conv.encoder.state !== 'configured') {
 		return;
 	}
+	if (frame.timestamp <= conv.last && conv.last - frame.timestamp < 1e6) return;
+	conv.last = frame.timestamp;
 	if (conv.gap && !paced(conv, frame.timestamp / 1000)) return;
 	if (conv.encoder.encodeQueueSize > 2) return convertSlow(link, now);
 	const key = conv.wantKey || ++conv.sinceKey >= conv.keyEvery;
@@ -358,12 +376,65 @@ export const convertFrame = (link, frame, now = performance.now()) => {
 		broke(link, now);
 	}
 };
-// Whether a watch must decode the full layer whatever its own page shows: it converts it.
+// Whether a watch converts.
 export const converting = (link) => !!link.conv;
+// Whether the conversion's own decoder gives it its pictures by now, so the watch's are not
+// wanted.
+export const convertOwn = (link) => !!link.convIn && link.convIn.live;
+// Opens the conversion's decoder for the full layer as it is configured now (watch.js's
+// `fullSetup`), on the GPU, or not at all: a converter's page said its GPU decodes the family.
+const openDecoder = (link, now) => {
+	if (link.convIn) closeCoder(link.convIn.decoder);
+	const input = {decoder: null, setup: link.fullSetup, needKey: true, live: false};
+	link.convIn = input;
+	const decoder = new VideoDecoder({
+		output: (frame) => {
+			try {
+				if (link.convIn === input && links.get(link.id) === link) {
+					input.live = true;
+					convertFrame(link, frame);
+				}
+			} finally {
+				frame.close();
+			}
+		},
+		error: () => { if (link.convIn === input) broke(link); },
+	});
+	input.decoder = decoder;
+	try {
+		decoder.configure(Object.assign({}, link.fullSetup, hard));
+	} catch (e) {
+		broke(link, now);
+	}
+};
+// A full-layer chunk as it arrives at a watch that converts, with its stamp: decoded at once
+// for the conversion, from the first keyframe after the conversion began or the layer was
+// configured anew. A decoder with no room is a converter falling behind, and starts again at
+// the next keyframe.
+export const convertChunk = (link, key, stamp, data, now = performance.now()) => {
+	if (!link.conv || !link.fullSetup) return;
+	if (key && (!link.convIn || link.convIn.setup !== link.fullSetup
+		|| link.convIn.decoder.state !== 'configured')) openDecoder(link, now);
+	const input = link.convIn;
+	if (!input || !link.conv || input.setup !== link.fullSetup
+		|| input.decoder.state !== 'configured' || (input.needKey && !key)) return;
+	if (input.decoder.decodeQueueSize > 8) {
+		input.needKey = true;
+		return convertSlow(link, now);
+	}
+	input.needKey = false;
+	try {
+		input.decoder.decode(new EncodedVideoChunk({type: key ? 'key' : 'delta', timestamp: stamp,
+			data}));
+	} catch (e) {
+		broke(link, now);
+	}
+};
 // Each tick: a watch starts converting once a viewer it serves needs the strong full layer it
 // decodes converted, starts over when the picture, or what it should make of it (codec, rung or
-// layering), changes, gives a new viewer a keyframe to start at (at most one a second), and
-// stops HOLD_MS after the last such viewer, or at once when it may no longer convert.
+// layering), changes (its decoder goes on: only the encoder is new), gives a new viewer a
+// keyframe to start at (at most one a second), and stops HOLD_MS after the last such viewer,
+// or at once when it may no longer convert.
 export const convertTick = (link, now = performance.now()) => {
 	if (link.role !== 'watch' || !link.direct || !link.peers) return;
 	const conv = link.conv, source = sourceOf(link);
@@ -387,11 +458,11 @@ export const convertTick = (link, now = performance.now()) => {
 		const suits = conv.rung === to.rung && (conv.codec === H264
 			|| (!stepped && asking.every((peer) => (peer.takes || 0) & conv.codec)));
 		conv.betterAt = suits ? conv.betterAt || now : 0;
-		if (!suits || now - conv.betterAt >= HOLD_MS) stopConvert(link);
+		if (!suits || now - conv.betterAt >= HOLD_MS) stopConvert(link, true);
 	} else if (conv) conv.betterAt = 0;
 	if (link.conv && (conv.source !== sourceKey(source) || (conv.state === 'ready'
 		&& conv.codec === H264 && conv.layers !== layers && (layers === 1 || !conv.flat)))) {
-		stopConvert(link);
+		stopConvert(link, true);
 	}
 	if (!link.conv) return start(link, source, to, layers, now);
 	const running = link.conv;

@@ -254,6 +254,73 @@ const firefoxSpeakers = () => {
 	};
 };
 
+// Gives the page a GPU's way with decoded pictures, in software: a decoder lends out at most
+// `size` at a time and decodes no more until the page closes one, as Chromium's GPU decoders do
+// (ten for H.264 at 1080p, twelve for HEVC, fourteen for AV1). What waits for a picture to
+// come back counts in `decodeQueueSize`, as it does there.
+const pooled = (size) => {
+	const Real = window.VideoDecoder;
+	const lenders = new WeakMap();
+	const close = VideoFrame.prototype.close;
+	VideoFrame.prototype.close = function closeFrame() {
+		const lender = lenders.get(this);
+		lenders.delete(this);
+		close.call(this);
+		if (lender) {
+			lender.lent--;
+			lender.lend();
+		}
+	};
+	window.VideoDecoder = class extends Real {
+		constructor(init) {
+			super({
+				error: init.error,
+				output: (frame) => {
+					this.flying--;
+					this.lent++;
+					lenders.set(frame, this);
+					init.output(frame);
+				},
+			});
+			Object.assign(this, {waiting: [], lent: 0, flying: 0});
+		}
+
+		get decodeQueueSize() {
+			return super.decodeQueueSize + this.waiting.length;
+		}
+
+		lend() {
+			while (this.state === 'configured' && this.waiting.length
+				&& this.lent + this.flying < size) {
+				this.flying++;
+				super.decode(this.waiting.shift());
+			}
+		}
+
+		decode(chunk) {
+			this.waiting.push(chunk);
+			this.lend();
+		}
+
+		// A new configuration starts at a keyframe: what waited for the old one is not decoded.
+		configure(config) {
+			this.waiting = [];
+			super.configure(config);
+		}
+
+		reset() {
+			this.waiting = [];
+			this.flying = 0;
+			super.reset();
+		}
+
+		close() {
+			this.waiting = [];
+			super.close();
+		}
+	};
+};
+
 // Picks the quality named `label` (as `540p · 30 fps`) from the toolbar's Quality menu.
 const pickQuality = async (page, label) => {
 	await page.click('#tool-quality');
@@ -269,5 +336,5 @@ const room = (page, read) => page.evaluate(read);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 module.exports = {WAIT_MS, asFirefox, create, fakeMic, fakeNoisyMic, fakeTabWithSound,
-	firefoxSpeakers, join, launch, loudness, person, pickQuality, pictured, room, sleep,
+	firefoxSpeakers, join, launch, loudness, person, pickQuality, pictured, pooled, room, sleep,
 	startServer, watches, watching};

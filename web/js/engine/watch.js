@@ -3,7 +3,7 @@
 
 import {gauge, output} from './audio.js';
 import {AV1, HEVC, STRONG_CODECS, codecBit, familyOfBit} from './codecs.js';
-import {convertFrame, convertSlow, converting, gpuDecodes} from './convert.js';
+import {convertChunk, convertFrame, convertOwn, gpuDecodes} from './convert.js';
 import {replayed} from './direct.js';
 import {STRONG_FAMILIES, familyOf} from './ladder.js';
 import {sealKit} from './seal.js';
@@ -37,6 +37,14 @@ export const STALE_MS = 3000;
 // So a slide from 1 to 0 in one busy moment is back at the top about three rests later, and
 // nothing learned from falling behind lasts for good.
 export const SLOW_TIMES = 3, SLOW_MS = 10000, REST_MS = 30000, REST_MOST_MS = 300000;
+// A full queue is only a decoder that fell behind while the page has next to nothing decoded
+// to show. A GPU's decoder lends out a few pictures at a time (in Chromium its reference
+// pictures and six more: ten for H.264 at 1080p, twelve for HEVC, fourteen for AV1) and stops
+// until the page gives one back, and the page keeps decoded pictures for their time to play: at
+// 60 a second the room's delay is more pictures than that. So with HELD_FREE or more waiting
+// to play, a long queue is the page's own doing and nobody is behind (measured on a GPU,
+// 2026-12-18: every 1080p60 watch in H.264 was taken for one that could not keep up).
+export const HELD_FREE = 2;
 export const HELD_MS = 120000;
 // Which slow pictures count, and which step-downs are tried again when the person comes back.
 // The page is shown while it is visible (`!document.hidden`, from `visibilitychange`) and
@@ -134,7 +142,10 @@ if (typeof document !== 'undefined') {
 	}
 }
 // A watch that asked for a plain codec and still gets a strong full layer PLAIN_WAIT_MS later has
-// a source that cannot give one (an older sharer): it goes to form 0 for a rest.
+// a source that cannot give one (an older sharer): it goes to form 0 for a rest. The wait runs
+// from its request, or from when such a layer came back after one it takes (`configure`): a
+// converter that stops hands its viewers the share's own layer again, and their requests need
+// a moment to reach the sharer.
 export const PLAIN_WAIT_MS = 5000;
 // This page decodes no strong codec at all, neither AV1 nor HEVC: no watch then asks for the
 // full layer as sent. The strong codecs it cannot decode are kept by family (`undecodable`:
@@ -644,7 +655,7 @@ export const decoders = (link) => {
 // the watch `declines` the layer is let go, so the decoder stays where it is; asking again
 // brings the layer back.
 // `strongIn` says the layer last configured is the full layer in a strong codec.
-export const configure = (link, body, layer, flags = 0) => {
+export const configure = (link, body, layer, flags = 0, now = performance.now()) => {
 	let config;
 	try {
 		config = JSON.parse(new TextDecoder().decode(body));
@@ -678,6 +689,13 @@ export const configure = (link, body, layer, flags = 0) => {
 	if (link.strongIn && !decodes(family) && link.caps & FORMS) bar(link);
 	else if (link.strongIn && decodes(family) && !link.convertedIn && link.strongNo
 		&& !plainOnly) unbar(link);
+	// A strong layer the watch does not take, come back after one it does: `plainWait` counts
+	// from now.
+	if (layer) {
+		const unwanted = link.strongIn && !takenIn(link);
+		if (unwanted && link.unwantedIn === false && link.plainAt) link.plainAt = now;
+		link.unwantedIn = unwanted;
+	}
 	if (layer && declines(link)) return;
 	if (!layer || !video || typeof VideoDecoder.isConfigSupported !== 'function') {
 		return reconfigure(link, config, layer, video);
@@ -723,13 +741,16 @@ export const reconfigure = (link, config, layer, setup) => {
 	// that codec's family, as the converter says it (`from`).
 	link.convertedIn = !!setup && layer === 1 && config.video.converted === true;
 	link.convertedFor = !link.convertedIn ? '' : config.video.from === 'hvc1' ? 'hvc1' : 'av01';
+	// The full layer's decoder configuration, for a conversion's own decoder (convert.js): a
+	// new one each time the layer is configured.
+	link.fullSetup = setup && layer === 1 ? setup : null;
 	if (setup) {
 		link.codec = setup.codec.split('.')[0];
 		const decoder = new VideoDecoder({
 			output: (frame) => {
 				if (links.get(link.id) !== link || link.videoDecoder !== decoder) return frame.close();
-				// A converter's encoder takes the picture too (convert.js), shown here or not.
-				if (link.layer === 1 && link.conv) convertFrame(link, frame);
+				// A conversion takes the picture too until its own decoder has begun (convert.js).
+				if (link.layer === 1 && link.conv && !convertOwn(link)) convertFrame(link, frame);
 				if (link.videoOff) return frame.close();
 				link.queue.push(frame);
 				while (link.queue.length > (link.layer ? FULL_QUEUE : QUEUE)) {
@@ -761,17 +782,16 @@ export const handle = (link, kind, flags, plain) => {
 	const stamp = new DataView(plain.buffer, plain.byteOffset, 8).getFloat64(0, true);
 	const data = plain.subarray(8);
 	if (kind === AUDIO) return soundIn(link, stamp, data);
+	const key = !!(flags & KEY), decoder = link.videoDecoder;
+	// A conversion decodes the full layer for itself (convert.js), whatever this page shows.
+	if (flags & FULL && link.layer && link.conv) convertChunk(link, key, stamp, data);
 	// A picture the viewer turned off is not decoded; it counts as shown, so the watch is not
-	// taken for one that never started, and the next one shown starts at a keyframe. A watch
-	// that converts the full layer for its viewers (convert.js) decodes it all the same.
+	// taken for one that never started, and the next one shown starts at a keyframe.
 	if (link.videoOff) {
 		if (!(flags & FULL) === !link.layer) link.uploaded++;
-		if (!(flags & FULL && link.layer && converting(link))) {
-			link.needKey = true;
-			return;
-		}
+		link.needKey = true;
+		return;
 	}
-	const key = !!(flags & KEY), decoder = link.videoDecoder;
 	// A full layer this watch does not take, until its source moves it back; a strong one it
 	// turned away leaves the next picture it decodes to start at a keyframe.
 	if (flags & FULL && declines(link)) {
@@ -785,19 +805,25 @@ export const handle = (link, kind, flags, plain) => {
 		link.skipped++;
 		return;
 	}
-	// A test makes the decoder look busier than it is by `__hywtMediaDecodeQueue` pictures.
-	const queued = decoder.decodeQueueSize + (Number(globalThis.__hywtMediaDecodeQueue) || 0);
-	if (queued > 8) {
+	// A test makes the decoder look busier than it is by `__hywtMediaDecodeQueue` pictures: one
+	// that fell behind, whatever the page holds.
+	const feigned = Number(globalThis.__hywtMediaDecodeQueue) || 0;
+	const queued = decoder.decodeQueueSize + feigned;
+	if (queued > 8 && (feigned || link.queue.length < HELD_FREE)) {
 		link.needKey = true;
 		// Only while the page is visible: a hidden page is not judged. Nor is a strong layer a
-		// watch already asked to be spared (`awaits`). A converter's viewers wait on its
-		// decoder whether anyone looks at its page or not (convert.js).
+		// watch already asked to be spared (`awaits`).
 		const now = performance.now();
 		if (flags & FULL && judged(now) && !(link.strongIn && link.form !== 1 && !takenIn(link))) {
 			slowDecode(link, now);
 		}
-		if (flags & FULL && converting(link)) convertSlow(link, now);
 		return;
+	}
+	// The decoder waits for pictures the page holds (HELD_FREE): its queue is theirs to wait
+	// in. More in all than the page's own queue was made for, and the oldest decoded picture
+	// goes unseen, as from a full queue.
+	if (queued > 8 && queued + link.queue.length > (link.layer ? FULL_QUEUE : QUEUE)) {
+		link.queue.shift().close();
 	}
 	link.needKey = false;
 	decoder.decode(new EncodedVideoChunk({type: key ? 'key' : 'delta', timestamp: stamp, data}));

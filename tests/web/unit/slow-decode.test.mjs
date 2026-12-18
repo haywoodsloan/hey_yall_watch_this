@@ -9,11 +9,12 @@ import {afterEach, test} from 'node:test';
 import {AV1, H264, HEVC} from '../../../web/js/engine/codecs.js';
 import {setCaps} from '../../../web/js/engine/convert.js';
 import {
-	ASK_AV1, ASK_HEVC, ASK_IF, ASK_PLAIN, ASK_STEPPED, CONVERTS, DROPPABLE, FORMS, FULL, KEY,
-	LAYERS, STRONG, links,
+	ASK_AV1, ASK_HEVC, ASK_IF, ASK_PLAIN, ASK_STEPPED, CONVERTS, DROPPABLE, FORMS, FULL,
+	FULL_QUEUE, KEY, LAYERS, STRONG, links,
 } from '../../../web/js/engine/state.js';
 import {
-	HELD_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES, WATCHED_GRACE_MS, ask,
+	HELD_FREE, HELD_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES,
+	WATCHED_GRACE_MS, ask,
 	awaits, cannotDecode, configure, declines, decodes, freshLadder, handle, holds, isPlainOnly,
 	judged, lowered, pageFocused, pageWatched, plainWait,
 	request, resetForms, restore, rested, setPlainOnly, slowDecode, smallHeight, takesNow,
@@ -24,7 +25,7 @@ const SECOND = 1000, MINUTE = 60000;
 // A watch's ladder fields as watch.js's `watcher` starts them, on a source offering FORMS and
 // decoding a strong full layer.
 const watchLink = (more = {}) => ({role: 'watch', form: isPlainOnly() ? 2 : 1, ...freshLadder(),
-	behind: [], slowAt: [], fullRefused: false, plainAt: 0,
+	behind: [], slowAt: [], fullRefused: false, plainAt: 0, queue: [],
 	asked: 0, askedAt: -1e9, caps: LAYERS | FORMS, layer: 1, codec: 'av01',
 	strongIn: true, noFull: false, forwarded: false, skipped: 0, needKey: false, ...more});
 // SLOW_TIMES slow pictures from `at`, 100 ms apart; the time of the last.
@@ -1027,6 +1028,93 @@ test('a converted layer leaves a bar where it is, and tells the viewer what it w
 			convertedFor: 'hvc1'});
 		assert.deepEqual(lowered(slow), {what: 'converted', cause: 'behind', codec: 'hvc1',
 			to: 'avc1'});
+		delete globalThis.VideoDecoder;
+	});
+
+test('a decoder waiting for pictures the page still holds is not one that fell behind', () => {
+	globalThis.EncodedVideoChunk = class { constructor(init) { Object.assign(this, init); } };
+	const decoded = [], closed = [];
+	const decoder = {state: 'configured', decodeQueueSize: 12,
+		decode: (chunk) => decoded.push(chunk)};
+	const picture = new Uint8Array(12);
+	const held = (count) => Array.from({length: count}, (unused, at) => ({
+		close: () => closed.push(at)}));
+	const plain = {codec: 'avc1', strongIn: false, videoDecoder: decoder};
+	// A GPU's decoder lends a few pictures at a time and stops until one comes back. With ten
+	// waiting their turn to play, the pictures in its queue are the page's doing: they are
+	// decoded all the same, and count against nobody.
+	assert.equal(HELD_FREE, 2);
+	const waiting = watchLink({...plain, queue: held(10)});
+	for (let count = 0; count < SLOW_TIMES + 2; count++) {
+		handle(waiting, 2, FULL | KEY, picture);
+	}
+	assert.equal(decoded.length, SLOW_TIMES + 2);
+	assert.deepEqual([waiting.form, waiting.slowAt, waiting.needKey], [1, [], false]);
+	// With next to nothing decoded to show, the same queue is a decoder that cannot keep up.
+	const starved = watchLink({...plain, queue: held(1)});
+	for (let count = 0; count < SLOW_TIMES; count++) {
+		starved.needKey = false;
+		handle(starved, 2, FULL | KEY, picture);
+	}
+	assert.equal(starved.form, 3);
+	assert.equal(decoded.length, SLOW_TIMES + 2, 'none of those was decoded');
+	// More in all than the queues were made to hold: the oldest decoded picture goes unseen,
+	// as from a full queue, and the stream goes on.
+	decoder.decodeQueueSize = FULL_QUEUE - 9;
+	const flooded = watchLink({...plain, queue: held(10)});
+	handle(flooded, 2, FULL | KEY, picture);
+	assert.deepEqual([flooded.queue.length, closed, flooded.needKey, flooded.slowAt],
+		[9, [0], false, []]);
+	assert.equal(decoded.length, SLOW_TIMES + 3);
+	// A test's feigned queue is a decoder that fell behind, whatever the page holds.
+	decoder.decodeQueueSize = 0;
+	globalThis.__hywtMediaDecodeQueue = 100;
+	const feigned = watchLink({...plain, queue: held(10)});
+	handle(feigned, 2, FULL | KEY, picture);
+	assert.deepEqual([feigned.needKey, feigned.slowAt.length], [true, 1]);
+	delete globalThis.__hywtMediaDecodeQueue;
+	delete globalThis.EncodedVideoChunk;
+});
+
+test('a strong layer back after the watch had what it asked for is waited out afresh',
+	async () => {
+		// A browser with HEVC and no AV1, under a converter, on a share in AV1.
+		cannotDecode('av01');
+		globalThis.VideoDecoder = class {
+			static async isConfigSupported(config) {
+				return {supported: !config.codec.startsWith('av01')};
+			}
+
+			configure() { this.state = 'configured'; }
+
+			close() { this.state = 'closed'; }
+		};
+		const body = (video) => new TextEncoder().encode(JSON.stringify({video: {width: 1920,
+			height: 1080, framerate: 60, ...video}, audio: null, epoch: 0}));
+		const link = listed(watchLink({fullScreen: true, layer: 0, codec: 'avc1', strongIn: false,
+			forwarded: true, caps: LAYERS | FORMS | CONVERTS, queue: [], sounds: [],
+			audioKey: '', stash: [null, null], accepted: true,
+			dc: {readyState: 'open', send: () => {}}}));
+		configure(link, body({codec: 'av01.0.09M.08'}), 1, STRONG, 900);
+		ask(link, true, 0, 0, 1000);
+		assert.deepEqual([link.form, link.plainAt], [2, 1000]);
+		await configure(link, body({codec: 'hvc1.1.6.L123.B0', converted: true, from: 'av01'}), 1,
+			STRONG, 1200);
+		ask(link, true, 0, 0, 30000);
+		assert.equal(link.form, 2);
+		// A minute on its converter stops, and what its source passes on is the share's own AV1
+		// again: its request for another codec has yet to climb to the sharer, so the five
+		// seconds run from now, not from when it first asked.
+		configure(link, body({codec: 'av01.0.09M.08'}), 1, STRONG, 61000);
+		ask(link, true, 0, 0, 61300);
+		assert.deepEqual([link.form, link.plainAt], [2, 61000]);
+		ask(link, true, 0, 0, 61000 + PLAIN_WAIT_MS - 1);
+		assert.equal(link.form, 2);
+		// The same layer configured again (the sharer's encoder restarted) starts no new wait.
+		configure(link, body({codec: 'av01.0.09M.08', hint: 'text'}), 1, STRONG, 64000);
+		assert.equal(link.plainAt, 61000);
+		ask(link, true, 0, 0, 61000 + PLAIN_WAIT_MS);
+		assert.equal(link.form, 0, 'five seconds of it still rest the watch');
 		delete globalThis.VideoDecoder;
 	});
 

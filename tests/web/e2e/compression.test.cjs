@@ -6,8 +6,8 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
-	asFirefox, create, join, launch, person, pickQuality, pictured, room, sleep, startServer, watches,
-	watching,
+	asFirefox, create, join, launch, person, pickQuality, pictured, pooled, room, sleep, startServer,
+	watches, watching,
 } = require('./helpers.cjs');
 
 let server, browser;
@@ -636,6 +636,63 @@ const watchPlans = (page) => page.evaluate(() => {
 		if (document.querySelector('.plain-badge:not([hidden])')) plans.badge = true;
 	}, 50);
 });
+
+// Stands in for the picker with a 1280x720 canvas that changes 60 times a second: shapes moving
+// over a flat page, light enough that software coders keep up with every one of them.
+const fastScreen = () => {
+	navigator.mediaDevices.getDisplayMedia = async () => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 1280;
+		canvas.height = 720;
+		const pen = canvas.getContext('2d');
+		let step = 0;
+		setInterval(() => {
+			step++;
+			pen.fillStyle = '#203050';
+			pen.fillRect(0, 0, 1280, 720);
+			for (let shape = 0; shape < 5; shape++) {
+				pen.fillStyle = `hsl(${(step * 5 + shape * 70) % 360} 80% 55%)`;
+				pen.fillRect((step * (4 + shape * 2) + shape * 240) % 1280,
+					120 + shape * 110, 90, 70);
+			}
+		}, 16);
+		return new MediaStream([canvas.captureStream(60).getVideoTracks()[0]]);
+	};
+};
+
+scene('a viewer whose decoder lends out a few pictures at a time is not taken for a slow one',
+	async () => {
+		// As on a GPU: at 60 pictures a second the page keeps more decoded pictures for their
+		// time to play than the decoder lends out, so the decoder's queue is long for as long as
+		// the share lasts, and nothing is behind.
+		const {ana, ben} = await sharing({sharerInit: `(${fastScreen})();`,
+			viewerInit: `(${pooled})(4);`, quality: '720p · 60 fps'});
+		await showing(ben.page, 'avc1', 30000);
+		assert.equal((await sent(ana.page)).rate, 60);
+		const held = () => ben.page.evaluate(async () => {
+			const {links} = await import('/js/engine/state.js');
+			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+			const link = links.get(watcher.link);
+			return {queued: link.videoDecoder.decodeQueueSize, waiting: link.queue.length};
+		});
+		const then = await form(ben.page);
+		let longest = 0;
+		for (let look = 0; look < 16; look++) {
+			await sleep(500);
+			const now = await held();
+			assert.ok(now.waiting <= 4, `the page holds ${now.waiting} decoded pictures`);
+			longest = Math.max(longest, now.queued);
+		}
+		const now = await form(ben.page);
+		assert.deepEqual([now.form, now.layer, now.codec, now.skipped], [1, 1, 'avc1', 0]);
+		// Every picture is shown: taken for slow, the watch froze for up to two seconds at a
+		// time on its way to half the frame rate.
+		assert.ok(now.frames > then.frames + 8 * 40, `showed ${now.frames - then.frames} in 8 s`);
+		assert.equal((await sent(ana.page)).layers, 1);
+		assert.deepEqual(await room(ana.page, () => window.__hywtTest.room().behindFor), []);
+		assert.deepEqual(await loweredBadges(ben.page), []);
+		assert.ok(longest > 8, `the decoder's queue reached ${longest}`);
+	});
 
 scene('out of focus, a viewer behind on AV1 rests on 720p, and is back on AV1 when focus returns',
 	async () => {

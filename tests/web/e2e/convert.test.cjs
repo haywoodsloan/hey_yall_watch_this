@@ -7,7 +7,8 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
-	create, join, launch, person, pickQuality, pictured, room, sleep, startServer, watches, watching,
+	create, join, launch, person, pickQuality, pictured, pooled, room, sleep, startServer, watches,
+	watching,
 } = require('./helpers.cjs');
 
 let server, browser;
@@ -180,3 +181,38 @@ scene('a viewer that cannot play AV1 gets H.264 from another viewer, and the sha
 		assert.ok(await moving(cy.page, 'Ana'));
 		assert.deepEqual((await sent(ana.page)).covered, [cyId]);
 	});
+
+scene('a converter goes on converting while its own page shows nothing', async () => {
+	const ana = await visit({init: `(${fakeScreen})();`});
+	const code = await create(ana.page, 'Ana');
+	await pickQuality(ana.page, '720p · 60 fps');
+	await room(ana.page, () => window.__hywtTest.room().setStrongCompression(true));
+	await ana.page.click('#tool-screen');
+	// Ben's decoders lend out four pictures at a time and stop until one comes back, as a
+	// GPU's do: a picture his page never shows is one it never gives back.
+	const ben = await visit({hash: code, viewport: large, init: `(${pooled})(4);\n${converter}`});
+	await join(ben.page, 'Ben');
+	await watches(ben.page, 'Ana', 'screen', 'direct');
+	await showing(ben.page, 'av01');
+	await sleep(2500);
+	const cy = await visit({hash: code, viewport: large, init: `(${noAv1})();`});
+	await join(cy.page, 'Cy');
+	await watches(cy.page, 'Ana', 'screen', 'forwarded');
+	const cyId = await me(cy.page);
+	await converted(cy.page, true);
+	assert.ok(await moving(cy.page, 'Ana'));
+	// Ben's page stops showing pictures, as a tab behind another does (a hidden page gets no
+	// display frames). The conversion decodes the stream for itself, so Cy's picture goes on.
+	await room(ben.page, () => { window.__hywtTest.room().show = () => {}; });
+	await sleep(6000);
+	const then = (await seen(ben.page)).quality.converts;
+	assert.ok(then, 'Ben still converts');
+	assert.ok(await moving(cy.page, 'Ana'), 'the converted picture keeps moving');
+	const now = (await seen(ben.page)).quality.converts;
+	assert.ok(now && now.made > then.made + 30, 'Ben goes on making pictures');
+	const mine = await seen(cy.page);
+	assert.deepEqual([mine.codec, mine.quality.converted], ['avc1', true]);
+	const share = await sent(ana.page);
+	assert.deepEqual([share.codec, share.plain, share.covered], ['av01', false, [cyId]]);
+	assert.deepEqual(await room(ana.page, () => window.__hywtTest.room().plainFor), []);
+});
