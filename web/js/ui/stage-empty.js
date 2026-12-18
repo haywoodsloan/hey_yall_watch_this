@@ -1,0 +1,28 @@
+// What the stage says while it shows no screen (Sloan, 2026-12-18): that nobody shares one,
+// that only this person does with See my screen off, or that this person has hidden every
+// screen shared. Words only, so they can be tested without a page.
+//
+// `sharing` is whether this person shares a screen they do not see here, and `hidden` how many
+// screens of others they have hidden. The words point at what brings a screen back: the stage's
+// "Show" chip at the top right, and See my screen in the toolbar.
+
+const INVITE = 'invite people with the link above.';
+
+export const stageEmpty = (sharing = false, hidden = 0) => {
+	if (!hidden && !sharing) {
+		return {title: 'Nobody is sharing a screen yet', hint: `Share yours, or ${INVITE}`};
+	}
+	if (!hidden) {
+		return {title: 'Nobody else is sharing a screen yet',
+			hint: `Yours is shared but not shown here. Turn on See my screen to see it, or ${INVITE}`};
+	}
+	const one = hidden === 1, show = `Click ${one ? 'Show' : 'Show all'} at the top right`;
+	if (sharing) {
+		return {title: 'You\'ve hidden every screen, including yours',
+			hint: `${show} to see ${one ? 'the other one' : 'the others'} again, and turn on See my `
+				+ 'screen to see yours.'};
+	}
+	return {title: one ? 'You\'ve hidden the only screen being shared'
+		: `You've hidden all ${hidden} screens being shared`,
+	hint: `${show} to see ${one ? 'it' : 'them'} again.`};
+};

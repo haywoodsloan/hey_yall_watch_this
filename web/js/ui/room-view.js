@@ -17,6 +17,7 @@ import {Immersive} from './immersive.js';
 import {micMeter} from './mic-meter.js';
 import {Menu} from './menu.js';
 import {People} from './people.js';
+import {stageEmpty} from './stage-empty.js';
 import {ScreenTile, SelfTile} from './tiles.js';
 import {tip} from './tip.js';
 import {toast} from './toast.js';
@@ -449,6 +450,11 @@ export class RoomView {
 			for (const key of keys) this.grid.append(this.tiles.get(key).root);
 		}
 		set($('stage-empty'), 'hidden', keys.length > 0);
+		if (!keys.length) {
+			const words = stageEmpty(!!capture, hidden);
+			set($('stage-empty-title'), 'textContent', words.title);
+			set($('stage-empty-hint'), 'textContent', words.hint);
+		}
 		const chip = $('stage-hidden');
 		set(chip, 'hidden', !hidden);
 		if (hidden) {

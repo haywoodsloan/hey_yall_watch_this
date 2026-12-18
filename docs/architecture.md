@@ -818,6 +818,12 @@ the largest tile left to the small picture) asks for the full-quality layer, so 
 that size shows the world layer's picture, up to 1280x720; a hidden screen's picture is not decoded at all, and a stream that is
 both hidden and muted is not received.
 
+With no screen to show, the stage says why (`ui/stage-empty.js`), so it never says nobody
+shares while someone does: nobody shares one ("Share yours, or invite people"); only this
+person does, with See my screen off ("Nobody else is sharing a screen yet"); or this person
+has hidden every screen shared, their own too where they share, with how to bring each back
+(the "Show" chip at the top right, and See my screen).
+
 Volume runs from 0% to 500% per stream. Everything plays through a limiter so 500% is loud
 instead of clipped.
 

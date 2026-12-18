@@ -224,6 +224,7 @@ scene('a shared screen reaches a viewer peer to peer, sealed, and is drawn', asy
 	await ana.page.click('#tool-screen');
 	await ben.page.waitForFunction(() => !document.querySelector('.tile'));
 	assert.ok(await ben.page.isVisible('#stage-empty'));
+	assert.equal(await ben.page.textContent('#stage-empty-title'), 'Nobody is sharing a screen yet');
 });
 
 scene('a viewer without WebRTC watches through the server relay, and is told so', async () => {
@@ -848,6 +849,25 @@ scene('several screens tile the stage, and each can be hidden and shown', async 
 	assert.equal((await watching(cy.page, 'Ana')).state, 'live');
 	await cy.page.click('#stage-hidden');
 	await cy.page.waitForFunction(() => document.querySelectorAll('.tile').length === 2);
+	// With every screen hidden the stage says so, not that nobody shares one.
+	for (const who of ['Ana', 'Ben']) {
+		await cy.page.locator('.person', {hasText: who}).locator('.person-row .icon-button')
+			.first().click();
+	}
+	await cy.page.waitForSelector('#stage-empty:not([hidden])');
+	assert.equal(await cy.page.textContent('#stage-empty-title'),
+		'You\'ve hidden all 2 screens being shared');
+	assert.match(await cy.page.textContent('#stage-empty-hint'), /Show all at the top right/);
+	// A sharer who hides the other screen and their own is told how to bring back each.
+	await ana.page.click('#tool-self');
+	await ana.page.locator('.person', {hasText: 'Ben'}).locator('.person-row .icon-button')
+		.first().click();
+	await ana.page.waitForSelector('#stage-empty:not([hidden])');
+	assert.equal(await ana.page.textContent('#stage-empty-title'),
+		'You\'ve hidden every screen, including yours');
+	assert.match(await ana.page.textContent('#stage-empty-hint'), /See my screen to see yours/);
+	await ana.page.click('#tool-self');
+	await ana.page.waitForSelector('#stage-empty', {state: 'hidden'});
 });
 
 scene('whether a sharer sees their own screen is a remembered choice', async () => {
@@ -858,6 +878,11 @@ scene('whether a sharer sees their own screen is a remembered choice', async () 
 	await ana.page.click('#tool-self');
 	await ana.page.waitForFunction(() => !document.querySelector('.tile.mine'));
 	assert.equal(await ana.page.getAttribute('#tool-self', 'aria-pressed'), 'false');
+	// Alone and out of sight, the share is not called nobody's.
+	assert.ok(await ana.page.isVisible('#stage-empty'));
+	assert.equal(await ana.page.textContent('#stage-empty-title'),
+		'Nobody else is sharing a screen yet');
+	assert.match(await ana.page.textContent('#stage-empty-hint'), /^Yours is shared but not shown/);
 	// Still sharing: the preview is only out of sight.
 	assert.equal(await ana.page.textContent('#tool-screen-text'), 'Stop sharing');
 	const storage = await ana.context.storageState();
