@@ -394,10 +394,26 @@ browser has not yet said that it stopped.
   trouble, and measures nothing). Each stream is then allowed what the page's other streams
   do not need, the page's own shares first: a forwarder tells each sharer only what it has
   left for that stream, takes no viewer it cannot carry, and when the page is over lets go
-  of one passed-on viewer at a time, never one of its own. A measure fades when the uplink
+  of one passed-on viewer at a time, never one of its own. A measured uplink is only ever
+  filled to 80% (`SAFE`, `holds`), and the fifth kept spare is a fifth of the whole uplink
+  however many streams share it: what a stream is allowed (`uploadFor`) is the measure less the
+  other streams' needs taken as 80% of themselves, so a stream fits only where it and the rest
+  together stay within 80% of the measure. A stream's need is its
+  highest rate lately, fading over seconds, but a viewer let go (dropped, sent to the relay)
+  takes its copy out of that at once (`eased`), so the page's other streams, and the sharers
+  that read their reports, see the room it left straight away; the second that still carried
+  that viewer's bytes is not taken as the stream's need. A measure fades when the uplink
   proves worse, and one that nothing has confirmed for 30 seconds lifts again, so a
   connection that was bad for a while gets its viewers back; found wanting again, it waits
-  twice as long before the next try, up to eight minutes.
+  twice as long before the next try, up to eight minutes. A lift goes no higher than the most
+  the page was seen to send and one more copy of the largest stream it sends a viewer, so the
+  uplink takes one viewer more than it has carried, and only once that viewer has gone out
+  without a shortage does the ceiling rise by the next. `sureFor` is a stream's allowance
+  without what a lift added, for a decision that must not rest on a guess. A measure is only
+  ever made of a shortage, and an uplink that never fell short has shown nothing less, so
+  where an upload ranks or weighs one forwarder against another it counts for no more than
+  10 Mbit/s, what an unmeasured one counts as (`rated`): a measured uplink never ranks above
+  one that was never measured.
 - **Slow and late connections** (`direct.js`, `rescue.js`). A viewer counts as behind once
   a second and a half of its layer is waiting to be sent to it. Nobody should watch
   through a viewer the stream reaches in fits and starts, or more than 300 ms late, so
@@ -731,8 +747,12 @@ whose computer converts the layer for it, and the share stays as it is.
   HEVC, and AV1 which rungs its GPU encodes (a byte each, bit `at` for rung `at`). A watch
   offers that (`offers`) while it is live in a tree room on a source it hears, takes viewers
   (so never with the bandwidth saver on, which is the way to opt out), decodes the stream at
-  form 1, is not reached late, has not lately failed to keep up, and no other watch of the page
-  converts: a page converts one stream at a time. The converter's encoder is configured with
+  form 1, is not reached late, has not lately failed to keep up, and fewer than two other
+  watches of the page convert: a page converts up to two streams at a time (`MAX_CONVERTS`), so
+  a viewer in two sharers' trees may convert for both. After one of two conversions could not
+  keep up, the other carries on and the page converts only one stream for a while
+  (`pairBroken`, waiting as a broken converter does, below): a GPU that could not carry two is
+  not asked to again at once. The converter's encoder is configured with
   `hardwareAcceleration: 'prefer-hardware'`, so it fails rather than fall back to the browser's
   software encoder: nobody's CPU is put to work for someone else's picture. (A share's own
   encoders are still never given a preference: there the software fallback is wanted.)
@@ -855,7 +875,8 @@ whose computer converts the layer for it, and the share stays as it is.
   another closed lost five pictures in 110 ms and broke a conversion that had done nothing
   wrong.) The wait is a minute,
   twice as long each time up to eight minutes, and its viewers are covered elsewhere or the
-  room falls back.
+  room falls back. One that broke while another of its page's conversions ran leaves the page
+  converting one stream at most for a wait of its own that grows the same way.
 - **A share that changes codec by itself.** A share in HEVC plans H.264 while its picture is
   text. Converters then make nothing and pass requests on, and the sharer's page goes on
   reading the room as covered for a minute (`KEEP_MS`, `strongOf`) without telling the worker

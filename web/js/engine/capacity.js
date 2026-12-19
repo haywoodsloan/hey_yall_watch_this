@@ -3,14 +3,18 @@
 
 import {
 	DIRECT_MOVE, FAN_OUT, LEAVE, LEAVE_MS, MAX_DEPTH, MOVABLE, MOVE_GAP_MS, SETTLE_MS, TAKES,
-	TREE_MS, branchNeeds, control, deliver, dropPeer, pendingAt, sendsEach, serving, sharerFanOut,
-	subtree,
+	TREE_MS, WORLD_BITS, branchNeeds, control, deliver, dropPeer, layerBits, pendingAt, sendsEach,
+	serving, sharerFanOut, subtree,
 } from './direct.js';
 import {links} from './state.js';
 
 // A measured upload (`meter`) carries at most SAFE of itself (`holds`); an unmeasured peer is
 // weighed against NOMINAL bits a second. UPLOAD is the report's bucket shift (bits 3-5).
 export const SAFE = 0.8, NOMINAL = 10000000, UPLOAD = 3;
+// An upload as a rank or a weight sees it: a measure, but never more than NOMINAL, which is
+// what an unmeasured one counts as. A measure is only ever made of a shortage, and an uplink
+// that never fell short has shown nothing less, so one measured is never ranked above it.
+export const rated = (upload) => (upload ? Math.min(upload, NOMINAL) : NOMINAL);
 // One uplink carries everything a page sends, its own shares and each stream it passes on, so
 // its upload is measured once, for the page (the game measured each link by itself, having
 // one stream): `upload` in bits a second, 0 until measured; `held`, the most the page was
@@ -19,11 +23,12 @@ export const page = {upload: 0, held: 0, limitedAt: -Infinity, fadedAt: -Infinit
 	lifting: false, calm: 0, shedAt: -Infinity};
 // A limited window fades what was held before by FADE, so an uplink that got worse is believed
 // within seconds. A link's need, as the page's other links see it, is its highest rate
-// lately, fading OUT_FADE a window. A measure lifts LIFT a second once CALM_MS have gone by
-// without a limited window, up to TOP (the highest bucket, as good as unmeasured), so an
-// uplink that was weak only for a while gets its viewers back; one limited again after
-// lifting waits twice as long the next time, up to MAX_CALM_MS, so an uplink that really is
-// weak is seldom tried.
+// lately, fading OUT_FADE a window; a viewer let go takes its copy out of that at once
+// (`eased`). A measure lifts LIFT a second once CALM_MS have gone by without a limited window,
+// up to one copy more than the page was seen to send (`ceiling`) and never past TOP (the
+// highest bucket), so an uplink that was weak only for a while gets its viewers back one at a
+// time, each proving the next; one limited again after lifting waits twice as long the next
+// time, up to MAX_CALM_MS, so an uplink that really is weak is seldom tried.
 export const FADE = 0.9, OUT_FADE = 0.9, LIFT = 0.03, TOP = 64000000;
 export const CALM_MS = 30000, MAX_CALM_MS = 480000;
 page.calm = CALM_MS;
@@ -48,6 +53,19 @@ const limited = (link, open, since) => {
 	}
 	return true;
 };
+// The most a lifting measure reaches: what the page was seen to send (`held`) and one more copy
+// of the largest any of its streams sends a viewer, as SAFE of it, so `holds` then passes one
+// viewer more than the uplink has carried. Once that copy has gone out without a limited
+// window, `held` rises, and the ceiling with it.
+const ceiling = () => {
+	let copy = WORLD_BITS;
+	for (const link of links.values()) {
+		if (!link.peers || link.voice) continue;
+		copy = Math.max(copy, link.role === 'share' ? layerBits(link)[1] : sendsEach(link));
+	}
+	return (page.held + copy) / SAFE;
+};
+// A lift never lowers a measure that is already past its ceiling: a window drained that much.
 const lift = (now) => {
 	if (!page.upload || now - page.limitedAt < page.calm) {
 		page.liftedAt = now;
@@ -57,14 +75,25 @@ const lift = (now) => {
 	if (seconds <= 0) return;
 	page.liftedAt = now;
 	page.lifting = true;
-	page.upload = Math.min(TOP, page.upload * (1 + LIFT) ** seconds);
+	page.upload = Math.max(page.upload,
+		Math.min(ceiling(), TOP, page.upload * (1 + LIFT) ** seconds));
+};
+// `link` stops serving one of the `served` viewers it served: what the page's other links see
+// it need (`out`) loses that viewer's copy at once, instead of fading over seconds while
+// another stream's room is held for a copy nobody sends. The meter's window covering the drop
+// still holds that viewer's bytes, so it leaves `out` as it is (`easedAt`).
+export const eased = (link, served) => {
+	if (!(served > 0) || !link.out) return;
+	link.out *= (served - 1) / served;
+	link.easedAt = performance.now();
 };
 // The balance spec's Capacity, each TREE_MS for a link serving viewers: the window's rate is
 // what its channels drained (bytes handed to them less their backlogs' growth), and `inBits`
 // what its own source sent it. In a `limited` window the page's upload becomes what all its
 // links drained together, or what is still held of the most they ever did if that is more; a
 // later window draining more raises it. Never limited, it stays 0 (unmeasured), so only an
-// uplink that could not keep up is ever weighed as weak.
+// uplink that could not keep up is ever weighed as weak. A window in which a viewer was let go
+// (`eased`) leaves the link's `out` as it was: it still holds the bytes of the viewer gone.
 export const meter = (link) => {
 	if (!link.peers) return;
 	const now = performance.now(), last = link.meter;
@@ -83,7 +112,7 @@ export const meter = (link) => {
 	link.inBits = (got - last.got) * 8 / seconds;
 	link.inPeak = Math.max(link.inBits, (link.inPeak || 0) * OUT_FADE);
 	link.outBits = rate;
-	link.out = Math.max(rate, (link.out || 0) * OUT_FADE);
+	if (!(link.easedAt > last.at)) link.out = Math.max(rate, (link.out || 0) * OUT_FADE);
 	lift(now);
 	if (!open.length) return;
 	const total = sending();
@@ -102,12 +131,14 @@ export const meter = (link) => {
 		if (page.upload && total > page.upload) page.upload = total;
 	}
 };
-// What `link` may send of the page's measured upload, in bits a second: all of it but what
-// the page's other links need (`out`). The page's own shares come first: a share makes room
-// only for the page's other shares, and a stream passed on for someone else fits in what is
-// left. 0 while the page is unmeasured, and never 0 once it is, but for a voice: it is too
-// small to be worth holding back, so it is never weighed (its bits still count against the
-// rest).
+// What `link` may send of the page's measured upload, in bits a second, as `holds` reads an
+// upload: what is left once the page's other links' needs (`out`) are taken from it as SAFE of
+// themselves, so `holds(uploadFor(link), bits)` is whether `bits` and those needs together fit
+// within SAFE of the whole upload, and the spare stays a fifth of the uplink however many
+// streams share it. The page's own shares come first: a share makes room only for the page's
+// other shares, and a stream passed on for someone else fits in what is left. 0 while the page
+// is unmeasured, and never 0 once it is, but for a voice: it is too small to be worth holding
+// back, so it is never weighed (its bits still count against the rest).
 export const uploadFor = (link) => {
 	if (!page.upload || link.voice) return 0;
 	let others = 0;
@@ -117,7 +148,13 @@ export const uploadFor = (link) => {
 		}
 		others += other.out || 0;
 	}
-	return Math.max(1, page.upload - others);
+	return Math.max(1, page.upload - others / SAFE);
+};
+// `uploadFor` without what a lift has added to the measure past what the page was seen to send
+// (`held`): for a caller that must not act on a guess. 0 while unmeasured.
+export const sureFor = (link) => {
+	const up = uploadFor(link);
+	return up ? Math.max(1, up - Math.max(0, page.upload - page.held)) : 0;
 };
 // Whether a measured upload carries `bits` a second within SAFE; an unmeasured one (0) does.
 export const holds = (upload, bits) => !upload || bits <= SAFE * upload;
@@ -149,18 +186,19 @@ export const sharerBits = (link, bits) => {
 export const OVER_MS = 5000, TOTAL_STEP = 1000000, TOTAL_SHARE = 0.1, SHARE_STEP = 0.1;
 // Each uploader's bits a second (`up`: the sharer, 0, counting its connecting viewers; a
 // forwarder its viewers and those named to it lately), the room's `total`, and each one's
-// `weight`, NOMINAL over its measure (its report's, for a forwarder), so bits x weight is its share
-// of its capacity in NOMINAL bits a second, and an unmeasured one's is its bits. The sharer's
+// `weight`, NOMINAL over its measure as `rated` (its report's, for a forwarder), so bits x weight
+// is its share of its capacity in NOMINAL bits a second, and an unmeasured one's, or one measured
+// past NOMINAL, is its bits. The sharer's
 // is FAN_OUT / SHARER_FAN_OUT of that: with no stream in, its SHARER_FAN_OUT streams weigh as a
 // forwarder's FAN_OUT.
 export const loads = ({link, nodes, bits, sharer, now, parents}) => {
-	const own = NOMINAL * FAN_OUT / ((uploadFor(link) || NOMINAL) * sharerFanOut(link));
+	const own = NOMINAL * FAN_OUT / (rated(uploadFor(link)) * sharerFanOut(link));
 	const up = new Map([[0, sharer]]), weight = new Map([[0, own]]);
 	let total = sharer;
 	for (const node of nodes.values()) {
 		const load = node.children + pendingAt(link, node.id, now, parents);
 		up.set(node.id, load * bits[branchNeeds(node.branch)]);
-		weight.set(node.id, NOMINAL / (node.upload || NOMINAL));
+		weight.set(node.id, NOMINAL / rated(node.upload));
 		total += up.get(node.id);
 	}
 	return {up, weight, total};
@@ -206,7 +244,7 @@ export const overloadMove = (room, fit) => {
 				|| (veto && veto(node, target))) continue;
 			const named = link.named.get(target.id);
 			const place = {node, target, levels, up, size, level: target.level,
-				over: holds(uploadFor(link), up) ? 0 : 1, share: (load + 1) / (cap || NOMINAL),
+				over: holds(uploadFor(link), up) ? 0 : 1, share: (load + 1) / rated(cap),
 				misfit, order: named ? named.order : 0};
 			if (!best || rank(place, best) < 0) best = place;
 		}

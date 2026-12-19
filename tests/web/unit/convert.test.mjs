@@ -172,11 +172,16 @@ test('only a watch that decodes the stream at its best, and may pass it on, offe
 	const broken = watch({convBroken: {until: clock + 1, wait: 60000}});
 	assert.equal(convert.offers(broken, clock), null);
 	assert.ok(convert.offers(broken, clock + 1));
-	// A page converts one stream at a time.
+	// A page converts up to two streams at a time.
 	link.conv = {state: 'ready'};
-	assert.equal(convert.offers(watch(), clock), null);
-	assert.ok(convert.offers(link, clock), 'the one converting still offers');
-	link.conv = null;
+	const next = watch();
+	assert.ok(convert.offers(next, clock), 'a second watch offers while one converts');
+	next.conv = {state: 'ready'};
+	assert.equal(convert.MAX_CONVERTS, 2);
+	assert.equal(convert.offers(watch(), clock), null, 'a third does not while two convert');
+	assert.ok(convert.offers(link, clock), 'the ones converting still offer');
+	assert.ok(convert.offers(next, clock));
+	link.conv = next.conv = null;
 	// A browser that decodes no strong codec, or a GPU that converts nothing.
 	setPlainOnly(true);
 	assert.equal(convert.offers(watch(), clock), null);
@@ -498,6 +503,40 @@ test('a converter that cannot keep up stops offering, twice as long each time', 
 	convert.convertSlow(link, clock);
 	for (let at = 0; at < convert.SLOW_TIMES; at++) convert.convertSlow(link, clock);
 	assert.equal(link.convBroken.wait, convert.MAX_BROKEN_MS);
+});
+
+test('one of two conversions that breaks leaves the other, and the page converts one a while', async () => {
+	const one = watch(), two = watch();
+	asks(viewer(one, {layer: 1, want: 1}), ASK_PLAIN);
+	asks(viewer(two, {layer: 1, want: 1}), ASK_PLAIN);
+	await tick(one);
+	convert.convertTick(two, clock);
+	await settle();
+	assert.ok(one.conv && two.conv, 'one GPU converts both streams');
+	const [, encoder] = coders;
+	encoder.init.error(new Error('gone'));
+	assert.equal(two.conv, null);
+	assert.deepEqual(two.convBroken, {until: clock + convert.BROKEN_MS, wait: convert.BROKEN_MS});
+	await tick(one);
+	assert.equal(one.conv.state, 'ready', 'the other carries on');
+	// No second conversion meanwhile: not from a third watch either.
+	const three = watch();
+	assert.equal(convert.offers(three, clock), null);
+	assert.ok(convert.offers(one, clock), 'the one converting still offers');
+	clock += convert.BROKEN_MS - 1001;
+	assert.equal(convert.offers(three, clock), null);
+	clock += 1;
+	assert.ok(convert.offers(three, clock), 'once the pair wait is over, a second may start');
+	// One that breaks alone leaves the page free to convert two.
+	convert.stopConvert(one);
+	const four = watch();
+	asks(viewer(four, {layer: 1, want: 1}), ASK_PLAIN);
+	await tick(four);
+	coders.at(-1).init.error(new Error('gone'));
+	assert.equal(four.conv, null);
+	one.conv = {state: 'ready'};
+	assert.ok(convert.offers(three, clock), 'nothing else converted when it broke');
+	one.conv = null;
 });
 
 test('an encoder that has made nothing yet is starting, not falling behind', async () => {

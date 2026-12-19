@@ -12,8 +12,10 @@
 // configured with `prefer-hardware` too: it then fails rather than fall back to the browser's
 // software encoder, so nobody's CPU is put to work for someone else's picture. (A share's own
 // encoders are never given a preference: there the software fallback is wanted.) A page
-// converts one stream at a time, never as a leaf (the bandwidth saver), and only while its own
-// watch decodes the stream at its best form.
+// converts up to two streams at a time (MAX_CONVERTS: a viewer in two sharers' trees may
+// convert for both), and only one for a while after one of two it converted could not keep up
+// (`pairBroken`); never as a leaf (the bandwidth saver), and only while its own watch decodes
+// the stream at its best form.
 //
 // A conversion decodes the stream itself (`convertChunk`: watch.js hands it every full-layer
 // chunk as it arrives), on the GPU like its encoder, and gives each picture back as soon as the
@@ -39,7 +41,9 @@
 // nothing it has (a better codec once the one that kept it from it left) waits HOLD_MS; any
 // other is made at once.
 // A converter that cannot keep up (its encoder's queue backs up, its decoder falls behind, or
-// the encoder fails) stops offering for a while, twice as long each time up to MAX_BROKEN_MS;
+// the encoder fails) stops offering for a while, twice as long each time up to MAX_BROKEN_MS
+// (and a page that had another conversion running then offers only one, for a wait of its own
+// that grows the same way);
 // its viewers' requests then climb the tree as before, and the sharer's page finds them another
 // converter or sends the room H.264 (cover.js).
 
@@ -65,6 +69,12 @@ export const HOLD_MS = 10000;
 // SLOW_TIMES pictures within SLOW_MS that the encoder's queue had no room for, or that the
 // decoder fell behind on, are a converter that cannot keep up.
 export const SLOW_TIMES = 5, SLOW_MS = 10000, BROKEN_MS = 60000, MAX_BROKEN_MS = 480000;
+// A page converts up to MAX_CONVERTS streams at once (a viewer in two sharers' trees converts
+// for both), but only one for a while after one of a pair broke (`pairBroken`, {until, wait},
+// waiting as a broken converter does): the GPU that could not carry two is not asked again at
+// once, and the conversion that kept up carries on.
+export const MAX_CONVERTS = 2;
+let pairBroken = null;
 // A coder that has made nothing yet is starting, which on a GPU takes a moment and on a busy
 // one longer (seen on an RTX 5070 Ti: an encoder configured as another closed counted five
 // pictures in 110 ms and broke a conversion that had done nothing wrong). What it is given
@@ -156,6 +166,7 @@ export const setCaps = (value, decoded = value ? value.dec : 0) => {
 		[H264]: 0}, value.enc)} : null;
 	decoding = decoded & STRONG_CODECS;
 	probing = Promise.resolve(caps);
+	pairBroken = null;
 };
 // Whether a viewer takes the full layer only in a plain codec, or in a strong one it names: its
 // request (asked, or named with ASK_IF) is for one.
@@ -163,15 +174,17 @@ export const wantsPlain = (peer) => Math.max(peer.asked || 0, peer.named || 0) >
 const wantsStepped = (peer) => Math.max(peer.asked || 0, peer.named || 0) === ASK_STEPPED;
 // What this watch offers to convert now (its report's `caps`): the page's, while the watch is
 // live on a source it hears, takes viewers, decodes the stream at its best form, is not reached
-// late (`lagging`), has not lately failed to keep up, and no other watch of the page converts.
-// null otherwise.
+// late (`lagging`), has not lately failed to keep up, and fewer of the page's other watches
+// convert than it may (MAX_CONVERTS, or one while `pairBroken` waits). null otherwise.
 export const offers = (link, now = performance.now()) => {
 	if (!caps || link.role !== 'watch' || !link.direct || !link.tree || link.leaf || link.voice
 		|| link.state !== 'live' || link.form !== 1 || link.fullRefused || isPlainOnly()
 		|| lagging(link)) return null;
 	if (link.convBroken && now < link.convBroken.until) return null;
-	for (const other of links.values()) if (other !== link && other.conv) return null;
-	return caps;
+	const most = pairBroken && now < pairBroken.until ? 1 : MAX_CONVERTS;
+	let others = 0;
+	for (const other of links.values()) if (other !== link && other.conv) others++;
+	return others < most ? caps : null;
 };
 // Whether `peer` needs this watch's full layer converted: its request is for a plain codec,
 // and does not say it takes the family the layer is in (watch.js's `fullVideo`).
@@ -233,10 +246,20 @@ export const stopConvert = (link, keep = false) => {
 	}
 };
 // The converter could not keep up, or its encoder failed: it stops, and offers again only after
-// a wait that doubles each time.
+// a wait that doubles each time. One that broke beside another conversion of the page's leaves
+// the page converting one stream at most for a wait of the same kind (`pairBroken`).
+const later = (last, now) => {
+	const wait = last ? Math.min(last.wait * 2, MAX_BROKEN_MS) : BROKEN_MS;
+	return {until: now + wait, wait};
+};
 const broke = (link, now = performance.now()) => {
-	const wait = link.convBroken ? Math.min(link.convBroken.wait * 2, MAX_BROKEN_MS) : BROKEN_MS;
-	link.convBroken = {until: now + wait, wait};
+	link.convBroken = later(link.convBroken, now);
+	for (const other of links.values()) {
+		if (other !== link && other.conv) {
+			pairBroken = later(pairBroken, now);
+			break;
+		}
+	}
 	stopConvert(link);
 };
 // Counts a picture the converter had no room or time for at `now`; too many stop it.

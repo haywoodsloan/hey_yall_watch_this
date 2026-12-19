@@ -6,7 +6,7 @@
 // a connection of its own.
 
 import {
-	NOMINAL, SHARE_STEP, TOTAL_SHARE, TOTAL_STEP, UPLOAD, bucket, entryUpload, fine, holds,
+	NOMINAL, SHARE_STEP, TOTAL_SHARE, TOTAL_STEP, UPLOAD, bucket, eased, entryUpload, fine, holds,
 	liftMove, loads, meter, overloadMove, overloaded, shed, surplusMove, uploadFor,
 } from './capacity.js';
 import {AV1, H264, HEVC, STRONG_CODECS} from './codecs.js';
@@ -169,10 +169,13 @@ export const refresh = (link) => {
 	link.told = told;
 	link.worker.postMessage({type: 'direct', viewers, full, plain, stepped});
 };
-// Closes a viewer's channel now, or after `delay` ms (a LEAVE on its way).
+// Closes a viewer's channel now, or after `delay` ms (a LEAVE on its way). One that was being
+// served stops counting in what the link needs at once (capacity.js's `eased`); one already
+// closed (demoted) was taken out then.
 export const dropPeer = (link, id, delay) => {
 	const peer = link.peers.get(id);
 	if (!peer) return;
+	if (peer.open) eased(link, serving(link).length);
 	link.peers.delete(id);
 	peer.open = false;
 	refresh(link);
@@ -190,10 +193,12 @@ export const refusing = (link, id) => {
 	const last = link.refused.get(id);
 	return !!last && performance.now() < last.until;
 };
-// The viewer hears why before its channel closes.
+// The viewer hears why before its channel closes, and stops counting in what the link needs at
+// once, as when it is dropped.
 export const demote = (link, peer) => {
 	if (peer.demoted) return;
 	peer.demoted = true;
+	if (peer.open) eased(link, serving(link).length);
 	peer.open = false;
 	refuse(link, peer.id);
 	outgoing(link, peer.id, 'relay', {});

@@ -1,7 +1,7 @@
 // Where a sharer sends a viewer that offers: itself, forwarders, a wait, or the relay.
 // Ported from Untitled Friends Game (scripts/media/web_media_joins.gd).
 
-import {NOMINAL, entryUpload, holds, sharerBits, uploadFor} from './capacity.js';
+import {entryUpload, holds, rated, sharerBits, uploadFor} from './capacity.js';
 import {STRONG_CODECS} from './codecs.js';
 import {coverJoin, model, shareOf, strongPlan} from './cover.js';
 import {
@@ -31,7 +31,7 @@ export const joinTakes = (link, from) => {
 // balance spec ranks the tree each makes: the fewest levels (counting the subtree a
 // re-attaching viewer brings), then a branch carrying the viewer's own layer (a forest per
 // layer, so no branch carries a layer it does not need), then the shallowest down to
-// MAX_DEPTH, the least loaded for its measured upload (its report's bucket, else NOMINAL;
+// MAX_DEPTH, the least loaded for its measured upload (its report's, as capacity.js's `rated`;
 // counting those named in the last PENDING_MS) and the longest since named, so later viewers go
 // round-robin. A branch carries the layer its direct viewer gets; a viewer counts as in-world
 // unless a report says it, or one it serves, watches full screen. A forwarder that is full, or
@@ -98,7 +98,7 @@ export const forwarders = (link, from, spare) => {
 	for (const entry of found) {
 		entry.levels = Math.max(deepest, entry.level + carried);
 		entry.other = entry.branch === layer ? 0 : 1;
-		entry.share = (entry.load + 1) / (entry.up || NOMINAL);
+		entry.share = (entry.load + 1) / rated(entry.up);
 		entry.fits = holds(entry.up, (entry.load + 1) * bits[Math.max(entry.branch, layer)]);
 	}
 	const ranked = spare ? found.filter((entry) => entry.told && !entry.full && entry.fits

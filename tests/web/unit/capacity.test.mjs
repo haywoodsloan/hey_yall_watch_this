@@ -9,9 +9,13 @@ let clock = 1000;
 performance.now = () => clock;
 
 const {
-	CALM_MS, FADE, MAX_CALM_MS, OVER_MS, TOP, forget, holds, meter, page, shed, uploadFor, uploadOf,
+	CALM_MS, FADE, MAX_CALM_MS, NOMINAL, OVER_MS, SAFE, TOP, fine, forget, holds, meter, page, rated,
+	shed, sureFor, uploadFor, uploadOf,
 } = await import('../../../web/js/engine/capacity.js');
-const {LEAVE, TREE_MS, accepting, treeBytes} = await import('../../../web/js/engine/direct.js');
+const {
+	LEAVE, SAID, TAKES, TREE_MS, WORLD_BITS, accepting, demote, dropPeer, treeBytes,
+} = await import('../../../web/js/engine/direct.js');
+const {forwarders} = await import('../../../web/js/engine/joins.js');
 const {links} = await import('../../../web/js/engine/state.js');
 
 const MBIT = 1000000;
@@ -56,17 +60,18 @@ test('everything a page sends is measured as one upload', () => {
 	// The share's viewers all fall behind: the uplink carried what both links sent together.
 	second([share, 3 * MBIT, true], [pass, MBIT]);
 	assert.equal(page.upload, 4 * MBIT);
-	// The page's own share comes first, and the stream it passes on gets what is left.
+	// The page's own share comes first, and the stream it passes on gets what is left within
+	// SAFE of the whole: 4 less the share's 3 as SAFE of themselves.
 	assert.equal(uploadFor(share), 4 * MBIT);
-	assert.equal(uploadFor(pass), MBIT);
+	assert.equal(uploadFor(pass), 4 * MBIT - 3 * MBIT / SAFE);
 	// A voice is never held back, though what it sends counts against the rest.
 	const voice = link('share', 3, {voice: true});
 	second([share, 3 * MBIT], [pass, MBIT], [voice, 0]);
 	second([share, 3 * MBIT], [pass, MBIT], [voice, 200000]);
 	assert.equal(page.upload, 4200000, 'the page was seen to send that much more');
 	assert.equal(uploadFor(voice), 0);
-	assert.equal(uploadFor(share), 4 * MBIT);
-	assert.equal(uploadFor(pass), MBIT);
+	assert.equal(uploadFor(share), 4200000 - 200000 / SAFE);
+	assert.equal(uploadFor(pass), 4200000 - 3200000 / SAFE);
 	assert.ok(!holds(uploadFor(pass), MBIT), 'the passed-on stream no longer fits within SAFE');
 });
 
@@ -75,10 +80,11 @@ test('a forwarder tells its source what the page has left for that stream', () =
 	second([share, 0], [pass, 0]);
 	second([share, 5 * MBIT, true], [pass, 3 * MBIT]);
 	assert.equal(page.upload, 8 * MBIT);
-	// 8 Mbit/s measured, 5 of them the page's own share's: the report says 2 (3, rounded down
-	// to its bucket), not 8, and the forwarder takes no third viewer of 3 Mbit/s.
+	// 8 Mbit/s measured, 5 of them the page's own share's: the report says 1 (1.75, what is
+	// left once the share's 5 are kept within SAFE, rounded down to its bucket), not 8, and the
+	// forwarder takes no third viewer of 3 Mbit/s.
 	const flags = treeBytes(pass)[4 + 9];
-	assert.equal(uploadOf(flags), 2 * MBIT);
+	assert.equal(uploadOf(flags), MBIT);
 	assert.equal(accepting(pass), false);
 });
 
@@ -111,17 +117,22 @@ test('a measure nothing confirms lifts, and waits longer once it proved right', 
 	// Calm: the viewers keep up at a lower rate, and the measure stays for CALM_MS.
 	for (let at = 0; at < CALM_MS - TREE_MS; at += TREE_MS) second([share, 2 * MBIT]);
 	assert.equal(page.upload, 4 * MBIT);
-	for (let i = 0; i < 30; i++) second([share, 2 * MBIT]);
-	assert.ok(page.upload > 8 * MBIT && page.upload < 12 * MBIT, `lifted to ${page.upload}`);
+	for (let i = 0; i < 10; i++) second([share, 2 * MBIT]);
+	assert.ok(page.upload > 5 * MBIT && page.upload < 6 * MBIT, `lifted to ${page.upload}`);
+	// No further than one more copy past what it carried: a viewer more, not a guess.
+	const ceiling = (4 * MBIT + WORLD_BITS) / SAFE;
+	for (let i = 0; i < 20; i++) second([share, 2 * MBIT]);
+	assert.equal(page.upload, ceiling);
 	// Tried again and found wanting: back to what it carries, and twice the wait.
 	second([share, 4 * MBIT, true]);
 	assert.equal(page.upload, 4 * MBIT);
 	assert.equal(page.calm, CALM_MS * 2);
 	for (let at = 0; at < CALM_MS * 2 - TREE_MS; at += TREE_MS) second([share, 2 * MBIT]);
 	assert.equal(page.upload, 4 * MBIT);
-	// Left alone long enough it reaches the top and stays there.
+	// Left alone long enough it reaches that ceiling again and stays there.
 	for (let i = 0; i < 600; i++) second([share, 2 * MBIT]);
-	assert.equal(page.upload, TOP);
+	assert.equal(page.upload, ceiling);
+	assert.ok(page.upload < TOP);
 	assert.ok(page.calm <= MAX_CALM_MS);
 });
 
@@ -152,4 +163,112 @@ test('an overloaded page lets go of one passed-on viewer at a time, never its ow
 	tend();
 	assert.equal(left()[0], 2, 'the share keeps its own viewers');
 	assert.equal(left()[1] + left()[2], 2);
+});
+
+test('the spare is a fifth of the whole upload, however many streams share it', () => {
+	const pass = link('watch', 1), other = link('watch', 2, {out: 6 * MBIT});
+	page.upload = 20 * MBIT;
+	assert.equal(uploadFor(pass), 12.5 * MBIT);
+	// 10 more and the other's 6 are SAFE of 20; a little more is not.
+	assert.ok(holds(uploadFor(pass), 10 * MBIT));
+	assert.ok(!holds(uploadFor(pass), 10.1 * MBIT));
+	links.delete(other.id);
+	assert.equal(uploadFor(pass), 20 * MBIT, 'alone, the stream has the whole upload');
+});
+
+test('a viewer let go stops counting at once, and the window that held it raises nothing', () => {
+	const pass = link('watch', 2), other = link('watch', 1);
+	page.upload = 20 * MBIT;
+	second([pass, 0], [other, 0]);
+	second([pass, 6 * MBIT], [other, MBIT]);
+	assert.equal(pass.out, 6 * MBIT);
+	assert.equal(uploadFor(other), 20 * MBIT - 6 * MBIT / SAFE);
+	clock += 10;
+	const [gone] = pass.peers.keys();
+	dropPeer(pass, gone);
+	assert.equal(pass.out, 3 * MBIT, 'one copy of two leaves with the viewer');
+	assert.equal(uploadFor(other), 20 * MBIT - 3 * MBIT / SAFE, 'and the page\'s other links see it');
+	// The window covering the drop still drained that viewer's bytes: it is not believed.
+	second([pass, 6 * MBIT], [other, MBIT]);
+	assert.equal(pass.out, 3 * MBIT);
+	assert.ok(pass.outBits > 5 * MBIT, 'what the link drained is still said as it was');
+	// The window after follows the rate again.
+	second([pass, 4 * MBIT], [other, MBIT]);
+	assert.equal(pass.out, 4 * MBIT);
+});
+
+test('a demoted viewer leaves the count once, not again when its channel closes', () => {
+	const pass = link('watch', 2, {refused: new Map(), outbox: []});
+	second([pass, 0]);
+	second([pass, 6 * MBIT]);
+	const [peer] = pass.peers.values();
+	clock += 10;
+	demote(pass, peer);
+	assert.equal(pass.out, 3 * MBIT);
+	dropPeer(pass, peer.id);
+	assert.equal(pass.out, 3 * MBIT, 'a closed viewer was already taken out');
+	// A link that measured nothing yet has nothing to take out.
+	const fresh = link('watch', 2);
+	dropPeer(fresh, [...fresh.peers.keys()][0]);
+	assert.equal(fresh.out, undefined);
+});
+
+test('a lift stops one copy past what the uplink has proven, and never lowers a measure', () => {
+	const pass = link('watch', 1);
+	second([pass, 0]);
+	second([pass, 5 * MBIT, true]);
+	assert.equal(page.upload, 5 * MBIT);
+	assert.equal(page.held, 5 * MBIT);
+	// Calm: it passes on 3 Mbit/s a viewer, so the measure lifts to what holds 5 and 3 more.
+	for (let i = 0; i < 200; i++) second([pass, 3 * MBIT]);
+	assert.equal(page.upload, 10 * MBIT);
+	assert.equal(sureFor(pass), 5 * MBIT, 'what was proven, without the lift');
+	assert.equal(uploadFor(pass), 10 * MBIT);
+	// Once more was carried, the ceiling rises with it.
+	page.held = 8 * MBIT;
+	for (let i = 0; i < 60; i++) second([pass, 3 * MBIT]);
+	assert.equal(page.upload, 13.75 * MBIT);
+	// A measure past the ceiling stays.
+	page.upload = 20 * MBIT;
+	second([pass, 3 * MBIT]);
+	assert.equal(page.upload, 20 * MBIT);
+});
+
+test('what is sure leaves out the lift, and is 0 unmeasured', () => {
+	const pass = link('watch', 1), other = link('watch', 1, {out: 4 * MBIT});
+	assert.equal(sureFor(pass), 0);
+	page.upload = 12 * MBIT;
+	page.held = 12 * MBIT;
+	assert.equal(sureFor(pass), uploadFor(pass), 'nothing lifted: the measure is sure');
+	assert.equal(sureFor(pass), 12 * MBIT - 4 * MBIT / SAFE);
+	page.held = 9 * MBIT;
+	assert.equal(sureFor(pass), 9 * MBIT - 4 * MBIT / SAFE);
+	page.held = 0;
+	assert.equal(sureFor(pass), 1, 'never 0 once measured');
+	assert.equal(sureFor(link('share', 1, {voice: true})), 0, 'a voice is never weighed');
+	links.delete(other.id);
+});
+
+test('a measured uplink never ranks above an unmeasured one', () => {
+	assert.equal(rated(0), NOMINAL);
+	assert.equal(rated(5 * MBIT), 5 * MBIT);
+	assert.equal(rated(63 * MBIT), NOMINAL);
+	// A sharer's direct viewers, alike but for the upload their reports say.
+	const rank = (uploads, last) => {
+		links.clear();
+		const share = link('share', 0, {named: new Map(), namings: 1});
+		const made = uploads.map((up) => {
+			const id = ids++;
+			share.peers.set(id, {id, open: true, behindAt: -Infinity, since: clock, want: 0,
+				tree: [[id, 0, 0, TAKES, SAID, 0, 0, 0, 0, fine(up)]],
+				dc: {bufferedAmount: 0, readyState: 'open', send() {}, close() {}}});
+			return id;
+		});
+		// The one named last is where round-robin would not go next.
+		share.named.set(made[last], {viewers: new Map(), order: 1});
+		return forwarders(share, 999, false).map((id) => made.indexOf(id));
+	};
+	assert.deepEqual(rank([63 * MBIT, 0], 0), [1, 0], 'equals: the one named longer ago first');
+	assert.deepEqual(rank([0, 63 * MBIT], 0), [1, 0]);
+	assert.deepEqual(rank([0, 5 * MBIT], 0), [0, 1], 'a weak uplink after, whatever the order');
 });
