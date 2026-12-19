@@ -40,7 +40,7 @@ const {links} = await import('../../../web/js/engine/state.js');
 const codecs = await import('../../../web/js/engine/codecs.js');
 
 const {
-	BALANCE, BUSY, DIRECT_MOVE, FAN_OUT, MOVABLE, MOVES, OWN_FULL, SAID, STEPPED, TAKES, TOLD, WEAK,
+	BALANCE, BUSY, DIRECT_MOVE, ELSE, FAN_OUT, MOVABLE, MOVES, OWN_FULL, SAID, STEPPED, TAKES, TOLD, WEAK,
 } = direct;
 const {AV1, H264, HEVC, STRONG_CODECS, codecBit, naturalRung, pickTarget} = codecs;
 export {AV1, H264, HEVC};
@@ -169,7 +169,8 @@ const entries = (room, viewer, parent) => {
 		| (viewer.wants ? OWN_FULL : 0) | MOVABLE | DIRECT_MOVE | (late(viewer) ? WEAK : 0);
 	const caps = offers(room, viewer) ? viewer.caps : null, enc = caps ? caps.enc : {};
 	const more = viewer.old ? (wantsPlain(viewer) && parent ? TOLD : 0)
-		: SAID | (viewer.makes ? BUSY : 0) | (viewer.stepped ? STEPPED : 0);
+		: SAID | (viewer.makes ? BUSY : 0) | (viewer.stepped ? STEPPED : 0)
+			| (viewer.elsewhere ? ELSE : 0);
 	const own = [viewer.id, parent, below.length, flags, more,
 		viewer.old ? 0 : viewer.takes | (caps ? caps.dec << 2 : 0), enc[H264] || 0, enc[HEVC] || 0,
 		enc[AV1] || 0, viewer.fineUp || 0];
@@ -227,11 +228,12 @@ export const returns = (room, viewer) => {
 // A viewer joins. `takes`: the strong codecs its browser decodes (AV1 and HEVC unless said;
 // `plain` for neither), which the room's list knows of it; `caps`, what its GPU converts;
 // `wants`, it watches full screen; `leaf`, its bandwidth saver is on; `old`, a page from before
-// wide reports.
+// wide reports; `elsewhere`, its page converts another screen that started first, so its own
+// report sets ELSE (convert.js's `elsewhere`).
 export const join = (room, name, {plain = false, takes = plain ? 0 : AV1 | HEVC, caps = null,
-	wants = true, leaf = false, old = false} = {}) => {
-	const viewer = {id: ids++, name, takes, caps, wants, leaf, old, stepped: false, parent: -1,
-		asked: 0, named: 0, says: 0, got: null, makes: null};
+	wants = true, leaf = false, old = false, elsewhere = false} = {}) => {
+	const viewer = {id: ids++, name, takes, caps, wants, leaf, old, elsewhere, stepped: false,
+		parent: -1, asked: 0, named: 0, says: 0, got: null, makes: null};
 	room.viewers.set(viewer.id, viewer);
 	if (~takes & STRONG_CODECS) room.share.cannot.set(viewer.id, ~takes & STRONG_CODECS);
 	ask(room, viewer);

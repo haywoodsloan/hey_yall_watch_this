@@ -393,3 +393,79 @@ test('in a room already in H.264 a stumbling converter loses its viewers at once
 	const took = until(room, 8, () => P.parent !== G.id || Q.parent !== G.id);
 	assert.ok(took * 1000 < LATE_MS, `rescued after ${took} s\n${picture(room)}`);
 });
+
+test('a viewer that needs H.264 goes to an idle GPU before one busy with another screen', () => {
+	// E's page already converts another sharer's screen (its report says ELSE); G's converts
+	// nothing. Whichever joined first, P starts its conversion on G.
+	for (const order of [['E', 'G'], ['G', 'E']]) {
+		const room = makeRoom();
+		const options = {E: {caps: GPU, elsewhere: true}, G: {caps: GPU}};
+		const made = fill(room, [...order.map((name) => [name, options[name]]), ['B', {}]]);
+		const P = join(room, 'P', plain);
+		run(room, 10);
+		settled(room);
+		assert.equal(P.parent, made.G.id, `${order}\n${picture(room)}`);
+		assert.deepEqual(room.moves, []);
+	}
+	// With only E in the room, it converts both screens.
+	const room = makeRoom();
+	const {E} = fill(room, [['E', {caps: GPU, elsewhere: true}], ['B', {}]]);
+	const P = join(room, 'P', plain);
+	run(room, 10);
+	settled(room);
+	assert.equal(P.parent, E.id, picture(room));
+	assert.equal(served(room).P, 'h264*');
+});
+
+// E converts for P and Q and is `elsewhere` (or not); B and C take AV1; then G, a GPU that
+// converts nothing, joins. `crowded`: G's upload (about 10 Mbit/s) holds one conversion of
+// 6.16 but not two, so it has room for only one of them.
+const busyRoom = ({elsewhere = true, crowded = false} = {}) => {
+	const room = makeRoom();
+	const list = [['E', {caps: GPU, elsewhere}], ['B', {}], ['C', {}], ['P', plain], ['Q', plain]];
+	const made = layout(room, list, {P: 'E', Q: 'E'});
+	run(room, 10);
+	settled(room);
+	assert.deepEqual(room.moves, [], picture(room));
+	made.G = join(room, 'G', {caps: GPU});
+	if (crowded) made.G.fineUp = 135;
+	return {room, ...made};
+};
+
+test('a converter busy with another screen hands its viewers to an idle one, all of them', () => {
+	const {room, E, G, P, Q} = busyRoom();
+	const moved = [];
+	for (let at = 0; at < 40; at++) {
+		second(room);
+		assert.deepEqual(trouble(room), [], `${at} s\n${picture(room)}`);
+		moved.push(room.moves.length);
+	}
+	const shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
+	assert.equal(P.parent, G.id, shown);
+	assert.equal(Q.parent, G.id, shown);
+	assert.equal(E.makes, null, 'E converts nothing for this screen any more');
+	assert.deepEqual(room.moves.filter(([name]) => name === 'P' || name === 'Q').sort(),
+		[['P', 'G'], ['Q', 'G']], shown);
+	assert.ok(moved.every((count, at) => !at || count - moved[at - 1] <= 1), 'one move a turn');
+	assert.equal(room.flips, 0);
+	settled(room);
+});
+
+test('a busy converter keeps its viewers where the idle one has room for only one of them', () => {
+	const {room, E, P, Q} = busyRoom({crowded: true});
+	run(room, 40);
+	const shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
+	assert.equal(P.parent, E.id, shown);
+	assert.equal(Q.parent, E.id, shown);
+	assert.deepEqual(room.moves.filter(([name]) => name === 'P' || name === 'Q'), [], shown);
+	settled(room);
+});
+
+test('a converter that is not busy elsewhere never gives its viewers away so', () => {
+	const {room, E, P, Q} = busyRoom({elsewhere: false});
+	run(room, 40);
+	const shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
+	assert.equal(P.parent, E.id, shown);
+	assert.equal(Q.parent, E.id, shown);
+	settled(room);
+});

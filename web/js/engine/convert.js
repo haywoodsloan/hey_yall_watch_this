@@ -186,6 +186,18 @@ export const offers = (link, now = performance.now()) => {
 	for (const other of links.values()) if (other !== link && other.conv) others++;
 	return others < most ? caps : null;
 };
+// Whether a conversion of this watch's stream would come second on its page (its report's
+// ELSE, direct.js): another of the page's links converts, and this one does not, or started
+// later. Of two conversions on one page only the later one's says so, so the planner of that
+// stream (cover.js) can tell a GPU busy with another screen from an idle one.
+export const elsewhere = (link) => {
+	for (const other of links.values()) {
+		if (other !== link && other.conv && (!link.conv || other.conv.gen < link.conv.gen)) {
+			return true;
+		}
+	}
+	return false;
+};
 // Whether `peer` needs this watch's full layer converted: its request is for a plain codec,
 // and does not say it takes the family the layer is in (watch.js's `fullVideo`).
 export const needs = (link, peer) => wantsPlain(peer)

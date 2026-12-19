@@ -80,7 +80,7 @@ const state = await import('../../../web/js/engine/state.js');
 const {resetForms, setPlainOnly} = await import('../../../web/js/engine/watch.js');
 
 const {
-	BALANCE, BUSY, MOVABLE, MOVES, SAID, STEPPED, TAKES, TOLD, TREE, TREE_ENTRY,
+	BALANCE, BUSY, ELSE, MOVABLE, MOVES, SAID, STEPPED, TAKES, TOLD, TREE, TREE_ENTRY,
 	TREE_WIDE, WIDE_ENTRY,
 } = direct;
 const {CONVERTED, HOLD_MS} = convert;
@@ -271,6 +271,43 @@ test('a wide report says what a viewer takes and converts, and reads back the sa
 	assert.equal(busy[5] & STRONG_CODECS, 0, 'at a plain form it takes no strong codec');
 	assert.equal(direct.entryCaps(busy), null, 'and offers nothing');
 	link.conv = null;
+});
+
+test('of a page\'s conversions only the later one is elsewhere, and any other link is', () => {
+	const one = watch(), two = watch(), idle = watch();
+	assert.deepEqual([one, two, idle].map(convert.elsewhere), [false, false, false],
+		'a page that converts nothing');
+	one.conv = {gen: 4};
+	assert.deepEqual([one, two, idle].map(convert.elsewhere), [false, true, true],
+		'one conversion: every other link would come second to it');
+	two.conv = {gen: 7};
+	assert.deepEqual([one, two, idle].map(convert.elsewhere), [false, true, true],
+		'two: only the one that started later, and a link that converts nothing');
+	one.conv = {gen: 9};
+	assert.deepEqual([one, two].map(convert.elsewhere), [true, false], 'by when each started');
+	one.conv = two.conv = null;
+});
+
+test('a watch\'s own entry says ELSE when its page converts another stream first', () => {
+	const link = watch(), other = watch(), said = viewer(link);
+	said.tree = [[said.id, 0, 0, TAKES | MOVABLE, SAID, 0, 0, 0, 0, 0]];
+	const source = {id: 77, caps: BALANCE | MOVES | CONVERTS};
+	const read = () => direct.readTree(source, direct.treeBytes(link));
+	assert.equal(read()[0][4], SAID);
+	other.conv = {gen: 1};
+	const [own, kid] = read();
+	assert.equal(own[4], SAID | ELSE, 'kept as read');
+	assert.equal(kid[4], SAID, 'only its own entry');
+	// A bit nobody knows yet is lost on the way, written or read.
+	said.tree[0][4] = SAID | 64;
+	const bytes = direct.treeBytes(link);
+	assert.equal(bytes[4 + WIDE_ENTRY + 10], SAID, 'not passed on');
+	bytes[4 + WIDE_ENTRY + 10] |= 64;
+	bytes[4 + 10] |= 64;
+	const [mine, theirs] = direct.readTree(source, bytes);
+	assert.equal(mine[4], SAID | ELSE);
+	assert.equal(theirs[4], SAID, 'not read');
+	other.conv = null;
 });
 
 test('a wide report is only read from a viewer that was offered one, and a narrow one stays', () => {

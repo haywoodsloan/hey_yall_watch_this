@@ -824,7 +824,9 @@ whose computer converts the layer for it, and the share stays as it is.
   (so never with the bandwidth saver on, which is the way to opt out), decodes the stream at
   form 1, is not reached late, has not lately failed to keep up, and fewer than two other
   watches of the page convert: a page converts up to two streams at a time (`MAX_CONVERTS`), so
-  a viewer in two sharers' trees may convert for both. After one of two conversions could not
+  a viewer in two sharers' trees may convert for both. Each screen is planned by its own
+  sharer's page, which learns that a converter's GPU is already busy with another screen only
+  from its report (`ELSE`, below). After one of two conversions could not
   keep up, the other carries on and the page converts only one stream for a while
   (`pairBroken`, waiting as a broken converter does, below): a GPU that could not carry two is
   not asked to again at once. The converter's encoder is configured with
@@ -906,8 +908,13 @@ whose computer converts the layer for it, and the share stays as it is.
   report (`TREE_WIDE`, 16 bytes an entry: the narrow entry and six more): whose word the entry
   is (`SAID` the viewer's own, `TOLD` its source's for a viewer on an older page: what its
   request said), whether it converts now (`BUSY`) or needs pictures it may skip (`STEPPED`),
-  the strong codecs it takes and those its GPU decodes, the three rung masks, and its upload in
-  finer steps than the narrow entry's bucket (`fine` in `capacity.js`). A wide report from a
+  whether its page converts another stream that a conversion of this one would come second to
+  (`ELSE`, `elsewhere` in `convert.js`: of two conversions on one page only the later one's
+  report says so, and a watch that converts nothing says so while another of its page's
+  watches does), the strong codecs it takes and those its GPU decodes, the three rung masks,
+  and its upload in finer steps than the narrow entry's bucket (`fine` in `capacity.js`). A
+  page strips the `more` bits it does not know (`MORE_BITS`), reading and passing on, so an
+  older page never forwards `ELSE`. A wide report from a
   viewer that was not offered one sends it to the relay like any malformed message. The
   sharer's page also knows from the roster whose browser plays neither AV1 nor HEVC (`no_av1`,
   `no_hevc`, as `link.cannot`), for a viewer that has not reported yet.
@@ -918,10 +925,11 @@ whose computer converts the layer for it, and the share stays as it is.
   covers it (`coverJoin`): under a viewer already fed a conversion it takes, or under a
   converter that gets the stream as sent; the best place keeps no viewer that takes the
   stream as sent in a conversion on its account, leaves a running conversion as it is, brings
-  a strong codec where the viewer takes one, starts no new conversion, and is shallow and
-  lightly loaded. Never the source the reports still list the asking viewer under: it left
-  that one to ask (a converter whose bandwidth saver just went on still reads as one for a
-  second), and a viewer named only the source it left would go to the relay past a free slot
+  a strong codec where the viewer takes one, starts no new conversion, starts none on a GPU
+  busy with another screen (`second`: an idle GPU first, though where the busy one is the only
+  one it still converts both), and is shallow and lightly loaded. Never the source the reports
+  still list the asking viewer under: it left that one to ask (a converter whose bandwidth
+  saver just went on still reads as one for a second), and a viewer named only the source it left would go to the relay past a free slot
   of the sharer's. Each second `planCover` decides whether the room is covered and moves one
   viewer at most: a viewer left open goes to a place that covers it (ahead of every other
   planned move, one a second); where none has room, a converter kept from the stream as sent
@@ -932,7 +940,12 @@ whose computer converts the layer for it, and the share stays as it is.
   where a conversion brings it one. A viewer that needs another codec and is covered only
   through one that takes the stream as sent (which then gets the conversion on its account)
   moves to a place out from under that one, never to another place still under it, or a place
-  is made for it. Every other planned move (overload, rescue, seat, surplus,
+  is made for it. A converter whose conversion of this stream is its page's second (`BUSY` and
+  `ELSE`) gives the viewers it converts for to a converter that is not busy elsewhere, one at a
+  time, but only to a place with room and upload for all of them (`coverPlaces`' count), so
+  its conversion really ends and the room never keeps three conversions where it had two. Only
+  the later conversion's report says `ELSE`, so only its tree moves, and two sharers' planners
+  never both give theirs away. Every other planned move (overload, rescue, seat, surplus,
   relief, undo, layer, promotion, peak, lift) is checked against the same reading (`veto`): none may leave a viewer
   without a codec it takes, put one that takes the stream as sent into a conversion, take one
   from a strong codec to H.264, change what a running conversion makes, or set an idle

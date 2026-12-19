@@ -70,10 +70,12 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   (`convertChunk`), never from the pictures its page shows: those wait for their time to play,
   and a hidden page shows none. The whole room in H.264 stays the fallback: `link.absorb` only
   ever keeps plain requests from the worker while `planCover` says every viewer is covered.
-  A planned move goes through `veto`. Reports and requests grew by bytes and bits only a page
-  offering `CONVERTS` is sent, so an older page and the relay see what they always did. Play a
-  change to the planning through `tests/web/unit/room-sim.mjs` (`cover.test.mjs`) before a
-  browser: the browser tests have no GPU and convert in software (`__hywtMediaConvert`).
+  A planned move goes through `veto`. The planner tells an idle GPU from one busy with another
+  screen only by `ELSE` in the report, which `elsewhere` in `convert.js` owns. Reports and
+  requests grew by bytes and bits only a page offering `CONVERTS` is sent, so an older page and
+  the relay see what they always did. Play a change to the planning through
+  `tests/web/unit/room-sim.mjs` (`cover.test.mjs`) before a browser: the browser tests have no
+  GPU and convert in software (`__hywtMediaConvert`).
 - **Seats.** The sharer's seats go by merit (`engine/seats.js`). It may serve `MAX_DIRECT + 1`
   only while a swap seat resolves, and `bounce` ends that within `SWAP_MS` and keeps it from
   happening again for `SWAP_REST_MS`: nothing else may take a viewer past `MAX_DIRECT`. A

@@ -11,8 +11,8 @@ import {
 } from './capacity.js';
 import {AV1, H264, HEVC, STRONG_CODECS} from './codecs.js';
 import {
-	CONVERTED, absorbs, convertBits, convertTick, converted, needs, offers, probe, stopConvert,
-	wantsPlain,
+	CONVERTED, absorbs, convertBits, convertTick, converted, elsewhere, needs, offers, probe,
+	stopConvert, wantsPlain,
 } from './convert.js';
 import {planCover, strongOf} from './cover.js';
 import {route} from './joins.js';
@@ -62,7 +62,8 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // six more bytes. `more`: SAID, the entry is the viewer's own word (it sends wide reports);
 // TOLD, its source's word instead, for a viewer that sends none: what its request for a plain
 // codec said it takes; BUSY, it converts now (convert.js); STEPPED, it takes the layer only
-// with pictures it may skip (watch.js's `steppedNeed`). `codecs`: in its low two bits the strong
+// with pictures it may skip (watch.js's `steppedNeed`); ELSE, its page converts another
+// stream that a conversion of this one comes second to (convert.js's `elsewhere`). `codecs`: in its low two bits the strong
 // codecs it takes the full layer in now (codecs.js's family bits, watch.js's `takesNow`: with
 // neither it takes the layer only in H.264), and in the next two those its GPU decodes for
 // converting. Then the rungs its GPU would encode this stream at in H.264, in HEVC, and in AV1
@@ -71,7 +72,7 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // unmeasured. A stored entry is [id, parent, children, flags, more, codecs, plain, hevc, av1,
 // rate], the last six 0 from a TREE report.
 export const TREE_WIDE = 14, WIDE_ENTRY = 16, TOLD = 1, BUSY = 2, STEPPED = 4, SAID = 8;
-export const MORE_BITS = TOLD | BUSY | STEPPED | SAID;
+export const ELSE = 16, MORE_BITS = TOLD | BUSY | STEPPED | SAID | ELSE;
 // A stored entry's converter capabilities, as codecs.js's `pickTarget` reads them, or null.
 export const entryCaps = (entry) => {
 	const dec = ((entry[5] || 0) >> 2) & STRONG_CODECS;
@@ -406,7 +407,8 @@ export const treeBytes = (link) => {
 		| DIRECT_MOVE | bucket(uploadFor(link)) << UPLOAD | (lagging(link) ? WEAK : 0);
 	const bits = (link.caps & BALANCE ? BALANCE_BITS : TAKES)
 		| (link.caps & MOVES ? DIRECT_MOVE : 0);
-	const more = SAID | (link.conv ? BUSY : 0) | (steppedNeed(link) ? STEPPED : 0);
+	const more = SAID | (link.conv ? BUSY : 0) | (steppedNeed(link) ? STEPPED : 0)
+		| (elsewhere(link) ? ELSE : 0);
 	const caps = offers(link, now), enc = caps ? caps.enc : {};
 	const entries = [[0, 0, link.peers.size, own, more,
 		takesNow(link) | (caps ? caps.dec << 2 : 0), enc[H264] || 0, enc[HEVC] || 0,
