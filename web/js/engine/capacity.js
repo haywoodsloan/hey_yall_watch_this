@@ -18,9 +18,10 @@ export const rated = (upload) => (upload ? Math.min(upload, NOMINAL) : NOMINAL);
 // One uplink carries everything a page sends, its own shares and each stream it passes on, so
 // its upload is measured once, for the page (the game measured each link by itself, having
 // one stream): `upload` in bits a second, 0 until measured; `held`, the most the page was
-// seen to send. A measure nothing has confirmed for `calm` ms lifts (`lift`).
+// seen to send. A measure nothing has confirmed for `calm` ms lifts (`lift`); `failedAt`, when
+// a limited window last came while it lifted (`shed`).
 export const page = {upload: 0, held: 0, limitedAt: -Infinity, fadedAt: -Infinity, liftedAt: 0,
-	lifting: false, calm: 0, shedAt: -Infinity};
+	lifting: false, calm: 0, shedAt: -Infinity, failedAt: -Infinity};
 // A limited window fades what was held before by FADE, so an uplink that got worse is believed
 // within seconds. A link's need, as the page's other links see it, is its highest rate
 // lately, fading OUT_FADE a window; a viewer let go takes its copy out of that at once
@@ -34,7 +35,8 @@ export const CALM_MS = 30000, MAX_CALM_MS = 480000;
 page.calm = CALM_MS;
 // Starts the page's measure over, as a new page would.
 export const forget = () => Object.assign(page, {upload: 0, held: 0, limitedAt: -Infinity,
-	fadedAt: -Infinity, liftedAt: 0, lifting: false, calm: CALM_MS, shedAt: -Infinity});
+	fadedAt: -Infinity, liftedAt: 0, lifting: false, calm: CALM_MS, shedAt: -Infinity,
+	failedAt: -Infinity});
 // What the page's links drained in their last windows, together.
 const sending = () => {
 	let sum = 0;
@@ -93,7 +95,9 @@ export const eased = (link, served) => {
 // links drained together, or what is still held of the most they ever did if that is more; a
 // later window draining more raises it. Never limited, it stays 0 (unmeasured), so only an
 // uplink that could not keep up is ever weighed as weak. A window in which a viewer was let go
-// (`eased`) leaves the link's `out` as it was: it still holds the bytes of the viewer gone.
+// (`eased`) leaves the link's `out` as it was: it still holds the bytes of the viewer gone. A
+// limited window while the measure lifted is a tried copy that proved one too many
+// (`failedAt`, which `shed` acts on at once).
 export const meter = (link) => {
 	if (!link.peers) return;
 	const now = performance.now(), last = link.meter;
@@ -122,7 +126,10 @@ export const meter = (link) => {
 			page.fadedAt = now;
 		}
 		page.held = Math.max(page.held, total);
-		if (page.lifting) page.calm = Math.min(page.calm * 2, MAX_CALM_MS);
+		if (page.lifting) {
+			page.calm = Math.min(page.calm * 2, MAX_CALM_MS);
+			page.failedAt = now;
+		}
 		page.lifting = false;
 		page.upload = page.held;
 		page.limitedAt = now;
@@ -184,6 +191,10 @@ export const sharerBits = (link, bits) => {
 // lower the room's total upload by TOTAL_STEP bits a second or TOTAL_SHARE of it, or its
 // busiest uplink's share of its capacity by SHARE_STEP.
 export const OVER_MS = 5000, TOTAL_STEP = 1000000, TOTAL_SHARE = 0.1, SHARE_STEP = 0.1;
+// A viewer a page took within TRIAL_MS before a limited window that came while its measure
+// lifted is the copy that was being tried (`ceiling` lets `holds` pass one viewer more): `shed`
+// lets it go at once.
+export const TRIAL_MS = 15000;
 // Each uploader's bits a second (`up`: the sharer, 0, counting its connecting viewers; a
 // forwarder its viewers and those named to it lately), the room's `total`, and each one's
 // `weight`, NOMINAL over its measure as `rated` (its report's, for a forwarder), so bits x weight
@@ -326,7 +337,10 @@ export const liftMove = (given) => {
 // when it leaves (LEAVE, then its channel closes): it re-attaches through the sharer, which
 // places it by the objective, a level deeper only where the shallower places are past SAFE.
 // Another may go OVER_MS later, from whichever of the page's links is then still over: one
-// viewer at a time for the whole page, which then sees what that freed.
+// viewer at a time for the whole page, which then sees what that freed. Within OVER_MS of a
+// limited window that came while the measure lifted (`failedAt`), a link over that serves a
+// viewer it took within TRIAL_MS lets the newest such go without waiting: that is the copy
+// the lift was trying, and every viewer of the page is late while it stays.
 export const shed = (link) => {
 	if (link.role !== 'watch') return;
 	const open = serving(link), now = performance.now();
@@ -335,10 +349,15 @@ export const shed = (link) => {
 		return;
 	}
 	link.shedSince = link.shedSince || now;
-	if (now - link.shedSince < OVER_MS || now - page.shedAt < OVER_MS) return;
+	if (now - page.shedAt < OVER_MS) return;
+	const tried = now - page.failedAt < OVER_MS
+		? open.filter((one) => now - one.since < TRIAL_MS) : [];
+	if (!tried.length && now - link.shedSince < OVER_MS) return;
 	const size = (peer) => (peer.tree ? peer.tree.length : 1);
-	const peer = open.reduce((one, other) => (size(other) < size(one)
-		|| (size(other) === size(one) && other.since > one.since) ? other : one));
+	const peer = tried.length
+		? tried.reduce((one, other) => (other.since > one.since ? other : one))
+		: open.reduce((one, other) => (size(other) < size(one)
+			|| (size(other) === size(one) && other.since > one.since) ? other : one));
 	deliver(link, peer, control(LEAVE, 0));
 	dropPeer(link, peer.id, LEAVE_MS);
 	link.shedSince = page.shedAt = now;

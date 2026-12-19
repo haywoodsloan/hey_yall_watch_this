@@ -9,8 +9,8 @@ let clock = 1000;
 performance.now = () => clock;
 
 const {
-	CALM_MS, FADE, MAX_CALM_MS, NOMINAL, OVER_MS, SAFE, TOP, fine, forget, holds, meter, page, rated,
-	shed, sureFor, uploadFor, uploadOf,
+	CALM_MS, FADE, MAX_CALM_MS, NOMINAL, OVER_MS, SAFE, TOP, TRIAL_MS, fine, forget, holds, meter,
+	page, rated, shed, sureFor, uploadFor, uploadOf,
 } = await import('../../../web/js/engine/capacity.js');
 const {
 	LEAVE, SAID, TAKES, TREE_MS, WORLD_BITS, accepting, demote, dropPeer, treeBytes,
@@ -163,6 +163,67 @@ test('an overloaded page lets go of one passed-on viewer at a time, never its ow
 	tend();
 	assert.equal(left()[0], 2, 'the share keeps its own viewers');
 	assert.equal(left()[1] + left()[2], 2);
+});
+
+// Links serving two viewers each, one taken long ago and one `ago` ms before a limited window
+// that comes once the page's measure has lifted (`lifted`) or while it has not. Each link
+// passes on 2.5 Mbit/s a viewer, past what the window measures.
+const trial = (ago, lifted = true, count = 1) => {
+	const made = Array.from({length: count}, () => link('watch', 2));
+	const all = (bits, behind) => made.map((one) => [one, bits, behind]);
+	second(...all(0));
+	second(...all(4 * MBIT / count, true));
+	assert.equal(page.lifting, false);
+	if (lifted) {
+		for (let at = 0; at < CALM_MS + 10 * TREE_MS; at += TREE_MS) {
+			second(...all(2 * MBIT / count));
+		}
+		assert.equal(page.lifting, true, 'calm: the measure lifts');
+	}
+	const [first, newest] = made.map((one) => [...one.peers.values()]).flat()
+		.reduce((pair, peer, at) => (at % 2 ? [pair[0], [...pair[1], peer]]
+			: [[...pair[0], peer], pair[1]]), [[], []]);
+	for (const peer of first) peer.since = clock - 100000;
+	for (const peer of newest) peer.since = clock + TREE_MS - ago;
+	second(...all(5 * MBIT / count, true));
+	return {made, newest};
+};
+
+test('a limited window while the measure lifts sends the tried viewer away at once', () => {
+	const {made: [pass], newest: [tried]} = trial(TREE_MS);
+	assert.equal(page.failedAt, clock);
+	assert.ok(!holds(uploadFor(pass), 2 * 2.5 * MBIT), 'the link is over');
+	shed(pass);
+	assert.deepEqual([...pass.peers.keys()].includes(tried.id), false, 'the new copy goes');
+	assert.equal(pass.peers.size, 1, 'and only it');
+	assert.deepEqual(tried.dc.sent.map((bytes) => bytes[1]), [LEAVE]);
+	assert.equal(page.calm, CALM_MS * 2, 'and the calm still doubles');
+});
+
+test('one taken before the trial waits OVER_MS, as does one on a page that was not lifting', () => {
+	for (const [ago, lifted] of [[TRIAL_MS + TREE_MS, true], [TREE_MS, false]]) {
+		links.clear();
+		forget();
+		const {made: [pass]} = trial(ago, lifted);
+		if (!lifted) assert.equal(page.failedAt, -Infinity, 'nothing was tried');
+		shed(pass);
+		assert.equal(pass.peers.size, 2, `waits (${ago}, ${lifted})`);
+		clock += OVER_MS;
+		shed(pass);
+		assert.equal(pass.peers.size, 1, `then one goes (${ago}, ${lifted})`);
+	}
+});
+
+test('a page lets its tried viewers go one at a time', () => {
+	const {made: [one, two]} = trial(TREE_MS, true, 2);
+	const left = () => one.peers.size + two.peers.size;
+	shed(one);
+	shed(two);
+	assert.equal(left(), 3, 'one viewer for the whole page');
+	clock += OVER_MS - 1;
+	shed(one);
+	shed(two);
+	assert.equal(left(), 3, 'the other tried one waits to see what that freed');
 });
 
 test('the spare is a fifth of the whole upload, however many streams share it', () => {

@@ -412,8 +412,13 @@ browser has not yet said that it stopped.
   twice as long before the next try, up to eight minutes. A lift goes no higher than the most
   the page was seen to send and one more copy of the largest stream it sends a viewer, so the
   uplink takes one viewer more than it has carried, and only once that viewer has gone out
-  without a shortage does the ceiling rise by the next. `sureFor` is a stream's allowance
-  without what a lift added, for a decision that must not rest on a guess. A measure is only
+  without a shortage does the ceiling rise by the next. A viewer that copy proves one too many
+  (a shortage while the measure lifts, `failedAt`) leaves at once: a forwarder over its
+  allowance lets go of the newest viewer it took within 15 seconds before that shortage
+  (`TRIAL_MS`) without waiting the usual five seconds (`OVER_MS`), since every viewer of the
+  page is late while it stays, and the page still lets go of one viewer at a time. `sureFor`
+  is a stream's allowance without what a lift added, for a decision that must not rest on a
+  guess. A measure is only
   ever made of a shortage, and an uplink that never fell short has shown nothing less, so
   where an upload ranks or weighs one forwarder against another it counts for no more than
   10 Mbit/s, what an unmeasured one counts as (`rated`): a measured uplink never ranks above
