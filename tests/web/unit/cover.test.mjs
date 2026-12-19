@@ -378,3 +378,18 @@ test('a converter that stumbles keeps its viewers; one weak for LATE_MS loses th
 	assert.deepEqual(trouble(long.room, false), [], picture(long.room));
 	assert.equal(long.room.share.plan.strong, false, 'H.264 for the whole room');
 });
+
+test('in a room already in H.264 a stumbling converter loses its viewers at once', () => {
+	// Z needs H.264 and nothing covers it (the converter G is full of P and Q, which need it
+	// too and pass the stream to nobody), so the whole room is in H.264. A stumble at G then
+	// costs nobody a codec, and its viewers leave it without waiting LATE_MS.
+	const room = makeRoom();
+	const alone = {plain: true, leaf: true};
+	const {G, P, Q} = layout(room, [['G', {caps: GPU}], ['B', {}], ['C', {}], ['P', alone],
+		['Q', alone], ['Z', plain]], {P: 'G', Q: 'G', Z: 'B'});
+	run(room, 15);
+	assert.equal(room.share.plan.strong, false, picture(room));
+	G.weakUntil = sim.clock + 8000;
+	const took = until(room, 8, () => P.parent !== G.id || Q.parent !== G.id);
+	assert.ok(took * 1000 < LATE_MS, `rescued after ${took} s\n${picture(room)}`);
+});

@@ -167,6 +167,11 @@ const worsens = (share) => (node, target) => {
 	return then > open || (then === open && less > off) || next.downs > 0 || next.fresh
 		|| (next.got === H264 && node.fed !== H264 && !node.open);
 };
+// Whether `node` under `target` would be covered only through a viewer that takes the stream as
+// sent and is fed a conversion, which it would then keep there: what `late` undoes, so a move
+// that is not needed never makes it.
+const pins = (share) => (node, target) => !!target && !(node.fit & share.codec) && !!target.by
+	&& !!(target.fit & share.codec);
 // What a viewer is sent a second: its branch's layer, at its conversion's bits where it gets one.
 const linkBits = ({bits, sent}, node) => (!branchNeeds(node.branch) ? bits[0]
 	: sent && node.by ? node.pbits : bits[1]);
@@ -299,8 +304,10 @@ const fitMove = (room, tried) => {
 // {node, target, invite}), `veto` for the other planned moves, `late` (a move for when no other
 // is due: a viewer that would be left without a codec it takes if its branch took the full
 // layer; one that keeps a viewer that takes the stream as sent in a conversion, to a place out
-// from under that viewer, or a place made for it; one in H.264 that a place would bring a strong codec; then `fitMove`), and `covered`
-// (the ids of those that do not take the stream as sent and have it from a converter).
+// from under that viewer, or a place made for it; one in H.264 that a place would bring a
+// strong codec; then `fitMove`), `pins` (whether a viewer under a place would keep that place's
+// viewer in a conversion, for the calm moves), and `covered` (the ids of those that do not take
+// the stream as sent and have it from a converter).
 // A share with no strong codec has nothing to cover and nothing is absorbed.
 export const planCover = (room) => {
 	const {link, nodes, branches, seen, moved, now} = room;
@@ -308,7 +315,7 @@ export const planCover = (room) => {
 	if (!strongPlan(link, now)) {
 		link.needAt = null;
 		link.looseAt = 0;
-		return {absorb: false, move: null, veto: null, late: () => null, covered: []};
+		return {absorb: false, move: null, veto: null, pins: null, late: () => null, covered: []};
 	}
 	const share = room.share = shareOf(link, now), {codec} = share;
 	const list = model(nodes, share);
@@ -405,7 +412,7 @@ export const planCover = (room) => {
 		}
 		return send(fitMove(room, tried));
 	};
-	return {absorb, move, veto: worsens(share), late,
+	return {absorb, move, veto: worsens(share), pins: pins(share), late,
 		covered: list.filter((node) => !(node.fit & codec) && !node.open).map((node) => node.id)};
 };
 // Where the sharer first sends a joiner (or a viewer re-attaching) that does not take the

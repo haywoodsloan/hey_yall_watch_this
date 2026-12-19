@@ -86,8 +86,8 @@ export const weak = (peer, now) => !!peer.slow || now - (peer.behindAt || -Infin
 // moved viewer stays STAY_MS (capacity.js's OVER_MS and steps say when a move is due).
 export const SETTLE_MS = 3000, MOVE_GAP_MS = 5000, STAY_MS = 30000;
 // For BACK_MS after a planned move took a viewer from a source (`link.cameFrom`), no calm move (a
-// peak move, a lift, or a late cover move) puts it back under that source: two such moves would
-// otherwise trade one viewer back and forth for ever.
+// peak move, a lift, or a late cover move) puts it back under that source while that source is
+// still where it was: two such moves would otherwise trade one viewer back and forth for ever.
 export const BACK_MS = 300000;
 // The most the world layer sends a second with its sound (its 1280x720 picture's bits,
 // ladder.js's `worldBits`), and the sound's, as the sharer's worker sends them.
@@ -565,8 +565,11 @@ export const claim = (link, id, viewer, now) => {
 // has chunks of its own, none while any viewer's full-screen choice changed in the last
 // SETTLE_MS; else a layer move (`layerMove`), a promotion to a free seat (`promoteMove`), an idle
 // seat-holder making way for a forwarder (`swapMove`), a peak move (`peakMove`), a lift
-// (`liftMove`) or a late cover move (cover.js's `late`), in that order. Those last three never
-// put a viewer back under the source a planned move took it from within BACK_MS (`cameFrom`).
+// (`liftMove`) or a late cover move (cover.js's `late`), in that order. A layer move, a peak
+// move, and a lift never put a viewer that does not take the stream as sent under one that does
+// and is fed a conversion (cover.js's `pins`: the late cover move would only take it out again),
+// and the last three never put a viewer back under the source a planned move took it from within
+// BACK_MS, unless that source has itself moved since (`cameFrom`).
 // A move with a `kind` is noted (seats.js's `noted`), so a viewer moved off a seat is not
 // promoted straight back. The sharer sends the viewer `forward` via its new source then its
 // current one, which keeps that pair signaling; via its current one alone to mean the sharer (a
@@ -644,14 +647,17 @@ export const balance = (link) => {
 	// A change still settling may bring a better move, which another move first could block.
 	const settling = layers && [...seen.values()].some((last) => now - last.at < SETTLE_MS);
 	Object.assign(room, loads(room));
-	// The calm moves' room: a place the viewer was taken from within BACK_MS counts as vetoed, so
-	// they go on to their next choice.
+	// The calm moves' rooms: a place where the viewer would keep its new source in a conversion
+	// (`pins`) counts as vetoed for a layer move, a peak move, and a lift (`kept`), and so does
+	// the place a planned move took the viewer from within BACK_MS, while that source is still
+	// under the one it was under then, for the last two (`calm`); they go on to their next choice.
 	const back = (node, target) => {
-		const came = cameFrom.get(node.id);
-		return !!came && came.from === (target ? target.id : 0);
+		const came = cameFrom.get(node.id), to = target ? target.id : 0;
+		return !!came && came.from === to && (!to || (parents.get(to) || 0) === came.above);
 	};
-	const calm = {...room, veto: (node, target) => !!(room.veto && room.veto(node, target))
-		|| back(node, target)};
+	const kept = {...room, veto: (node, target) => !!(room.veto && room.veto(node, target))
+		|| !!(cover.pins && cover.pins(node, target))};
+	const calm = {...room, veto: (node, target) => kept.veto(node, target) || back(node, target)};
 	const late = () => {
 		const found = cover.late();
 		return found && !back(found.node, found.target) ? found : null;
@@ -659,7 +665,7 @@ export const balance = (link) => {
 	const best = gap ? seatSurplus(room) || surplusMove(room)
 		: (over ? overloadMove(room) : null) || rescueMove(room) || seatSurplus(room)
 			|| surplusMove(room) || reliefMove(room) || undoMove(room)
-			|| (settling ? null : (layers ? layerMove(room) : null) || promoteMove(room)
+			|| (settling ? null : (layers ? layerMove(kept) : null) || promoteMove(room)
 				|| swapMove(room) || peakMove(calm) || liftMove(calm) || late());
 	if (best) {
 		issue(room, best);
@@ -705,9 +711,12 @@ export const survey = (link, now) => {
 // Sends a planned move: the viewer hears `forward` via its new source then its current one, via
 // its current one alone to mean the sharer, or, a direct viewer, via its new source alone. One
 // the sharer `invite`s is taken when it asks, up to MAX_DIRECT (`asked`). Where it took the
-// viewer from is kept for BACK_MS (`cameFrom`: its old source's id, 0 for the sharer).
-const issue = ({link, moved, now}, {node, target, invite}) => {
-	(link.cameFrom || (link.cameFrom = new Map())).set(node.id, {from: node.parent || 0, at: now});
+// viewer from is kept for BACK_MS (`cameFrom`: its old source's id, 0 for the sharer, and the
+// id of the one that source was under, `above`).
+const issue = ({link, moved, now, parents}, {node, target, invite}) => {
+	const from = node.parent || 0;
+	(link.cameFrom || (link.cameFrom = new Map())).set(node.id,
+		{from, above: (from && parents.get(from)) || 0, at: now});
 	if (target) claim(link, target.id, node.id, now);
 	else if (invite) (link.invited || (link.invited = new Map())).set(node.id, now + PENDING_MS);
 	link.movedAt = now;

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
 
-import {GPU, layout, makeRoom, picture, run, sim} from './room-sim.mjs';
+import {GPU, converted, layout, makeRoom, picture, run, sim, trouble} from './room-sim.mjs';
 
 const direct = await import('../../../web/js/engine/direct.js');
 const capacity = await import('../../../web/js/engine/capacity.js');
@@ -89,7 +89,7 @@ const liftRoom = (cFree) => {
 test('a lift never puts a viewer back under the source a planned move took it from lately', () => {
 	const {room, B, D, L} = liftRoom(false);
 	run(room, 1);
-	room.share.cameFrom.set(L.id, {from: B.id, at: sim.clock});
+	room.share.cameFrom.set(L.id, {from: B.id, above: 0, at: sim.clock});
 	run(room, 30);
 	assert.deepEqual(room.moves, [], shown(room));
 	// Once BACK_MS have gone by it may.
@@ -100,9 +100,35 @@ test('a lift never puts a viewer back under the source a planned move took it fr
 	// With another place it takes that one, its second choice.
 	const other = liftRoom(true);
 	run(other.room, 1);
-	other.room.share.cameFrom.set(other.L.id, {from: other.B.id, at: sim.clock});
+	other.room.share.cameFrom.set(other.L.id, {from: other.B.id, above: 0, at: sim.clock});
 	run(other.room, 30);
 	assert.deepEqual(other.room.moves, [['L', 'C']], shown(other.room));
+});
+
+test('the guard ends once the source the viewer was taken from has itself moved', () => {
+	// B was under C when L was taken from it, and is the sharer's own viewer now: putting L under
+	// it is no way back to where things were.
+	const {room, B, C, L} = liftRoom(false);
+	run(room, 1);
+	room.share.cameFrom.set(L.id, {from: B.id, above: C.id, at: sim.clock});
+	run(room, 30);
+	assert.deepEqual(room.moves, [['L', 'B']], shown(room));
+});
+
+test('a lift never puts a viewer that needs H.264 under one kept in a conversion for it', () => {
+	// X takes AV1 and gets the converter G's H.264 on P's account; L, under P, is the deepest.
+	// The only room two levels up is under X, where L would be one more viewer keeping X from
+	// AV1, and the late cover move would only take it out again. So no lift there: a place is
+	// made under G instead (Y makes way), L and P end up under it, and X has AV1.
+	const room = makeRoom();
+	layout(room, [['G', {caps: GPU}], ['B', {}], ['C', {}], ['X', {}], ['Y', {}], ['P', plain],
+		['L', plain]], {X: 'G', Y: 'G', P: 'X', L: 'P'});
+	run(room, 60);
+	assert.ok(!room.moves.some(([name, to]) => name === 'L' && to === 'X'), shown(room));
+	assert.deepEqual(room.moves[0], ['Y', 'B'], shown(room));
+	assert.equal(room.moves.length, 3, shown(room));
+	assert.deepEqual(converted(room), {h264: 2}, shown(room));
+	assert.deepEqual(trouble(room), [], shown(room));
 });
 
 // A room where a peak move takes a viewer from A: A's measured upload is small, so its two
@@ -124,7 +150,7 @@ test('a peak move never puts a viewer back under the source a planned move took 
 	assert.equal(free.room.moves[0][1], 'B', 'without a guard it goes to B');
 	const {room, B, D, E} = peakRoom(false);
 	run(room, 1);
-	for (const viewer of [D, E]) room.share.cameFrom.set(viewer.id, {from: B.id, at: sim.clock});
+	for (const viewer of [D, E]) room.share.cameFrom.set(viewer.id, {from: B.id, above: 0, at: sim.clock});
 	run(room, 30);
 	assert.deepEqual(room.moves, [], shown(room));
 	run(room, BACK_MS / 1000);
@@ -133,7 +159,7 @@ test('a peak move never puts a viewer back under the source a planned move took 
 	const other = peakRoom(true);
 	run(other.room, 1);
 	for (const viewer of [other.D, other.E]) {
-		other.room.share.cameFrom.set(viewer.id, {from: other.B.id, at: sim.clock});
+		other.room.share.cameFrom.set(viewer.id, {from: other.B.id, above: 0, at: sim.clock});
 	}
 	run(other.room, 30);
 	assert.ok(other.room.moves.length, shown(other.room));
@@ -154,7 +180,7 @@ test('a late cover move never puts a viewer back under the source a planned move
 	assert.deepEqual(free.room.moves, [['P', 'G']], 'without a guard it goes to G');
 	const {room, G, P} = build();
 	run(room, 1);
-	room.share.cameFrom.set(P.id, {from: G.id, at: sim.clock});
+	room.share.cameFrom.set(P.id, {from: G.id, above: 0, at: sim.clock});
 	run(room, 30);
 	assert.deepEqual(room.moves, [], shown(room));
 	run(room, BACK_MS / 1000);
@@ -168,7 +194,7 @@ test('a layer move is not held back by where a viewer came from', () => {
 	const {B, D} = layout(room, [['A', {}], ['B', {wants: false}], ['C', {}], ['D', {wants: false}],
 		['E', {}]], {D: 'A', E: 'A'});
 	run(room, 1);
-	room.share.cameFrom.set(D.id, {from: B.id, at: sim.clock});
+	room.share.cameFrom.set(D.id, {from: B.id, above: 0, at: sim.clock});
 	run(room, 30);
 	assert.deepEqual(room.moves, [['D', 'B']], shown(room));
 });
