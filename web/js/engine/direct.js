@@ -63,7 +63,8 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // TOLD, its source's word instead, for a viewer that sends none: what its request for a plain
 // codec said it takes; BUSY, it converts now (convert.js); STEPPED, it takes the layer only
 // with pictures it may skip (watch.js's `steppedNeed`); ELSE, its page converts another
-// stream that a conversion of this one comes second to (convert.js's `elsewhere`). `codecs`: in its low two bits the strong
+// stream that a conversion of this one comes second to (convert.js's `elsewhere`). `codecs`:
+// in its low two bits the strong
 // codecs it takes the full layer in now (codecs.js's family bits, watch.js's `takesNow`: with
 // neither it takes the layer only in H.264), and in the next two those its GPU decodes for
 // converting. Then the rungs its GPU would encode this stream at in H.264, in HEVC, and in AV1

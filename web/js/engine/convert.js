@@ -187,14 +187,13 @@ export const offers = (link, now = performance.now()) => {
 	return others < most ? caps : null;
 };
 // Whether a conversion of this watch's stream would come second on its page (its report's
-// ELSE, direct.js): another of the page's links converts, and this one does not, or started
-// later. Of two conversions on one page only the later one's says so, so the planner of that
+// ELSE, direct.js): another of the page's links converts, and this one does not, or is the
+// newer watch of the two (the higher id: a conversion that starts over keeps its place, so the
+// two never swap). Of two conversions on one page only one's says so, so the planner of that
 // stream (cover.js) can tell a GPU busy with another screen from an idle one.
 export const elsewhere = (link) => {
 	for (const other of links.values()) {
-		if (other !== link && other.conv && (!link.conv || other.conv.gen < link.conv.gen)) {
-			return true;
-		}
+		if (other !== link && other.conv && (!link.conv || other.id < link.id)) return true;
 	}
 	return false;
 };

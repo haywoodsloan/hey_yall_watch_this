@@ -909,7 +909,7 @@ whose computer converts the layer for it, and the share stays as it is.
   is (`SAID` the viewer's own, `TOLD` its source's for a viewer on an older page: what its
   request said), whether it converts now (`BUSY`) or needs pictures it may skip (`STEPPED`),
   whether its page converts another stream that a conversion of this one would come second to
-  (`ELSE`, `elsewhere` in `convert.js`: of two conversions on one page only the later one's
+  (`ELSE`, `elsewhere` in `convert.js`: of two conversions on one page only the newer watch's
   report says so, and a watch that converts nothing says so while another of its page's
   watches does), the strong codecs it takes and those its GPU decodes, the three rung masks,
   and its upload in finer steps than the narrow entry's bucket (`fine` in `capacity.js`). A
@@ -944,7 +944,7 @@ whose computer converts the layer for it, and the share stays as it is.
   `ELSE`) gives the viewers it converts for to a converter that is not busy elsewhere, one at a
   time, but only to a place with room and upload for all of them (`coverPlaces`' count), so
   its conversion really ends and the room never keeps three conversions where it had two. Only
-  the later conversion's report says `ELSE`, so only its tree moves, and two sharers' planners
+  one of a page's two conversions says `ELSE`, so only its tree moves, and two sharers' planners
   never both give theirs away. Every other planned move (overload, rescue, seat, surplus,
   relief, undo, layer, promotion, peak, lift) is checked against the same reading (`veto`): none may leave a viewer
   without a codec it takes, put one that takes the stream as sent into a conversion, take one

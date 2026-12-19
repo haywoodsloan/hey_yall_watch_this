@@ -228,7 +228,7 @@ export const returns = (room, viewer) => {
 // A viewer joins. `takes`: the strong codecs its browser decodes (AV1 and HEVC unless said;
 // `plain` for neither), which the room's list knows of it; `caps`, what its GPU converts;
 // `wants`, it watches full screen; `leaf`, its bandwidth saver is on; `old`, a page from before
-// wide reports; `elsewhere`, its page converts another screen that started first, so its own
+// wide reports; `elsewhere`, its page converts another screen on an older watch, so its own
 // report sets ELSE (convert.js's `elsewhere`).
 export const join = (room, name, {plain = false, takes = plain ? 0 : AV1 | HEVC, caps = null,
 	wants = true, leaf = false, old = false, elsewhere = false} = {}) => {

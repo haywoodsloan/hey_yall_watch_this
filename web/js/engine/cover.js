@@ -127,8 +127,9 @@ const underOpen = (share, node) => node.blocked
 // viewer): {got, via, stuck}, with `downs` where the conversion they would join has to change
 // what it makes for them (its other viewers lose the codec they have), `fresh` where a
 // converter with nothing to convert now would start, and `second` where that start would be
-// its page's second conversion (its report sets ELSE: it converts another screen). null where the conversion they would join
-// could make nothing for them all, and would end for everyone in it.
+// its page's second conversion (its report sets ELSE: it converts another screen). null where
+// the conversion they would join could make nothing for them all, and would end for everyone
+// in it.
 const would = (share, node, target) => {
 	const {codec, natural, text} = share;
 	if (!target) {
@@ -423,15 +424,17 @@ export const planCover = (room) => {
 		}
 		// A converter whose conversion of this stream is its page's second (BUSY and ELSE) gives
 		// the viewers it converts for to one that is not busy elsewhere, but only to a place
-		// with room and upload for all of them (those still under it, the one named there
-		// lately counted by `pendingAt`), so its conversion really ends. Only the later
-		// conversion's report says ELSE, so only its tree ever moves for this.
+		// with room and upload for all of them (those still under it; one already sent from it
+		// is counted at its new place by `pendingAt`), so its conversion really ends. Only one
+		// of a page's two conversions says ELSE, so only its tree ever moves for this.
+		const leaving = (kid, by) => moved.has(kid.id) && !!link.cameFrom
+			&& (link.cameFrom.get(kid.id) || {}).from === by.id;
 		for (const node of list) {
 			const by = node.by;
 			if (!by || node.parent !== by.id || (by.more & (BUSY | ELSE)) !== (BUSY | ELSE)
 				|| !due(node)) continue;
 			const count = by.kids.filter((kid) => kid.by === by
-				&& (kid === node || !moved.has(kid.id))).length;
+				&& (kid === node || !leaving(kid, by))).length;
 			const place = coverPlaces(room, node, subtree(node, nodes), count).find((found) =>
 				!found.borrowed && !found.downs && found.got === node.fed && found.conv !== by
 				&& !(found.conv.more & ELSE));

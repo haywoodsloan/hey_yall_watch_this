@@ -273,7 +273,7 @@ test('a wide report says what a viewer takes and converts, and reads back the sa
 	link.conv = null;
 });
 
-test('of a page\'s conversions only the later one is elsewhere, and any other link is', () => {
+test('of a page\'s conversions only the newer watch\'s is elsewhere, and any other link is', () => {
 	const one = watch(), two = watch(), idle = watch();
 	assert.deepEqual([one, two, idle].map(convert.elsewhere), [false, false, false],
 		'a page that converts nothing');
@@ -282,9 +282,13 @@ test('of a page\'s conversions only the later one is elsewhere, and any other li
 		'one conversion: every other link would come second to it');
 	two.conv = {gen: 7};
 	assert.deepEqual([one, two, idle].map(convert.elsewhere), [false, true, true],
-		'two: only the one that started later, and a link that converts nothing');
+		'two: only the newer watch, and a link that converts nothing');
 	one.conv = {gen: 9};
-	assert.deepEqual([one, two].map(convert.elsewhere), [true, false], 'by when each started');
+	assert.deepEqual([one, two].map(convert.elsewhere), [false, true],
+		'a conversion that starts over keeps its place');
+	one.conv = null;
+	assert.deepEqual([one, two].map(convert.elsewhere), [true, false],
+		'the older watch, converting nothing, would come second now');
 	one.conv = two.conv = null;
 });
 
