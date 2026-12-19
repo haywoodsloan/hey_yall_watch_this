@@ -1788,7 +1788,10 @@ code. None of the game's UI came across.
   machine's own configuration (`turn_machine.test.cjs`, skipped where coturn is not installed), four
   streams between two people on one connection, a viewer cut off from the sharer watching
   through another viewer, a viewer on the relay coming back to the direct route at its first
-  try, silence costing next to nothing, passwords
+  try, a viewer whose page never says its hello still being let in (`opening.test.cjs`, with
+  its own server: `room.test.cjs` makes all the rooms one visitor's allowance covers in the
+  time it takes, so a new scene that needs a room of its own goes in another file), silence
+  costing next to nothing, passwords
   (typed and generated, in fields a browser does not offer to save), sound on and off,
   volume, a microphone's icons filling with how loud it is for its owner and a listener,
   noise cancelling taking a microphone's hiss out and switching while it is shared (and the

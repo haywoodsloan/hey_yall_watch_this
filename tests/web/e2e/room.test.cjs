@@ -52,6 +52,10 @@ const micFilled = async (page, who, low, high) => {
 	}
 	return assert.fail(`${who || 'the toolbar'}'s microphone is ${fill} full, not ${low} to ${high}`);
 };
+// These scenes make 38 rooms, which is all the server lets one visitor make in the time they
+// take (`new_rooms` in limits.py: 30, then one every 20 seconds): a scene after that is refused
+// its room. A new scene that needs a room of its own goes in another file, which has its own
+// server.
 const scene = (name, run) => test(name, async () => {
 	try {
 		await run();
@@ -419,34 +423,6 @@ scene('a viewer that fell back to the server relay comes back to the direct rout
 	assert.ok(await pictured(ben.page, 'Ana'));
 	await ben.page.waitForSelector('.tile-relay', {state: 'hidden'});
 	assert.deepEqual(await relayBadges(ben.page), [], 'the server relays nothing any more');
-});
-
-scene('a viewer whose page says nothing first is still let in', async () => {
-	const ana = await visit();
-	const code = await create(ana.page, 'Ana');
-	await ana.page.click('#tool-screen');
-	// Ben's page stands in for one from before the viewer's hello: nothing it sends on a channel
-	// it made leaves until that channel has heard its first message. The sharer admits it anyway,
-	// ADMIT_MS after its channel opened.
-	const ben = await visit({hash: code, init: () => {
-		window.__swallowed = 0;
-		const make = RTCPeerConnection.prototype.createDataChannel;
-		RTCPeerConnection.prototype.createDataChannel = function (...args) {
-			const dc = make.apply(this, args), send = dc.send;
-			let heard = false;
-			dc.addEventListener('message', () => { heard = true; });
-			dc.send = function (data) {
-				if (heard) return send.call(this, data);
-				window.__swallowed++;
-			};
-			return dc;
-		};
-	}});
-	await join(ben.page, 'Ben');
-	await watches(ben.page, 'Ana', 'screen', 'direct');
-	assert.ok(await ben.page.evaluate(() => window.__swallowed) >= 1, 'the hello never left');
-	assert.ok(await pictured(ben.page, 'Ana'));
-	assert.deepEqual(await relayBadges(ben.page), [], 'the server relays nothing');
 });
 
 scene('a password set by the owner is needed to join, and its streams open', async () => {
