@@ -434,8 +434,10 @@ browser has not yet said that it stopped.
     for want of a seat is taken as one more (`swaps`, from `route`), so that it can become the
     forwarder the idle viewers move under. Past the fourth seat that lasts 15 seconds at most
     (`SWAP_MS`): unresolved by then, the newest direct viewer goes to the relay (`bounce`); the
-    ones that held seats before it never do. A viewer seen idle in a seat is not given the swap
-    seat for five minutes (`DULL_MS`), since it would only sit idle in it again. At three seats
+    ones that held seats before it never do, and nobody is taken past the fourth seat for a
+    minute after (`SWAP_REST_MS`), so viewers asking one after another do not keep the sharer
+    sending a copy too many. A viewer that was idle for a seat is not given the swap seat for
+    five minutes (`DULL_MS`), since it would only sit idle in it again. At three seats
     it is the fourth seat a viewer coming back from the relay would otherwise never take, so a
     room whose three seats are all idle does not leave it on the relay for good.
   - *Idle first.* While the sharer serves more than three, an idle seat-holder moves under a
@@ -454,8 +456,11 @@ browser has not yet said that it stopped.
     minutes (`SEAT_REST_MS`).
   - *Relief.* A viewer below the sharer's own that the stream has reached late for ten seconds
     without a break (`LATE_MS`), serving nobody, whose source is healthy (else a rescue moves
-    it), moves once to another forwarder above it (`reliefMove`), so its path never gets
-    longer; it is not moved again for five minutes (`LATE_REST_MS`). A relief never takes a
+    it), moves once to another forwarder (`reliefMove`): one above it, where its path gets no
+    longer, or, where none above it has room (a full tree has none), one at its own level, a
+    level further from the sharer, as long as the tree gets no deeper for it. What makes a
+    viewer late under a healthy source is that one connection far more often than one hop
+    more. It is not moved again for five minutes (`LATE_REST_MS`). A relief never takes a
     place `veto` refuses, and never the sharer's free seat; a direct viewer is not relieved,
     its path being the shortest already.
 

@@ -23,8 +23,8 @@ export const DULL_MS = 300000;
 // so, nobody is taken past MAX_DIRECT for SWAP_REST_MS: one viewer after another asking would
 // else keep the sharer sending a copy too many, each for nothing.
 export const SWAP_MS = 15000, SWAP_REST_MS = 60000;
-// A viewer below the sharer's own the stream has reached late for LATE_MS is moved once to
-// another forwarder (`reliefMove`), and not again for LATE_REST_MS.
+// A viewer below the sharer's own that the stream has reached late for LATE_MS is moved once
+// to another forwarder (`reliefMove`), and not again for LATE_REST_MS.
 export const LATE_MS = 10000, LATE_REST_MS = 300000;
 
 // What the share link keeps for these rules: when each direct viewer turned idle (`idleSince`)
@@ -190,18 +190,22 @@ export const swapMove = (room) => {
 // A relief: a viewer below the sharer's own that the stream has reached late for LATE_MS without
 // a break, serving nobody, whose source is not weak (else `rescueMove` moves it), that follows
 // planned moves, was reported for SETTLE_MS, not moved lately and not relieved within
-// LATE_REST_MS, moves once to another forwarder above it (its path never gets longer): not weak,
-// with room, whose upload holds it, where the sharer's upload holds any layer change, and which
-// `veto` lets it take; a relief is never urgent, so a vetoed place is never used. Direct viewers
-// are not relieved (their path is already the shortest: `swapMove` covers a weak one whose seat
-// someone can use), and the sharer's own free seat is never a relief's place. The viewer late
-// longest goes first, to the fewest levels, the shallowest place, the least loaded, then
-// round-robin.
+// LATE_REST_MS, moves once to another forwarder: not weak, with room, whose upload holds it,
+// where the sharer's upload holds any layer change, and which `veto` lets it take; a relief is
+// never urgent, so a vetoed place is never used. Its place is one above it, where its path gets
+// no longer; only where no such place has room (a full tree has none) one at its own level,
+// a level further from the sharer, and only where the tree gets no deeper for it: what makes a
+// viewer late with a healthy source is that one connection far more often than one hop more.
+// Direct viewers are not relieved (their path is already the shortest: `swapMove` covers a weak
+// one whose seat someone can use), and the sharer's own free seat is never a relief's place.
+// The viewer late longest goes first, to a place no further from the sharer, the fewest levels,
+// the shallowest place, the least loaded, then round-robin.
 export const reliefMove = (room) => {
-	const {link, nodes, bits, sharer, seen, moved, now, parents, veto} = room;
+	const {link, nodes, deepest, bits, sharer, seen, moved, now, parents, veto} = room;
 	const seats = seatsOf(link);
-	const rank = (one, other) => one.since - other.since || one.levels - other.levels
-		|| one.level - other.level || one.load - other.load || one.order - other.order;
+	const rank = (one, other) => one.since - other.since || one.deeper - other.deeper
+		|| one.levels - other.levels || one.level - other.level || one.load - other.load
+		|| one.order - other.order;
 	let best = null;
 	for (const node of nodes.values()) {
 		const since = seats.lateSince.get(node.id), source = nodes.get(node.parent);
@@ -213,14 +217,16 @@ export const reliefMove = (room) => {
 		for (const target of nodes.values()) {
 			const load = target.children + pendingAt(link, target.id, now, parents);
 			const needs = branchNeeds(target.branch), carries = needs || full ? 1 : 0;
-			if (target.id === node.parent || target.level >= node.level || target.shaky
+			const levels = Math.max(rest, target.level + 1);
+			const deeper = target.level < node.level ? 0 : 1;
+			if (target === node || target.id === node.parent || target.level > node.level
+				|| (deeper && levels > deepest) || target.shaky
 				|| !(target.flags & TAKES) || load >= FAN_OUT
 				|| !holds(target.upload, (load + 1) * bits[carries])
 				|| (carries > needs && !holds(uploadFor(link), sharer + bits[1] - bits[0]))
 				|| (veto && veto(node, target))) continue;
-			const place = {node, target, kind: 'relief', since,
-				levels: Math.max(rest, target.level + 1), level: target.level, load,
-				order: orderOf(link, target.id)};
+			const place = {node, target, kind: 'relief', since, deeper, levels,
+				level: target.level, load, order: orderOf(link, target.id)};
 			if (!best || rank(place, best) < 0) best = place;
 		}
 	}

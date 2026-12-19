@@ -233,7 +233,7 @@ test('a weak direct viewer gives up its seat only when someone can use it', () =
 	assert.equal(W.parent, 0, picture(room));
 });
 
-test('a late viewer moves once, to a forwarder above it, and never to the sharer', () => {
+test('a late viewer moves once, to another forwarder, and never to the sharer', () => {
 	const room = makeRoom();
 	const [A, B, C] = fill(room, ['A', 'B', 'C']);
 	B.noRoom = C.noRoom = true;
@@ -247,15 +247,36 @@ test('a late viewer moves once, to a forwarder above it, and never to the sharer
 	assert.deepEqual(room.moves, [['L', 'B']]);
 	run(room, LATE_REST_MS / 1000 - 30);
 	assert.deepEqual(room.moves, [['L', 'B']], 'once, while it stays late');
-	// With no other place it stays.
+	// With no other place it stays: a place at its own level would make the tree deeper.
 	const alone = makeRoom();
 	const [A2, B2, C2] = fill(alone, ['A', 'B', 'C']);
 	B2.noRoom = C2.noRoom = true;
-	const [L2] = fill(alone, ['L']);
+	const [L2, M2] = fill(alone, ['L', 'M']);
 	assert.equal(L2.parent, A2.id);
+	assert.equal(M2.parent, A2.id);
 	L2.weakUntil = Infinity;
 	run(alone, 40);
 	assert.deepEqual(alone.moves, [], picture(alone));
+	// In a full tree no place above it has room: it takes one a level further, under another
+	// source, and the tree is no deeper for it.
+	const full = makeRoom();
+	const all = fill(full, Array.from({length: 15}, (unused, at) => `V${at + 1}`));
+	run(full, 10);
+	assert.equal(deepest(full), 3, picture(full));
+	// The one viewer watching through it leaves it first (a rescue), so it serves nobody.
+	const late = all.find((viewer) => level(full, viewer) === 2);
+	const was = late.parent;
+	late.weakUntil = Infinity;
+	run(full, LATE_MS / 1000 + 12);
+	const shown = `${picture(full)}\n${JSON.stringify(full.moves)}`;
+	assert.equal(kids(full, late.id).length, 0, shown);
+	assert.equal(full.moves.filter(([name]) => name === late.name).length, 1, shown);
+	assert.notEqual(late.parent, was, shown);
+	assert.equal(level(full, late), 3, shown);
+	assert.equal(deepest(full), 3, shown);
+	assert.deepEqual(trouble(full), [], shown);
+	run(full, 120);
+	assert.equal(full.moves.filter(([name]) => name === late.name).length, 1, 'once');
 	// A late direct viewer is not relieved.
 	const seat = makeRoom();
 	const [X] = fill(seat, ['X', 'Y']);
