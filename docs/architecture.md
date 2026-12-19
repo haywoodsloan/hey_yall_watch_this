@@ -431,8 +431,8 @@ browser has not yet said that it stopped.
   watching, but no newcomer is sent to it, no planned move puts anyone under it, and the
   sharer moves the viewers it already has, with theirs, to a healthy place (a rescue, one
   every five seconds; to a place that leaves someone without a codec they take only once the
-  source has been weak for ten seconds without a break, [below](#converters)). A viewer sent to the relay for falling behind is taken back after a
-  minute, every time.
+  source has been weak for ten seconds without a break, [below](#converters)). A viewer sent
+  to the relay for falling behind is taken back after a minute, every time.
 - **Seats** (`seats.js`). The sharer's places (seats: three, a fourth as a last resort) go to
   viewers that pass the stream on, not to whoever asked first, since a seat held by someone who
   forwards to nobody sends everyone after them deeper or to the relay. A direct viewer is idle
@@ -492,12 +492,16 @@ browser has not yet said that it stopped.
   can be given a place of its own at once, `veto` included (`liftMove` deals them out): a
   lift that cannot empty the level is for nothing. The sharer keeps where each planned move
   took its viewer from for five minutes (`cameFrom`, `BACK_MS`), and in that time the calm
-  moves (a peak move, a lift, a late cover move) never put the viewer back under that source;
-  a peak move or a lift takes its next choice instead. Two calm moves could otherwise trade one
-  viewer back and forth for ever. The moves that are needed (overload, rescue, surplus, seat,
-  relief, undo, a viewer left without its codec), a layer move (a viewer that turns full
-  screen on and off gets its place back), and a promotion or a swap (with rests of their own)
-  are not held back.
+  moves (a peak move, a lift, a late cover move) never put the viewer back under that source
+  while it is still under the one it was under then (a source that has itself moved is a new
+  place); a peak move or a lift takes its next choice instead. Two calm moves could otherwise
+  trade one viewer back and forth for ever. A layer move, a peak move, and a lift also never
+  put a viewer that does not take the stream as sent under one that does and is fed a
+  conversion (`pins` in `cover.js`): that viewer would keep its new source in the conversion,
+  which is what the late cover move undoes. The moves that are needed (overload, rescue,
+  surplus, seat, relief, undo, a viewer left without its codec), a layer move (a viewer that
+  turns full screen on and off gets its place back), and a promotion or a swap (with rests of
+  their own) are not held back by the five minutes.
 - **Back from the relay** (`return.js`). Sloan's rule: nobody stays on the server relay for
   good. A viewer on it tries the direct route again after ten seconds, then twice as long
   after each try that fails, but never more than a minute apart, for as long as the share
@@ -929,8 +933,9 @@ whose computer converts the layer for it, and the share stays as it is.
   busy with another screen (`second`: an idle GPU first, though where the busy one is the only
   one it still converts both), and is shallow and lightly loaded. Never the source the reports
   still list the asking viewer under: it left that one to ask (a converter whose bandwidth
-  saver just went on still reads as one for a second), and a viewer named only the source it left would go to the relay past a free slot
-  of the sharer's. Each second `planCover` decides whether the room is covered and moves one
+  saver just went on still reads as one for a second), and a viewer named only the source it
+  left would go to the relay past a free slot of the sharer's. Each second `planCover` decides
+  whether the room is covered and moves one
   viewer at most: a viewer left open goes to a place that covers it (ahead of every other
   planned move, one a second); where none has room, a converter kept from the stream as sent
   by the direct viewer it watches through is taken by the sharer itself, or a viewer that
@@ -946,13 +951,15 @@ whose computer converts the layer for it, and the share stays as it is.
   its conversion really ends and the room never keeps three conversions where it had two. Only
   one of a page's two conversions says `ELSE`, so only its tree moves, and two sharers' planners
   never both give theirs away. Every other planned move (overload, rescue, seat, surplus,
-  relief, undo, layer, promotion, peak, lift) is checked against the same reading (`veto`): none may leave a viewer
-  without a codec it takes, put one that takes the stream as sent into a conversion, take one
+  relief, undo, layer, promotion, peak, lift) is checked against the same reading (`veto`):
+  none may leave a viewer without a codec it takes, put one that takes the stream as sent into
+  a conversion, take one
   from a strong codec to H.264, change what a running conversion makes, or set an idle
-  converter to work. A rescue may still use a vetoed place when it has no other, but only for a
-  viewer whose source has been weak for ten seconds without a break (`LATE_MS`): a converter's
-  short stumble costs nobody a codec, where the vetoed place would turn the whole room to
-  H.264. A
+  converter to work. A rescue may still use a vetoed place when it has no other, but while the
+  share sends its strong codec only for a viewer whose source has been weak for ten seconds
+  without a break (`LATE_MS`): a converter's short stumble costs nobody a codec, where the
+  vetoed place would turn the whole room to H.264. A room already in H.264 has no codec to
+  lose, so there the vetoed place is used at once. A
   converter's upload counts what it sends each viewer at the larger of the stream as sent and
   its conversion (`sendsEach`).
 - **The fallback** (`absorb`, `refresh`). While the room is covered the sharer's page tells
@@ -1758,8 +1765,9 @@ code. None of the game's UI came across.
   branch, and codecs kept through all of it; with unit tests of `swaps` and `route`.
   `moves.test.mjs` lays rooms out by hand (`layout`) for the calm moves: a lift made only where
   the deepest level can empty, its places dealt so every deepest viewer has one, and a viewer
-  not put back where a planned move took it from by a peak move, a lift, or a late cover move. The watch's side (what it takes at each form, a
-  converted layer it falls behind on, the badge's facts, a long decoder queue the page's own
+  not put back where a planned move took it from by a peak move, a lift, or a late cover
+  move. The watch's side (what it takes at each form, a converted layer it falls behind on, the
+  badge's facts, a long decoder queue the page's own
   pictures explain, a converter that stopped) is in `slow-decode.test.mjs`. The browser tests
   have no GPU, so `pooled` in `helpers.cjs` gives a page a GPU's way with decoded pictures (a
   decoder that lends out a few and stops until one is closed): a viewer of a 60 a second share
