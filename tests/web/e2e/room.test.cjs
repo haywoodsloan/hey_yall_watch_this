@@ -421,6 +421,34 @@ scene('a viewer that fell back to the server relay comes back to the direct rout
 	assert.deepEqual(await relayBadges(ben.page), [], 'the server relays nothing any more');
 });
 
+scene('a viewer whose page says nothing first is still let in', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	await ana.page.click('#tool-screen');
+	// Ben's page stands in for one from before the viewer's hello: nothing it sends on a channel
+	// it made leaves until that channel has heard its first message. The sharer admits it anyway,
+	// ADMIT_MS after its channel opened.
+	const ben = await visit({hash: code, init: () => {
+		window.__swallowed = 0;
+		const make = RTCPeerConnection.prototype.createDataChannel;
+		RTCPeerConnection.prototype.createDataChannel = function (...args) {
+			const dc = make.apply(this, args), send = dc.send;
+			let heard = false;
+			dc.addEventListener('message', () => { heard = true; });
+			dc.send = function (data) {
+				if (heard) return send.call(this, data);
+				window.__swallowed++;
+			};
+			return dc;
+		};
+	}});
+	await join(ben.page, 'Ben');
+	await watches(ben.page, 'Ana', 'screen', 'direct');
+	assert.ok(await ben.page.evaluate(() => window.__swallowed) >= 1, 'the hello never left');
+	assert.ok(await pictured(ben.page, 'Ana'));
+	assert.deepEqual(await relayBadges(ben.page), [], 'the server relays nothing');
+});
+
 scene('a password set by the owner is needed to join, and its streams open', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');

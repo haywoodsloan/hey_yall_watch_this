@@ -82,6 +82,12 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   or never undone). A promotion reads `sureFor`, never a crept measure. The module and
   `direct.js` import each other, so it reads their exports only inside functions. Play any
   change through `tests/web/unit/room-sim.mjs` (`seats.test.mjs`) before a browser.
+- **Opening messages.** A source never sends on a viewer's channel inside the `datachannel`
+  event: Chromium can drop those sends without a word. The viewer speaks first (`join`), and
+  the source admits it on that word or, for an older page, from `upkeep` after `ADMIT_MS`,
+  never from a page timer (a hidden page's are throttled). The hello must stay a message an
+  older source takes for a request (`[WIRE, LAYER, 0, ASK_WORLD]`), or that source sends the
+  viewer to the relay.
 - **Decoder queues.** A long `decodeQueueSize` is not a slow decoder while the page holds
   decoded pictures (`HELD_FREE` in `watch.js`): a GPU's decoder lends out a few pictures and
   stops until the page closes one, and the page keeps them for the room's delay. Every

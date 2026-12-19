@@ -19,8 +19,8 @@ import {route} from './joins.js';
 import {worldBits} from './ladder.js';
 import {ensure, open, reachable, rtc} from './peers.js';
 import {
-	ACCEPTED, ASK_FULL, ASK_IF, ASK_PLAIN, ASK_STEPPED, ASK_TAKES, AUDIO, CONFIG, CONVERTS, FORMS,
-	FULL, KEY, LAYER, LAYERS, START, STRONG, VIDEO, WIRE, fail, links, supported,
+	ACCEPTED, ASK_FULL, ASK_IF, ASK_PLAIN, ASK_STEPPED, ASK_TAKES, ASK_WORLD, AUDIO, CONFIG,
+	CONVERTS, FORMS, FULL, KEY, LAYER, LAYERS, START, STRONG, VIDEO, WIRE, fail, links, supported,
 } from './state.js';
 import {rescueMove} from './rescue.js';
 import {
@@ -112,6 +112,11 @@ export const PENDING_MS = 3000, WAIT_MS = 3000, REJOIN_MS = 1000, RETURN_MS = 35
 // A viewer a source accepted has CONNECT_MS to open its channel, past the time the pair's
 // connection has to form (peers.js's CONNECT_MS).
 export const SIGNALS = 64, CONNECT_MS = 10000, LINGER_MS = 3000;
+// A source sends its opening messages once the viewer speaks on the new channel (`join`): sent
+// in the `datachannel` event, Chromium can drop them without a word. A viewer's page from before
+// that says nothing until it hears ACCEPTED, so one silent for ADMIT_MS after its channel opened
+// is admitted anyway (`upkeep`).
+export const ADMIT_MS = 250;
 // the relay's CACHE_BYTES, VIEWER_DROP_BYTES and MAX_LAYER_REQUESTS_PER_SECOND.
 export const CACHE = 1 << 20, DROP = 1 << 19, LAYER_RATE = 8;
 export const STUCK = 4 << 20, SLOW_MS = 4000;
@@ -876,11 +881,15 @@ export const asked = (link, from, blind, held) => {
 	}
 	link.peers.set(from, {id: from, dc: null, open: false, demoted: false, want: 0, layer: 0,
 		waitingKey: true, skip: true, draining: false, burst: 0, slow: 0, window: 0, asks: 0, reports: 0,
-		asked: 0, named: 0, tree: null, since: performance.now()});
+		asked: 0, named: 0, tree: null, since: performance.now(), ready: 0});
 	ensure(from);
 	outgoing(link, from, 'accept', {});
 };
-// The channel a viewer this link accepted opened for the stream; false for anyone else's.
+// The channel a viewer this link accepted opened for the stream; false for anyone else's. It
+// says `open` in the `datachannel` event before it can carry anything, and Chromium drops sends
+// made then without a word: so nothing is sent until the viewer speaks (its hello, `join`), which
+// admits it, or, from a page that says nothing first, until `upkeep` admits it ADMIT_MS after
+// the channel opened (`ready`).
 export const attach = (id, from, dc) => {
 	const link = links.get(id), peer = link && link.peers ? link.peers.get(from) : null;
 	if (!peer || peer.dc || peer.demoted) return false;
@@ -888,21 +897,29 @@ export const attach = (id, from, dc) => {
 	peer.dc = dc;
 	dc.binaryType = 'arraybuffer';
 	dc.onopen = () => {
-		if (current() && !peer.demoted && !peer.open) admit(link, peer);
+		if (current() && !peer.demoted && !peer.open && !peer.ready) peer.ready = performance.now();
 	};
-	dc.onmessage = (message) => { if (current()) fromViewer(link, peer, message.data); };
+	dc.onmessage = (message) => {
+		if (!current()) return;
+		if (!peer.demoted && !peer.open) admit(link, peer);
+		if (current() && peer.open) fromViewer(link, peer, message.data);
+	};
 	dc.onclose = () => { if (current()) dropPeer(link, from); };
 	if (dc.readyState === 'open') dc.onopen();
 	return true;
 };
-// Each tick: viewers whose channel never opened are let go (their own side gives up sooner),
-// held asks are routed again (`asked`), a returning viewer's only once no joiner's is held,
-// the upload is measured (`meter`), and a forwarder past SAFE sheds a viewer (`shed`).
+// Each tick: a viewer whose channel opened ADMIT_MS ago and said nothing (a page from before
+// the hello) is admitted, viewers whose channel never opened are let go (their own side gives up
+// sooner), held asks are routed again (`asked`), a returning viewer's only once no joiner's is
+// held, the upload is measured (`meter`), and a forwarder past SAFE sheds a viewer (`shed`).
 export const upkeep = (link) => {
 	if (!link.peers) return;
 	const now = performance.now();
 	for (const peer of [...link.peers.values()]) {
-		if (!peer.open && !peer.demoted && now - peer.since > CONNECT_MS) dropPeer(link, peer.id);
+		if (peer.open || peer.demoted) continue;
+		if (peer.ready && peer.dc && peer.dc.readyState === 'open' && now - peer.ready >= ADMIT_MS) {
+			admit(link, peer);
+		} else if (now - peer.since > CONNECT_MS) dropPeer(link, peer.id);
 	}
 	const back = link.returning || new Map(), held = [...(link.waiting || [])];
 	const joining = held.some(([id]) => !back.has(id));
@@ -997,7 +1014,17 @@ export const join = (link) => {
 	if (!dc) return false;
 	const current = () => link.dc === dc && links.get(link.id) === link;
 	link.dc = dc;
-	dc.onopen = () => { if (current()) link.reached = true; };
+	// The viewer speaks first: the source sends nothing on a new channel until it hears this
+	// (`attach`). It is a request for the world layer, which a source from before it takes as one
+	// (any other message there would send this viewer to the relay); `ask` still sends the real
+	// request once accepted, so `link.asked` stays 0.
+	dc.onopen = () => {
+		if (!current()) return;
+		link.reached = true;
+		try {
+			dc.send(new Uint8Array([WIRE, LAYER, 0, ASK_WORLD]));
+		} catch (e) { /* closing: the link settles */ }
+	};
 	dc.onmessage = (event) => {
 		if (current() && event.data instanceof ArrayBuffer) arrived(link, new Uint8Array(event.data));
 	};

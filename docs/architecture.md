@@ -364,7 +364,11 @@ browser has not yet said that it stopped.
   Every ten seconds a connection reads its own statistics for whether it runs through a
   TURN server (`relayed`).
 - **Direct links** (`direct.js`, `joins.js`, `capacity.js`). A viewer asks the sharer for
-  the stream and, once accepted, opens its channel. A sharer serves three viewers itself;
+  the stream and, once accepted, opens its channel. The viewer speaks first on that channel
+  (a request for the world layer), and the source sends its opening messages only when it
+  hears it, or after `ADMIT_MS` (250 ms) for a page from before the hello: Chromium can drop
+  what a source sends in the `datachannel` event without a word, which left a viewer with the
+  stream and no `CONFIG`. A sharer serves three viewers itself;
   beyond that it names viewers that are keeping up, and newcomers connect to one of those
   instead. A forwarder passes on the sealed messages it receives without decoding them for
   its own viewers, so the audience grows as a tree up to five hops deep. The sharer
@@ -883,7 +887,10 @@ whose computer converts the layer for it, and the share stays as it is.
   `CONVERTS` (32 in `ACCEPTED`; every page does, the relay never) is told in each request
   which strong codecs the viewer and those it passes the stream to take: `ASK_AV1` (8) and
   `ASK_HEVC` (16) beside the form. A request without them means what it always did, and the
-  relay still refuses any request above 3. A direct watch asks from the moment its source
+  relay still refuses any request above 3. A direct watch's first message on a new channel is
+  a request for the world layer (`join`), which admits it (`attach`) and which a source from
+  before it takes as an ordinary request, so neither side needs a new kind of message; its
+  real request follows `ACCEPTED` as ever. A direct watch asks from the moment its source
   takes it, not only once it is live: one sent a full layer it cannot decode has nothing to go
   live on until its request brings another. A converter answers requests for a plain codec
   itself (`absorbs`): the most it passes up for its viewers is the layer as sent, so the
