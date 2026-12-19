@@ -74,6 +74,13 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   offering `CONVERTS` is sent, so an older page and the relay see what they always did. Play a
   change to the planning through `tests/web/unit/room-sim.mjs` (`cover.test.mjs`) before a
   browser: the browser tests have no GPU and convert in software (`__hywtMediaConvert`).
+- **Seats.** The sharer's seats go by merit (`engine/seats.js`). It may serve `MAX_DIRECT + 1`
+  only while a swap seat resolves, and `bounce` ends that within `SWAP_MS`: nothing else may
+  take a viewer past `MAX_DIRECT`. A planned move that takes a viewer off a seat (or relieves a
+  late one) carries a `kind` and goes through `noted`, or it is promoted straight back (or moved
+  again). A promotion reads `sureFor`, never a crept measure. The module and `direct.js` import
+  each other, so it reads their exports only inside functions. Play any change through
+  `tests/web/unit/room-sim.mjs` (`seats.test.mjs`) before a browser.
 - **Decoder queues.** A long `decodeQueueSize` is not a slow decoder while the page holds
   decoded pictures (`HELD_FREE` in `watch.js`): a GPU's decoder lends out a few pictures and
   stops until the page closes one, and the page keeps them for the room's delay. Every

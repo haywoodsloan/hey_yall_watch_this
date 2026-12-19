@@ -423,6 +423,48 @@ browser has not yet said that it stopped.
   sharer moves the viewers it already has, with theirs, to a healthy place (a rescue, one
   every five seconds). A viewer sent to the relay for falling behind is taken back after a
   minute, every time.
+- **Seats** (`seats.js`). The sharer's places (seats: three, a fourth as a last resort) go to
+  viewers that pass the stream on, not to whoever asked first, since a seat held by someone who
+  forwards to nobody sends everyone after them deeper or to the relay. A direct viewer is idle
+  once it has reported, serves nobody, and does not offer to take a viewer (its bandwidth saver
+  is on, or its uplink is full) or is weak; idle without a break for ten seconds (`SEAT_MS`) it
+  is idle for a seat. The rules, each run on the sharer's page:
+  - *The swap seat.* When every seat is held, nobody anywhere in the tree offers to take a
+    viewer and some seat-holder is idle, a viewer that would otherwise wait or go to the relay
+    for want of a seat is taken as one more (`swaps`, from `route`), so that it can become the
+    forwarder the idle viewers move under. Past the fourth seat that lasts 15 seconds at most
+    (`SWAP_MS`): unresolved by then, the newest direct viewer goes to the relay (`bounce`); the
+    ones that held seats before it never do. A viewer seen idle in a seat is not given the swap
+    seat for five minutes (`DULL_MS`), since it would only sit idle in it again. At three seats
+    it is the fourth seat a viewer coming back from the relay would otherwise never take, so a
+    room whose three seats are all idle does not leave it on the relay for good.
+  - *Idle first.* While the sharer serves more than three, an idle seat-holder moves under a
+    forwarder before any other direct viewer does (`seatSurplus`), into a branch already
+    carrying its layer; past the fourth seat (a swap to resolve) into any branch with room.
+    Its place is the deepest that adds no level: a leaf belongs at the bottom, and the shallow
+    places stay free for viewers that pass the stream on.
+  - *Promotion.* A seat that comes free is filled from below (`promoteMove`): the viewer that
+    forwards or offers to and saves the most levels (its viewers come up with it) moves up to
+    the sharer, which takes it when it asks. Only where the sharer's sure upload (`sureFor`)
+    holds it: a guess never pulls a viewer onto the sharer.
+  - *The swap.* With three seats held and one idle, where a viewer below forwards to viewers of
+    its own and would be promoted once that seat is free, the idle seat-holder makes way
+    (`swapMove`) and the promotion follows. Offering alone is not enough, so a small settled
+    room is not reshuffled for nothing. A viewer moved off a seat is not promoted back for five
+    minutes (`SEAT_REST_MS`).
+  - *Relief.* A viewer below the sharer's own that the stream has reached late for ten seconds
+    without a break (`LATE_MS`), serving nobody, whose source is healthy (else a rescue moves
+    it), moves once to another forwarder above it (`reliefMove`), so its path never gets
+    longer; it is not moved again for five minutes (`LATE_REST_MS`). A relief never takes a
+    place `veto` refuses, and never the sharer's free seat; a direct viewer is not relieved,
+    its path being the shortest already.
+
+  Each second the sharer plans at most one move, in this order (`balance` in `direct.js`): a
+  viewer left without a codec it takes ([converters](#converters)); then an overload move once
+  the sharer is past `SAFE`, a rescue, an idle seat-holder off a surplus seat, any other surplus
+  move, a relief; then, unless a full-screen choice is still settling, a layer move, a
+  promotion, a swap, a peak move, a lift, and a late cover move. Within five seconds of a move
+  only a surplus is moved (idle seat-holders first).
 - **Back from the relay** (`return.js`). Sloan's rule: nobody stays on the server relay for
   good. A viewer on it tries the direct route again after ten seconds, then twice as long
   after each try that fails, but never more than a minute apart, for as long as the share
@@ -851,8 +893,8 @@ whose computer converts the layer for it, and the share stays as it is.
   takes the stream as sent leaves a full converter for it. When nothing else is due, a viewer
   that takes the stream as sent but gets a conversion (it watches through one that needs it)
   moves to where the stream comes as sent, and one in H.264 that takes a strong codec moves to
-  where a conversion brings it one. Every other planned move (overload, rescue, surplus,
-  layer, peak, lift) is checked against the same reading (`veto`): none may leave a viewer
+  where a conversion brings it one. Every other planned move (overload, rescue, seat, surplus,
+  relief, layer, promotion, peak, lift) is checked against the same reading (`veto`): none may leave a viewer
   without a codec it takes, put one that takes the stream as sent into a conversion, take one
   from a strong codec to H.264, change what a running conversion makes, or set an idle
   converter to work. A rescue may still use a vetoed place when it has no other. A
@@ -1652,7 +1694,13 @@ code. None of the game's UI came across.
   viewers left without a picture (ten viewers of two kinds settling with no move, the fallback
   with no converter and the way back, a converter leaving, a viewer that left its converter
   asking before the reports say so, HEVC and H.264 viewers of one AV1
-  share, an HEVC share's text phase). The watch's side (what it takes at each form, a
+  share, an HEVC share's text phase). `seats.test.mjs` plays the [seats](#the-engine-webjsengine)
+  through the same simulator, whose viewers can also be late (`weakUntil`), have no room
+  (`noRoom`), come back from the relay (`returns`) and be sent there by the sharer: savers
+  that asked first giving up their seats to viewers that forward, the swap seat and its bounce,
+  a freed seat filled from below and never on a crept measure, a weak seat-holder making way
+  only for a forwarder, a late viewer's one move, a saver kept to its layer's branch, and
+  codecs kept through all of it; with unit tests of `swaps` and `route`. The watch's side (what it takes at each form, a
   converted layer it falls behind on, the badge's facts, a long decoder queue the page's own
   pictures explain, a converter that stopped) is in `slow-decode.test.mjs`. The browser tests
   have no GPU, so `pooled` in `helpers.cjs` gives a page a GPU's way with decoded pictures (a

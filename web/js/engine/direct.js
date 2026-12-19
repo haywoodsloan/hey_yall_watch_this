@@ -23,6 +23,9 @@ import {
 	FULL, KEY, LAYER, LAYERS, START, STRONG, VIDEO, WIRE, fail, links, supported,
 } from './state.js';
 import {rescueMove} from './rescue.js';
+import {
+	bounce, noted, promoteMove, reliefMove, seatSurplus, swapMove, track,
+} from './seats.js';
 import {heardAbove, heardBelow, lagging, syncCaps} from './timing.js';
 import {decoders, receive, steppedNeed, takesNow, watcher} from './watch.js';
 
@@ -539,16 +542,21 @@ export const claim = (link, id, viewer, now) => {
 	named.order = ++link.namings;
 	link.named.set(id, named);
 };
-// Planned moves (the balance spec's Moves and When), each TREE_MS on the sharer's page. A viewer
-// left without a codec it takes moves first (cover.js's `planCover`, on a gap of its own); of
-// the rest at most one every MOVE_GAP_MS, none that would leave a viewer without a codec it
-// takes or put one that takes the stream as sent into a conversion (`veto`): an overload move
-// (`overloadMove`) once the sharer is `overloaded`; else a rescue (rescue.js's `rescueMove`: a
-// viewer leaves a weak source); else a surplus move (`surplusMove`), even while a choice settles
+// Planned moves (the balance spec's Moves and When), each TREE_MS on the sharer's page. First the
+// seats' bookkeeping (seats.js's `track`), and a swap seat that has gone on past SWAP_MS ends
+// (`bounce`: no move that tick). A viewer left without a codec it takes moves first (cover.js's
+// `planCover`, on a gap of its own); of the rest at most one every MOVE_GAP_MS, none that would
+// leave a viewer without a codec it takes or put one that takes the stream as sent into a
+// conversion (`veto`): an overload move (`overloadMove`) once the sharer is `overloaded`; else a
+// rescue (rescue.js's `rescueMove`: a viewer leaves a weak source); else a surplus move, an idle
+// seat-holder first (seats.js's `seatSurplus`, then `surplusMove`), even while a choice settles
 // or within MOVE_GAP_MS of another move, so the sharer returns to SHARER_FAN_OUT as soon as a
-// forwarder has room; else, while the full layer has chunks of its own, none while any viewer's
-// full-screen choice changed in the last SETTLE_MS; else a layer move (`layerMove`), a peak move
-// (`peakMove`), a lift (`liftMove`) or a late cover move (cover.js's `late`), in that order. The
+// forwarder has room; else a late viewer's one move (`reliefMove`); else, while the full layer
+// has chunks of its own, none while any viewer's full-screen choice changed in the last
+// SETTLE_MS; else a layer move (`layerMove`), a promotion to a free seat (`promoteMove`), an idle
+// seat-holder making way for a forwarder (`swapMove`), a peak move (`peakMove`), a lift
+// (`liftMove`) or a late cover move (cover.js's `late`), in that order. A move with a `kind` is
+// noted (seats.js's `noted`), so a viewer moved off a seat is not promoted straight back. The
 // sharer sends the viewer `forward` via its new source then its current one, which keeps that
 // pair signaling; via its current one alone to mean the sharer (a `via` cannot name it); or, to one
 // of its own direct viewers, via its new source alone.
@@ -595,6 +603,10 @@ export const balance = (link) => {
 	}
 	const parents = new Map([...nodes.values()].map((node) => [node.id, node.parent]));
 	const room = {link, nodes, branches, deepest, bits, sharer, seen, moved, now, parents};
+	// Who holds a seat idle, who is late, and whether a swap seat has gone on too long: one that
+	// has goes to the relay, and the tick plans no move on reports that still show it.
+	track(room);
+	const bounced = bounce(room);
 	// Cover comes first, every tick: whether the room's converters cover everyone that needs
 	// H.264 decides what the share's worker hears (`refresh`), and a viewer left without it
 	// moves ahead of any other move, with a gap of its own.
@@ -610,6 +622,7 @@ export const balance = (link) => {
 		link.stepping = stepping;
 		refresh(link);
 	}
+	if (bounced) return;
 	if (cover.move) return issue(room, cover.move);
 	room.veto = cover.veto;
 	// Only a surplus move goes within MOVE_GAP_MS of another (`surplusMove` waits for its own).
@@ -618,10 +631,15 @@ export const balance = (link) => {
 	// A change still settling may bring a better move, which another move first could block.
 	const settling = layers && [...seen.values()].some((last) => now - last.at < SETTLE_MS);
 	Object.assign(room, loads(room));
-	const best = gap ? surplusMove(room) : (over ? overloadMove(room) : null) || rescueMove(room)
-		|| surplusMove(room) || (settling ? null : (layers ? layerMove(room) : null)
-		|| peakMove(room) || liftMove(room) || cover.late());
-	if (best) issue(room, best);
+	const best = gap ? seatSurplus(room) || surplusMove(room)
+		: (over ? overloadMove(room) : null) || rescueMove(room) || seatSurplus(room)
+			|| surplusMove(room) || reliefMove(room)
+			|| (settling ? null : (layers ? layerMove(room) : null) || promoteMove(room)
+				|| swapMove(room) || peakMove(room) || liftMove(room) || cover.late());
+	if (best) {
+		issue(room, best);
+		noted(room, best);
+	}
 };
 // The reports as the sharer's page reads them: every viewer a node {id, parent, children,
 // flags, branch, level, kids, weak, shaky, more, takes, caps, upload} by id, parents before

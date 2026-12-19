@@ -1,0 +1,380 @@
+// The sharer's seats (seats.js, with direct.js's `balance` and joins.js's `route`): seats go to
+// viewers that pass the stream on rather than to whoever asked first, a freed seat is filled from
+// below, and a viewer the stream reaches late gets one move. Each test is a room of room-sim.mjs,
+// second by second, and asserts where everyone ends up.
+
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {afterEach, test} from 'node:test';
+
+import {
+	GPU, gets, join, kids, level, makeRoom, part, picture, returns, run, second, sim, trouble,
+} from './room-sim.mjs';
+
+const direct = await import('../../../web/js/engine/direct.js');
+const seats = await import('../../../web/js/engine/seats.js');
+const {route} = await import('../../../web/js/engine/joins.js');
+const capacity = await import('../../../web/js/engine/capacity.js');
+const {links} = await import('../../../web/js/engine/state.js');
+
+const {MAX_DIRECT, SHARER_FAN_OUT, TAKES} = direct;
+const {DULL_MS, LATE_MS, LATE_REST_MS, SEAT_REST_MS, SWAP_MS, swaps} = seats;
+
+afterEach(() => {
+	links.clear();
+	capacity.forget();
+});
+
+const saver = {leaf: true};
+const deepest = (room) => Math.max(...[...room.viewers.values()].map((viewer) => level(room, viewer)));
+// Viewers join one after another, `gap` seconds apart.
+const fill = (room, names, options = {}, gap = 1) => names.map((name) => {
+	const viewer = join(room, name, options);
+	run(room, gap);
+	return viewer;
+});
+// Every seat holds a viewer with viewers of its own, no saver serves anyone, and nobody is on
+// the relay or waiting.
+const dealt = (room) => {
+	const shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
+	assert.deepEqual(trouble(room), [], shown);
+	assert.equal(room.share.peers.size, SHARER_FAN_OUT, shown);
+	for (const viewer of room.viewers.values()) {
+		if (viewer.parent === 0) assert.ok(kids(room, viewer.id).length > 0, `${viewer.name}\n${shown}`);
+		if (viewer.leaf) assert.equal(kids(room, viewer.id).length, 0, `${viewer.name}\n${shown}`);
+	}
+};
+// The sharer never served more than MAX_DIRECT + 1, nor more than MAX_DIRECT for longer than
+// SWAP_MS (`over` counts the seconds it was seen so, the first included).
+const bounded = (room) => {
+	assert.ok(room.most <= MAX_DIRECT + 1, `served ${room.most}`);
+	assert.ok((room.overMost - 1) * 1000 <= SWAP_MS, `past MAX_DIRECT ${room.overMost} s`);
+};
+// Eight ordinary viewers join a second or two apart.
+const eight = (room) => ['N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'N7', 'N8'].map((name, at) => {
+	const viewer = join(room, name);
+	run(room, 1 + (at % 2));
+	return viewer;
+});
+
+test('four savers first: the seats go to viewers that pass the stream on', () => {
+	const room = makeRoom();
+	fill(room, ['S1', 'S2', 'S3', 'S4'], saver);
+	run(room, 15);
+	eight(room);
+	run(room, 120);
+	dealt(room);
+	assert.ok(deepest(room) <= 3, picture(room));
+	bounded(room);
+});
+
+test('three savers first, then eight: three levels at most', () => {
+	const room = makeRoom();
+	fill(room, ['S1', 'S2', 'S3'], saver);
+	run(room, 15);
+	eight(room);
+	run(room, 120);
+	dealt(room);
+	assert.ok(deepest(room) <= 3, picture(room));
+	bounded(room);
+});
+
+test('only savers: the fifth gets the swap seat, is sent to the relay, and is not taken again', () => {
+	const room = makeRoom();
+	const first = fill(room, ['S1', 'S2', 'S3', 'S4'], saver);
+	run(room, 15);
+	const S5 = join(room, 'S5', saver);
+	second(room);
+	assert.equal(S5.parent, 0, 'the swap seat');
+	assert.equal(room.share.peers.size, MAX_DIRECT + 1);
+	run(room, SWAP_MS / 1000 + 2);
+	assert.ok(room.relayed.has(S5.id), picture(room));
+	assert.deepEqual(room.moves, [['S5', 'relay']]);
+	for (const viewer of first) assert.equal(viewer.parent, 0, viewer.name);
+	bounded(room);
+	// Back after the sharer's own refusal (REFUSE_MS) and within DULL_MS: it waits, and the
+	// sharer stays within MAX_DIRECT.
+	run(room, direct.REFUSE_MS / 1000);
+	assert.ok(sim.clock - room.share.seats.dull.get(S5.id) < 0, 'still dull');
+	room.most = 0;
+	returns(room, S5);
+	run(room, 60);
+	assert.ok(room.most <= MAX_DIRECT, `served ${room.most}`);
+	assert.notEqual(S5.parent, 0);
+	assert.deepEqual(room.moves, [['S5', 'relay']]);
+	for (const viewer of first) assert.equal(viewer.parent, 0, viewer.name);
+});
+
+test('a viewer coming back from the relay gets the swap seat, and keeps a seat', () => {
+	const room = makeRoom();
+	fill(room, ['S1', 'S2', 'S3', 'S4'], saver);
+	// It asks before the savers have sat idle for SEAT_MS: no swap seat yet, so the relay.
+	const O = join(room, 'O');
+	run(room, 5);
+	assert.ok(room.relayed.has(O.id), picture(room));
+	run(room, 15);
+	returns(room, O);
+	assert.equal(O.parent, 0, 'the swap seat');
+	run(room, 60);
+	const shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
+	assert.deepEqual(trouble(room), [], shown);
+	assert.equal(room.share.peers.size, SHARER_FAN_OUT, shown);
+	assert.equal(O.parent, 0, shown);
+	assert.equal(kids(room, O.id).length, 2, shown);
+	bounded(room);
+});
+
+test('a freed seat is filled from below, but never on a crept measure', () => {
+	const build = () => {
+		const room = makeRoom();
+		const [A, B, C] = fill(room, ['A', 'B', 'C']);
+		B.noRoom = C.noRoom = true;
+		const [D, E] = fill(room, ['D', 'E']);
+		run(room, 10);
+		assert.deepEqual([D.parent, E.parent], [A.id, A.id], picture(room));
+		return {room, A, B, C, D, E};
+	};
+	const {room, C} = build();
+	part(room, C);
+	run(room, 10);
+	assert.equal(room.share.peers.size, SHARER_FAN_OUT, picture(room));
+	assert.ok(deepest(room) <= 2, picture(room));
+	assert.ok(room.moves.some(([, to]) => to === 'sharer'), JSON.stringify(room.moves));
+	// The sharer's measure has crept past what it was seen to send: only that crept part would
+	// hold one more full-layer copy, so nobody is promoted.
+	const crept = build();
+	const bits = direct.layerBits(crept.room.share)[1];
+	Object.assign(capacity.page, {upload: 4 * bits / capacity.SAFE, held: 2.5 * bits / capacity.SAFE,
+		limitedAt: sim.clock});
+	part(crept.room, crept.C);
+	run(crept.room, 20);
+	assert.deepEqual(crept.room.moves, [], picture(crept.room));
+	assert.equal(crept.room.share.peers.size, 2);
+});
+
+test('a weak direct viewer gives up its seat only when someone can use it', () => {
+	const room = makeRoom();
+	const [A, B, W] = fill(room, ['A', 'B', 'W']);
+	W.weakUntil = Infinity;
+	// Two below the sharer that offer to take a viewer, and serve none.
+	fill(room, ['X', 'D']);
+	run(room, 30);
+	assert.equal(W.parent, 0, 'nobody forwards below: it stays');
+	assert.deepEqual(room.moves, []);
+	// One of them comes to serve a viewer.
+	A.noRoom = B.noRoom = true;
+	const [F] = fill(room, ['F']);
+	const forwarder = room.viewers.get(F.parent);
+	assert.equal(level(room, forwarder), 2, picture(room));
+	run(room, 30);
+	let shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
+	assert.equal(room.moves[0][0], 'W', shown);
+	assert.ok(W.parent > 0, shown);
+	assert.equal(kids(room, W.id).length, 0, shown);
+	assert.equal(forwarder.parent, 0, shown);
+	assert.equal(room.share.peers.size, SHARER_FAN_OUT, shown);
+	// It recovers, and a seat comes free with nobody else below to fill it: it is not promoted
+	// back within SEAT_REST_MS.
+	W.weakUntil = 0;
+	for (const viewer of [...room.viewers.values()]) {
+		if (viewer.parent > 0 && viewer !== W) part(room, viewer);
+	}
+	const free = [...room.viewers.values()].find((viewer) => viewer.parent === 0
+		&& viewer.id !== W.parent);
+	part(room, free);
+	run(room, 60);
+	shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
+	assert.ok(W.parent > 0, shown);
+	assert.equal(room.share.peers.size, SHARER_FAN_OUT - 1, shown);
+	// Once that time is over it is.
+	run(room, SEAT_REST_MS / 1000);
+	assert.equal(W.parent, 0, picture(room));
+});
+
+test('a late viewer moves once, to a forwarder above it, and never to the sharer', () => {
+	const room = makeRoom();
+	const [A, B, C] = fill(room, ['A', 'B', 'C']);
+	B.noRoom = C.noRoom = true;
+	const [L] = fill(room, ['L']);
+	assert.equal(L.parent, A.id, picture(room));
+	run(room, 10);
+	B.noRoom = false;
+	L.weakUntil = Infinity;
+	run(room, LATE_MS / 1000 + 6);
+	assert.equal(L.parent, B.id, picture(room));
+	assert.deepEqual(room.moves, [['L', 'B']]);
+	run(room, LATE_REST_MS / 1000 - 30);
+	assert.deepEqual(room.moves, [['L', 'B']], 'once, while it stays late');
+	// With no other place it stays.
+	const alone = makeRoom();
+	const [A2, B2, C2] = fill(alone, ['A', 'B', 'C']);
+	B2.noRoom = C2.noRoom = true;
+	const [L2] = fill(alone, ['L']);
+	assert.equal(L2.parent, A2.id);
+	L2.weakUntil = Infinity;
+	run(alone, 40);
+	assert.deepEqual(alone.moves, [], picture(alone));
+	// A late direct viewer is not relieved.
+	const seat = makeRoom();
+	const [X] = fill(seat, ['X', 'Y']);
+	X.weakUntil = Infinity;
+	run(seat, 40);
+	assert.deepEqual(seat.moves, [], picture(seat));
+});
+
+test('an idle saver on the small picture keeps out of a full-layer branch unless past MAX_DIRECT', () => {
+	const small = {leaf: true, wants: false};
+	// An ordinary surplus: the sharer serves MAX_DIRECT, the 4th a forwarder on the full layer.
+	const room = makeRoom();
+	const [S, A, B] = fill(room, ['S', 'A', 'B'], {});
+	S.leaf = true;
+	S.wants = false;
+	A.noRoom = B.noRoom = true;
+	run(room, 15);
+	const [C] = fill(room, ['C']);
+	run(room, 30);
+	assert.equal(C.parent, 0, picture(room));
+	assert.equal(S.parent, 0, `${picture(room)}\n${JSON.stringify(room.moves)}`);
+	assert.ok(!room.moves.some(([name]) => name === 'S'));
+	// A swap: a forwarder below the sharer, a saver on the small picture in a seat.
+	const swap = makeRoom();
+	const [T, P, Q] = fill(swap, ['T', 'P', 'Q'], {});
+	T.leaf = true;
+	T.wants = false;
+	run(swap, 15);
+	fill(swap, ['R', 'U']);
+	P.noRoom = Q.noRoom = true;
+	const [V] = fill(swap, ['V']);
+	run(swap, 30);
+	assert.equal(level(swap, V), 3, picture(swap));
+	assert.equal(T.parent, 0, `${picture(swap)}\n${JSON.stringify(swap.moves)}`);
+	assert.deepEqual(swap.moves, []);
+	// Past MAX_DIRECT, a swap seat to resolve: it goes where there is room.
+	const over = makeRoom();
+	const four = fill(over, ['S1', 'S2', 'S3', 'S4'], small);
+	run(over, 15);
+	const [N] = fill(over, ['N']);
+	run(over, 20);
+	const shown = `${picture(over)}\n${JSON.stringify(over.moves)}`;
+	assert.ok(four.some((viewer) => viewer.parent === N.id), shown);
+	assert.ok(over.share.peers.size <= MAX_DIRECT, shown);
+	bounded(over);
+});
+
+test('a promotion or a seat move never leaves a viewer without its codec, nor flips the room', () => {
+	const plain = {plain: true};
+	const watched = (room, seconds) => {
+		for (let at = 0; at < seconds; at++) {
+			second(room);
+			assert.deepEqual(trouble(room), [], `${picture(room)}\n${JSON.stringify(room.moves)}`);
+		}
+		assert.equal(room.flips, 0, 'times the share changed codec');
+		assert.equal(room.share.plan.strong, true);
+	};
+	// A seat comes free while two viewers that need H.264 watch through a converter: one of them
+	// would rank first for the seat, where the sharer would send it AV1.
+	const room = makeRoom();
+	join(room, 'A1', {caps: GPU});
+	run(room, 3);
+	const [, A3] = fill(room, ['A2', 'A3'], {}, 3);
+	A3.noRoom = true;
+	const [P1, P2] = fill(room, ['P1', 'P2'], plain, 3);
+	fill(room, ['A4', 'A5'], {}, 3);
+	run(room, 20);
+	assert.equal(gets(room, P1).layer, 'conv', picture(room));
+	assert.equal(gets(room, P2).layer, 'conv', picture(room));
+	part(room, A3);
+	watched(room, 40);
+	assert.deepEqual(room.moves, [['A4', 'sharer']], picture(room));
+	// A saver holds a seat and a viewer below forwards: the saver makes way.
+	const swap = makeRoom();
+	const S = join(swap, 'S', saver);
+	run(swap, 3);
+	join(swap, 'A1', {caps: GPU});
+	run(swap, 3);
+	fill(swap, ['A2'], {}, 3);
+	fill(swap, ['P1', 'P2'], plain, 3);
+	fill(swap, ['A3', 'A4', 'A5', 'A6'], {}, 3);
+	watched(swap, 60);
+	assert.ok(S.parent > 0, picture(swap));
+	assert.ok(swap.moves.some(([name]) => name === 'S'), JSON.stringify(swap.moves));
+});
+
+// A share link as the sharer's page holds it, serving `peers` ({id, flags} each: a reported
+// direct viewer with nobody under it), with `idle` idle for a seat and `dull` lately idle.
+const handBuilt = (peers, {idle = [], dull = []} = {}) => {
+	const link = {id: 7001, role: 'share', state: 'live', peers: new Map(), refused: new Map(),
+		plan: null, tree: true, named: new Map(), namings: 0, voice: false};
+	for (const {id, flags = 0, open = true} of peers) {
+		link.peers.set(id, {id, open, demoted: false, want: 0, since: sim.clock, asked: 0, named: 0,
+			tree: [[id, 0, 0, flags]]});
+	}
+	const held = seats.seatsOf(link);
+	held.idle = new Set(idle);
+	for (const id of dull) held.dull.set(id, sim.clock + DULL_MS);
+	links.set(link.id, link);
+	return link;
+};
+const four = [{id: 1}, {id: 2}, {id: 3}, {id: 4}];
+
+test('the swap seat is offered only while every seat is idle-held and nobody takes a viewer', () => {
+	const now = sim.clock;
+	assert.equal(swaps(handBuilt(four, {idle: [1]}), 9, now), true);
+	assert.equal(swaps(handBuilt(four, {idle: []}), 9, now), false, 'nobody idle');
+	assert.equal(swaps(handBuilt(four, {idle: [1], dull: [9]}), 9, now), false, 'a dull viewer');
+	assert.equal(swaps(handBuilt(four.slice(1), {idle: [2]}), 9, now), true, 'SHARER_FAN_OUT');
+	assert.equal(swaps(handBuilt(four.slice(2), {idle: [3]}), 9, now), false, 'a seat is free');
+	const five = handBuilt([...four, {id: 5}], {idle: [1]});
+	assert.equal(swaps(five, 9, now), false, 'past MAX_DIRECT already');
+	assert.equal(swaps(handBuilt([...four.slice(1), {id: 1, flags: TAKES}], {idle: [2]}), 9, now),
+		false, 'a seat-holder takes viewers');
+	assert.equal(swaps(handBuilt([...four.slice(1), {id: 1, open: false}], {idle: [2]}), 9, now),
+		false, 'a seat-holder is still connecting');
+	const deeper = handBuilt(four, {idle: [1]});
+	deeper.peers.get(1).tree.push([5, 1, 0, TAKES]);
+	assert.equal(swaps(deeper, 9, now), false, 'a viewer below takes viewers');
+	const voice = handBuilt(four, {idle: [1]});
+	voice.voice = true;
+	assert.equal(swaps(voice, 9, now), false, 'a voice link');
+	assert.equal(swaps({peers: new Map()}, 9, now), false, 'a link with no seats kept');
+});
+
+test('route gives the swap seat where it would wait or relay for want of a seat', () => {
+	// A joiner that has waited its WAIT_MS, and one coming back from the relay past
+	// SHARER_FAN_OUT.
+	assert.equal(route(handBuilt(four, {idle: [1]}), 9, direct.WAIT_MS, false, false), 'direct');
+	assert.equal(route(handBuilt(four, {idle: [1], dull: [9]}), 9, direct.WAIT_MS, false, false),
+		'relay');
+	assert.equal(route(handBuilt(four, {idle: [1]}), 9, 0, true, false), 'direct');
+	assert.equal(route(handBuilt(four, {idle: [1], dull: [9]}), 9, 0, true, false), 'wait');
+	assert.equal(route(handBuilt(four, {idle: []}), 9, 0, true, false), 'wait');
+	// One coming back while the sharer serves SHARER_FAN_OUT, every seat idle-held: the slot it
+	// would otherwise never take (after the forwarders, of which there are none).
+	assert.equal(route(handBuilt(four.slice(1), {idle: [2]}), 9, 0, true, false), 'direct');
+	assert.equal(route(handBuilt(four.slice(1), {idle: [2], dull: [9]}), 9, 0, true, false),
+		'wait');
+	// A blind viewer cannot reach the sharer: never the swap seat.
+	assert.equal(route(handBuilt(four, {idle: [1]}), 9, direct.WAIT_MS, false, true), 'relay');
+	assert.equal(route(handBuilt(four, {idle: [1]}), 9, 0, true, true), 'wait');
+	// With MAX_DIRECT equal to SHARER_FAN_OUT (a test's lowered limits) a viewer coming back
+	// reaches the swap seat after the forwarders: its own process, where those limits are set
+	// before the engine loads.
+	const script = `globalThis.__hywtMediaDirectLimit = 3;
+		const {MAX_DIRECT, SHARER_FAN_OUT} = await import(${JSON.stringify(
+		new URL('../../../web/js/engine/direct.js', import.meta.url).href)});
+		const {route} = await import(${JSON.stringify(
+		new URL('../../../web/js/engine/joins.js', import.meta.url).href)});
+		const {seatsOf} = await import(${JSON.stringify(
+		new URL('../../../web/js/engine/seats.js', import.meta.url).href)});
+		const link = {id: 1, role: 'share', state: 'live', peers: new Map(), plan: null, tree: true,
+			named: new Map(), namings: 0};
+		for (const id of [1, 2, 3]) link.peers.set(id, {id, open: true, want: 0, since: 0,
+			tree: [[id, 0, 0, 0]]});
+		seatsOf(link).idle = new Set([1]);
+		const dull = {...link, seats: {...link.seats, dull: new Map([[9, Infinity]])}};
+		console.log(JSON.stringify([MAX_DIRECT, SHARER_FAN_OUT, route(link, 9, 0, true, false),
+			route(dull, 9, 0, true, false)]));`;
+	const out = execFileSync(process.execPath, ['--input-type=module', '-e', script],
+		{encoding: 'utf8', timeout: 10000});
+	assert.deepEqual(JSON.parse(out), [3, 3, 'direct', 'wait']);
+});

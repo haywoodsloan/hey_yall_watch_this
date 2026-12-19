@@ -9,6 +9,29 @@
 
 export const sim = {clock: 100000};
 performance.now = () => sim.clock;
+// The timers the engine sets while the room runs (direct.js's `demote` closes a channel
+// LINGER_MS later) run on the simulated clock, at the start of each second, and a new room drops
+// any the last one left, so none keeps a test file running or fires into a later test.
+const timers = [];
+const simTimeout = (callback, delay = 0, ...rest) => {
+	timers.push({at: sim.clock + delay, callback: () => callback(...rest)});
+	return 0;
+};
+const simulated = (work) => {
+	const real = globalThis.setTimeout;
+	globalThis.setTimeout = simTimeout;
+	try {
+		return work();
+	} finally {
+		globalThis.setTimeout = real;
+	}
+};
+const due = () => {
+	for (const timer of timers.filter((one) => one.at <= sim.clock)) {
+		timers.splice(timers.indexOf(timer), 1);
+		timer.callback();
+	}
+};
 
 const direct = await import('../../../web/js/engine/direct.js');
 const {route} = await import('../../../web/js/engine/joins.js');
@@ -17,7 +40,7 @@ const {links} = await import('../../../web/js/engine/state.js');
 const codecs = await import('../../../web/js/engine/codecs.js');
 
 const {
-	BALANCE, BUSY, DIRECT_MOVE, FAN_OUT, MOVABLE, MOVES, OWN_FULL, SAID, STEPPED, TAKES, TOLD,
+	BALANCE, BUSY, DIRECT_MOVE, FAN_OUT, MOVABLE, MOVES, OWN_FULL, SAID, STEPPED, TAKES, TOLD, WEAK,
 } = direct;
 const {AV1, H264, HEVC, STRONG_CODECS, codecBit, naturalRung, pickTarget} = codecs;
 export {AV1, H264, HEVC};
@@ -39,14 +62,15 @@ const channel = () => ({bufferedAmount: 0, readyState: 'open', sent: [],
 export const makeRoom = ({strong = true, codec = 'av01', width = 1920, height = 1080,
 	rung = 2} = {}) => {
 	const rungs = ladder().rungs, told = [];
+	timers.length = 0;
 	const share = {id: ids++, role: 'share', state: 'live', peers: new Map(), refused: new Map(),
 		layers: [direct.layerState(), direct.layerState()], upstream: 0, directBytes: 0, bytes: 0,
 		outbox: [], tree: true, told: [0, 0, 0, 0], ladder: {rungs}, plan: null,
 		caps: BALANCE | MOVES, cannot: new Map(),
 		worker: {postMessage: (message) => told.push(message)}};
 	links.set(share.id, share);
-	const room = {share, viewers: new Map(), relayed: new Set(), waiting: new Map(), told,
-		asks: 0, until: 0, flips: 0, moves: [], text: false, codec: codecBit(codec),
+	const room = {share, viewers: new Map(), relayed: new Set(), waiting: new Map(),
+		back: new Set(), most: 0, over: 0, overMost: 0, told, asks: 0, until: 0, flips: 0, moves: [], text: false, codec: codecBit(codec),
 		natural: naturalRung(width, height, rungs[rung].framerate)};
 	room.replan = () => {
 		const would = strong && !(room.text && codec === 'hvc1');
@@ -63,7 +87,7 @@ export const makeRoom = ({strong = true, codec = 'av01', width = 1920, height = 
 	room.flips = 0;
 	return room;
 };
-const kids = (room, id) => [...room.viewers.values()].filter((viewer) => viewer.parent === id);
+export const kids = (room, id) => [...room.viewers.values()].filter((viewer) => viewer.parent === id);
 const wantsPlain = (viewer) => Math.max(viewer.asked, viewer.named) >= 2;
 // Whether a viewer offers to convert (convert.js's `offers`): it takes the share's codec at its
 // best form and is no leaf.
@@ -133,16 +157,21 @@ const feed = (room) => {
 	}
 };
 export const gets = (room, viewer) => viewer.got || {layer: 'relay'};
+// Whether a viewer takes nobody now: its bandwidth saver is on, it says it has no room
+// (`noRoom`), or the stream reaches it late (`weakUntil`, while the clock is before it).
+const late = (viewer) => (viewer.weakUntil || 0) > sim.clock;
+const closed = (viewer) => viewer.leaf || viewer.noRoom || late(viewer);
+// A viewer's report entries, its own first: `fineUp` is its measured upload's fine byte.
 const entries = (room, viewer, parent) => {
 	const below = kids(room, viewer.id);
-	const flags = (below.length < FAN_OUT && !viewer.leaf ? TAKES : 0)
-		| (viewer.wants ? OWN_FULL : 0) | MOVABLE | DIRECT_MOVE;
+	const flags = (below.length < FAN_OUT && !closed(viewer) ? TAKES : 0)
+		| (viewer.wants ? OWN_FULL : 0) | MOVABLE | DIRECT_MOVE | (late(viewer) ? WEAK : 0);
 	const caps = offers(room, viewer) ? viewer.caps : null, enc = caps ? caps.enc : {};
 	const more = viewer.old ? (wantsPlain(viewer) && parent ? TOLD : 0)
 		: SAID | (viewer.makes ? BUSY : 0) | (viewer.stepped ? STEPPED : 0);
 	const own = [viewer.id, parent, below.length, flags, more,
 		viewer.old ? 0 : viewer.takes | (caps ? caps.dec << 2 : 0), enc[H264] || 0, enc[HEVC] || 0,
-		enc[AV1] || 0, 0];
+		enc[AV1] || 0, viewer.fineUp || 0];
 	return [own, ...below.flatMap((kid) => entries(room, kid, viewer.id))];
 };
 const admit = (room, viewer) => {
@@ -155,28 +184,44 @@ const admit = (room, viewer) => {
 const leave = (room, viewer) => {
 	if (!viewer.parent) direct.dropPeer(room.share, viewer.id);
 };
-// Asks the sharer where `viewer` goes, as direct.js's `asked` does, and puts it there.
-const ask = (room, viewer, waited = 0, avoid = -1) => {
+// Asks the sharer where `viewer` goes, as direct.js's `asked` does, and puts it there: `back`,
+// coming back from the relay (return.js). One the sharer sent to the relay lately is sent there
+// again (`refusing`); one coming back that is not taken stays on the relay, or waits.
+export const ask = (room, viewer, waited = 0, avoid = -1, back = false) => {
 	const {share} = room;
 	leave(room, viewer);
 	viewer.parent = -1;
+	room.waiting.delete(viewer.id);
+	const toRelay = () => {
+		room.relayed.add(viewer.id);
+		room.back.delete(viewer.id);
+	};
+	if (direct.refusing(share, viewer.id)) return toRelay();
 	const invited = !!share.invited && share.invited.delete(viewer.id)
 		&& share.peers.size < direct.maxDirect(share);
-	const way = invited ? 'direct' : route(share, viewer.id, waited, false, false);
-	room.waiting.delete(viewer.id);
+	const way = invited ? 'direct' : route(share, viewer.id, waited, back, false);
+	if (way === 'wait') {
+		if (back) room.back.add(viewer.id);
+		return room.waiting.set(viewer.id, waited);
+	}
+	if (way === 'relay') return toRelay();
+	room.back.delete(viewer.id);
 	if (way === 'direct') return admit(room, viewer);
-	if (way === 'wait') return room.waiting.set(viewer.id, waited);
-	if (way === 'relay') return room.relayed.add(viewer.id);
 	for (const id of way) {
 		const source = room.viewers.get(id);
-		if (id !== avoid && source && source.parent >= 0 && !source.leaf
+		if (id !== avoid && source && source.parent >= 0 && !closed(source)
 			&& kids(room, id).length < FAN_OUT) {
 			viewer.parent = id;
 			room.relayed.delete(viewer.id);
 			return;
 		}
 	}
-	room.relayed.add(viewer.id);
+	toRelay();
+};
+// `viewer`, on the relay, asks to come back to the direct route.
+export const returns = (room, viewer) => {
+	room.relayed.delete(viewer.id);
+	ask(room, viewer, 0, -1, true);
 };
 // A viewer joins. `takes`: the strong codecs its browser decodes (AV1 and HEVC unless said;
 // `plain` for neither), which the room's list knows of it; `caps`, what its GPU converts;
@@ -213,7 +258,7 @@ export const part = (room, viewer) => {
 };
 // Everyone asks, the stream flows, and each direct viewer reports; twice, since what a viewer
 // asks for depends on what it last got.
-const settle = (room) => {
+export const settle = (room) => {
 	for (let pass = 0; pass < 2; pass++) {
 		requests(room);
 		for (const peer of room.share.peers.values()) {
@@ -229,15 +274,24 @@ const settle = (room) => {
 };
 // One second: requests and reports, the viewers without a source asking again, the worker's
 // plan, the planner, then its moves.
-export const second = (room) => {
+// A `relay` from the sharer (a `demote`) puts that viewer on the relay.
+export const second = (room) => simulated(() => {
 	const {share} = room;
 	sim.clock += 1000;
+	due();
 	settle(room);
 	for (const viewer of [...room.viewers.values()]) {
 		if (viewer.parent >= 0 || room.relayed.has(viewer.id)) continue;
-		ask(room, viewer, room.waiting.has(viewer.id) ? room.waiting.get(viewer.id) + 1000 : 0);
+		ask(room, viewer, room.waiting.has(viewer.id) ? room.waiting.get(viewer.id) + 1000 : 0, -1,
+			room.back.has(viewer.id));
 		settle(room);
 	}
+	// The most the sharer served, and for how many seconds in a row it has served past
+	// MAX_DIRECT (`over`; `overMost`, the longest run).
+	const serves = share.peers.size;
+	room.most = Math.max(room.most, serves);
+	room.over = serves > direct.MAX_DIRECT ? room.over + 1 : 0;
+	room.overMost = Math.max(room.overMost, room.over);
 	direct.refresh(share);
 	const act = () => {
 		for (const message of room.told.splice(0)) {
@@ -252,17 +306,26 @@ export const second = (room) => {
 	act();
 	for (const {to, signal, payload} of share.outbox.splice(0)) {
 		const viewer = room.viewers.get(to);
-		if (signal !== 'forward' || !viewer) continue;
+		if (!viewer) continue;
+		if (signal === 'relay') {
+			room.moves.push([viewer.name, 'relay']);
+			direct.dropPeer(share, viewer.id);
+			viewer.parent = -1;
+			room.waiting.delete(viewer.id);
+			room.relayed.add(viewer.id);
+			continue;
+		}
+		if (signal !== 'forward') continue;
 		const [first] = payload.via, source = room.viewers.get(first);
 		room.moves.push([viewer.name, first === viewer.parent || !source ? 'sharer' : source.name]);
 		if (first === viewer.parent || !source) ask(room, viewer);
-		else if (!source.leaf && kids(room, first).length < FAN_OUT) {
+		else if (!closed(source) && kids(room, first).length < FAN_OUT) {
 			leave(room, viewer);
 			viewer.parent = first;
 		}
 	}
 	settle(room);
-};
+});
 export const run = (room, seconds) => {
 	for (let at = 0; at < seconds; at++) second(room);
 };
@@ -297,4 +360,13 @@ export const converted = (room) => {
 		if (got.layer === 'conv') count[NAMES[got.codec]] = (count[NAMES[got.codec]] || 0) + 1;
 	}
 	return count;
+};
+// How deep `viewer` watches: 1 from the sharer itself, 0 on the relay or waiting.
+export const level = (room, viewer) => {
+	let depth = 0;
+	for (let at = viewer; at && at.parent >= 0; at = room.viewers.get(at.parent)) {
+		depth++;
+		if (at.parent === 0) return depth;
+	}
+	return 0;
 };

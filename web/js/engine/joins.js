@@ -8,6 +8,7 @@ import {
 	CONNECT_MS, FAN_OUT, MAX_DEPTH, MAX_VIA, OWN_FULL, REJOIN_MS, SIGNALS, SLOW_MS, STAY_MS, TAKES,
 	WAIT_MS, WEAK, claim, layerBits, maxDirect, pendingAt, serving, sharerFanOut, survey, weak,
 } from './direct.js';
+import {swaps} from './seats.js';
 
 // The room as cover.js reads it (`model`), for placing a viewer while the share has a strong
 // codec; null while it has none, when nobody needs covering.
@@ -41,7 +42,9 @@ export const joinTakes = (link, from) => {
 // without `media_tree`) every direct viewer is a forwarder with none of its own.
 // A strict call (with a slot to `spare`) names only reported forwarders with room down to
 // MAX_DEPTH whose bucket holds the viewer too; `route` places the viewer elsewhere only when
-// there are none.
+// there are none. Naming one claims a place in it (`claim`), so `route` calls this once an ask.
+// Nobody that does not offer to take a viewer is named: a seat-holder idle that way is moved
+// under a forwarder by seats.js instead.
 // While the share has a strong codec (cover.js), a viewer that does not take it is named the
 // place that covers it first (`coverJoin`), and for any other a forwarder where the stream
 // comes as sent ranks before one where it does not (`away`: it is fed a conversion, or watches
@@ -149,8 +152,11 @@ export const soon = (link, from) => {
 // re-attaching); then, only as a last resort, to that spare slot, else to the relay. A viewer
 // coming `back` from the relay (return.js) waits, unbounded and unanswered, for the slot below
 // SHARER_FAN_OUT or a forwarder with room once the sharer serves no surplus: never the last
-// resort. A `blind` viewer, one whose connection to the sharer cannot be made, goes to
-// forwarders alone: any of them, or coming back only one with room, and it waits for that.
+// resort. Where either would wait or go to the relay for want of a seat while every seat is
+// idle-held and nobody takes a viewer, it is taken as one more instead (seats.js's `swaps`: the
+// swap seat, which the idle seat-holders then move under). A `blind` viewer, one whose
+// connection to the sharer cannot be made, goes to forwarders alone: any of them, or coming
+// back only one with room, and it waits for that; it is never given the swap seat.
 // Returns 'direct', the `via` list, 'wait' or 'relay'.
 export const route = (link, from, waited, back, blind) => {
 	const bits = layerBits(link), now = performance.now();
@@ -162,7 +168,12 @@ export const route = (link, from, waited, back, blind) => {
 		if (named.length) return named;
 		return back && held < SIGNALS ? 'wait' : 'relay';
 	}
-	if (back && link.peers.size > sharerFanOut(link)) return held < SIGNALS ? 'wait' : 'relay';
+	// The swap seat (seats.js's `swaps`) is taken wherever the viewer would otherwise wait or go
+	// to the relay for want of a seat.
+	const swap = () => swaps(link, from, now);
+	if (back && link.peers.size > sharerFanOut(link)) {
+		return swap() ? 'direct' : held < SIGNALS ? 'wait' : 'relay';
+	}
 	// A viewer that does not take the share's strong codec goes where a converter covers it,
 	// ahead of a slot of the sharer's own, which would send it the layer as sent.
 	const view = coverView(link, now), takes = joinTakes(link, from);
@@ -170,11 +181,11 @@ export const route = (link, from, waited, back, blind) => {
 	if (spare && link.peers.size < sharerFanOut(link) && !covered) return 'direct';
 	const via = forwarders(link, from, spare || back);
 	if (via.length) return via;
-	if (back) return held < SIGNALS ? 'wait' : 'relay';
+	if (back) return swap() ? 'direct' : held < SIGNALS ? 'wait' : 'relay';
 	const seen = link.known && link.known.get(from);
 	const bound = seen && now - seen < STAY_MS ? REJOIN_MS : WAIT_MS;
 	if (waited < bound && held < SIGNALS && soon(link, from)) {
 		return 'wait';
 	}
-	return spare ? 'direct' : 'relay';
+	return spare || swap() ? 'direct' : 'relay';
 };

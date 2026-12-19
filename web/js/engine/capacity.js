@@ -251,15 +251,17 @@ export const overloadMove = (room, fit) => {
 	}
 	return best;
 };
-export const surplusMove = (room) => {
-	// A direct viewer moved in the last MOVE_GAP_MS is still on its way off.
-	const {link, moved, now} = room;
-	let leaving = 0;
+// How many of the sharer's direct viewers are still on their way off: moved in the last
+// MOVE_GAP_MS.
+export const leaving = ({link, moved, now}) => {
+	let count = 0;
 	for (const id of link.peers.keys()) {
-		if (moved.has(id) && now - moved.get(id) < MOVE_GAP_MS) leaving++;
+		if (moved.has(id) && now - moved.get(id) < MOVE_GAP_MS) count++;
 	}
-	return link.peers.size - leaving > sharerFanOut(link) ? overloadMove(room, true) : null;
+	return count;
 };
+export const surplusMove = (room) => (room.link.peers.size - leaving(room)
+	> sharerFanOut(room.link) ? overloadMove(room, true) : null);
 // A lift, once no other move is due: while every viewer at the deepest level (the third or
 // lower) is reported for SETTLE_MS, sets MOVABLE, has not moved lately and fits a place with
 // room at least two levels up in a branch carrying its layer, whose bucket holds it, one of
