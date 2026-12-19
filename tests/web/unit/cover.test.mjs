@@ -8,10 +8,11 @@ import {afterEach, test} from 'node:test';
 
 import {
 	AV1, GPU, GPU_ALL, GPU_HEVC, H264, HEVC, codecOf, converted, drops, gets, join, makeRoom, part,
-	picture, run, saver, second, sim, trouble,
+	layout, picture, run, saver, second, sim, trouble,
 } from './room-sim.mjs';
 
 const {KEEP_MS, strongOf} = await import('../../../web/js/engine/cover.js');
+const {LATE_MS} = await import('../../../web/js/engine/seats.js');
 const {forget} = await import('../../../web/js/engine/capacity.js');
 const {links} = await import('../../../web/js/engine/state.js');
 
@@ -333,4 +334,47 @@ test('a share is read as strong while its plan is, is held from it, or was withi
 	assert.equal(strongOf(was, now), HEVC);
 	was.strongWas.at = now - KEEP_MS;
 	assert.equal(strongOf(was, now), 0);
+});
+
+test('a viewer covered through one that takes AV1 is never moved to a place still under it', () => {
+	// X takes AV1 and gets the conversion for P and Q under it. The converter G is full, so the
+	// only other place that covers P is Q, under that same X: no better for X. Instead a place is
+	// made under G (Y, which takes AV1, makes way), P goes there, and then Q under P.
+	const room = makeRoom();
+	layout(room, [['G', {caps: GPU}], ['B', {}], ['C', {}], ['X', {}], ['Y', {}], ['P', plain],
+		['Q', plain]], {X: 'G', Y: 'G', P: 'X', Q: 'X'});
+	run(room, 40);
+	const shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
+	assert.deepEqual(room.moves, [['Y', 'B'], ['P', 'G'], ['Q', 'P']], shown);
+	assert.equal(served(room).X, 'av1', shown);
+	assert.deepEqual(trouble(room), [], shown);
+	assert.equal(room.flips, 0, shown);
+});
+
+test('a converter that stumbles keeps its viewers; one weak for LATE_MS loses them', () => {
+	// P needs H.264 and only the converter G covers it: B and C would leave it without a codec.
+	const build = () => {
+		const room = makeRoom();
+		return {room, ...layout(room, [['G', {caps: GPU}], ['B', {}], ['C', {}], ['P', plain]],
+			{P: 'G'})};
+	};
+	const short = build();
+	run(short.room, 10);
+	settled(short.room);
+	short.G.weakUntil = sim.clock + LATE_MS - 4000;
+	run(short.room, 30);
+	assert.equal(short.P.parent, short.G.id, picture(short.room));
+	assert.deepEqual(short.room.moves, []);
+	settled(short.room);
+	// Weak for longer, P is rescued to a place without its codec all the same: being live comes
+	// first, and the whole room in H.264 is the fallback.
+	const long = build();
+	run(long.room, 10);
+	long.G.weakUntil = Infinity;
+	const took = until(long.room, 30, () => long.P.parent !== long.G.id);
+	assert.ok(took * 1000 >= LATE_MS && took < 20, `rescued after ${took} s`);
+	assert.deepEqual(long.room.moves.map(([name]) => name), ['P']);
+	run(long.room, 5);
+	assert.deepEqual(trouble(long.room, false), [], picture(long.room));
+	assert.equal(long.room.share.plan.strong, false, 'H.264 for the whole room');
 });

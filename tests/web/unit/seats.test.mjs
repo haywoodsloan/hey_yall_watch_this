@@ -8,7 +8,8 @@ import {execFileSync} from 'node:child_process';
 import {afterEach, test} from 'node:test';
 
 import {
-	GPU, gets, join, kids, level, makeRoom, part, picture, returns, run, second, sim, trouble,
+	GPU, gets, join, kids, layout, level, makeRoom, part, picture, returns, run, second, sim,
+	trouble,
 } from './room-sim.mjs';
 
 const direct = await import('../../../web/js/engine/direct.js');
@@ -19,7 +20,8 @@ const {links} = await import('../../../web/js/engine/state.js');
 
 const {MAX_DIRECT, SHARER_FAN_OUT, TAKES} = direct;
 const {
-	DULL_MS, LATE_MS, LATE_REST_MS, SEAT_MS, SEAT_REST_MS, SWAP_MS, SWAP_REST_MS, swaps,
+	DULL_MS, LATE_MS, LATE_REST_MS, SEAT_MS, SEAT_REST_MS, SWAP_MS, SWAP_REST_MS, UNDO_AFTER_MS,
+	UNDO_UNTIL_MS, swaps,
 } = seats;
 
 afterEach(() => {
@@ -275,14 +277,86 @@ test('a late viewer moves once, to another forwarder, and never to the sharer', 
 	assert.equal(level(full, late), 3, shown);
 	assert.equal(deepest(full), 3, shown);
 	assert.deepEqual(trouble(full), [], shown);
+	// Still late UNDO_AFTER_MS after that relief one level down, it goes back to its old place,
+	// which nobody took (`undoMove`), and is relieved no more.
 	run(full, 120);
-	assert.equal(full.moves.filter(([name]) => name === late.name).length, 1, 'once');
+	const own = full.moves.filter(([name]) => name === late.name);
+	assert.deepEqual(own.map(([, to]) => to).slice(1), [full.viewers.get(was).name],
+		`${picture(full)}\n${JSON.stringify(full.moves)}`);
+	assert.equal(late.parent, was, picture(full));
 	// A late direct viewer is not relieved.
 	const seat = makeRoom();
 	const [X] = fill(seat, ['X', 'Y']);
 	X.weakUntil = Infinity;
 	run(seat, 40);
 	assert.deepEqual(seat.moves, [], picture(seat));
+});
+
+// A full tree three levels deep: A serves the late viewer L and M, B and C two each, and O1 one.
+// Late for LATE_MS, L is relieved one level down, to a level-two viewer with room.
+const lowered = () => {
+	const room = makeRoom();
+	const made = layout(room, [['A', {}], ['B', {}], ['C', {}], ['L', {}], ['M', {}], ['N1', {}],
+		['N2', {}], ['O1', {}], ['O2', {}], ['Z', {}]],
+	{L: 'A', M: 'A', N1: 'B', N2: 'B', O1: 'C', O2: 'C', Z: 'O1'});
+	run(room, 5);
+	made.L.weakUntil = Infinity;
+	for (let at = 0; at < 30 && made.L.parent === made.A.id; at++) second(room);
+	const shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
+	assert.deepEqual(room.moves.map(([name]) => name), ['L'], shown);
+	assert.equal(level(room, made.L), 3, shown);
+	return {room, relievedAt: sim.clock, ...made};
+};
+const movesOf = (room, name) => room.moves.filter(([who]) => who === name).map(([, to]) => to);
+
+test('a late viewer relieved one level down that stays late goes back to its old source', () => {
+	const {room, relievedAt, A, L} = lowered();
+	run(room, UNDO_AFTER_MS / 1000 - 2);
+	assert.equal(movesOf(room, 'L').length, 1, 'not before UNDO_AFTER_MS');
+	run(room, 4);
+	const shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
+	assert.equal(L.parent, A.id, shown);
+	assert.ok(sim.clock - relievedAt >= UNDO_AFTER_MS, shown);
+	assert.equal(room.share.seats.lowered.has(L.id), false);
+	// Still late, it is not relieved again within LATE_REST_MS, nor undone again.
+	run(room, 120);
+	assert.equal(movesOf(room, 'L').length, 2, `${picture(room)}\n${JSON.stringify(room.moves)}`);
+});
+
+test('a relieved viewer that stops being late stays where the relief took it', () => {
+	const {room, L} = lowered();
+	L.weakUntil = sim.clock + 5000;
+	run(room, UNDO_UNTIL_MS / 1000 + 10);
+	assert.equal(movesOf(room, 'L').length, 1, `${picture(room)}\n${JSON.stringify(room.moves)}`);
+});
+
+test('a relieved viewer whose old place was taken stays, and after UNDO_UNTIL_MS for good', () => {
+	const {room, relievedAt, A, L} = lowered();
+	// T takes the place L left under A.
+	const T = join(room, 'T');
+	if (T.parent === 0) direct.dropPeer(room.share, T.id);
+	T.parent = A.id;
+	run(room, UNDO_AFTER_MS / 1000 + 10);
+	assert.equal(movesOf(room, 'L').length, 1, `${picture(room)}\n${JSON.stringify(room.moves)}`);
+	// The place comes free only once UNDO_UNTIL_MS have gone by: L stays.
+	run(room, (relievedAt + UNDO_UNTIL_MS - sim.clock) / 1000);
+	part(room, T);
+	run(room, 60);
+	assert.equal(movesOf(room, 'L').length, 1, `${picture(room)}\n${JSON.stringify(room.moves)}`);
+	assert.notEqual(L.parent, A.id);
+});
+
+test('a relief that took a viewer no further from the sharer is never undone', () => {
+	const room = makeRoom();
+	const {B, L} = layout(room, [['A', {}], ['B', {}], ['C', {}], ['L', {}], ['M', {}], ['N', {}]],
+		{L: 'A', M: 'A', N: 'C'});
+	run(room, 5);
+	L.weakUntil = Infinity;
+	run(room, UNDO_UNTIL_MS / 1000 + 30);
+	const shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
+	assert.deepEqual(movesOf(room, 'L'), ['B'], shown);
+	assert.equal(L.parent, B.id, shown);
+	assert.equal(room.share.seats.lowered.size, 0);
 });
 
 test('an idle saver on the small picture keeps out of a full-layer branch unless past MAX_DIRECT', () => {

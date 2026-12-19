@@ -298,8 +298,8 @@ const fitMove = (room, tried) => {
 // (whether requests for a plain codec leave the share as it is), `move` (a viewer to move now:
 // {node, target, invite}), `veto` for the other planned moves, `late` (a move for when no other
 // is due: a viewer that would be left without a codec it takes if its branch took the full
-// layer; one that keeps a viewer that takes the stream as sent in a conversion, or a place made
-// for it; one in H.264 that a place would bring a strong codec; then `fitMove`), and `covered`
+// layer; one that keeps a viewer that takes the stream as sent in a conversion, to a place out
+// from under that viewer, or a place made for it; one in H.264 that a place would bring a strong codec; then `fitMove`), and `covered`
 // (the ids of those that do not take the stream as sent and have it from a converter).
 // A share with no strong codec has nothing to cover and nothing is absorbed.
 export const planCover = (room) => {
@@ -378,15 +378,16 @@ export const planCover = (room) => {
 		}
 		// A viewer covered only through one that takes the stream as sent, which gets the
 		// conversion on its account, goes where it keeps nobody from the stream as sent, or a
-		// place is made for it there.
+		// place is made for it there. Never to a place still under that one (`up` and its
+		// viewers): there it would keep `up` in the conversion all the same.
 		const pinned = [];
 		for (const node of list) {
 			const up = node.parent ? nodes.get(node.parent) : null;
 			if (node.fit & codec || node.open || !up || !(up.fit & codec) || !up.by
 				|| !due(node)) continue;
-			const sub = subtree(node, nodes);
+			const sub = subtree(node, nodes), {inside} = subtree(up, nodes);
 			const place = coverPlaces(room, node, sub).find((found) => !found.borrowed
-				&& !found.downs && found.target !== up);
+				&& !found.downs && !inside.has(found.target.id));
 			if (place) return send({node, target: place.target});
 			pinned.push([node, sub]);
 		}

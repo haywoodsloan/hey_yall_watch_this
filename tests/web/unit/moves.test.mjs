@@ -1,0 +1,174 @@
+// The calm planned moves (direct.js's `balance`): a lift is made only where the deepest level
+// can empty, and a viewer a planned move took from a source is not put back under it by a peak
+// move, a lift, or a late cover move within BACK_MS. Each test is a room of room-sim.mjs, its
+// tree laid out by hand, second by second.
+
+import assert from 'node:assert/strict';
+import {afterEach, test} from 'node:test';
+
+import {GPU, layout, makeRoom, picture, run, sim} from './room-sim.mjs';
+
+const direct = await import('../../../web/js/engine/direct.js');
+const capacity = await import('../../../web/js/engine/capacity.js');
+const {links} = await import('../../../web/js/engine/state.js');
+
+const {BACK_MS} = direct;
+
+afterEach(() => {
+	links.clear();
+	capacity.forget();
+});
+
+const plain = {plain: true};
+const shown = (room) => `${picture(room)}\n${JSON.stringify(room.moves)}`;
+
+// Two viewers that need H.264 at the deepest level, under one fed a conversion: the only place
+// two levels up that covers either is under the converter C, with room for one.
+const deepPair = (bConverts) => {
+	const room = makeRoom();
+	const made = layout(room, [['A', {caps: GPU}], ['B', bConverts ? {caps: GPU} : {}],
+		['C', {caps: GPU}], ['Q', plain], ['X', {}], ['P1', plain], ['P2', plain], ['R', plain],
+		...(bConverts ? [['S', plain]] : [])],
+	{Q: 'A', X: 'A', P1: 'Q', P2: 'Q', R: 'C', ...(bConverts ? {S: 'B'} : {})});
+	return {room, ...made};
+};
+
+test('a lift is made only where every viewer at the deepest level has a place of its own', () => {
+	// One place for two: lifting one would leave the level as deep as it was.
+	const one = deepPair(false);
+	run(one.room, 30);
+	assert.deepEqual(one.room.moves, [], shown(one.room));
+	// A place for each: the first goes, and then the second.
+	const two = deepPair(true);
+	run(two.room, 30);
+	const lifted = two.room.moves.filter(([name]) => name === 'P1' || name === 'P2');
+	assert.equal(lifted.length, 2, shown(two.room));
+	assert.deepEqual(lifted.map(([, to]) => to).sort(), ['B', 'C'], shown(two.room));
+});
+
+test('the places of a lift are dealt so that every deepest viewer gets one', () => {
+	// The deepest viewers L1 and L2, B and C with room for one each: L1 may take either, L2 only
+	// B, which ranks first. Dealt one by one, L1 would take B and leave L2 nothing.
+	const room = makeRoom();
+	const made = layout(room, [['A', {}], ['B', {}], ['C', {}], ['D', {}], ['E', {}],
+		['L1', {}], ['L2', {}], ['F', {}], ['G', {}]],
+	{D: 'A', E: 'A', L1: 'D', L2: 'D', F: 'B', G: 'C'});
+	// Read as `balance` would, before it has had the time to lift anyone itself.
+	run(room, 2);
+	assert.deepEqual(room.moves, [], shown(room));
+	const now = sim.clock, link = room.share;
+	const {nodes, branches, deepest} = direct.survey(link, now);
+	const bits = direct.layerBits(link);
+	const parents = new Map([...nodes.values()].map((node) => [node.id, node.parent]));
+	let sharer = 0;
+	for (const branch of branches) sharer += bits[direct.branchNeeds(branch)];
+	const seen = new Map([...nodes.keys()].map((id) => [id, {since: -Infinity}]));
+	const given = {link, nodes, deepest, bits, sharer, seen, moved: new Map(), now, parents};
+	Object.assign(given, capacity.loads(given));
+	const {C, L1, L2} = made;
+	given.veto = (node, target) => node.id === L2.id && target.id === C.id;
+	const move = capacity.liftMove(given);
+	assert.ok(move, 'a lift');
+	assert.equal(move.node.id, L1.id);
+	assert.equal(move.target.id, C.id, 'L1 is dealt C, so that L2 keeps B');
+	// Neither may take C: one place for two, no lift.
+	given.veto = (node, target) => target.id === C.id;
+	assert.equal(capacity.liftMove(given), null);
+});
+
+// A room where a lift takes L from under D: the sharer's A serves D and E, D serves L, and B
+// has room two levels up; so does C, serving one viewer, while `cFree`, and else it serves two.
+const liftRoom = (cFree) => {
+	const room = makeRoom();
+	const made = layout(room, [['A', {}], ['B', {}], ['C', {}], ['D', {}], ['E', {}], ['L', {}],
+		['Y1', {}], ...(cFree ? [] : [['Y2', {}]])],
+	{D: 'A', E: 'A', L: 'D', Y1: 'C', ...(cFree ? {} : {Y2: 'C'})});
+	return {room, ...made};
+};
+
+test('a lift never puts a viewer back under the source a planned move took it from lately', () => {
+	const {room, B, D, L} = liftRoom(false);
+	run(room, 1);
+	room.share.cameFrom.set(L.id, {from: B.id, at: sim.clock});
+	run(room, 30);
+	assert.deepEqual(room.moves, [], shown(room));
+	// Once BACK_MS have gone by it may.
+	run(room, BACK_MS / 1000);
+	assert.deepEqual(room.moves, [['L', 'B']], shown(room));
+	// The move itself is kept: L came from D.
+	assert.equal(room.share.cameFrom.get(L.id).from, D.id);
+	// With another place it takes that one, its second choice.
+	const other = liftRoom(true);
+	run(other.room, 1);
+	other.room.share.cameFrom.set(other.L.id, {from: other.B.id, at: sim.clock});
+	run(other.room, 30);
+	assert.deepEqual(other.room.moves, [['L', 'C']], shown(other.room));
+});
+
+// A room where a peak move takes a viewer from A: A's measured upload is small, so its two
+// viewers weigh most, and B has room; so does C, serving one viewer, while `cFree`, and else it
+// serves two.
+const peakRoom = (cFree) => {
+	const room = makeRoom();
+	const made = layout(room, [['A', {}], ['B', {}], ['C', {}], ['D', {}], ['E', {}], ['Y1', {}],
+		...(cFree ? [] : [['Y2', {}]])],
+	{D: 'A', E: 'A', Y1: 'C', ...(cFree ? {} : {Y2: 'C'})});
+	made.A.fineUp = capacity.fine(4000000);
+	return {room, ...made};
+};
+
+test('a peak move never puts a viewer back under the source a planned move took it from lately', () => {
+	const free = peakRoom(false);
+	run(free.room, 30);
+	assert.ok(free.room.moves.length, shown(free.room));
+	assert.equal(free.room.moves[0][1], 'B', 'without a guard it goes to B');
+	const {room, B, D, E} = peakRoom(false);
+	run(room, 1);
+	for (const viewer of [D, E]) room.share.cameFrom.set(viewer.id, {from: B.id, at: sim.clock});
+	run(room, 30);
+	assert.deepEqual(room.moves, [], shown(room));
+	run(room, BACK_MS / 1000);
+	assert.ok(room.moves.length, shown(room));
+	assert.equal(room.moves[0][1], 'B', shown(room));
+	const other = peakRoom(true);
+	run(other.room, 1);
+	for (const viewer of [other.D, other.E]) {
+		other.room.share.cameFrom.set(viewer.id, {from: other.B.id, at: sim.clock});
+	}
+	run(other.room, 30);
+	assert.ok(other.room.moves.length, shown(other.room));
+	assert.equal(other.room.moves[0][1], 'C', shown(other.room));
+});
+
+test('a late cover move never puts a viewer back under the source a planned move took it from lately', () => {
+	// P needs H.264 and is covered only through X, which takes AV1 and gets the conversion on its
+	// account; the converter G has room for P itself.
+	const build = () => {
+		const room = makeRoom();
+		const made = layout(room, [['G', {caps: GPU}], ['B', {}], ['C', {}], ['X', {}], ['P', plain]],
+			{X: 'G', P: 'X'});
+		return {room, ...made};
+	};
+	const free = build();
+	run(free.room, 30);
+	assert.deepEqual(free.room.moves, [['P', 'G']], 'without a guard it goes to G');
+	const {room, G, P} = build();
+	run(room, 1);
+	room.share.cameFrom.set(P.id, {from: G.id, at: sim.clock});
+	run(room, 30);
+	assert.deepEqual(room.moves, [], shown(room));
+	run(room, BACK_MS / 1000);
+	assert.deepEqual(room.moves, [['P', 'G']], shown(room));
+});
+
+test('a layer move is not held back by where a viewer came from', () => {
+	// D watches small through A, whose branch carries the full layer; B's carries only the world
+	// layer, and has room.
+	const room = makeRoom();
+	const {B, D} = layout(room, [['A', {}], ['B', {wants: false}], ['C', {}], ['D', {wants: false}],
+		['E', {}]], {D: 'A', E: 'A'});
+	run(room, 1);
+	room.share.cameFrom.set(D.id, {from: B.id, at: sim.clock});
+	run(room, 30);
+	assert.deepEqual(room.moves, [['D', 'B']], shown(room));
+});

@@ -26,16 +26,22 @@ export const SWAP_MS = 15000, SWAP_REST_MS = 60000;
 // A viewer below the sharer's own that the stream has reached late for LATE_MS is moved once
 // to another forwarder (`reliefMove`), and not again for LATE_REST_MS.
 export const LATE_MS = 10000, LATE_REST_MS = 300000;
+// A relief that took a viewer one level further from the sharer is undone (`undoMove`) when the
+// viewer is still late UNDO_AFTER_MS after it, and no later than UNDO_UNTIL_MS: from 30 to 90 s
+// to show that the move was no cure, the lateness being the viewer's own.
+export const UNDO_AFTER_MS = 30000, UNDO_UNTIL_MS = 90000;
 
 // What the share link keeps for these rules: when each direct viewer turned idle (`idleSince`)
 // and those idle for a seat (`idle`), who is `dull` until when, who was moved off a seat
-// (`unseated`) or relieved (`relieved`) and when, when each viewer turned weak (`lateSince`), and
-// since when the sharer has served past MAX_DIRECT (`overAt`, 0 while it does not), and until
-// when no swap seat past MAX_DIRECT is given (`restUntil`). `dull`, `unseated` and `relieved` go
-// by time alone: they outlive a viewer leaving the tree, so one that comes back is still known.
+// (`unseated`) or relieved (`relieved`) and when, who a relief took a level further from the
+// sharer, from which source and when (`lowered`: {from, at} by id), when each viewer turned weak
+// (`lateSince`), and since when the sharer has served past MAX_DIRECT (`overAt`, 0 while it does
+// not), and until when no swap seat past MAX_DIRECT is given (`restUntil`). `dull`, `unseated`,
+// `relieved` and `lowered` go by time alone: they outlive a viewer leaving the tree, so one that
+// comes back (or is missing from the reports while it moves) is still known.
 export const seatsOf = (link) => link.seats || (link.seats = {idleSince: new Map(),
 	idle: new Set(), dull: new Map(), unseated: new Map(), lateSince: new Map(),
-	relieved: new Map(), overAt: 0, restUntil: 0});
+	relieved: new Map(), lowered: new Map(), overAt: 0, restUntil: 0});
 // A direct viewer that has reported, serves nobody, and does not offer to or is weak: it holds a
 // seat and passes the stream to nobody.
 const idleNow = (node) => node.level === 1 && !!node.branch.peer.tree && node.children === 0
@@ -71,6 +77,7 @@ export const track = ({link, nodes, now}) => {
 	for (const [id, until] of [...seats.dull]) if (now >= until) seats.dull.delete(id);
 	for (const [id, at] of [...seats.unseated]) if (now - at >= SEAT_REST_MS) seats.unseated.delete(id);
 	for (const [id, at] of [...seats.relieved]) if (now - at >= LATE_REST_MS) seats.relieved.delete(id);
+	for (const [id, {at}] of [...seats.lowered]) if (now - at >= UNDO_UNTIL_MS) seats.lowered.delete(id);
 	let served = 0;
 	for (const peer of link.peers.values()) if (!peer.demoted) served++;
 	seats.overAt = served > maxDirect(link) ? seats.overAt || now : 0;
@@ -199,7 +206,8 @@ export const swapMove = (room) => {
 // Direct viewers are not relieved (their path is already the shortest: `swapMove` covers a weak
 // one whose seat someone can use), and the sharer's own free seat is never a relief's place.
 // The viewer late longest goes first, to a place no further from the sharer, the fewest levels,
-// the shallowest place, the least loaded, then round-robin.
+// the shallowest place, the least loaded, then round-robin. A relief one level further from the
+// sharer that leaves the viewer late is undone (`undoMove`).
 export const reliefMove = (room) => {
 	const {link, nodes, deepest, bits, sharer, seen, moved, now, parents, veto} = room;
 	const seats = seatsOf(link);
@@ -233,12 +241,48 @@ export const reliefMove = (room) => {
 	return best;
 };
 
-// After a planned move is sent: a viewer moved off a seat is not promoted straight back, and a
-// relieved one is not relieved again.
+// An undo: a viewer a relief took a level further from the sharer (`lowered`) goes back to the
+// source it left, once UNDO_AFTER_MS have passed since the relief (and before UNDO_UNTIL_MS,
+// when `track` forgets it), if it is in the reports, still serves nobody, has been late for
+// LATE_MS without a break, follows planned moves, was reported for SETTLE_MS and not moved
+// lately, and that source is in the reports, is not its source now, is not weak, takes viewers,
+// is at least two levels above it (so the way back shortens its path), has room, has an upload
+// that holds one more and, where its branch would start carrying the full layer, the sharer's
+// too, and `veto` lets it take the viewer. The viewer lowered first goes first. The old place is
+// not kept for it: if someone took it, the viewer stays where it is. An undo is no relief: the
+// viewer still gets no second relief within LATE_REST_MS.
+export const undoMove = (room) => {
+	const {link, nodes, bits, sharer, seen, moved, now, parents, veto} = room;
+	const seats = seatsOf(link);
+	const order = [...seats.lowered].sort((one, other) => one[1].at - other[1].at);
+	for (const [id, {from, at}] of order) {
+		const node = nodes.get(id), since = seats.lateSince.get(id), source = nodes.get(from);
+		if (now - at < UNDO_AFTER_MS || !node || node.children || node.kids.length
+			|| since === undefined || now - since < LATE_MS || !(node.flags & MOVABLE)
+			|| now - seen.get(id).since < SETTLE_MS || moved.has(id) || !source
+			|| node.parent === from || source.shaky || !(source.flags & TAKES)
+			|| source.level > node.level - 2) continue;
+		const load = source.children + pendingAt(link, source.id, now, parents);
+		const {full} = subtree(node, nodes);
+		const needs = branchNeeds(source.branch), carries = needs || full ? 1 : 0;
+		if (load >= FAN_OUT || !holds(source.upload, (load + 1) * bits[carries])
+			|| (carries > needs && !holds(uploadFor(link), sharer + bits[1] - bits[0]))
+			|| (veto && veto(node, source))) continue;
+		return {node, target: source, kind: 'undo'};
+	}
+	return null;
+};
+
+// After a planned move is sent: a viewer moved off a seat is not promoted straight back, a
+// relieved one is not relieved again, one a relief took a level further from the sharer is
+// `lowered` (from its old source), and an undo ends that.
 export const noted = ({link, now}, move) => {
 	const seats = seatsOf(link);
 	if (move.kind === 'seat') seats.unseated.set(move.node.id, now);
-	else if (move.kind === 'relief') seats.relieved.set(move.node.id, now);
+	else if (move.kind === 'relief') {
+		seats.relieved.set(move.node.id, now);
+		if (move.deeper) seats.lowered.set(move.node.id, {from: move.node.parent, at: now});
+	} else if (move.kind === 'undo') seats.lowered.delete(move.node.id);
 };
 // A swap seat that has not resolved within SWAP_MS ends: the newest of the sharer's direct
 // viewers goes to the relay (`demote`) and is dull for DULL_MS, so it is not given the seat

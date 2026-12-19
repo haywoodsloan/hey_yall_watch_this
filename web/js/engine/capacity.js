@@ -263,41 +263,61 @@ export const leaving = ({link, moved, now}) => {
 export const surplusMove = (room) => (room.link.peers.size - leaving(room)
 	> sharerFanOut(room.link) ? overloadMove(room, true) : null);
 // A lift, once no other move is due: while every viewer at the deepest level (the third or
-// lower) is reported for SETTLE_MS, sets MOVABLE, has not moved lately and fits a place with
-// room at least two levels up in a branch carrying its layer, whose bucket holds it, one of
-// them moves there, where its new source's share stays within the room's peak, so the level an
-// overload move added comes back off. Ties go to the new source's lowest share after it, the
-// shallowest, the least loaded, then round-robin.
+// lower) is reported for SETTLE_MS, sets MOVABLE, has not moved lately, and all of them can be
+// given places of their own at once (each a unit of room at least two levels up in a branch
+// carrying its layer, whose bucket holds it, and which `veto` lets that viewer take: a place
+// with room for two takes two), one of them moves to its place, where its new source's share
+// stays within the room's peak, so the level an overload move added comes back off. A level
+// that could not empty is never lifted from, since that move would be for nothing. The places
+// are dealt (augmenting paths, the deepest viewers being few) best first: the new source's
+// lowest share after it, the shallowest, the least loaded, then round-robin; the move is the
+// first deepest viewer, in the reports' order, whose dealt place keeps within the peak.
 export const liftMove = (given) => {
 	const {link, nodes, deepest, bits, seen, moved, now, parents, up, weight, veto} = given;
 	if (deepest < 3) return null;
 	const peak = Math.max(...[...up].map(([id, value]) => value * weight.get(id)));
 	const kind = (branch) => (bits[0] === bits[1] ? 0 : branchNeeds(branch));
-	const free = [0, 0], places = [], deep = [];
+	const places = [], deep = [];
 	for (const node of nodes.values()) {
 		if (node.level === deepest) {
 			if (!(node.flags & MOVABLE) || moved.has(node.id)
 				|| now - seen.get(node.id).since < SETTLE_MS) return null;
 			deep.push(node);
-			free[kind(node.branch)]--;
 		}
 		const load = node.children + pendingAt(link, node.id, now, parents);
 		const rate = bits[branchNeeds(node.branch)], cap = node.upload;
 		if (node.level > deepest - 2 || node.shaky || !(node.flags & TAKES)) continue;
 		let room = 0;
 		while (load + room < FAN_OUT && holds(cap, (load + room + 1) * rate)) room++;
-		free[kind(node.branch)] += room;
 		const named = link.named.get(node.id);
-		if (room) places.push({target: node, level: node.level, load, kind: kind(node.branch),
+		if (room) places.push({target: node, level: node.level, load, kind: kind(node.branch), room,
 			to: (up.get(node.id) + rate) * weight.get(node.id), order: named ? named.order : 0});
 	}
-	if (free[0] < 0 || free[1] < 0) return null;
 	places.sort((one, other) => one.to - other.to || one.level - other.level
 		|| one.load - other.load || one.order - other.order);
+	// Which places each deepest viewer may take, and who holds each place's room so far.
+	const fits = new Map(deep.map((node) => [node, places.filter((entry) =>
+		entry.kind === kind(node.branch) && !(veto && veto(node, entry.target)))]));
+	const held = new Map(places.map((entry) => [entry, []])), dealt = new Map();
+	const deal = (node, tried) => {
+		for (const entry of fits.get(node)) {
+			if (tried.has(entry)) continue;
+			tried.add(entry);
+			const holders = held.get(entry);
+			const bumped = holders.length < entry.room ? null
+				: holders.find((other) => deal(other, tried));
+			if (holders.length >= entry.room && !bumped) continue;
+			if (bumped) holders.splice(holders.indexOf(bumped), 1);
+			holders.push(node);
+			dealt.set(node, entry);
+			return true;
+		}
+		return false;
+	};
+	for (const node of deep) if (!deal(node, new Set())) return null;
 	for (const node of deep) {
-		const place = places.find((entry) => entry.kind === kind(node.branch) && entry.to <= peak
-			&& !(veto && veto(node, entry.target)));
-		if (place) return Object.assign({}, place, {node});
+		const place = dealt.get(node);
+		if (place.to <= peak) return Object.assign({}, place, {node});
 	}
 	return null;
 };

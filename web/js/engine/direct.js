@@ -24,7 +24,7 @@ import {
 } from './state.js';
 import {rescueMove} from './rescue.js';
 import {
-	bounce, noted, promoteMove, reliefMove, seatSurplus, swapMove, track,
+	bounce, noted, promoteMove, reliefMove, seatSurplus, swapMove, track, undoMove,
 } from './seats.js';
 import {heardAbove, heardBelow, lagging, syncCaps} from './timing.js';
 import {decoders, receive, steppedNeed, takesNow, watcher} from './watch.js';
@@ -85,6 +85,10 @@ export const weak = (peer, now) => !!peer.slow || now - (peer.behindAt || -Infin
 // peak once reported that long, the room moves at most one viewer every MOVE_GAP_MS, and a
 // moved viewer stays STAY_MS (capacity.js's OVER_MS and steps say when a move is due).
 export const SETTLE_MS = 3000, MOVE_GAP_MS = 5000, STAY_MS = 30000;
+// For BACK_MS after a planned move took a viewer from a source (`link.cameFrom`), no calm move (a
+// peak move, a lift, or a late cover move) puts it back under that source: two such moves would
+// otherwise trade one viewer back and forth for ever.
+export const BACK_MS = 300000;
 // The most the world layer sends a second with its sound (its 1280x720 picture's bits,
 // ladder.js's `worldBits`), and the sound's, as the sharer's worker sends them.
 export const SOUND_BITS = 160000, WORLD_BITS = worldBits(1280, 720) + SOUND_BITS;
@@ -551,15 +555,17 @@ export const claim = (link, id, viewer, now) => {
 // rescue (rescue.js's `rescueMove`: a viewer leaves a weak source); else a surplus move, an idle
 // seat-holder first (seats.js's `seatSurplus`, then `surplusMove`), even while a choice settles
 // or within MOVE_GAP_MS of another move, so the sharer returns to SHARER_FAN_OUT as soon as a
-// forwarder has room; else a late viewer's one move (`reliefMove`); else, while the full layer
+// forwarder has room; else a late viewer's one move (`reliefMove`), or the undoing of one that
+// took a viewer a level further and did not help (`undoMove`); else, while the full layer
 // has chunks of its own, none while any viewer's full-screen choice changed in the last
 // SETTLE_MS; else a layer move (`layerMove`), a promotion to a free seat (`promoteMove`), an idle
 // seat-holder making way for a forwarder (`swapMove`), a peak move (`peakMove`), a lift
-// (`liftMove`) or a late cover move (cover.js's `late`), in that order. A move with a `kind` is
-// noted (seats.js's `noted`), so a viewer moved off a seat is not promoted straight back. The
-// sharer sends the viewer `forward` via its new source then its current one, which keeps that
-// pair signaling; via its current one alone to mean the sharer (a `via` cannot name it); or, to one
-// of its own direct viewers, via its new source alone.
+// (`liftMove`) or a late cover move (cover.js's `late`), in that order. Those last three never
+// put a viewer back under the source a planned move took it from within BACK_MS (`cameFrom`).
+// A move with a `kind` is noted (seats.js's `noted`), so a viewer moved off a seat is not
+// promoted straight back. The sharer sends the viewer `forward` via its new source then its
+// current one, which keeps that pair signaling; via its current one alone to mean the sharer (a
+// `via` cannot name it); or, to one of its own direct viewers, via its new source alone.
 export const balance = (link) => {
 	const now = performance.now();
 	if (!link.peers || link.voice || now - (link.balancedAt || -Infinity) < TREE_MS) return;
@@ -578,6 +584,8 @@ export const balance = (link) => {
 	}
 	for (const id of [...seen.keys()]) if (!nodes.has(id)) seen.delete(id);
 	for (const [id, at] of [...moved]) if (now - at >= STAY_MS) moved.delete(id);
+	const cameFrom = link.cameFrom || (link.cameFrom = new Map());
+	for (const [id, {at}] of [...cameFrom]) if (now - at >= BACK_MS) cameFrom.delete(id);
 	// Who the reports listed lately (one offering again is re-attaching), and which strong
 	// codecs each took (cover.js), for `route`.
 	const known = link.known || (link.known = new Map());
@@ -631,11 +639,23 @@ export const balance = (link) => {
 	// A change still settling may bring a better move, which another move first could block.
 	const settling = layers && [...seen.values()].some((last) => now - last.at < SETTLE_MS);
 	Object.assign(room, loads(room));
+	// The calm moves' room: a place the viewer was taken from within BACK_MS counts as vetoed, so
+	// they go on to their next choice.
+	const back = (node, target) => {
+		const came = cameFrom.get(node.id);
+		return !!came && came.from === (target ? target.id : 0);
+	};
+	const calm = {...room, veto: (node, target) => !!(room.veto && room.veto(node, target))
+		|| back(node, target)};
+	const late = () => {
+		const found = cover.late();
+		return found && !back(found.node, found.target) ? found : null;
+	};
 	const best = gap ? seatSurplus(room) || surplusMove(room)
 		: (over ? overloadMove(room) : null) || rescueMove(room) || seatSurplus(room)
-			|| surplusMove(room) || reliefMove(room)
+			|| surplusMove(room) || reliefMove(room) || undoMove(room)
 			|| (settling ? null : (layers ? layerMove(room) : null) || promoteMove(room)
-				|| swapMove(room) || peakMove(room) || liftMove(room) || cover.late());
+				|| swapMove(room) || peakMove(calm) || liftMove(calm) || late());
 	if (best) {
 		issue(room, best);
 		noted(room, best);
@@ -679,8 +699,10 @@ export const survey = (link, now) => {
 };
 // Sends a planned move: the viewer hears `forward` via its new source then its current one, via
 // its current one alone to mean the sharer, or, a direct viewer, via its new source alone. One
-// the sharer `invite`s is taken when it asks, up to MAX_DIRECT (`asked`).
+// the sharer `invite`s is taken when it asks, up to MAX_DIRECT (`asked`). Where it took the
+// viewer from is kept for BACK_MS (`cameFrom`: its old source's id, 0 for the sharer).
 const issue = ({link, moved, now}, {node, target, invite}) => {
+	(link.cameFrom || (link.cameFrom = new Map())).set(node.id, {from: node.parent || 0, at: now});
 	if (target) claim(link, target.id, node.id, now);
 	else if (invite) (link.invited || (link.invited = new Map())).set(node.id, now + PENDING_MS);
 	link.movedAt = now;

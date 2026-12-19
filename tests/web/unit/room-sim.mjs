@@ -237,6 +237,21 @@ export const join = (room, name, {plain = false, takes = plain ? 0 : AV1 | HEVC,
 	ask(room, viewer);
 	return viewer;
 };
+// A room laid out by hand: the viewers of `list` ([name, options] each) join, the first three
+// straight to the sharer, and then each one named in `under` is put under the viewer named beside
+// it, as if it had been sent there. Returns them by name.
+export const layout = (room, list, under) => {
+	const made = {};
+	for (const [name, options] of list) made[name] = join(room, name, options);
+	for (const [name, parent] of Object.entries(under)) {
+		const viewer = made[name];
+		leave(room, viewer);
+		room.relayed.delete(viewer.id);
+		room.waiting.delete(viewer.id);
+		viewer.parent = made[parent].id;
+	}
+	return made;
+};
 // `viewer` lets go of its source and asks the sharer at once, on the reports the sharer has by
 // then: a watch that left a source takes no place under it again (streams.js's `avoid`), so one
 // named nothing else goes to the relay.
