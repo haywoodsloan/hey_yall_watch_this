@@ -564,7 +564,8 @@ export const claim = (link, id, viewer, now) => {
 // seat-holder first (seats.js's `seatSurplus`, then `surplusMove`), even while a choice settles
 // or within MOVE_GAP_MS of another move, so the sharer returns to SHARER_FAN_OUT as soon as a
 // forwarder has room; else a late viewer's one move (`reliefMove`), or the undoing of one that
-// took a viewer a level further and did not help (`undoMove`); else, while the full layer
+// took a viewer a level further, did not help, and left the room worse (`undoMove`); else, while
+// the full layer
 // has chunks of its own, none while any viewer's full-screen choice changed in the last
 // SETTLE_MS; else a layer move (`layerMove`), a promotion to a free seat (`promoteMove`), an idle
 // seat-holder making way for a forwarder (`swapMove`), a peak move (`peakMove`), a lift

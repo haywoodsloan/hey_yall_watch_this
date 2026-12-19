@@ -146,6 +146,15 @@ export const delayState = () => ({delay: SYNC_DELAY_MS, needs: new Map(), low: n
 export const delayNeed = (state, id, need, now) => {
 	if (Number.isFinite(need) && need >= 0) state.needs.set(id, {need, at: now});
 };
+// The slowest need (ms) still fresh at `now`, which the shared delay follows, or null when no
+// viewer has said one lately. Reads only: `syncDelay` forgets the stale ones.
+export const syncSlowest = (state, now) => {
+	let most = null;
+	for (const entry of state.needs.values()) {
+		if (now - entry.at <= SYNC_STALE_MS && (most === null || entry.need > most)) most = entry.need;
+	}
+	return most;
+};
 // The delay (ms) to send at `now`.
 export const syncDelay = (state, now) => {
 	let most = 0;

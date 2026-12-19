@@ -474,8 +474,16 @@ browser has not yet said that it stopped.
     place `veto` refuses, and never the sharer's free seat; a direct viewer is not relieved,
     its path being the shortest already.
   - *Undo.* A relief that took a viewer a level further from the sharer was no cure when the
-    viewer is still late 30 seconds after it (`UNDO_AFTER_MS`): the lateness was its own, and
-    it now has one hop more. Then, up to 90 seconds after the relief (`UNDO_UNTIL_MS`), it goes
+    viewer is still late 30 seconds after it (`UNDO_AFTER_MS`): the lateness was its own. That
+    alone does not send it back, since the way back is a second change of source for it: it
+    stays unless the room would be better (Sloan, 2026-12-19). Better is one of two things,
+    seen for ten seconds without a break (`track` keeps since when, `lowered`'s `better`): the
+    viewer is the last one on the deepest level, so the tree gets a level shallower; or the
+    room's slowest viewer needs at least 50 ms (`UNDO_GAIN_MS`) more delay than at any time in
+    the ten seconds before the relief, so the relief made the delay everyone plays at worse
+    (the shared delay of Watching above follows the slowest need; the needs reach the sharer
+    without a viewer's id, so it is the room's slowest that is compared, `syncSlowest`). Then,
+    up to 90 seconds after the relief (`UNDO_UNTIL_MS`), it goes
     back to the source it left (`undoMove`), if it still serves nobody, has been late for ten
     seconds without a break, and that source is healthy, at least two levels above it, has room
     and an upload that holds it, and `veto` lets it. The old place is not kept for it: if
@@ -1761,7 +1769,8 @@ code. None of the game's UI came across.
   (`noRoom`), come back from the relay (`returns`) and be sent there by the sharer: savers
   that asked first giving up their seats to viewers that forward, the swap seat and its bounce,
   a freed seat filled from below and never on a crept measure, a weak seat-holder making way
-  only for a forwarder, a late viewer's one move and its undoing, a saver kept to its layer's
+  only for a forwarder, a late viewer's one move, which is undone only where the tree gets
+  shallower or the room has needed more delay since (`needing` plays the needs), a saver kept to its layer's
   branch, and codecs kept through all of it; with unit tests of `swaps` and `route`.
   `moves.test.mjs` lays rooms out by hand (`layout`) for the calm moves: a lift made only where
   the deepest level can empty, its places dealt so every deepest viewer has one, and a viewer

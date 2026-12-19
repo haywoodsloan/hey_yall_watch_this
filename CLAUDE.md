@@ -81,7 +81,10 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   happening again for `SWAP_REST_MS`: nothing else may take a viewer past `MAX_DIRECT`. A
   planned move that takes a viewer off a seat (or relieves a late one, or undoes that relief)
   carries a `kind` and goes through `noted`, or it is promoted straight back (or moved again,
-  or never undone). A promotion reads `sureFor`, never a crept measure. The module and
+  or never undone). A relief is only ever undone where the room is better for it (`better` in
+  `track`: a shallower tree, or less delay to need), never because the viewer is still late: a
+  move back is a second interruption and must buy something (Sloan, 2026-12-19). A promotion
+  reads `sureFor`, never a crept measure. The module and
   `direct.js` import each other, so it reads their exports only inside functions. Play any
   change through `tests/web/unit/room-sim.mjs` (`seats.test.mjs`) before a browser.
 - **Opening messages.** A source never sends on a viewer's channel inside the `datachannel`

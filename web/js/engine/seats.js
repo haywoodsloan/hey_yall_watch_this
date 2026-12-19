@@ -9,6 +9,8 @@ import {
 	DIRECT_MOVE, FAN_OUT, MAX_DEPTH, MOVABLE, SETTLE_MS, TAKES, branchNeeds, demote, layerBits,
 	maxDirect, pendingAt, sharerFanOut, subtree,
 } from './direct.js';
+import {syncSlowest} from './sync.js';
+import {wallNow} from './timing.js';
 
 // A direct viewer that serves nobody and does not offer to (or is weak) for SEAT_MS is idle in
 // its seat, and its seat may go to a viewer that passes the stream on.
@@ -26,22 +28,35 @@ export const SWAP_MS = 15000, SWAP_REST_MS = 60000;
 // A viewer below the sharer's own that the stream has reached late for LATE_MS is moved once
 // to another forwarder (`reliefMove`), and not again for LATE_REST_MS.
 export const LATE_MS = 10000, LATE_REST_MS = 300000;
-// A relief that took a viewer one level further from the sharer is undone (`undoMove`) when the
-// viewer is still late UNDO_AFTER_MS after it, and no later than UNDO_UNTIL_MS: from 30 to 90 s
-// to show that the move was no cure, the lateness being the viewer's own.
-export const UNDO_AFTER_MS = 30000, UNDO_UNTIL_MS = 90000;
+// A relief that took a viewer one level further from the sharer and left it late is not undone
+// for that alone: the way back is a second change of source for the viewer, so it must make the
+// room better (Sloan, 2026-12-19). It is undone (`undoMove`) from UNDO_AFTER_MS to UNDO_UNTIL_MS
+// after it, only where, for LATE_MS without a break, the viewer has been the last one on the
+// deepest level (the tree gets a level shallower) or the room's slowest viewer has needed
+// UNDO_GAIN_MS more delay than at any time in the LATE_MS before the relief (everyone plays at
+// the delay the slowest needs, sync.js: the relief made that worse). Anything less is the same
+// to the room, and the viewer stays where it is.
+export const UNDO_AFTER_MS = 30000, UNDO_UNTIL_MS = 90000, UNDO_GAIN_MS = 50;
 
 // What the share link keeps for these rules: when each direct viewer turned idle (`idleSince`)
 // and those idle for a seat (`idle`), who is `dull` until when, who was moved off a seat
 // (`unseated`) or relieved (`relieved`) and when, who a relief took a level further from the
-// sharer, from which source and when (`lowered`: {from, at} by id), when each viewer turned weak
+// sharer (`lowered`, by id: `from` which source and `at` what time, the most delay the room
+// `need`ed in the LATE_MS before, null if nobody said, and since when the way back has looked
+// `better` for the room, 0 while it does not), the delay the room's slowest viewer needed each
+// tick of the last LATE_MS (`needs`: {at, need}), when each viewer turned weak
 // (`lateSince`), and since when the sharer has served past MAX_DIRECT (`overAt`, 0 while it does
 // not), and until when no swap seat past MAX_DIRECT is given (`restUntil`). `dull`, `unseated`,
 // `relieved` and `lowered` go by time alone: they outlive a viewer leaving the tree, so one that
 // comes back (or is missing from the reports while it moves) is still known.
 export const seatsOf = (link) => link.seats || (link.seats = {idleSince: new Map(),
 	idle: new Set(), dull: new Map(), unseated: new Map(), lateSince: new Map(),
-	relieved: new Map(), lowered: new Map(), overAt: 0, restUntil: 0});
+	relieved: new Map(), lowered: new Map(), needs: [], overAt: 0, restUntil: 0});
+// The delay (ms) the room's slowest viewer needs now, as its NEEDs tell the sharer's page
+// (timing.js), or null when none has said so lately. The needs carry no viewer's id, so this
+// is the room's, not one viewer's.
+const slowest = (link) => (link.timing && link.timing.delays
+	? syncSlowest(link.timing.delays, wallNow()) : null);
 // A direct viewer that has reported, serves nobody, and does not offer to or is weak: it holds a
 // seat and passes the stream to nobody.
 const idleNow = (node) => node.level === 1 && !!node.branch.peer.tree && node.children === 0
@@ -53,7 +68,8 @@ const orderOf = (link, id) => {
 };
 
 // Every `balance` tick, after its bookkeeping: who is idle, idle for a seat, dull and late, what
-// has expired, and whether the sharer serves past MAX_DIRECT.
+// has expired, what delay the room needs and whether a lowered viewer's way back would make the
+// room better, and whether the sharer serves past MAX_DIRECT.
 export const track = ({link, nodes, now}) => {
 	const seats = seatsOf(link);
 	for (const id of [...seats.idleSince.keys()]) {
@@ -77,7 +93,20 @@ export const track = ({link, nodes, now}) => {
 	for (const [id, until] of [...seats.dull]) if (now >= until) seats.dull.delete(id);
 	for (const [id, at] of [...seats.unseated]) if (now - at >= SEAT_REST_MS) seats.unseated.delete(id);
 	for (const [id, at] of [...seats.relieved]) if (now - at >= LATE_REST_MS) seats.relieved.delete(id);
-	for (const [id, {at}] of [...seats.lowered]) if (now - at >= UNDO_UNTIL_MS) seats.lowered.delete(id);
+	const most = slowest(link);
+	for (const [id, low] of [...seats.lowered]) {
+		if (now - low.at >= UNDO_UNTIL_MS) {
+			seats.lowered.delete(id);
+			continue;
+		}
+		const node = nodes.get(id);
+		const last = !!node && ![...nodes.values()].some((other) => other !== node
+			&& other.level >= node.level);
+		const later = low.need !== null && most !== null && most - low.need >= UNDO_GAIN_MS;
+		low.better = last || later ? low.better || now : 0;
+	}
+	seats.needs = seats.needs.filter((entry) => now - entry.at < LATE_MS);
+	if (most !== null) seats.needs.push({at: now, need: most});
 	let served = 0;
 	for (const peer of link.peers.values()) if (!peer.demoted) served++;
 	seats.overAt = served > maxDirect(link) ? seats.overAt || now : 0;
@@ -207,7 +236,8 @@ export const swapMove = (room) => {
 // one whose seat someone can use), and the sharer's own free seat is never a relief's place.
 // The viewer late longest goes first, to a place no further from the sharer, the fewest levels,
 // the shallowest place, the least loaded, then round-robin. A relief one level further from the
-// sharer that leaves the viewer late is undone (`undoMove`).
+// sharer that leaves the viewer late is undone only where that makes the room better
+// (`undoMove`).
 export const reliefMove = (room) => {
 	const {link, nodes, deepest, bits, sharer, seen, moved, now, parents, veto} = room;
 	const seats = seatsOf(link);
@@ -243,7 +273,10 @@ export const reliefMove = (room) => {
 
 // An undo: a viewer a relief took a level further from the sharer (`lowered`) goes back to the
 // source it left, once UNDO_AFTER_MS have passed since the relief (and before UNDO_UNTIL_MS,
-// when `track` forgets it), if it is in the reports, still serves nobody, has been late for
+// when `track` forgets it), if the way back has looked `better` for the room for LATE_MS without
+// a break (`track`: the tree a level shallower, or UNDO_GAIN_MS less delay to need; a viewer
+// that is only still late stays, spared a second change of source), it is in the reports, still
+// serves nobody, has been late for
 // LATE_MS without a break, follows planned moves, was reported for SETTLE_MS and not moved
 // lately, and that source is in the reports, is not its source now, is not weak, takes viewers,
 // is at least two levels above it (so the way back shortens its path), has room, has an upload
@@ -255,9 +288,10 @@ export const undoMove = (room) => {
 	const {link, nodes, bits, sharer, seen, moved, now, parents, veto} = room;
 	const seats = seatsOf(link);
 	const order = [...seats.lowered].sort((one, other) => one[1].at - other[1].at);
-	for (const [id, {from, at}] of order) {
+	for (const [id, {from, at, better}] of order) {
 		const node = nodes.get(id), since = seats.lateSince.get(id), source = nodes.get(from);
-		if (now - at < UNDO_AFTER_MS || !node || node.children || node.kids.length
+		if (now - at < UNDO_AFTER_MS || !better || now - better < LATE_MS
+			|| !node || node.children || node.kids.length
 			|| since === undefined || now - since < LATE_MS || !(node.flags & MOVABLE)
 			|| now - seen.get(id).since < SETTLE_MS || moved.has(id) || !source
 			|| node.parent === from || source.shaky || !(source.flags & TAKES)
@@ -275,13 +309,17 @@ export const undoMove = (room) => {
 
 // After a planned move is sent: a viewer moved off a seat is not promoted straight back, a
 // relieved one is not relieved again, one a relief took a level further from the sharer is
-// `lowered` (from its old source), and an undo ends that.
+// `lowered` (from its old source, with the most delay the room needed in the LATE_MS before),
+// and an undo ends that.
 export const noted = ({link, now}, move) => {
 	const seats = seatsOf(link);
 	if (move.kind === 'seat') seats.unseated.set(move.node.id, now);
 	else if (move.kind === 'relief') {
 		seats.relieved.set(move.node.id, now);
-		if (move.deeper) seats.lowered.set(move.node.id, {from: move.node.parent, at: now});
+		if (move.deeper) {
+			seats.lowered.set(move.node.id, {from: move.node.parent, at: now, better: 0,
+				need: seats.needs.length ? Math.max(...seats.needs.map((entry) => entry.need)) : null});
+		}
 	} else if (move.kind === 'undo') seats.lowered.delete(move.node.id);
 };
 // A swap seat that has not resolved within SWAP_MS ends: the newest of the sharer's direct

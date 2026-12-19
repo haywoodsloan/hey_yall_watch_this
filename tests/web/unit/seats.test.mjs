@@ -17,11 +17,13 @@ const seats = await import('../../../web/js/engine/seats.js');
 const {route} = await import('../../../web/js/engine/joins.js');
 const capacity = await import('../../../web/js/engine/capacity.js');
 const {links} = await import('../../../web/js/engine/state.js');
+const {delayNeed} = await import('../../../web/js/engine/sync.js');
+const {timing, wallNow} = await import('../../../web/js/engine/timing.js');
 
 const {MAX_DIRECT, SHARER_FAN_OUT, TAKES} = direct;
 const {
 	DULL_MS, LATE_MS, LATE_REST_MS, SEAT_MS, SEAT_REST_MS, SWAP_MS, SWAP_REST_MS, UNDO_AFTER_MS,
-	UNDO_UNTIL_MS, swaps,
+	UNDO_GAIN_MS, UNDO_UNTIL_MS, swaps,
 } = seats;
 
 afterEach(() => {
@@ -277,13 +279,14 @@ test('a late viewer moves once, to another forwarder, and never to the sharer', 
 	assert.equal(level(full, late), 3, shown);
 	assert.equal(deepest(full), 3, shown);
 	assert.deepEqual(trouble(full), [], shown);
-	// Still late UNDO_AFTER_MS after that relief one level down, it goes back to its old place,
-	// which nobody took (`undoMove`), and is relieved no more.
+	// Still late long after that relief one level down, it stays where the relief took it: its
+	// old place is free, but going back would be a second change of source that makes nothing in
+	// the room better (`undoMove`). It is relieved no more.
 	run(full, 120);
 	const own = full.moves.filter(([name]) => name === late.name);
-	assert.deepEqual(own.map(([, to]) => to).slice(1), [full.viewers.get(was).name],
-		`${picture(full)}\n${JSON.stringify(full.moves)}`);
-	assert.equal(late.parent, was, picture(full));
+	assert.equal(own.length, 1, `${picture(full)}\n${JSON.stringify(full.moves)}`);
+	assert.notEqual(late.parent, was, picture(full));
+	assert.equal(level(full, late), 3, picture(full));
 	// A late direct viewer is not relieved.
 	const seat = makeRoom();
 	const [X] = fill(seat, ['X', 'Y']);
@@ -292,57 +295,127 @@ test('a late viewer moves once, to another forwarder, and never to the sharer', 
 	assert.deepEqual(seat.moves, [], picture(seat));
 });
 
+// The slowest viewer in the room says it needs `need` ms of delay, as a NEED reaching the sharer
+// does (timing.js), and a second goes by; for `seconds` seconds. A need counts for five.
+const needing = (room, seconds, need) => {
+	for (let at = 0; at < seconds; at++) {
+		delayNeed(timing(room.share).delays, 7, need, wallNow());
+		second(room);
+	}
+};
 // A full tree three levels deep: A serves the late viewer L and M, B and C two each, and O1 one.
-// Late for LATE_MS, L is relieved one level down, to a level-two viewer with room.
-const lowered = () => {
+// Late for LATE_MS, L is relieved one level down, to a level-two viewer with room. With `need`,
+// the room's slowest viewer needed that much delay (ms) all the while before the relief.
+const lowered = (need) => {
 	const room = makeRoom();
 	const made = layout(room, [['A', {}], ['B', {}], ['C', {}], ['L', {}], ['M', {}], ['N1', {}],
 		['N2', {}], ['O1', {}], ['O2', {}], ['Z', {}]],
 	{L: 'A', M: 'A', N1: 'B', N2: 'B', O1: 'C', O2: 'C', Z: 'O1'});
-	run(room, 5);
+	const pass = () => (need === undefined ? second(room) : needing(room, 1, need));
+	for (let at = 0; at < 5; at++) pass();
 	made.L.weakUntil = Infinity;
-	for (let at = 0; at < 30 && made.L.parent === made.A.id; at++) second(room);
+	for (let at = 0; at < 30 && made.L.parent === made.A.id; at++) pass();
 	const shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
 	assert.deepEqual(room.moves.map(([name]) => name), ['L'], shown);
 	assert.equal(level(room, made.L), 3, shown);
 	return {room, relievedAt: sim.clock, ...made};
 };
 const movesOf = (room, name) => room.moves.filter(([who]) => who === name).map(([, to]) => to);
+const told = (room) => `${picture(room)}\n${JSON.stringify(room.moves)}`;
 
-test('a late viewer relieved one level down that stays late goes back to its old source', () => {
-	const {room, relievedAt, A, L} = lowered();
-	run(room, UNDO_AFTER_MS / 1000 - 2);
+test('a late viewer relieved one level down that stays late stays where the relief took it', () => {
+	// Nobody says what delay it needs: nothing shows the room would be better for a way back.
+	const quiet = lowered();
+	run(quiet.room, UNDO_UNTIL_MS / 1000 + 30);
+	assert.equal(movesOf(quiet.room, 'L').length, 1, told(quiet.room));
+	assert.notEqual(quiet.L.parent, quiet.A.id);
+	assert.equal(quiet.room.share.seats.lowered.size, 0, 'forgotten after UNDO_UNTIL_MS');
+	// The room's slowest viewer needs what it needed before the relief, or a little more: the
+	// same, so L is spared a second change of source.
+	for (const more of [0, -40, UNDO_GAIN_MS - 1]) {
+		const same = lowered(320);
+		needing(same.room, UNDO_UNTIL_MS / 1000 + 30, 320 + more);
+		assert.equal(movesOf(same.room, 'L').length, 1, `${more}\n${told(same.room)}`);
+		links.clear();
+		capacity.forget();
+	}
+});
+
+test('a relieved viewer goes back once the room has needed more delay since for LATE_MS', () => {
+	const {room, relievedAt, A, L} = lowered(320);
+	needing(room, UNDO_AFTER_MS / 1000 - 2, 320 + UNDO_GAIN_MS);
 	assert.equal(movesOf(room, 'L').length, 1, 'not before UNDO_AFTER_MS');
-	run(room, 4);
-	const shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
-	assert.equal(L.parent, A.id, shown);
-	assert.ok(sim.clock - relievedAt >= UNDO_AFTER_MS, shown);
+	needing(room, 4, 320 + UNDO_GAIN_MS);
+	assert.equal(L.parent, A.id, told(room));
+	assert.ok(sim.clock - relievedAt >= UNDO_AFTER_MS, told(room));
 	assert.equal(room.share.seats.lowered.has(L.id), false);
-	// Still late, it is not relieved again within LATE_REST_MS, nor undone again.
-	run(room, 120);
-	assert.equal(movesOf(room, 'L').length, 2, `${picture(room)}\n${JSON.stringify(room.moves)}`);
+	// Still late, it is not relieved again within LATE_REST_MS, nor sent back again.
+	needing(room, 120, 320 + UNDO_GAIN_MS);
+	assert.equal(movesOf(room, 'L').length, 2, told(room));
+});
+
+test('more delay needed for less than LATE_MS in a row sends nobody back', () => {
+	const {room} = lowered(320);
+	// Nine seconds of it, a second without, again and again until the relief is forgotten.
+	for (let at = 0; at < (UNDO_UNTIL_MS / 1000 + 30) / 10; at++) {
+		needing(room, LATE_MS / 1000 - 1, 320 + 2 * UNDO_GAIN_MS);
+		needing(room, 6, 320);
+	}
+	assert.equal(movesOf(room, 'L').length, 1, told(room));
+});
+
+test('the delay needed before a relief is the most of its last LATE_MS', () => {
+	const room = makeRoom();
+	const made = layout(room, [['A', {}], ['B', {}], ['C', {}], ['L', {}], ['M', {}], ['N1', {}],
+		['N2', {}], ['O1', {}], ['O2', {}], ['Z', {}]],
+	{L: 'A', M: 'A', N1: 'B', N2: 'B', O1: 'C', O2: 'C', Z: 'O1'});
+	needing(room, 5, 300);
+	made.L.weakUntil = Infinity;
+	// It needed up to 400 ms in the seconds before the relief, and 320 when the relief came.
+	for (let at = 0; at < 30 && made.L.parent === made.A.id; at++) {
+		needing(room, 1, at === LATE_MS / 1000 - 3 ? 400 : 320);
+	}
+	assert.equal(level(room, made.L), 3, told(room));
+	// 400 afterwards is no more than before, though it is 80 more than at the relief itself.
+	needing(room, UNDO_UNTIL_MS / 1000 + 30, 400);
+	assert.equal(movesOf(room, 'L').length, 1, told(room));
+});
+
+test('a relieved viewer left alone on the deepest level goes back, and the tree is shallower', () => {
+	const {room, relievedAt, A, L, Z} = lowered();
+	// Z, the only other viewer three levels down, leaves the room.
+	run(room, 5);
+	part(room, Z);
+	run(room, LATE_MS / 1000 - 2);
+	assert.equal(movesOf(room, 'L').length, 1, 'not before UNDO_AFTER_MS');
+	run(room, (relievedAt + UNDO_AFTER_MS - sim.clock) / 1000 + 3);
+	assert.equal(L.parent, A.id, told(room));
+	assert.equal(deepest(room), 2, told(room));
+	assert.deepEqual(trouble(room), [], told(room));
 });
 
 test('a relieved viewer that stops being late stays where the relief took it', () => {
-	const {room, L} = lowered();
+	const {room, L} = lowered(320);
 	L.weakUntil = sim.clock + 5000;
-	run(room, UNDO_UNTIL_MS / 1000 + 10);
-	assert.equal(movesOf(room, 'L').length, 1, `${picture(room)}\n${JSON.stringify(room.moves)}`);
+	// Even with the room needing more delay than before: the move cured what it was for.
+	needing(room, UNDO_UNTIL_MS / 1000 + 10, 320 + 2 * UNDO_GAIN_MS);
+	assert.equal(movesOf(room, 'L').length, 1, told(room));
 });
 
 test('a relieved viewer whose old place was taken stays, and after UNDO_UNTIL_MS for good', () => {
-	const {room, relievedAt, A, L} = lowered();
+	const {room, relievedAt, A, L} = lowered(320);
+	const worse = 320 + 2 * UNDO_GAIN_MS;
 	// T takes the place L left under A.
 	const T = join(room, 'T');
 	if (T.parent === 0) direct.dropPeer(room.share, T.id);
 	T.parent = A.id;
-	run(room, UNDO_AFTER_MS / 1000 + 10);
-	assert.equal(movesOf(room, 'L').length, 1, `${picture(room)}\n${JSON.stringify(room.moves)}`);
+	needing(room, UNDO_AFTER_MS / 1000 + 10, worse);
+	assert.equal(movesOf(room, 'L').length, 1, told(room));
 	// The place comes free only once UNDO_UNTIL_MS have gone by: L stays.
-	run(room, (relievedAt + UNDO_UNTIL_MS - sim.clock) / 1000);
+	needing(room, (relievedAt + UNDO_UNTIL_MS - sim.clock) / 1000, worse);
 	part(room, T);
-	run(room, 60);
-	assert.equal(movesOf(room, 'L').length, 1, `${picture(room)}\n${JSON.stringify(room.moves)}`);
+	needing(room, 60, worse);
+	assert.equal(movesOf(room, 'L').length, 1, told(room));
 	assert.notEqual(L.parent, A.id);
 });
 
@@ -350,12 +423,12 @@ test('a relief that took a viewer no further from the sharer is never undone', (
 	const room = makeRoom();
 	const {B, L} = layout(room, [['A', {}], ['B', {}], ['C', {}], ['L', {}], ['M', {}], ['N', {}]],
 		{L: 'A', M: 'A', N: 'C'});
-	run(room, 5);
+	needing(room, 5, 320);
 	L.weakUntil = Infinity;
-	run(room, UNDO_UNTIL_MS / 1000 + 30);
-	const shown = `${picture(room)}\n${JSON.stringify(room.moves)}`;
-	assert.deepEqual(movesOf(room, 'L'), ['B'], shown);
-	assert.equal(L.parent, B.id, shown);
+	needing(room, LATE_MS / 1000 + 6, 320);
+	needing(room, UNDO_UNTIL_MS / 1000 + 30, 320 + 2 * UNDO_GAIN_MS);
+	assert.deepEqual(movesOf(room, 'L'), ['B'], told(room));
+	assert.equal(L.parent, B.id, told(room));
 	assert.equal(room.share.seats.lowered.size, 0);
 });
 
