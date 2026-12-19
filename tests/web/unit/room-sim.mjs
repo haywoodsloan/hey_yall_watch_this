@@ -70,7 +70,8 @@ export const makeRoom = ({strong = true, codec = 'av01', width = 1920, height = 
 		worker: {postMessage: (message) => told.push(message)}};
 	links.set(share.id, share);
 	const room = {share, viewers: new Map(), relayed: new Set(), waiting: new Map(),
-		back: new Set(), most: 0, over: 0, overMost: 0, told, asks: 0, until: 0, flips: 0, moves: [], text: false, codec: codecBit(codec),
+		back: new Set(), most: 0, over: 0, overMost: 0, told, asks: 0, until: 0, flips: 0,
+		moves: [], text: false, codec: codecBit(codec),
 		natural: naturalRung(width, height, rungs[rung].framerate)};
 	room.replan = () => {
 		const would = strong && !(room.text && codec === 'hvc1');

@@ -15,12 +15,14 @@ import {
 export const SEAT_MS = 10000;
 // A viewer moved off a seat is not promoted back to one for SEAT_REST_MS.
 export const SEAT_REST_MS = 300000;
-// A viewer seen idle in a seat is `dull` for DULL_MS: it gets no swap seat in that time, since it
-// would only sit idle in it again.
+// A viewer seen idle in a seat for SEAT_MS is `dull` for DULL_MS after: it gets no swap seat in
+// that time, since it would only sit idle in it again.
 export const DULL_MS = 300000;
 // The sharer serves one viewer past MAX_DIRECT (the swap seat) for at most SWAP_MS: by then the
-// idle viewers have moved under it, or it goes to the relay (`bounce`).
-export const SWAP_MS = 15000;
+// idle viewers have moved under it, or it goes to the relay (`bounce`). After a swap that ended
+// so, nobody is taken past MAX_DIRECT for SWAP_REST_MS: one viewer after another asking would
+// else keep the sharer sending a copy too many, each for nothing.
+export const SWAP_MS = 15000, SWAP_REST_MS = 60000;
 // A viewer below the sharer's own the stream has reached late for LATE_MS is moved once to
 // another forwarder (`reliefMove`), and not again for LATE_REST_MS.
 export const LATE_MS = 10000, LATE_REST_MS = 300000;
@@ -28,12 +30,12 @@ export const LATE_MS = 10000, LATE_REST_MS = 300000;
 // What the share link keeps for these rules: when each direct viewer turned idle (`idleSince`)
 // and those idle for a seat (`idle`), who is `dull` until when, who was moved off a seat
 // (`unseated`) or relieved (`relieved`) and when, when each viewer turned weak (`lateSince`), and
-// since when the sharer has served past MAX_DIRECT (`overAt`, 0 while it does not). `dull`,
-// `unseated` and `relieved` go by time alone: they outlive a viewer leaving the tree, so one that
-// comes back is still known.
+// since when the sharer has served past MAX_DIRECT (`overAt`, 0 while it does not), and until
+// when no swap seat past MAX_DIRECT is given (`restUntil`). `dull`, `unseated` and `relieved` go
+// by time alone: they outlive a viewer leaving the tree, so one that comes back is still known.
 export const seatsOf = (link) => link.seats || (link.seats = {idleSince: new Map(),
 	idle: new Set(), dull: new Map(), unseated: new Map(), lateSince: new Map(),
-	relieved: new Map(), overAt: 0});
+	relieved: new Map(), overAt: 0, restUntil: 0});
 // A direct viewer that has reported, serves nobody, and does not offer to or is weak: it holds a
 // seat and passes the stream to nobody.
 const idleNow = (node) => node.level === 1 && !!node.branch.peer.tree && node.children === 0
@@ -59,7 +61,8 @@ export const track = ({link, nodes, now}) => {
 	for (const node of nodes.values()) {
 		if (idleNow(node)) {
 			if (!seats.idleSince.has(node.id)) seats.idleSince.set(node.id, now);
-			seats.dull.set(node.id, now + DULL_MS);
+			// Not from its first idle second: a page that has just joined offers nothing yet.
+			if (now - seats.idleSince.get(node.id) >= SEAT_MS) seats.dull.set(node.id, now + DULL_MS);
 		}
 		if (node.weak && !seats.lateSince.has(node.id)) seats.lateSince.set(node.id, now);
 	}
@@ -79,11 +82,13 @@ export const track = ({link, nodes, now}) => {
 // seat-holder is idle, `from` was not lately idle in a seat itself, and the sharer's upload holds
 // one more copy of the world layer. The idle seat-holders then move under it (`seatSurplus`),
 // which they could not do under anyone else. Past MAX_DIRECT that lasts SWAP_MS at most
-// (`bounce`); at SHARER_FAN_OUT it is the slot a viewer coming back from the relay would never
-// take otherwise, and with every seat idle it would wait there for good.
+// (`bounce`), and is not tried again for SWAP_REST_MS after one that ended so; at SHARER_FAN_OUT
+// it is the slot a viewer coming back from the relay would never take otherwise, and with every
+// seat idle it would wait there for good.
 export const swaps = (link, from, now) => {
 	const seats = link.seats, size = link.peers.size;
-	if (link.voice || !seats || size < sharerFanOut(link) || size > maxDirect(link)) return false;
+	if (link.voice || !seats || size < sharerFanOut(link) || size > maxDirect(link)
+		|| (size === maxDirect(link) && now < seats.restUntil)) return false;
 	for (const peer of link.peers.values()) {
 		if (!peer.open || !peer.tree || peer.tree.some((entry) => entry[3] & TAKES)) return false;
 	}
@@ -231,7 +236,8 @@ export const noted = ({link, now}, move) => {
 };
 // A swap seat that has not resolved within SWAP_MS ends: the newest of the sharer's direct
 // viewers goes to the relay (`demote`) and is dull for DULL_MS, so it is not given the seat
-// again; those that held seats before it are never sent away. Whether it sent one.
+// again, and nobody is for SWAP_REST_MS; those that held seats before it are never sent away.
+// Whether it sent one.
 export const bounce = ({link, now}) => {
 	const seats = seatsOf(link);
 	if (!seats.overAt || now - seats.overAt < SWAP_MS) return false;
@@ -243,5 +249,6 @@ export const bounce = ({link, now}) => {
 	if (!newest) return false;
 	demote(link, newest);
 	seats.dull.set(newest.id, now + DULL_MS);
+	seats.restUntil = now + SWAP_REST_MS;
 	return true;
 };

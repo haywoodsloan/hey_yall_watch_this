@@ -18,7 +18,9 @@ const capacity = await import('../../../web/js/engine/capacity.js');
 const {links} = await import('../../../web/js/engine/state.js');
 
 const {MAX_DIRECT, SHARER_FAN_OUT, TAKES} = direct;
-const {DULL_MS, LATE_MS, LATE_REST_MS, SEAT_REST_MS, SWAP_MS, swaps} = seats;
+const {
+	DULL_MS, LATE_MS, LATE_REST_MS, SEAT_MS, SEAT_REST_MS, SWAP_MS, SWAP_REST_MS, swaps,
+} = seats;
 
 afterEach(() => {
 	links.clear();
@@ -103,6 +105,46 @@ test('only savers: the fifth gets the swap seat, is sent to the relay, and is no
 	assert.notEqual(S5.parent, 0);
 	assert.deepEqual(room.moves, [['S5', 'relay']]);
 	for (const viewer of first) assert.equal(viewer.parent, 0, viewer.name);
+});
+
+test('after a swap that came to nothing, nobody is taken past MAX_DIRECT for a while', () => {
+	const room = makeRoom();
+	fill(room, ['S1', 'S2', 'S3', 'S4'], saver);
+	run(room, 15);
+	join(room, 'S5', saver);
+	run(room, SWAP_MS / 1000 + 2);
+	assert.deepEqual(room.moves, [['S5', 'relay']]);
+	const bouncedAt = sim.clock;
+	// Another saver, never seen before, asks straight after: it goes to the relay as it would
+	// without the swap seat, and the sharer sends no fifth copy.
+	room.most = 0;
+	const S6 = join(room, 'S6', saver);
+	run(room, 5);
+	assert.ok(room.relayed.has(S6.id), picture(room));
+	assert.ok(room.most <= MAX_DIRECT, `served ${room.most}`);
+	// Once the rest is over, one coming back is tried: it might have been a viewer that passes
+	// the stream on.
+	run(room, (bouncedAt + SWAP_REST_MS - sim.clock) / 1000 + 1);
+	returns(room, S6);
+	second(room);
+	assert.equal(S6.parent, 0, picture(room));
+	assert.equal(room.share.peers.size, MAX_DIRECT + 1);
+	bounded(room);
+});
+
+test('a viewer that offered nothing only as it joined is not dull', () => {
+	const room = makeRoom();
+	const [A] = fill(room, ['A']);
+	// Its first reports offer nothing (a page is not live yet), then it takes viewers.
+	A.noRoom = true;
+	run(room, SEAT_MS / 1000 - 3);
+	A.noRoom = false;
+	run(room, 3);
+	assert.equal(room.share.seats.dull.has(A.id), false);
+	// One that went a whole SEAT_MS offering nothing is.
+	const [B] = fill(room, ['B'], saver);
+	run(room, SEAT_MS / 1000 + 2);
+	assert.ok(room.share.seats.dull.get(B.id) > sim.clock);
 });
 
 test('a viewer coming back from the relay gets the swap seat, and keeps a seat', () => {
@@ -326,6 +368,13 @@ test('the swap seat is offered only while every seat is idle-held and nobody tak
 	assert.equal(swaps(handBuilt(four.slice(2), {idle: [3]}), 9, now), false, 'a seat is free');
 	const five = handBuilt([...four, {id: 5}], {idle: [1]});
 	assert.equal(swaps(five, 9, now), false, 'past MAX_DIRECT already');
+	const resting = handBuilt(four, {idle: [1]});
+	resting.seats.restUntil = now + 1;
+	assert.equal(swaps(resting, 9, now), false, 'a swap came to nothing lately');
+	assert.equal(swaps(resting, 9, now + 1), true);
+	const within = handBuilt(four.slice(1), {idle: [2]});
+	within.seats.restUntil = now + 1;
+	assert.equal(swaps(within, 9, now), true, 'the fourth seat is no swap past MAX_DIRECT');
 	assert.equal(swaps(handBuilt([...four.slice(1), {id: 1, flags: TAKES}], {idle: [2]}), 9, now),
 		false, 'a seat-holder takes viewers');
 	assert.equal(swaps(handBuilt([...four.slice(1), {id: 1, open: false}], {idle: [2]}), 9, now),
