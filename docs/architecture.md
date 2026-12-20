@@ -1711,9 +1711,8 @@ and how many refusals of each kind: counts, never who.
 
 ## Where the code came from
 
-The streaming engine and the relay are ports of
-[Untitled Friends Game](https://github.com/haywoodsloan/untitled-friends-game)'s media
-code. None of the game's UI came across.
+The streaming engine and the relay are ports of Untitled Friends Game's media code (a private
+project, so not linked here). None of the game's UI came across.
 
 | Here | From the game | What changed |
 | --- | --- | --- |

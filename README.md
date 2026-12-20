@@ -60,9 +60,9 @@ talk, and share a screen of their own.
   sealed bytes along and cannot watch, listen, or read. It never learns who someone is
   across names and rooms either: that passes sealed from member to member.
 
-The streaming engine is taken from [Untitled Friends Game](https://github.com/haywoodsloan/untitled-friends-game),
-which shares screens between players the same way. [How it works](docs/architecture.md)
-covers the design, what came from the game and what changed.
+The streaming engine is taken from Untitled Friends Game, a private project, which shares
+screens between players the same way. [How it works](docs/architecture.md) covers the design,
+what came from the game and what changed.
 
 ## Run it on your computer
 
