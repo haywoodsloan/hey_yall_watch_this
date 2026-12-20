@@ -39,6 +39,23 @@ const PLACE_WHO = {gpu: 'Your graphics card (GPU)', cpu: 'Your processor (CPU)'}
 const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
 	+ 'turn on "Also share audio" in the browser\'s picker.';
 
+// The stronger codecs a quality's strong plan can be in here (engine.encodePlaces), by name.
+const STRONG_NAMES = {av01: 'AV1', hvc1: 'HEVC'};
+
+// The quality menu's last line, in Sloan's words (2026-12-20): whether a share here starts in
+// the stronger codec or is held to H.264, and why. The codec named is the one the quality in
+// use (`chosen`) would be in with stronger compression on: AV1, or a GPU's HEVC. Off is the
+// person's switch or, with no choice made, the default for want of a GPU encoder (settings.js's
+// `strongOn`); not supported is a browser that encodes neither.
+const codecLine = (room, places, chosen, strong) => {
+	if (!room.strongAvailable) return 'Limited to H.264 compression (AV1/HEVC not supported)';
+	const own = places[chosen] && places[chosen].codec;
+	const any = places.find((place) => STRONG_NAMES[place.codec]);
+	const name = STRONG_NAMES[own] || (any ? STRONG_NAMES[any.codec] : 'AV1');
+	return strong ? `${name} (stronger) compression is enabled`
+		: `Limited to H.264 compression (${name} toggled off)`;
+};
+
 // A quality as the toolbar names it, `1440p · 60 fps`.
 const rungName = (rung) => {
 	const [size, rate] = rung.id.split('p');
@@ -395,12 +412,8 @@ export class RoomView {
 				+ `at ${rungName(RUNGS[chosen])}.` : QUALITY_TITLE);
 		}
 		set($('quality-legend'), 'hidden', !this.places);
-		// AV1 is named where it is every quality's stronger codec here; with a GPU's HEVC among
-		// them the line names only the setting, which keeps the menu as narrow as it was.
-		const av1 = (this.places || []).every((place) => !place.codec || place.codec === 'av01');
-		set($('quality-legend-codec'), 'textContent', !strong ? 'Marks are for H.264.'
-			: av1 ? 'Marks are for AV1 (stronger compression).'
-				: 'Marks are for stronger compression.');
+		set($('quality-legend-codec'), 'textContent', codecLine(room, this.places || [], chosen,
+			strong));
 	}
 
 	renderStage(room) {

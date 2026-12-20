@@ -1171,8 +1171,13 @@ GPU's encoder takes it, a chip and **CPU** in the accent colour where only the b
 encoder does, each with a tooltip, and the button shows the mark of the one in use. The mark
 is for the codec a share would start in: the strong one (AV1, or a GPU's HEVC) while stronger
 compression is on, where the browser encodes that quality in it, else H.264. A few lines under
-the list say which codec the marks are for (AV1 by name where it is every quality's strong
-codec, else just "stronger compression", which keeps the menu as narrow) and what each means. A browser that may not share a screen shows the
+the list say what each mark means and, last, in Sloan's words, which codec a share starts in:
+"AV1 (stronger) compression is enabled" (or HEVC: the codec the quality in use is in here,
+so on a computer with both it changes with the pick), or "Limited to H.264 compression" with
+why: "(AV1 toggled off)", naming the codec the same way, while stronger compression is off,
+by choice or, with none made, for want of a GPU encoder, and "(AV1/HEVC not supported)"
+where the browser encodes neither. That line can make the menu wider than the list, and
+wraps only in a window too narrow for it. A browser that may not share a screen shows the
 button switched off, as the other sharing controls are.
 
 The top bar's **People** button, between Settings and Leave, hides and shows the people

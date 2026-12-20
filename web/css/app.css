@@ -969,7 +969,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	letter-spacing: .02em;
 }
 .place-tag .icon { width: 15px; height: 15px; }
-/* The legend is as wide as the list, no wider: its lines are short and kept to one line each. */
+/* The legend's lines are kept to one line each. The codec line, the longest, may make the menu
+   wider than the list, and wraps only where the window is too narrow for it. */
 .quality-legend {
 	display: grid;
 	gap: 3px;
@@ -985,7 +986,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .quality-legend b { color: var(--text); font-weight: 600; }
 .legend-line { display: flex; align-items: center; gap: 6px; }
 .legend-line .icon { width: 14px; height: 14px; }
-.legend-codec { margin-top: 2px; color: #7b8394; }
+.legend-codec { margin-top: 2px; color: #7b8394; white-space: normal; }
 
 /* A sharing control this browser cannot use: it looks switched off, but can still be pointed
    at and focused so its note (ui/tip.js) can say why. */

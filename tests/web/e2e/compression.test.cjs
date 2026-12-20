@@ -853,6 +853,12 @@ scene('a sharer whose browser cannot encode AV1 shares as before with the settin
 			JSON.parse(localStorage.getItem('hywt.settings.v1')).strongChoice];
 	}), [false, false, false, 'avc1', 'on']);
 	assert.ok(await pictured(ben.page, 'Ana'));
+	// The quality menu says the share is held to H.264, and why.
+	await ana.page.click('#tool-quality');
+	await ana.page.waitForSelector('#quality-legend:not([hidden])');
+	assert.equal(await ana.page.textContent('#quality-legend-codec'),
+		'Limited to H.264 compression (AV1/HEVC not supported)');
+	await ana.page.keyboard.press('Escape');
 	// Its switch in Settings is off and out of use, and says why.
 	await ana.page.click('#room-settings');
 	assert.equal(await ana.page.isDisabled('#settings-strong'), true);
@@ -954,11 +960,11 @@ scene('the quality menu marks what encodes each quality, and Settings warns of A
 		await ana.page.waitForSelector('#quality-legend:not([hidden])');
 		const expected = ['CPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU'];
 		assert.deepEqual(await marks(ana.page), expected);
-		// The legend keeps the menu narrow: one line each, no wider than the list.
+		// The legend's lines are one line each.
 		assert.ok(await ana.page.$$eval('#quality-legend p', (lines) => lines.every((line) =>
 			line.scrollWidth <= line.clientWidth && line.getClientRects().length === 1)));
 		assert.equal(await ana.page.textContent('#quality-legend-codec'),
-			'Marks are for AV1 (stronger compression).');
+			'AV1 (stronger) compression is enabled');
 		assert.equal(await ana.page.getAttribute('#quality-items [data-level="0"]', 'title'),
 			'Your processor (CPU) does the encoding at this quality.');
 		// The quality in use, 1080p60, is checked, and its mark and words are on the button.
@@ -990,8 +996,8 @@ scene('the quality menu marks what encodes each quality, and Settings warns of A
 		assert.equal(await ana.page.isHidden('#settings-strong-warning'), true);
 		await ana.page.click('#settings-done');
 		await ana.page.click('#tool-quality');
-		await ana.page.waitForFunction(() =>
-			document.getElementById('quality-legend-codec').textContent === 'Marks are for H.264.');
+		await ana.page.waitForFunction(() => document.getElementById('quality-legend-codec')
+			.textContent === 'Limited to H.264 compression (AV1 toggled off)');
 		assert.deepEqual(await marks(ana.page), expected);
 	});
 
@@ -1113,15 +1119,29 @@ scene('where the GPU encodes HEVC and not AV1, moving pictures go out in HEVC un
 	assert.equal(await ana.page.isHidden('#settings-strong-warning'), true);
 	await ana.page.click('#settings-done');
 	// The quality menu's marks: the GPU for every quality but 1440p60, which only AV1 on the
-	// CPU can do here, so the legend names no one codec, and stays one line wide.
+	// CPU can do here. Its last line names the codec of the quality in use, 720p60's HEVC, on
+	// one line.
 	await ana.page.click('#tool-quality');
 	await ana.page.waitForSelector('#quality-legend:not([hidden])');
 	assert.deepEqual(await marks(ana.page),
 		['CPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU', 'GPU']);
 	assert.equal(await ana.page.textContent('#quality-legend-codec'),
-		'Marks are for stronger compression.');
+		'HEVC (stronger) compression is enabled');
 	assert.ok(await ana.page.$$eval('#quality-legend p', (lines) => lines.every((line) =>
 		line.scrollWidth <= line.clientWidth && line.getClientRects().length === 1)));
+	// Switched off, it names HEVC as off, and AV1 once 1440p60 is in use.
+	await ana.page.keyboard.press('Escape');
+	await ana.page.click('#room-settings');
+	await ana.page.click('#settings-strong');
+	await ana.page.click('#settings-done');
+	const codecLine = (text) => ana.page.waitForFunction((line) =>
+		document.getElementById('quality-legend-codec').textContent === line, text);
+	await ana.page.click('#tool-quality');
+	await codecLine('Limited to H.264 compression (HEVC toggled off)');
+	await ana.page.keyboard.press('Escape');
+	await pickQuality(ana.page, '1440p · 60 fps');
+	await ana.page.click('#tool-quality');
+	await codecLine('Limited to H.264 compression (AV1 toggled off)');
 });
 
 scene('a viewer that cannot play HEVC gets H.264 for everyone while it watches, and is named',

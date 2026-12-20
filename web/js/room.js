@@ -90,6 +90,8 @@ export class Room {
 			this.strongHard = able && gpu;
 			const share = this.streams && this.streams.shares.get('screen');
 			if (share) share.strong = this.strongWanted();
+			// The quality menu says which, once known.
+			this.onChange();
 		});
 		this.onChange = () => {};
 		this.onNotice = () => {};
