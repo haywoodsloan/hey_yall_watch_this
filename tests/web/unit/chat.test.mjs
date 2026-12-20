@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {ASK_MS, Cards, serial} from '../../../web/js/cards.js';
-import {MAX_CHAT_LENGTH, WAIT_MS, Chat, chatLength, cleanChat} from '../../../web/js/chat.js';
+import {
+	MAX_CHAT_LENGTH, WAIT_MS, Chat, chatLength, cleanChat, tagLetters,
+} from '../../../web/js/chat.js';
 import {MAX_MESSAGES, ChatStore} from '../../../web/js/chat-store.js';
 import {newIdentity} from '../../../web/js/crypto/keys.js';
 import {loadPerson} from '../../../web/js/crypto/person.js';
@@ -277,6 +279,27 @@ test('a message the server refused comes back to its writer', async () => {
 	assert.deepEqual(ana.chat.waiting, []);
 	assert.deepEqual(texts(ben), []);
 	assert.deepEqual(texts(ana), []);
+});
+
+test('a visit tag draws each of its 62 characters equally often', (t) => {
+	// One byte at a time is put first, then three that make 'A' and four that are drawn again: a
+	// byte that picks a character finishes the tag in one draw, one that is drawn again takes two.
+	const counts = new Map();
+	for (let byte = 0; byte < 256; byte += 1) {
+		let calls = 0;
+		t.mock.method(crypto, 'getRandomValues', (array) => {
+			calls += 1;
+			array.set(calls === 1 ? [byte, 0, 0, 0, 62, 62, 62, 62] : new Array(array.length).fill(0));
+			return array;
+		});
+		const letters = tagLetters();
+		t.mock.restoreAll();
+		assert.match(letters, /^[A-Za-z0-9]{4}$/);
+		if (calls === 1) counts.set(letters[0], (counts.get(letters[0]) || 0) + 1);
+	}
+	// Every byte but the 8 whose low six bits are 62 or 63 picks one, 4 bytes for each character.
+	assert.equal(counts.size, 62);
+	assert.deepEqual(new Set(counts.values()), new Set([4]));
 });
 
 test('a member without a card is tagged for this visit, then is the person', async () => {

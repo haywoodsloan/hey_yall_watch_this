@@ -48,8 +48,20 @@ export const cleanChat = (text) => [...tidy(text)].slice(0, MAX_CHAT_LENGTH).joi
 export const chatLength = (text) => [...tidy(text)].length;
 
 export const newMessageId = () => toBase64Url(randomBytes(12));
-const newTag = (member) => `~${[...randomBytes(4)]
-	.map((byte) => ALPHANUMERIC[byte % ALPHANUMERIC.length]).join('')}.${member}`;
+// A tag's four characters, each as likely as any other: a random byte's low six bits pick one
+// of the 62, and the two values past them are drawn again (a byte taken modulo 62 would favour
+// the first eight).
+export const tagLetters = () => {
+	let letters = '';
+	while (letters.length < 4) {
+		for (const byte of randomBytes(8)) {
+			const index = byte & 63;
+			if (index < ALPHANUMERIC.length && letters.length < 4) letters += ALPHANUMERIC[index];
+		}
+	}
+	return letters;
+};
+const newTag = (member) => `~${tagLetters()}.${member}`;
 
 export class Chat {
 	// `env` is the room (room.js): {me, person, keys, connected, send, member(id), members(),

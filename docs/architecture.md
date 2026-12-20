@@ -1761,7 +1761,10 @@ and the server holds a signaling socket for every place in every room plus 64.
   above. Its STUN answers stop with them, so it may find fewer direct routes until then.
   A pass comes only with a room's welcome and lasts a day, and coturn relays only to
   itself (both ends of a relayed pair hold a pass), so it is of no use for reaching
-  anything else.
+  anything else. Its password is an HMAC-SHA1 of its name under the shared secret, the
+  one kind coturn checks (4.19.2 refuses any other length). GitHub's code scanning calls
+  that weak hashing; SHA-1's broken collision resistance does not weaken an HMAC, so the
+  alert is dismissed rather than "fixed" into passes coturn turns away.
 - **What one address can cost.** Spending every allowance around the clock for a month
   draws about 240 GB, some $21, most of it relayed video, and 150 GB more ($13) through
   TURN where there is one. A refusal is 70 bytes, so a
