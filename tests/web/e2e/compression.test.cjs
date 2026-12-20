@@ -244,8 +244,8 @@ const planned = (page, codec, plain, timeout) => page.waitForFunction(([wanted, 
 	return !!share.stats && share.stats.quality.codec === wanted
 		&& share.stats.quality.plain === held;
 }, [codec, plain], {timeout});
-const PLAIN_NOTE = 'Someone watching cannot play AV1 video, so your screen is going out to '
-	+ 'everyone as H.264 for now.';
+const PLAIN_NOTE = 'Someone watching cannot play AV1 video, so they get your screen in H.264 for '
+	+ 'now, which requires about twice as much bandwidth.';
 // The sharer's amber "H.264" badges a page shows now: on her own tile, and as a chip in her own
 // row of the people panel.
 const plainBadges = (page) => page.$$eval('.plain-badge:not([hidden])', (nodes) =>
