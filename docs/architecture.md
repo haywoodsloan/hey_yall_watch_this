@@ -1178,14 +1178,21 @@ thinner. With a spoken sentence under noise 9 dB louder, Standard took out 22 dB
 and Advanced 36 dB, each keeping the voice within 2 dB (2026-12-06, in the sandbox's
 Chromium).
 
-- **Downloaded once, when chosen.** Its two files (an 11 MB module and its 8 MB model) are
-  fetched only when someone chooses Advanced (`engine/deepfilter.js`'s `loadAdvanced`, which
-  `room.js` starts, even with the microphone off), checked against their SHA-256, and kept in
-  the browser's Cache Storage under a name made of those hashes; every later room and visit
-  reads them from there, and a new build is downloaded once and the old one let go. Until
-  both are kept, a smaller, dimmer line under Advanced in the menu says it needs a one-time
-  download. Until the files are in, the microphone keeps Standard and moves over when they
-  are. A download that fails leaves Standard on and chosen, and says so.
+- **Downloaded once, when chosen.** Its two files (an 11 MB module and its 8 MB model, about
+  10 MB to download) are fetched only when someone chooses Advanced
+  (`engine/deepfilter.js`'s `loadAdvanced`, which `room.js` starts, even with the microphone
+  off), checked against their SHA-256, and kept in the browser's Cache Storage under a name
+  made of those hashes; every later room and visit reads them from there, and a new build is
+  downloaded once and the old one let go. The module is sent gzipped (2.2 MB,
+  `df_bg.wasm.gz.bin`) and unpacked with `DecompressionStream`, since a host sends a `.wasm`
+  whole and the model, compressed already, would barely shrink; it is checked packed and
+  again unpacked, and kept unpacked under its own name, as it was before it was packed, so a
+  browser that kept it then downloads nothing. Its name ends in `.bin`, like the model's, so
+  no host sends it with `Content-Encoding: gzip`, which the browser would undo on the way;
+  should one, bytes that do not start as gzip's are taken as the module itself and checked as
+  that. Until both are kept, a smaller, dimmer line under Advanced in the menu says it needs a
+  one-time download. Until the files are in, the microphone keeps Standard and moves over when
+  they are. A download that fails leaves Standard on and chosen, and says so.
 - **Off the audio thread.** The network runs in a worker (`engine/deepfilter.worker.js`):
   building it takes most of a second, and each 10 ms frame about 2.5 ms of a 2.3 GHz server
   core, which the audio thread, playing everyone else in the room, must never wait for. The

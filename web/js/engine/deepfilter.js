@@ -2,7 +2,7 @@
 // deep network that takes out loud noise, like a television, a crowd or traffic, that RNNoise
 // lets through, at some cost to the voice and more of the computer's time.
 //
-// Its two files, about 19 MB, are downloaded the first time someone chooses it, and kept in
+// Its two files, about 10 MB, are downloaded the first time someone chooses it, and kept in
 // the browser's Cache Storage, so every later room and visit reads them from there. Nothing is
 // downloaded for anyone who never chooses it.
 //
@@ -12,12 +12,22 @@
 const WORKLET = new URL('./deepfilter.worklet.js', import.meta.url);
 const WORKER = new URL('./deepfilter.worker.js', import.meta.url);
 // The files, their sizes and their SHA-256 (web/vendor/deepfilternet/README.md;
-// tests/web/unit/deepfilter.test.mjs checks them against the files).
+// tests/web/unit/deepfilter.test.mjs checks them against the files). The program is
+// downloaded gzipped, a fifth of its size, and unpacked here (`unpacked`): a host that sends a
+// `.wasm` sends it whole, and the model, already compressed, would barely shrink. What is kept
+// is the program unpacked, under its own name and in the same store as before it was packed,
+// so a browser that kept it then does not download it again.
 export const FILES = {
 	wasm: {
-		url: new URL('../../vendor/deepfilternet/df_bg.wasm', import.meta.url),
-		bytes: 10808003,
-		sha256: 'a1ff0441a02d7aa578a385f0140bfbb01dfa3e6d957c4267802faeddd862771f',
+		url: new URL('../../vendor/deepfilternet/df_bg.wasm.gz.bin', import.meta.url),
+		bytes: 2161675,
+		sha256: '64391011e7ec41a360a73f87e8bba222fbe38f260de98ff083c948397b4039c6',
+		unpacked: {
+			// No file of the site: only the name the program is kept under.
+			url: new URL('../../vendor/deepfilternet/df_bg.wasm', import.meta.url),
+			bytes: 10808003,
+			sha256: 'a1ff0441a02d7aa578a385f0140bfbb01dfa3e6d957c4267802faeddd862771f',
+		},
 		type: 'application/wasm',
 	},
 	model: {
@@ -28,10 +38,13 @@ export const FILES = {
 	},
 };
 export const DOWNLOAD_BYTES = FILES.wasm.bytes + FILES.model.bytes;
-// The browser's store for them, named after this build, so a new build is downloaded once
-// and the old one let go.
+// The browser's store for them, named after this build (the program and the model as they
+// run), so a new build is downloaded once and the old one let go.
 const STORE_PREFIX = 'hywt-deepfilternet-';
-export const STORE = STORE_PREFIX + FILES.wasm.sha256.slice(0, 12) + FILES.model.sha256.slice(0, 12);
+export const STORE = STORE_PREFIX + FILES.wasm.unpacked.sha256.slice(0, 12)
+	+ FILES.model.sha256.slice(0, 12);
+// A file as it is kept and used: a packed one unpacked.
+const keptAs = (file) => file.unpacked || file;
 // How long the worker may take to build the network.
 const START_MS = 20000;
 
@@ -67,44 +80,64 @@ export const advancedStored = async () => {
 	const store = await openStore();
 	if (!store) return false;
 	try {
-		const kept = await Promise.all(Object.values(FILES).map((file) => store.match(file.url.href)));
+		const kept = await Promise.all(Object.values(FILES)
+			.map((file) => store.match(keptAs(file).url.href)));
 		return kept.every(Boolean);
 	} catch (e) {
 		return false;
 	}
 };
 
-// Downloads a file, counting it as it comes.
+// Whether these bytes start as gzip's do.
+const gzipped = (bytes) => bytes[0] === 0x1f && bytes[1] === 0x8b;
+// Whether `bytes` are the file `want` names: its size, and its SHA-256 where the page can
+// compute one.
+const isFile = async (bytes, want) => bytes.length === want.bytes
+	&& (!crypto.subtle || hex(await crypto.subtle.digest('SHA-256', bytes)) === want.sha256);
+const unpack = async (bytes) => new Uint8Array(await new Response(new Blob([bytes]).stream()
+	.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+
+// Downloads a file, counting it as it comes, and gives it as it is used: a packed one
+// unpacked. A host that unpacked it already on the way (sending it with
+// `Content-Encoding: gzip`, which the browser undoes) gives what it is unpacked to, which is
+// taken as it came, counted as the packed file's share of the download.
 const download = async (file, signal) => {
 	const answer = await fetch(file.url, {signal});
 	if (!answer.ok || !answer.body) throw new Error('no suppressor');
 	const reader = answer.body.getReader();
-	const bytes = new Uint8Array(file.bytes);
-	let at = 0;
+	const kept = keptAs(file);
+	const bytes = new Uint8Array(Math.max(file.bytes, kept.bytes));
+	let at = 0, share = 1;
 	for (;;) {
 		const {done, value} = await reader.read();
 		if (done) break;
 		if (at + value.length > bytes.length) throw new Error('no suppressor');
+		if (at === 0 && value.length >= 2 && kept !== file && !gzipped(value)) {
+			share = file.bytes / kept.bytes;
+		}
 		bytes.set(value, at);
 		at += value.length;
-		status.loaded += value.length;
+		status.loaded += value.length * share;
 	}
-	if (at !== bytes.length) throw new Error('no suppressor');
-	// A download cut short or changed on the way is not kept.
-	if (crypto.subtle && hex(await crypto.subtle.digest('SHA-256', bytes)) !== file.sha256) {
-		throw new Error('no suppressor');
+	// A download cut short or changed on the way is not kept, and nor is one that does not
+	// unpack to the program.
+	let got = bytes.subarray(0, at);
+	if (kept !== file && gzipped(got)) {
+		if (!(await isFile(got, file))) throw new Error('no suppressor');
+		got = await unpack(got);
 	}
-	return bytes.buffer;
+	if (!(await isFile(got, kept))) throw new Error('no suppressor');
+	return got.buffer.byteLength === got.length ? got.buffer : got.slice().buffer;
 };
 
 // A file from the store, or downloaded and put there.
 const fetchFile = async (store, file, signal) => {
-	const url = file.url.href;
+	const kept = keptAs(file), url = kept.url.href;
 	if (store) {
 		try {
-			const kept = await store.match(url);
-			const bytes = kept ? await kept.arrayBuffer() : null;
-			if (bytes && bytes.byteLength === file.bytes) {
+			const stored = await store.match(url);
+			const bytes = stored ? await stored.arrayBuffer() : null;
+			if (bytes && bytes.byteLength === kept.bytes) {
 				status.loaded += file.bytes;
 				return bytes;
 			}
@@ -135,7 +168,7 @@ const load = async () => {
 		module = await WebAssembly.compile(wasm);
 	} catch (e) {
 		// A kept file that will not compile is thrown away, to be downloaded again next time.
-		if (store) await store.delete(FILES.wasm.url.href).catch(() => {});
+		if (store) await store.delete(keptAs(FILES.wasm).url.href).catch(() => {});
 		throw e;
 	}
 	return {module, model};
