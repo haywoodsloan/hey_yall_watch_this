@@ -1432,8 +1432,8 @@ covers the stage as before, and in full screen the floating panel holds both
   from someone else shows for five seconds as a toast, `Ana: ok starting the movie`, on one
   line, as its words without the markdown (`plainText`), and cut to 120 characters. Nothing
   is toasted while the tab is hidden.
-- **Empty.** "No messages yet. Messages are encrypted, so only people in this room can read
-  them. Someone who joins later does not see earlier messages."
+- **Empty.** "Messages are encrypted, only people in this room can read them. Someone who
+  joins later doesn't see earlier messages." (Sloan's words, 2026-12-20.)
 - **Coming back.** After a reload or a return to the same room, the messages kept for it show
   at once, then a thin line, "Messages sent while you were away are not shown.", then what
   arrives now.

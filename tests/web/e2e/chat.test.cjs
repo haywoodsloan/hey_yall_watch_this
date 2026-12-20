@@ -95,9 +95,9 @@ scene('two people chat, and each sees both messages in the same order', async ()
 	const code = await create(ana.page, 'Ana');
 	// Nothing yet: the section says what chat here is.
 	assert.ok(await ana.page.isVisible('#chat-empty'));
-	assert.equal(await ana.page.textContent('#chat-empty'), 'No messages yet. Messages are '
-		+ 'encrypted, so only people in this room can read them. Someone who joins later does not '
-		+ 'see earlier messages.');
+	assert.equal(await ana.page.textContent('#chat-empty'), 'Messages are encrypted, only '
+		+ 'people in this room can read them. Someone who joins later doesn\'t see earlier '
+		+ 'messages.');
 	assert.equal(await ana.page.getAttribute('#chat-input', 'placeholder'), 'Message the room');
 	assert.equal(await ana.page.getAttribute('#chat-list', 'role'), 'log');
 	assert.equal(await ana.page.getAttribute('#people', 'aria-label'), 'People and chat');
