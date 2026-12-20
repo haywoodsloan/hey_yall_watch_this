@@ -1820,25 +1820,28 @@ code. None of the game's UI came across.
   keyboard), and a page that gives Firefox's name being kept from sharing a screen while it
   still watches and talks. That page is still Chromium underneath, so the tests show what
   the site decides, not that Firefox itself can decode a stream or send a microphone.
-  `chat.test.cjs`, with its own server, covers the chat and the same person across visits:
-  two people seeing their messages in one order with their own names marked, a later joiner
-  seeing nothing earlier, a rename changing every earlier name line on both pages, a reload
-  and a return showing the kept messages, the line for the absence, and nothing said while
-  away, someone who leaves and returns under another name keeping their messages, what one
-  person set for another (a microphone's volume, a screen muted and hidden) holding through
-  that other's return under another name and into a new room while someone else gets the
-  defaults, a link being a link and markup being text, markdown shown formatted on every
-  page, a hostile message making only the allowed elements and http or https links, pasted
-  markdown going as one message and drawn again after a reload, the count under the box and
-  a text past 1,000 characters kept and not sent, Enter inside an open code block, a
-  formatted message's preview, Shift+Enter and Enter and the box
-  growing to five lines, the unread bubble, the title of a hidden tab and the previews, the
-  "New messages" button, a preview in full screen and the floating panel staying out while
-  the box has focus, a room with a password (and a page never handed its keys reading
-  nothing), a dropped connection getting what was said while it was down exactly once, an
-  ended room's kept messages going when its link is opened again, and, last because it
+  `chat.test.cjs`, with its own server, covers the chat between people and the same person
+  across visits: two people seeing their messages in one order with their own names marked,
+  a later joiner seeing nothing earlier, a rename changing every earlier name line on both
+  pages, a reload and a return showing the kept messages, the line for the absence, and
+  nothing said while away, someone who leaves and returns under another name keeping their
+  messages, what one person set for another (a microphone's volume, a screen muted and
+  hidden) holding through that other's return under another name and into a new room while
+  someone else gets the defaults, a room with a password (and a page never handed its keys
+  reading nothing), a dropped connection getting what was said while it was down exactly
+  once, and an ended room's kept messages going when its link is opened again.
+  `chat-text.test.cjs`, with its own server too, covers what is written and how it shows: a
+  link being a link and markup being text, Shift+Enter and Enter and the box growing to five
+  lines, the unread bubble, the title of a hidden tab and the previews, the "New messages"
+  button, a preview in full screen and the floating panel staying out while the box has
+  focus, markdown shown formatted on every page, a hostile message making only the allowed
+  elements and http or https links, pasted markdown going as one message and drawn again
+  after a reload, the count under the box and a text past 1,000 characters kept and not
+  sent, Enter inside an open code block, a formatted message's preview, and, last because it
   spends the address's chat allowance, a message refused as too fast coming back into the
-  box with the reason.
+  box with the reason. They were one file until its pages ran out the address's requests (a
+  page in them spends about 70 of the 2,000 saved up, which come back at 25 a second) and a
+  late scene's page loaded blank; a new chat scene goes where there is room for its pages.
   `settings-plumbing.test.cjs` drives what Settings calls (a rename reaching the room once
   the server has taken it, one it does not take changing nothing, one lost with the socket
   asked again, the
