@@ -174,12 +174,15 @@ export const wantsPlain = (peer) => Math.max(peer.asked || 0, peer.named || 0) >
 const wantsStepped = (peer) => Math.max(peer.asked || 0, peer.named || 0) === ASK_STEPPED;
 // What this watch offers to convert now (its report's `caps`): the page's, while the watch is
 // live on a source it hears, takes viewers, decodes the stream at its best form, is not reached
-// late (`lagging`), has not lately failed to keep up, and fewer of the page's other watches
-// convert than it may (MAX_CONVERTS, or one while `pairBroken` waits). null otherwise.
+// late (`lagging`) unless it converts already, has not lately failed to keep up, and fewer of
+// the page's other watches convert than it may (MAX_CONVERTS, or one while `pairBroken` waits).
+// null otherwise. No conversion starts on a late stream, but one that runs carries on through a
+// late spell: its report says WEAK, and the sharer's page moves its viewers only once that has
+// lasted LATE_MS (seats.js), where letting go at once would turn the whole room to H.264.
 export const offers = (link, now = performance.now()) => {
 	if (!caps || link.role !== 'watch' || !link.direct || !link.tree || link.leaf || link.voice
 		|| link.state !== 'live' || link.form !== 1 || link.fullRefused || isPlainOnly()
-		|| lagging(link)) return null;
+		|| (lagging(link) && !link.conv)) return null;
 	if (link.convBroken && now < link.convBroken.until) return null;
 	const most = pairBroken && now < pairBroken.until ? 1 : MAX_CONVERTS;
 	let others = 0;

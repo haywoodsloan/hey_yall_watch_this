@@ -373,11 +373,16 @@ export const awaits = (link) => !!link.forwarded && link.form >= ASK_PLAIN
 // 'small' (the world layer, with its picture's `height`: `smallHeight`), or 'converted' (what
 // another viewer's computer makes of the share's strong codec for this one, convert.js, which
 // costs the rest of the room nothing: `codec` is the family this page did not take and `to` the
-// one it gets); `cause` is 'browser' (this browser cannot decode it) or 'behind' (this computer
-// could not keep up). Form 2 on a share in H.264 anyway costs nobody anything, and says nothing.
+// one it gets); `cause` is 'browser' (this browser cannot decode it), 'behind' (this computer
+// could not keep up), or 'waiting' (the small picture, while the computer that converted for this
+// page has stopped for a moment: `link.spared`, cover.js's SPARE_MS). Form 2 on a share in
+// H.264 anyway costs nobody anything, and says nothing.
 export const lowered = (link) => {
 	if (!link || link.role !== 'watch' || !link.fullScreen) return null;
 	if (link.fullRefused) return {what: 'small', cause: 'browser', height: smallHeight(link)};
+	if (link.spared && link.form >= ASK_PLAIN && !link.forwarded && link.layer !== 1) {
+		return {what: 'small', cause: 'waiting', height: smallHeight(link)};
+	}
 	if (link.form === 0 && !link.forwarded) {
 		const cause = fellBehind(link) ? 'behind' : 'browser';
 		return {what: 'small', cause, height: smallHeight(link)};
@@ -898,7 +903,7 @@ export const watcher = (options) => {
 		strongIn: false, layered: false, plainIn: false, plainFor: '', convertedIn: false,
 		convertedFor: '', fullVideo: null, sealWith: 0, skipped: 0, forwarded: false, audioKey: '', epoch: null,
 		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false,
-		sounds: [], missed: null, staleAt: null});
+		sounds: [], missed: null, staleAt: null, spared: false});
 	return link;
 };
 export const watch = (url, ticket, options) => {
@@ -943,8 +948,13 @@ export const ask = (link, wanted, below, named = below, now = performance.now(),
 		: link.dc && link.dc.readyState === 'open' ? link.dc : null;
 	// The relay takes no ASK_IF: only a forwarder is ever sent one.
 	const made = request(link, wanted, below, named);
-	link.holds = holds(link, wanted, below);
-	const form = out === link.ws && made & ASK_IF ? 0 : made;
+	// On the relay within SPARE_MS of the last picture a converter made for it (`link.spared`,
+	// from the page's Watcher), a watch keeps its request for a plain codec to itself and takes
+	// the small picture: the relay would pass it to the sharer's worker, and the sharer's page is
+	// finding it a converter again (cover.js). When the time is up it asks as before.
+	const waits = out === link.ws && !!link.spared && !(made & ASK_IF) && made >= ASK_PLAIN;
+	link.holds = holds(link, wanted, below) && !waits;
+	const form = out === link.ws && (made & ASK_IF || waits) ? 0 : made;
 	// A page that reads them (CONVERTS) also hears which strong codecs this watch and the
 	// viewers it serves (`taken`, direct.js's `takenBelow`) take.
 	const want = out && out === link.dc && link.caps & CONVERTS

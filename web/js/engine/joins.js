@@ -3,7 +3,7 @@
 
 import {entryUpload, holds, rated, sharerBits, uploadFor} from './capacity.js';
 import {STRONG_CODECS} from './codecs.js';
-import {coverJoin, model, shareOf, strongPlan} from './cover.js';
+import {coverJoin, model, shareOf, spares, strongPlan} from './cover.js';
 import {
 	CONNECT_MS, FAN_OUT, MAX_DEPTH, MAX_VIA, OWN_FULL, REJOIN_MS, SIGNALS, SLOW_MS, STAY_MS, TAKES,
 	WAIT_MS, WEAK, claim, layerBits, maxDirect, pendingAt, serving, sharerFanOut, survey, weak,
@@ -157,6 +157,12 @@ export const soon = (link, from) => {
 // swap seat, which the idle seat-holders then move under). A `blind` viewer, one whose
 // connection to the sharer cannot be made, goes to forwarders alone: any of them, or coming
 // back only one with room, and it waits for that; it is never given the swap seat.
+// A viewer that does not take the share's strong codec, had a converter's stream within
+// SPARE_MS (cover.js's `spares`), and has no place that covers it now waits for one as the
+// sharer's own direct viewer, on the world layer, on any seat up to MAX_DIRECT the sharer's
+// upload holds one more world layer on: under a forwarder it would be sent a stream it cannot
+// play. Those that wait so (`link.sparing`, from direct.js's `balance`) are no surplus that keeps
+// a viewer coming back waiting: that viewer may be the converter they wait for.
 // Returns 'direct', the `via` list, 'wait' or 'relay'.
 export const route = (link, from, waited, back, blind) => {
 	const bits = layerBits(link), now = performance.now();
@@ -171,14 +177,17 @@ export const route = (link, from, waited, back, blind) => {
 	// The swap seat (seats.js's `swaps`) is taken wherever the viewer would otherwise wait or go
 	// to the relay for want of a seat.
 	const swap = () => swaps(link, from, now);
-	if (back && link.peers.size > sharerFanOut(link)) {
+	let sparing = 0;
+	for (const id of link.sparing || []) if (link.peers.has(id)) sparing++;
+	if (back && link.peers.size - sparing > sharerFanOut(link)) {
 		return swap() ? 'direct' : held < SIGNALS ? 'wait' : 'relay';
 	}
 	// A viewer that does not take the share's strong codec goes where a converter covers it,
 	// ahead of a slot of the sharer's own, which would send it the layer as sent.
 	const view = coverView(link, now), takes = joinTakes(link, from);
 	const covered = !!view && !(takes & view.share.codec) && !!coverJoin(view, from, takes);
-	if (spare && link.peers.size < sharerFanOut(link) && !covered) return 'direct';
+	const waits = !!view && !(takes & view.share.codec) && !covered && spares(link, from, now);
+	if (spare && (link.peers.size < sharerFanOut(link) || waits) && !covered) return 'direct';
 	const via = forwarders(link, from, spare || back);
 	if (via.length) return via;
 	if (back) return swap() ? 'direct' : held < SIGNALS ? 'wait' : 'relay';

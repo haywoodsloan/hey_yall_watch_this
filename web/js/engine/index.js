@@ -170,7 +170,10 @@ export const engine = {
 	// go); `quality` the rung a share sends, and `choice` the rung its sharer picked, which its
 	// capture is held to (`quality` itself when not given); `strong` whether a share's full
 	// layer uses stronger compression; `plain` and `noHevc` the ids of the members whose
-	// browsers cannot decode AV1 and HEVC, as the room knows them.
+	// browsers cannot decode AV1 and HEVC, as the room knows them, and `here` those of every
+	// member present; `spared` whether a watch had a converter's stream within SPARE_MS
+	// (cover.js), which on the relay keeps its request for a plain codec to itself (watch.js's
+	// `ask`).
 	tick(id, options) {
 		const link = links.get(id);
 		if (!link) return null;
@@ -183,6 +186,7 @@ export const engine = {
 		link.tree = !!tree; // a share holds offers for a viewer yet to report only in a tree room
 		if (!sharing) {
 			becomeLeaf(link, !!leaf || !!link.voice);
+			link.spared = !!(options && options.spared);
 			link.fullScreen = !!full && !videoOff;
 			pictureOff(link, videoOff);
 			// A direct watch asks from the moment its source takes it, not only once live: one
@@ -203,6 +207,8 @@ export const engine = {
 				link.cannot.set(member, (link.cannot.get(member) || 0) | HEVC);
 			}
 		}
+		// The members in the room now, for whether a converter that went away may come back.
+		if (sharing && Array.isArray(options && options.here)) link.here = new Set(options.here);
 		if (sharing && Number.isInteger(quality)
 			&& (quality !== link.quality || choice !== link.choice)) {
 			requalify(link, quality, choice);

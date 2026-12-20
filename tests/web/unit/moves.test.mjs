@@ -198,3 +198,48 @@ test('a layer move is not held back by where a viewer came from', () => {
 	run(room, 30);
 	assert.deepEqual(room.moves, [['D', 'B']], shown(room));
 });
+
+test('rescueMove offers the sharer\'s seat past the fan-out to a covered viewer, with invite', async () => {
+	const {rescueMove} = await import('../../../web/js/engine/rescue.js');
+	const {planCover} = await import('../../../web/js/engine/cover.js');
+	// G converts for P (no AV1) or passes the stream to X (AV1); A and B hold the other seats,
+	// with room. Read as `balance` would, with G weak long enough to be left (`sent` false: no
+	// LATE_MS to wait for).
+	const read = (name, options) => {
+		const room = makeRoom();
+		const made = layout(room, [['G', {caps: GPU}], ['A', {}], ['B', {}], [name, options]],
+			{[name]: 'G'});
+		run(room, 5);
+		const now = sim.clock, link = room.share;
+		const {nodes, branches, deepest} = direct.survey(link, now);
+		const bits = direct.layerBits(link);
+		const parents = new Map([...nodes.values()].map((node) => [node.id, node.parent]));
+		let sharer = 0;
+		for (const branch of branches) sharer += bits[direct.branchNeeds(branch)];
+		const seen = new Map([...nodes.keys()].map((id) => [id, {since: -Infinity}]));
+		const given = {link, nodes, branches, deepest, bits, sharer, seen, moved: new Map(), now,
+			parents};
+		given.veto = planCover(given).veto;
+		for (const node of nodes.values()) {
+			if (node.id === made.G.id || node.parent === made.G.id) node.shaky = true;
+		}
+		nodes.get(made.G.id).weak = true;
+		return {room, given, ...made, move: rescueMove({...given, sent: false})};
+	};
+	const covered = read('P', plain);
+	assert.equal(covered.room.share.peers.size, direct.SHARER_FAN_OUT, shown(covered.room));
+	assert.equal(covered.move.node.id, covered.P.id);
+	assert.equal(covered.move.target, null, 'the sharer\'s own seat, ahead of A and B');
+	assert.equal(covered.move.invite, true, 'taken when it asks, past the fan-out');
+	// A viewer that takes the codec is not given that seat: it goes under A or B.
+	const fits = read('X', {});
+	assert.equal(fits.move.node.id, fits.X.id);
+	assert.ok([fits.A.id, fits.B.id].includes(fits.move.target && fits.move.target.id),
+		shown(fits.room));
+	assert.ok(!fits.move.invite);
+	// With every seat up to MAX_DIRECT held, the covered viewer has no such seat.
+	const full = read('P', plain);
+	full.room.share.peers.set(-1, {id: -1, open: true});
+	const none = rescueMove({...full.given, sent: false});
+	assert.ok(!none || none.target, 'no seat past MAX_DIRECT');
+});

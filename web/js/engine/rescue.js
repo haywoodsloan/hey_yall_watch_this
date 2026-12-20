@@ -2,7 +2,8 @@
 
 import {holds, uploadFor} from './capacity.js';
 import {
-	FAN_OUT, MAX_DEPTH, MOVABLE, SETTLE_MS, TAKES, branchNeeds, pendingAt, sharerFanOut, subtree,
+	FAN_OUT, MAX_DEPTH, MOVABLE, SETTLE_MS, TAKES, branchNeeds, maxDirect, pendingAt, sharerFanOut,
+	subtree,
 } from './direct.js';
 // seats.js and this module meet in an import cycle through direct.js, so what it exports is only
 // ever read inside a function here.
@@ -22,9 +23,18 @@ import {LATE_MS, seatsOf} from './seats.js';
 // the share is sending its strong codec (`sent`), only for a viewer whose source has been weak
 // for LATE_MS without a break (seats.js's `lateSince`): a short stumble costs nobody a codec,
 // which would turn the whole room to H.264. A room already in H.264 has no codec to lose.
-export const rescueMove = ({link, nodes, bits, sharer, seen, moved, now, parents, veto, sent}) => {
+// A viewer that has the stream from a converter (cover.js's `share`: it does not take the codec
+// and is covered) may also take any seat of the sharer's up to MAX_DIRECT that the sharer's
+// upload holds one more world layer on, taken when it asks (`invite`): there it waits on the
+// world layer for another converter (cover.js's SPARE_MS). Of the vetoed places the sharer's
+// own seat comes first: there the viewer has a picture, where under another viewer it would
+// have none it can play.
+export const rescueMove = ({link, nodes, bits, sharer, seen, moved, now, parents, veto, sent,
+	share}) => {
 	const rank = (one, other) => other.size - one.size || one.levels - other.levels
 		|| one.level - other.level || one.load - other.load || one.order - other.order;
+	const seat = (place) => (place.target ? 1 : 0);
+	const rankLast = (one, other) => seat(one) - seat(other) || rank(one, other);
 	let best = null, last = null;
 	for (const node of nodes.values()) {
 		const source = node.parent ? nodes.get(node.parent) : null;
@@ -36,6 +46,11 @@ export const rescueMove = ({link, nodes, bits, sharer, seen, moved, now, parents
 		const places = link.peers.size < sharerFanOut(link)
 			&& holds(uploadFor(link), sharer + bits[own])
 			? [{target: null, level: 0, load: 0, order: 0, levels: Math.max(rest, height)}] : [];
+		if (!places.length && share && !(node.fit & share.codec) && !node.open
+			&& link.peers.size < maxDirect(link) && holds(uploadFor(link), sharer + bits[0])) {
+			places.push({target: null, invite: true, level: 0, load: 0, order: 0,
+				levels: Math.max(rest, height)});
+		}
 		for (const target of nodes.values()) {
 			const load = target.children + pendingAt(link, target.id, now, parents);
 			const needs = branchNeeds(target.branch), carries = needs || full ? 1 : 0;
@@ -52,7 +67,7 @@ export const rescueMove = ({link, nodes, bits, sharer, seen, moved, now, parents
 			// any other only when there is none and the source has stayed weak (or the room
 			// is in H.264 as it is): being live comes before the codec.
 			if (veto && veto(node, place.target)) {
-				if (long && (!last || rank(place, last) < 0)) last = place;
+				if (long && (!last || rankLast(place, last) < 0)) last = place;
 			} else if (!best || rank(place, best) < 0) best = place;
 		}
 	}

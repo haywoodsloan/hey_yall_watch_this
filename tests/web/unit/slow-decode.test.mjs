@@ -10,7 +10,7 @@ import {AV1, H264, HEVC} from '../../../web/js/engine/codecs.js';
 import {setCaps} from '../../../web/js/engine/convert.js';
 import {
 	ASK_AV1, ASK_HEVC, ASK_IF, ASK_PLAIN, ASK_STEPPED, CONVERTS, DROPPABLE, FORMS, FULL,
-	FULL_QUEUE, KEY, LAYERS, STRONG, links,
+	FULL_QUEUE, KEY, LAYER, LAYERS, STRONG, WIRE, links,
 } from '../../../web/js/engine/state.js';
 import {
 	HELD_FREE, HELD_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES,
@@ -730,6 +730,35 @@ test('a request that only names a form is sent to a forwarder, never the relay',
 		ws: {readyState: 1, send: (bytes) => sent.push([...bytes])}});
 	ask(relayed, false, 0, 0, 1000);
 	assert.equal(sent.length, 2);
+});
+
+test('on the relay a watch that was converted for holds its plain request while spared', () => {
+	// Within SPARE_MS of its last converted picture (cover.js) the page's Watcher says `spared`.
+	setPlainOnly(true);
+	const sent = [];
+	const link = watchLink({form: 2, layer: 0, accepted: true, spared: true, fullScreen: true,
+		ws: {readyState: 1, send: (bytes) => sent.push([...bytes])}});
+	ask(link, true, 0, 0, 1000);
+	assert.deepEqual(sent, [], 'it asks the relay for no more than the small picture');
+	assert.equal(link.holds, false, 'and does not tell the sharer it holds the share');
+	assert.deepEqual(lowered(link), {what: 'small', cause: 'waiting', height: 720});
+	link.spared = false;
+	ask(link, true, 0, 0, 2000);
+	assert.deepEqual(sent, [[WIRE, LAYER, 0, ASK_PLAIN]], 'then it asks as before');
+	assert.equal(link.holds, true);
+	// On a direct channel a spared watch asks as ever: the sharer's page answers it (`absorb`).
+	const out = [];
+	const direct = watchLink({form: 2, layer: 0, accepted: true, spared: true, fullScreen: true,
+		dc: {readyState: 'open', send: (bytes) => out.push([...bytes])}});
+	ask(direct, true, 0, 0, 1000);
+	assert.deepEqual(out, [[WIRE, LAYER, 0, ASK_PLAIN]]);
+	assert.equal(direct.holds, true);
+	assert.deepEqual(lowered(direct), {what: 'small', cause: 'waiting', height: 720},
+		'it waits on the world layer at the sharer');
+	// Once a converter's stream comes, or the room's H.264, nothing more is said of the wait.
+	assert.equal(lowered({...direct, forwarded: true, layer: 1, convertedIn: true}).what,
+		'converted');
+	assert.equal(lowered({...direct, layer: 1, plainIn: true}).what, 'plain');
 });
 
 test('a strong full layer still arriving five seconds after asking for H.264 rests the watch', () => {

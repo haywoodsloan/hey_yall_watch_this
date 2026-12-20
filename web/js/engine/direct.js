@@ -631,6 +631,10 @@ export const balance = (link) => {
 	// H.264 decides what the share's worker hears (`refresh`), and a viewer left without it
 	// moves ahead of any other move, with a gap of its own.
 	const cover = planCover(room);
+	// The sharer's direct viewers that wait on the world layer for a converter (cover.js's
+	// SPARE_MS): no surplus to move off (capacity.js's `leaving`), and none that keeps a viewer
+	// coming back from the relay waiting (joins.js's `route`), which may be that converter.
+	room.waiting = link.sparing = cover.waiting;
 	// Those the reports say take the layer only with pictures they may skip, in a branch that
 	// carries it: a converter above one answers its request itself, so the sharer hears of it
 	// here, for the layers of a plan in H.264.

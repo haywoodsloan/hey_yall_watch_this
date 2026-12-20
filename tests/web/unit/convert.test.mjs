@@ -78,6 +78,8 @@ const {AV1, H264, HEVC, STRONG_CODECS} = await import('../../../web/js/engine/co
 const {RUNGS} = await import('../../../web/js/engine/ladder.js');
 const state = await import('../../../web/js/engine/state.js');
 const {resetForms, setPlainOnly} = await import('../../../web/js/engine/watch.js');
+const {steerState} = await import('../../../web/js/engine/sync.js');
+const {lagging, wallNow} = await import('../../../web/js/engine/timing.js');
 
 const {
 	BALANCE, BUSY, ELSE, MOVABLE, MOVES, SAID, STEPPED, TAKES, TOLD, TREE, TREE_ENTRY,
@@ -188,6 +190,33 @@ test('only a watch that decodes the stream at its best, and may pass it on, offe
 	resetForms();
 	convert.setCaps(null);
 	assert.equal(convert.offers(link, clock), null);
+});
+
+test('a late watch offers nothing new but keeps a conversion it has', async () => {
+	// The stream reaches the watch late (timing.js's `lagging`): 350 ms late in three of the
+	// last eight seconds.
+	const late = () => {
+		const steer = steerState();
+		steer.worst = [0.35, 0.35, 0.35, 0.05, 0.05, 0.05, 0.05, 0.05];
+		return {steer, time: {at: wallNow()}};
+	};
+	const idle = watch({timing: late()});
+	assert.equal(lagging(idle), true);
+	assert.equal(convert.offers(idle, clock), null, 'no conversion starts on a late stream');
+	// One converting for a viewer carries on: its report keeps its GPU and BUSY (with WEAK), and
+	// the sharer's page moves the viewer only once the spell has lasted LATE_MS (seats.js).
+	const link = watch(), needy = viewer(link, {layer: 1, want: 1});
+	asks(needy, ASK_PLAIN);
+	await tick(link);
+	assert.equal(link.conv.state, 'ready');
+	link.timing = late();
+	assert.ok(convert.offers(link, clock));
+	assert.equal(convert.absorbs(link, clock), true, 'it still answers its viewer\'s request');
+	await tick(link, 250);
+	link.timing.time.at = wallNow();
+	await tick(link, 250);
+	assert.ok(link.conv, 'and goes on converting');
+	assert.equal(link.conv.state, 'ready');
 });
 
 test('a viewer needs converting when it asks for a plain codec and does not take the stream\'s', () => {

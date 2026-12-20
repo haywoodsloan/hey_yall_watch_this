@@ -8,10 +8,11 @@ import {afterEach, test} from 'node:test';
 
 import {
 	AV1, GPU, GPU_ALL, GPU_HEVC, H264, HEVC, codecOf, converted, drops, gets, join, makeRoom, part,
-	layout, picture, run, saver, second, sim, trouble,
+	layout, picture, returns, run, saver, second, sim, toRelay, trouble,
 } from './room-sim.mjs';
 
-const {KEEP_MS, strongOf} = await import('../../../web/js/engine/cover.js');
+const {KEEP_MS, SPARE_MS, strongOf} = await import('../../../web/js/engine/cover.js');
+const {SHARER_FAN_OUT, maxDirect} = await import('../../../web/js/engine/direct.js');
 const {LATE_MS} = await import('../../../web/js/engine/seats.js');
 const {forget} = await import('../../../web/js/engine/capacity.js');
 const {links} = await import('../../../web/js/engine/state.js');
@@ -366,14 +367,23 @@ test('a converter that stumbles keeps its viewers; one weak for LATE_MS loses th
 	assert.equal(short.P.parent, short.G.id, picture(short.room));
 	assert.deepEqual(short.room.moves, []);
 	settled(short.room);
-	// Weak for longer, P is rescued to a place without its codec all the same: being live comes
-	// first, and the whole room in H.264 is the fallback.
+	// Weak for longer, P is rescued once G has been weak for LATE_MS. This half changed with
+	// SPARE_MS (2026-12-20): P used to land where it had no codec it takes and the whole room went
+	// to H.264 at once. Now it waits on the world layer as the sharer's own direct viewer (a seat
+	// past the fan-out), the room keeps its codec while G may still recover, and only once
+	// SPARE_MS have passed since P last had the conversion does the fallback come, as before.
 	const long = build();
 	run(long.room, 10);
 	long.G.weakUntil = Infinity;
 	const took = until(long.room, 30, () => long.P.parent !== long.G.id);
 	assert.ok(took * 1000 >= LATE_MS && took < 20, `rescued after ${took} s`);
 	assert.deepEqual(long.room.moves.map(([name]) => name), ['P']);
+	assert.equal(long.P.parent, 0, `to the sharer's own seat\n${picture(long.room)}`);
+	assert.equal(gets(long.room, long.P).layer, 'world');
+	run(long.room, 5);
+	assert.equal(long.room.share.plan.strong, true, 'the room keeps its codec while P waits');
+	const held = took + 5 + until(long.room, 30, () => long.room.share.plan.plain);
+	assert.ok(held * 1000 <= LATE_MS + SPARE_MS + 5000, `H.264 ${held} s after G turned weak`);
 	run(long.room, 5);
 	assert.deepEqual(trouble(long.room, false), [], picture(long.room));
 	assert.equal(long.room.share.plan.strong, false, 'H.264 for the whole room');
@@ -468,4 +478,219 @@ test('a converter that is not busy elsewhere never gives its viewers away so', (
 	assert.equal(P.parent, E.id, shown);
 	assert.equal(Q.parent, E.id, shown);
 	settled(room);
+});
+
+// A viewer that loses its converter for a moment waits on the world layer (SPARE_MS). Each room:
+// a 1080p60 share in AV1, the GPU G converting for P, whose browser has no AV1, and A and B (and
+// `seats` more) taking AV1, run until settled. `extra` is laid out with them ([name, options]
+// each, `under` saying who watches through whom).
+const lost = ({seats = [], extra = [], under = {P: 'G'}} = {}) => {
+	const room = makeRoom();
+	const made = layout(room, [['G', {caps: GPU}], ['A', {}], ['B', {}],
+		...seats.map((name) => [name, {}]), ['P', plain], ...extra], under);
+	run(room, 20);
+	assert.deepEqual(trouble(room), [], picture(room));
+	assert.equal(room.share.plan.strong, true, picture(room));
+	room.flips = 0;
+	room.moves.length = 0;
+	return {room, ...made};
+};
+// Plays `seconds` of `room`, `events[at]` before second `at` (counted from 1), and returns what
+// each second ended with: whether the share was in its strong codec, how many the sharer
+// served, and since when it has served past MAX_DIRECT (seats.js's `overAt`, 0 while it does
+// not).
+const spell = (room, seconds, events = {}) => {
+	const log = [];
+	for (let at = 1; at <= seconds; at++) {
+		if (events[at]) events[at]();
+		second(room);
+		log.push({at, strong: room.share.plan.strong, serves: room.share.peers.size,
+			over: room.share.seats ? room.share.seats.overAt : 0});
+	}
+	return log;
+};
+const firstPlain = (log) => (log.find((entry) => !entry.strong) || {at: Infinity}).at;
+// The rooms of the tests below, each {room, log, who}: `who` the viewers by name.
+const SPARE_SCENES = {
+	// G drops to the relay for 11 s, one seat free (A) or none (B).
+	A: () => {
+		const made = lost();
+		return {...made, log: spell(made.room, 45, {1: () => toRelay(made.room, made.G),
+			12: () => returns(made.room, made.G)})};
+	},
+	B: () => {
+		const made = lost({seats: ['C']});
+		return {...made, log: spell(made.room, 45, {1: () => toRelay(made.room, made.G),
+			12: () => returns(made.room, made.G)})};
+	},
+	// P itself is on the relay for 11 s (C), or 40 s (K).
+	C: () => {
+		const made = lost();
+		return {...made, log: spell(made.room, 45, {1: () => toRelay(made.room, made.P),
+			12: () => returns(made.room, made.P)})};
+	},
+	K: () => {
+		const made = lost();
+		return {...made, log: spell(made.room, 60, {1: () => toRelay(made.room, made.P),
+			41: () => returns(made.room, made.P)})};
+	},
+	// The stream reaches G late by its own measure for 6 s (D) and 25 s (E), or G's source says
+	// it is weak for 25 s (F) and for good (I).
+	D: () => {
+		const made = lost();
+		return {...made, log: spell(made.room, 40, {1: () => Object.assign(made.G,
+			{lateOwn: true, weakUntil: sim.clock + 6500})})};
+	},
+	E: () => {
+		const made = lost();
+		return {...made, log: spell(made.room, 60, {1: () => Object.assign(made.G,
+			{lateOwn: true, weakUntil: sim.clock + 25500})})};
+	},
+	F: () => {
+		const made = lost();
+		return {...made, log: spell(made.room, 60, {1: () => { made.G.weakUntil = sim.clock + 25500; }})};
+	},
+	I: () => {
+		const made = lost();
+		return {...made, log: spell(made.room, 45, {1: () => { made.G.weakUntil = Infinity; }})};
+	},
+	// G leaves the room (G), or its GPU gives up for a minute (H).
+	G: () => {
+		const made = lost();
+		return {...made, log: spell(made.room, 40, {1: () => part(made.room, made.G)})};
+	},
+	H: () => {
+		const made = lost(), {caps} = made.G;
+		return {...made, log: spell(made.room, 90, {1: () => { made.G.caps = null; },
+			61: () => { made.G.caps = caps; }})};
+	},
+	// G watches through A while A, B, and C hold the seats, and drops to the relay for 11 s (J);
+	// G on a seat drops so while P passes the stream to W, who has no AV1 either (L).
+	J: () => {
+		const made = lost({seats: ['C'], under: {G: 'A', P: 'G'}});
+		return {...made, log: spell(made.room, 40, {1: () => toRelay(made.room, made.G),
+			12: () => returns(made.room, made.G)})};
+	},
+	L: () => {
+		const made = lost({extra: [['W', plain]], under: {P: 'G', W: 'P'}});
+		return {...made, log: spell(made.room, 40, {1: () => toRelay(made.room, made.G),
+			12: () => returns(made.room, made.G)})};
+	},
+	// N, with no AV1, joins while the room's only converter is on the relay: it never had one.
+	N: () => {
+		const room = makeRoom();
+		const made = layout(room, [['G', {caps: GPU}], ['A', {}], ['B', {}]], {});
+		run(room, 20);
+		room.flips = 0;
+		const log = spell(room, 30, {1: () => toRelay(room, made.G),
+			3: () => { made.N = join(room, 'N', plain); }, 12: () => returns(room, made.G)});
+		return {room, ...made, log};
+	},
+};
+const shown = ({room}) => `${picture(room)}\n${JSON.stringify(room.moves)}`;
+
+test('a converter back from the relay within SPARE_MS costs the room no codec change', () => {
+	for (const name of ['A', 'B']) {
+		const scene = SPARE_SCENES[name](), {room, G, P, log} = scene;
+		assert.equal(room.flips, 0, `${name}\n${shown(scene)}`);
+		assert.ok(log.every((entry) => entry.strong), name);
+		assert.equal(gets(room, G).layer === 'relay', false, name);
+		assert.equal(gets(room, P).by, G.id, `${name}: converted for again\n${shown(scene)}`);
+		assert.deepEqual(trouble(room), [], `${name}\n${shown(scene)}`);
+	}
+	// Meanwhile P waits as the sharer's own direct viewer, on the world layer.
+	const {room, G, P} = lost();
+	toRelay(room, G);
+	run(room, 3);
+	assert.equal(P.parent, 0, picture(room));
+	assert.equal(gets(room, P).layer, 'world');
+	assert.equal(room.share.plan.strong, true);
+	assert.ok(room.share.absorb);
+});
+
+test('a covered viewer on the relay holds its request for SPARE_MS', () => {
+	const short = SPARE_SCENES.C();
+	assert.equal(short.room.flips, 0, shown(short));
+	assert.ok(short.log.every((entry) => entry.strong));
+	assert.equal(gets(short.room, short.P).by, short.G.id, shown(short));
+	// On the relay for 40 s: the plan turns plain once SPARE_MS have passed since P last had the
+	// conversion, not before.
+	const {log} = SPARE_SCENES.K(), at = firstPlain(log);
+	assert.ok(at >= SPARE_MS / 1000 - 1 && at <= SPARE_MS / 1000 + 1, `H.264 at ${at} s`);
+});
+
+test('a converter that is converting carries on through a late spell', () => {
+	const scene = SPARE_SCENES.D(), {room, G, P, log} = scene;
+	assert.equal(room.flips, 0, shown(scene));
+	assert.ok(log.every((entry) => entry.strong));
+	assert.deepEqual(room.moves, [], shown(scene));
+	assert.equal(gets(room, P).by, G.id);
+});
+
+test('a viewer rescued off a weak converter waits at the sharer and goes back', () => {
+	for (const name of ['E', 'F']) {
+		const scene = SPARE_SCENES[name](), {room, G, P, log} = scene;
+		assert.equal(room.flips, 0, `${name}\n${shown(scene)}`);
+		assert.ok(log.every((entry) => entry.strong), name);
+		assert.deepEqual(room.moves, [['P', 'sharer'], ['P', 'G']], `${name}\n${shown(scene)}`);
+		// Rescued at LATE_MS, to the sharer's own seat, past its fan-out.
+		const at = log.findIndex((entry) => entry.serves > SHARER_FAN_OUT) + 1;
+		assert.ok(at * 1000 >= LATE_MS && at * 1000 <= LATE_MS + 2000, `${name}: at ${at} s`);
+		assert.equal(gets(room, P).by, G.id, `${name}\n${shown(scene)}`);
+		assert.deepEqual(trouble(room), [], `${name}\n${shown(scene)}`);
+	}
+});
+
+test('a converter that left the room is not waited for', () => {
+	const {log} = SPARE_SCENES.G();
+	assert.ok(firstPlain(log) <= 3, `H.264 at ${firstPlain(log)} s`);
+});
+
+test('one whose GPU gave up is not waited for', () => {
+	const scene = SPARE_SCENES.H(), {log} = scene;
+	assert.ok(firstPlain(log) <= 3, `H.264 at ${firstPlain(log)} s`);
+	assert.deepEqual(trouble(scene.room), [], shown(scene));
+});
+
+test('the wait ends after SPARE_MS', () => {
+	// G weak for good: P is rescued at LATE_MS and waits SPARE_MS from its last conversion.
+	const scene = SPARE_SCENES.I(), {room, log} = scene, at = firstPlain(log);
+	assert.ok(at * 1000 > SPARE_MS && at * 1000 <= LATE_MS + SPARE_MS + 1000, `H.264 at ${at} s`);
+	assert.ok(log.slice(at - 1).every((entry) => !entry.strong), 'and it stays so');
+	assert.equal(room.flips, 1);
+	assert.deepEqual(trouble(room, false), [], shown(scene));
+});
+
+test('a returning converter is not kept waiting by the viewers that wait for it', () => {
+	for (const name of ['J', 'L']) {
+		const scene = SPARE_SCENES[name](), {room, G, P, log} = scene;
+		assert.ok(log.some((entry) => entry.serves > SHARER_FAN_OUT), `${name}: P waits on a seat`);
+		assert.equal(room.flips, 0, `${name}\n${shown(scene)}`);
+		assert.ok(G.parent >= 0, `${name}: G is taken back\n${shown(scene)}`);
+		assert.equal(gets(room, P).by, G.id, `${name}\n${shown(scene)}`);
+		if (scene.W) assert.equal(gets(room, scene.W).by, G.id, `${name}\n${shown(scene)}`);
+		assert.deepEqual(trouble(room), [], `${name}\n${shown(scene)}`);
+	}
+});
+
+test('a waiting viewer never takes the sharer past MAX_DIRECT, and is no fourth seat for long', () => {
+	for (const [name, play] of Object.entries(SPARE_SCENES)) {
+		const scene = play(), {room, log} = scene;
+		for (const entry of log) {
+			assert.ok(entry.serves <= maxDirect(room.share), `${name} at ${entry.at} s`);
+			assert.equal(entry.over, 0, `${name} at ${entry.at} s`);
+		}
+		const from = log.findIndex((entry) => entry.serves > SHARER_FAN_OUT);
+		if (from < 0) continue;
+		const back = log.findIndex((entry, at) => at > from && entry.serves <= SHARER_FAN_OUT);
+		assert.ok(back > from && (back - from) * 1000 <= SPARE_MS + 10000,
+			`${name}: past the fan-out from ${from + 1} s to ${back + 1} s\n${shown(scene)}`);
+	}
+});
+
+test('a viewer that never had a converter turns the room at once', () => {
+	// As before SPARE_MS: N has no conversion to wait for, so it is no reason to hold the codec.
+	const scene = SPARE_SCENES.N(), {log} = scene, at = firstPlain(log);
+	assert.ok(at >= 3 && at <= 3 + 3, `H.264 at ${at} s, N joined at 3 s`);
+	assert.ok(log.slice(at - 1, 11).every((entry) => !entry.strong), shown(scene));
 });
