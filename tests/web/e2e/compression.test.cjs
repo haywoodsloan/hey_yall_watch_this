@@ -280,8 +280,9 @@ const plainNote = async (page, where = 'tile') => {
 	await page.waitForSelector('#tip', {state: 'hidden'});
 	return shown;
 };
-const PLAIN_COST = 'All streams in this room will automatically use H.264 instead, which '
-	+ 'requires about twice as much bandwidth.';
+// The sharer's note says what it costs of the members named only, never of the whole room.
+const PLAIN_COST = 'They get your stream in H.264 instead, which requires about twice as much '
+	+ 'bandwidth.';
 // A viewer's amber badges for a screen it gets less of than it could (ui/lowered-badge.js):
 // where each shows and its label.
 const loweredBadges = (page) => page.$$eval('.lowered-badge:not([hidden])', (nodes) =>
@@ -365,8 +366,8 @@ for (const path of ['relay', 'direct']) {
 			await lowering(ben.page, 'H.264');
 			assert.deepEqual(await loweredBadges(ben.page), [['person', 'H.264'], ['tile', 'H.264']]);
 			assert.deepEqual(await chip(ben.page, '.person-lowered'), {...COMPACT, name: 'H.264'});
-			const benNote = ['This browser doesn\'t support AV1, so Ana\'s stream is automatically '
-				+ `using H.264 for everyone instead, ${LOWERED_COST}`];
+			const benNote = ['This browser doesn\'t support AV1, so it gets Ana\'s stream in H.264 '
+				+ `instead, ${LOWERED_COST}`];
 			assert.deepEqual(await loweredNote(ben.page), benNote);
 			assert.deepEqual(await loweredNote(ben.page, true, 'person'), benNote);
 			assert.deepEqual(await loweredBadges(cy.page), []);
@@ -432,8 +433,8 @@ scene('a forwarded viewer that cannot decode AV1 gets H.264 only while its branc
 		assert.equal((await sent(ana.page)).codec, 'av01');
 	});
 
-const NO_AV1 = 'This browser cannot play AV1 video. While you are in a room, everyone '
-	+ 'automatically uses H.264 instead, which requires about twice the bandwidth.';
+const NO_AV1 = 'This browser cannot play AV1 video. While you are in a room, the streams you '
+	+ 'watch automatically use H.264 instead, which requires about twice the bandwidth.';
 // The page's answer to whether it decodes AV1, once the lobby has had it too.
 const decodes = (page) => page.evaluate(async () =>
 	(await import('/js/engine/index.js')).engine.decodesStrong());
@@ -507,8 +508,7 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 			window.__hywtTest.room().behindFor.join() === 'Ben', null, {timeout: 10000});
 		const anaNote = {names: ['Ben'], buttons: 0, lines: [
 			'The following member\'s computer can\'t keep up with AV1 video:',
-			'Your stream will automatically use H.264 instead while they watch, which requires '
-				+ 'about twice as much bandwidth.']};
+			PLAIN_COST]};
 		assert.deepEqual(await plainNote(ana.page), anaNote);
 		assert.deepEqual(await plainNote(ana.page, 'person'), anaNote);
 		assert.equal((await sent(ana.page)).layers, 1);
@@ -516,8 +516,8 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 		// screen in H.264 for everyone, that it will try AV1 again, and that he can try it now;
 		// Ana is shown no such badge.
 		await lowering(ben.page, 'H.264');
-		const behind = ['This computer couldn\'t keep up with AV1 video, so Ana\'s stream is '
-			+ `automatically using H.264 for everyone instead, ${LOWERED_COST}`,
+		const behind = ['This computer couldn\'t keep up with AV1 video, so it gets Ana\'s stream '
+			+ `in H.264 instead, ${LOWERED_COST}`,
 		'It will automatically try AV1 again every few minutes.', [TRY]];
 		assert.deepEqual(await loweredNote(ben.page), behind);
 		assert.deepEqual(await loweredNote(ben.page, true, 'person'), behind);
@@ -1122,8 +1122,7 @@ scene('a viewer that cannot play HEVC gets H.264 for everyone while it watches, 
 		await ana.page.waitForSelector('.person-plain:not([hidden])');
 		assert.deepEqual(await plainBadges(ana.page), ['person', 'tile']);
 		const anaNote = {lines: ['The following member is using a browser that doesn\'t support '
-			+ 'HEVC:', 'Your stream will automatically use H.264 instead while they watch, which '
-			+ 'requires about twice as much bandwidth.'], names: ['Ben'], buttons: 0};
+			+ 'HEVC:', PLAIN_COST], names: ['Ben'], buttons: 0};
 		assert.deepEqual(await plainNote(ana.page), anaNote);
 		assert.deepEqual(await plainNote(ana.page, 'person'), anaNote);
 		assert.deepEqual(await room(ana.page, () => {
@@ -1137,8 +1136,8 @@ scene('a viewer that cannot play HEVC gets H.264 for everyone while it watches, 
 		// Ben is told his browser has her screen in H.264 for everyone, with nothing to try;
 		// Cy, who plays HEVC, is shown nothing.
 		await lowering(ben.page, 'H.264');
-		const benNote = ['This browser doesn\'t support HEVC, so Ana\'s stream is automatically '
-			+ `using H.264 for everyone instead, ${LOWERED_COST}`];
+		const benNote = ['This browser doesn\'t support HEVC, so it gets Ana\'s stream in H.264 '
+			+ `instead, ${LOWERED_COST}`];
 		assert.deepEqual(await loweredNote(ben.page), benNote);
 		assert.deepEqual(await loweredNote(ben.page, true, 'person'), benNote);
 		assert.deepEqual(await loweredBadges(cy.page), []);
@@ -1152,8 +1151,8 @@ scene('a viewer that cannot play HEVC gets H.264 for everyone while it watches, 
 		await showing(cy.page, 'hvc1', 30000);
 		assert.ok(await pictured(cy.page, 'Ana'));
 		assert.deepEqual((await notes(ana.page)).filter((text) => !/ joined\.$/.test(text)),
-			['Someone watching cannot play HEVC video, so your screen is going out to everyone as '
-				+ 'H.264 for now.']);
+			['Someone watching cannot play HEVC video, so they get your screen in H.264 for now, '
+				+ 'which requires about twice as much bandwidth.']);
 	});
 
 // What a person can do so that their browser plays HEVC (web/js/browser.js's `codecFix`). A
@@ -1179,7 +1178,7 @@ const copying = `(() => {
 })();`;
 const fixOf = (page) => page.evaluate(async () => (await import('/js/browser.js')).codecHelp);
 const GET_HEVC = 'Edge cannot play HEVC video on this PC until Microsoft\'s HEVC Video Extensions '
-	+ 'are installed. Until then, a stream sent as HEVC automatically uses H.264 for everyone '
+	+ 'are installed. Until then, a stream sent as HEVC automatically comes to you as H.264 '
 	+ 'instead, which requires about twice the bandwidth.';
 const GPU_OFF = 'Graphics acceleration looks to be off in this browser, so it cannot use your '
 	+ 'graphics card for video. Your processor does the work instead, and HEVC video cannot play '
@@ -1262,8 +1261,8 @@ scene('in the room, Edge that cannot play an HEVC stream is offered the extensio
 		await planned(ana.page, 'avc1', true, 30000);
 		await lowering(ben.page, 'H.264');
 		await lowering(cy.page, 'H.264');
-		const why = 'This browser doesn\'t support HEVC, so Ana\'s stream is automatically using '
-			+ `H.264 for everyone instead, ${LOWERED_COST}`;
+		const why = 'This browser doesn\'t support HEVC, so it gets Ana\'s stream in H.264 '
+			+ `instead, ${LOWERED_COST}`;
 		const benNote = [why, 'Edge can play HEVC once Microsoft\'s HEVC Video Extensions are '
 			+ 'installed and Edge is restarted.', ['Open the Microsoft Store']];
 		assert.deepEqual(await loweredNote(ben.page, true, 'person'), benNote);

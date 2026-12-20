@@ -53,8 +53,8 @@ const note = (name, lowered, restore) => {
 		const codec = codecName(lowered.codec) || 'AV1';
 		const why = cause === 'browser' ? `This browser doesn't support ${codec}`
 			: `This computer couldn't keep up with ${codec} video`;
-		lines.push(`${why}, so ${name}'s stream is automatically using H.264 for everyone `
-			+ 'instead, which requires about twice as much bandwidth.');
+		lines.push(`${why}, so it gets ${name}'s stream in H.264 instead, which requires about `
+			+ 'twice as much bandwidth.');
 		if (cause !== 'browser') {
 			lines.push(`It will automatically try ${codec} again every few minutes.`);
 		} else if (help) lines.push(HELP[help]);

@@ -7,12 +7,11 @@
 // (`Room.plainCodec`). The note is a list of parts, each a paragraph (`text`) or a list of names
 // (`names`).
 
-const COST = 'which requires about twice as much bandwidth.';
-const WHILE = `Your stream will automatically use H.264 instead while they watch, ${COST}`;
-// A browser without AV1 is said to cost the whole room (Sloan's words). One without HEVC
-// costs only the shares of computers whose stronger codec is HEVC, so that note says only what
-// this share does.
-const ALL = `All streams in this room will automatically use H.264 instead, ${COST}`;
+// What it costs, said of the members named and nothing more: the note never says the whole room
+// turns to H.264 (Sloan, 2026-12-20), since another viewer's computer may convert the stream for
+// them while everyone else keeps the stronger codec.
+const COST = 'They get your stream in H.264 instead, which requires about twice as much '
+	+ 'bandwidth.';
 
 export const plainHelp = (who = [], behind = [], codec = 'AV1') => {
 	const parts = [];
@@ -30,6 +29,6 @@ export const plainHelp = (who = [], behind = [], codec = 'AV1') => {
 	}
 	// Nobody named: a viewer on an older page, which does not say it is behind.
 	if (!parts.length) parts.push({text: `A member's computer can't keep up with ${codec} video.`});
-	parts.push({text: who.length && codec === 'AV1' ? ALL : WHILE});
+	parts.push({text: COST});
 	return parts;
 };

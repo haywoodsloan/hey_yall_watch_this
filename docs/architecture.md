@@ -649,9 +649,11 @@ sends are what they are without it.
   H.264 for someone else, so the share does not go back under it to a codec it cannot play. Falling behind never sets either: nothing a watch learns from falling
   behind lasts until a reload. The lobby tells a browser without AV1 (`#lobby-no-av1`, from
   `engine.decodesStrong()`), and a join straight from a link, which skips the lobby's form, says
-  it in a toast in the room instead: watching large, it costs everyone about twice the bitrate
-  (measured at 720p30 on this code path, H.264 took 83% more than AV1 on moving pictures and
-  141% more on text). Its join says so too (`no_av1`), so the roster tells a sharer who it is;
+  it in a toast in the room instead: the streams it watches come in H.264, at about twice the
+  bitrate (measured at 720p30 on this code path, H.264 took 83% more than AV1 on moving pictures
+  and 141% more on text). Neither says the whole room turns to H.264, which is no longer
+  always so with [converters](#converters) (Sloan, 2026-12-20): every note about H.264, the
+  sharer's included, speaks only of the people who need it. Its join says so too (`no_av1`), so the roster tells a sharer who it is;
   a browser without HEVC says `no_hevc` the same way, and is told nothing in the lobby (it
   costs only the shares of computers whose strong codec is HEVC) unless the person can do
   something about it. There are two such things, both for Chromium on Windows or a Mac
@@ -779,7 +781,8 @@ sends are what they are without it.
   (`ui/plain-badge.js`, from `Room.plainSent`) in the corner of their own tile, and as a
   compact chip in their own row of the people panel, whose note lists the present members whose entries carry `no_av1`
   (or `no_hevc` where the codec is HEVC: `Room.plainFor`), then those whose computers cannot keep up with it (`Room.behindFor`),
-  each list under its own line (`ui/plain-help.js`), and says what it costs, or, when it names
+  each list under its own line (`ui/plain-help.js`), and says what it costs them ("They get your
+  stream in H.264 instead, which requires about twice as much bandwidth."), or, when it names
   nobody (a viewer on an older page), says a member's computer cannot keep up with it; nobody
   else is shown it. A watch whose own form, not a form its viewers asked for or named, makes its
   request one for H.264 (`holds` in `watch.js`, through `quality.holds`) sends its sharer a

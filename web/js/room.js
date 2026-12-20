@@ -670,8 +670,8 @@ export class Room {
 		}
 		if (this.plainSent && !this.plainTold.has(screen)) {
 			this.plainTold.add(screen);
-			this.onNotice(`Someone watching cannot play ${this.plainCodec} video, so your screen `
-				+ 'is going out to everyone as H.264 for now.');
+			this.onNotice(`Someone watching cannot play ${this.plainCodec} video, so they get your `
+				+ 'screen in H.264 for now, which requires about twice as much bandwidth.');
 		}
 		this.tellForms();
 	}

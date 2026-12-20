@@ -159,8 +159,7 @@ been tested in the real browsers. Firefox before 148 cannot use the microphone o
 whose sound does not run at 48 kHz, and says so. An Android phone with Chrome can watch and
 talk. Every iPhone browser is Safari underneath, so an iPhone is treated as Safari is. No
 mobile browser can share a screen. A browser that cannot decode AV1 is told on the front page
-that watching a screen large sends a share that uses Stronger compression to everyone as
-H.264, at about twice the bitrate. Edge on Windows plays HEVC only once Microsoft's HEVC Video
+that the streams it watches come in H.264 instead, at about twice the bitrate. Edge on Windows plays HEVC only once Microsoft's HEVC Video
 Extensions are installed, so the front page offers them there with a button that opens the
 Microsoft Store, and a Chrome or Edge with graphics acceleration switched off is told where
 to switch it on.
