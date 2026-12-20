@@ -38,6 +38,9 @@ const BOX_LINES = 5;
 // How near Send the end of the last line may come, in CSS pixels, before Send takes a line of
 // its own: room for the caret.
 const SEND_GAP = 6;
+// The scroll thumb's gap from the box's top edge and from Send, and its shortest length, in
+// CSS pixels.
+const THUMB_EDGE = 6, THUMB_LEAST = 16;
 // How near the end, in CSS pixels, the list counts as at the newest message.
 const NEAR_END = 16;
 const PLACEHOLDER = 'Message the room', CONNECTING = 'Connecting…';
@@ -129,12 +132,19 @@ export class ChatView {
 		this.input = $('chat-input');
 		this.send = $('chat-send');
 		// The frame around the box and Send, and the last line of the box's text again, out of
-		// sight, with a mark where it ends (`reaches`).
+		// sight (`reaches`): its words with a mark where they end, then any spaces after them
+		// with a mark after those.
 		this.frame = $('chat-box');
-		this.last = document.createTextNode('');
-		this.mark = el('span', {text: '\u200b'});
-		this.frame.append(el('div', {className: 'chat-mirror', 'aria-hidden': 'true'},
-			this.last, this.mark));
+		this.words = document.createTextNode('');
+		this.spaces = document.createTextNode('');
+		this.mark = el('span', {text: '\u2060'});
+		this.spaceMark = el('span', {text: '\u2060'});
+		this.mirror = el('div', {className: 'chat-mirror', 'aria-hidden': 'true'},
+			this.words, this.mark, this.spaces, this.spaceMark);
+		// The box's own scroll bar is hidden: this thumb shows where the text is scrolled to, in
+		// the column above Send, and can be dragged.
+		this.thumb = el('div', {className: 'chat-thumb', 'aria-hidden': 'true'});
+		this.frame.append(this.mirror, this.thumb);
 		this.frameWidth = 0;
 		this.error = $('chat-error');
 		this.counter = $('chat-count');
@@ -185,6 +195,8 @@ export class ChatView {
 			event.preventDefault();
 			this.input.focus();
 		});
+		this.input.addEventListener('scroll', () => this.place());
+		this.bindThumb();
 		// A box of another width (the panel in full screen, a narrow window) breaks its lines
 		// elsewhere.
 		new ResizeObserver(() => {
@@ -419,13 +431,14 @@ export class ChatView {
 		if (!box.offsetParent || !box.value) {
 			box.style.height = '';
 			box.style.overflowY = '';
-			frame.classList.remove('below');
+			frame.classList.remove('below', 'scrolls', 'more-above', 'more-below');
 			return;
 		}
 		if (!this.boxMost) {
 			const look = getComputedStyle(box);
 			const border = parseFloat(look.borderTopWidth) + parseFloat(look.borderBottomWidth);
 			this.boxEdges = border;
+			this.boxPad = [parseFloat(look.paddingTop), parseFloat(look.paddingBottom)];
 			this.boxMost = (parseFloat(look.lineHeight) || 20) * BOX_LINES
 				+ parseFloat(look.paddingTop) + parseFloat(look.paddingBottom) + border;
 		}
@@ -435,15 +448,78 @@ export class ChatView {
 		box.style.height = `${Math.min(wanted, this.boxMost)}px`;
 		box.style.overflowY = scrolls ? 'auto' : 'hidden';
 		frame.classList.toggle('below', scrolls || this.reaches());
+		frame.classList.toggle('scrolls', scrolls);
+		this.place();
 	}
 
 	// Whether the last line of the text in the box ends too near Send to leave it beside that
 	// line. A line breaks where it would in the box: only the text after the last line break
-	// is laid out, at the box's width, in its font.
+	// is laid out, at the box's width (as laid out, to the fraction of a pixel, which
+	// `clientWidth` rounds; the box has no border, and no scroll bar while this is asked), in
+	// its font. Spaces at the end of a line stay on it in the box, past its edge if need be,
+	// with the caret after them; laid out with a mark after them, that mark goes to the next
+	// line instead. So the words' end is measured, and the spaces' end only while it is still
+	// on their line: past it, they reach Send.
 	reaches() {
 		const box = this.input, value = box.value;
-		this.mark.parentNode.style.width = `${box.clientWidth}px`;
-		this.last.data = value.slice(value.lastIndexOf('\n') + 1);
-		return this.mark.offsetLeft > this.send.offsetLeft - SEND_GAP;
+		const line = value.slice(value.lastIndexOf('\n') + 1);
+		const words = line.replace(/[ \t]+$/, '');
+		this.mirror.style.width = getComputedStyle(box).width;
+		this.words.data = words;
+		this.spaces.data = line.slice(words.length);
+		const most = this.send.offsetLeft - SEND_GAP;
+		if (this.mark.offsetLeft > most) return true;
+		if (words.length === line.length) return false;
+		return this.spaceMark.offsetTop > this.mark.offsetTop || this.spaceMark.offsetLeft > most;
+	}
+
+	// Where the thumb runs: from just under the box's top edge to just above Send.
+	track() {
+		const top = THUMB_EDGE;
+		return {top, length: this.send.offsetTop - THUMB_EDGE - top};
+	}
+
+	// The thumb's length and place for how far the text is scrolled, while it scrolls, and
+	// which edges have more of the text past them: more than the box's padding, which is all
+	// that is left below when the caret on the last line has scrolled it into view.
+	place() {
+		const box = this.input, frame = this.frame;
+		if (!frame.classList.contains('scrolls')) return;
+		const {top, length} = this.track();
+		const most = box.scrollHeight - box.clientHeight;
+		const [padTop, padBottom] = this.boxPad;
+		frame.classList.toggle('more-above', box.scrollTop > padTop);
+		frame.classList.toggle('more-below', most - box.scrollTop > padBottom + 1);
+		const size = Math.max(THUMB_LEAST, Math.round(length * box.clientHeight / box.scrollHeight));
+		const at = most > 0 ? (length - size) * box.scrollTop / most : 0;
+		this.thumb.style.top = `${top + at}px`;
+		this.thumb.style.height = `${size}px`;
+	}
+
+	// Dragging the thumb scrolls the text, and leaves the focus where it was.
+	bindThumb() {
+		const thumb = this.thumb, box = this.input;
+		let from = null;
+		thumb.addEventListener('pointerdown', (event) => {
+			if (event.button !== 0) return;
+			event.preventDefault();
+			thumb.setPointerCapture(event.pointerId);
+			thumb.classList.add('held');
+			from = {y: event.clientY, scroll: box.scrollTop};
+		});
+		thumb.addEventListener('pointermove', (event) => {
+			if (!from) return;
+			const {length} = this.track();
+			const free = length - thumb.offsetHeight;
+			const most = box.scrollHeight - box.clientHeight;
+			if (free > 0) box.scrollTop = from.scroll + (event.clientY - from.y) * most / free;
+		});
+		const end = () => {
+			from = null;
+			thumb.classList.remove('held');
+		};
+		thumb.addEventListener('pointerup', end);
+		thumb.addEventListener('pointercancel', end);
+		thumb.addEventListener('mousedown', (event) => event.preventDefault());
 	}
 }

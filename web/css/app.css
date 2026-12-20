@@ -768,10 +768,41 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	color: var(--text);
 	resize: none;
 	overflow-y: hidden;
+	/* Its own scroll bar would sit in the corner and run down beside Send: `.chat-thumb`
+	   shows the scroll instead. */
+	scrollbar-width: none;
 }
+.chat-input::-webkit-scrollbar { display: none; }
 .chat-input::placeholder { color: #5f6878; }
 .chat-input:focus { outline: none; }
 .chat-input:disabled { opacity: .6; }
+/* Where the text is scrolled to, while it is longer than the box shows: a slim thumb in the
+   box's right margin, from under its rounded corner to just above Send (`place` in
+   chat-view.js), which can be dragged. */
+.chat-thumb {
+	position: absolute;
+	right: 3px;
+	width: 4px;
+	border-radius: 2px;
+	background: #3a4150;
+	cursor: default;
+	touch-action: none;
+	display: none;
+}
+/* A press a little beside the thumb still lands on it. */
+.chat-thumb::before { content: ''; position: absolute; inset: 0 -3px 0 -5px; }
+.chat-box.scrolls .chat-thumb { display: block; }
+/* Lines scrolled past the box's top or bottom edge fade there, as the list's do, while there
+   is more of the text that way (`place` in chat-view.js). */
+.chat-box.scrolls .chat-input {
+	--above: 0px;
+	--below: 0px;
+	mask-image: linear-gradient(transparent, #000 var(--above), #000 calc(100% - var(--below)),
+		transparent);
+}
+.chat-box.scrolls.more-above .chat-input { --above: 8px; }
+.chat-box.scrolls.more-below .chat-input { --below: 8px; }
+.chat-thumb:hover, .chat-thumb.held { background: var(--muted); }
 /* The last line of the text again, out of sight, with a mark after it: where that line ends
    is something a textarea does not tell. */
 .chat-mirror {

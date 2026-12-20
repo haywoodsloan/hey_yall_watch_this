@@ -288,15 +288,70 @@ scene('Send is inside the box and never over the text, which runs the box\'s ful
 	await page.fill('#chat-input', 'https://example.com/a/long/address/with-no-spaces/in-it/that-breaks/index.html');
 	const word = await look();
 	assert.equal(word.copy, word.box);
+	// Spaces typed at a line's end stay on that line in the box, past its edge, with the caret
+	// after them: Send goes under the line once they near it, and stays there while they run
+	// past the edge (laid out with a mark after them, that mark starts the next line).
+	await page.fill('#chat-input', '');
+	await page.keyboard.type('hi');
+	let tallest = (await look()).frame;
+	for (let space = 0; space < 120; space++) {
+		await page.keyboard.type(' ');
+		const now = await look();
+		assert.ok(now.frame >= tallest, `typing a space never makes the box shorter (${space + 1})`);
+		tallest = now.frame;
+	}
+	const spaced = await look();
+	assert.ok(spaced.below && spaced.box === empty.box, 'one line of words and spaces, Send under it');
+	// Typing on never makes the box shorter, whichever word or space lands at a line's end.
+	await page.fill('#chat-input', '');
+	tallest = (await look()).frame;
+	for (const letter of 'It looks smooth here, no lag at all on my side and the twelve thirteen '
+		+ 'fourteen fifteen sixteen numbers came through') {
+		await page.keyboard.type(letter);
+		const now = await look();
+		if (now.scrolls) break;
+		assert.ok(now.frame >= tallest, `the box never gets shorter while typing (${letter})`);
+		tallest = now.frame;
+	}
 	// Past five lines the box scrolls, and Send keeps a line of its own whatever line is lowest.
+	// The box's own scroll bar is hidden; a slim thumb above Send shows where the text is.
+	// A scroll's event comes with the next frame, so the thumb is read after it.
+	const thumb = () => page.evaluate(async () => {
+		await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+		const bar = document.querySelector('.chat-thumb');
+		const send = document.getElementById('chat-send').getBoundingClientRect();
+		const edges = document.getElementById('chat-box').getBoundingClientRect();
+		const at = bar.getBoundingClientRect();
+		const box = document.getElementById('chat-input');
+		return {shown: at.height > 0, top: at.top, above: at.bottom < send.top,
+			inside: at.top > edges.top && at.right < edges.right,
+			bar: box.offsetWidth - box.clientWidth};
+	});
+	assert.equal((await thumb()).shown, false, 'no thumb while nothing scrolls');
 	await page.fill('#chat-input', ['one', 'two', 'three', 'four', 'five', 'six', 'seven'].join('\n'));
+	const places = [];
 	for (const top of [1e6, 0, 30]) {
 		await page.evaluate((to) => { document.getElementById('chat-input').scrollTop = to; }, top);
 		const long = await look();
 		assert.ok(long.scrolls && long.below && long.inside);
 		assert.equal(long.frame, long.box + 22);
 		assert.ok(long.over <= 4, 'Send is under the lowest line shown');
+		const bar = await thumb();
+		assert.ok(bar.shown && bar.above && bar.inside, 'the thumb is in the box, above Send');
+		assert.equal(bar.bar, 0, 'no scroll bar of the box\'s own');
+		places.push(bar.top);
 	}
+	assert.ok(places[1] < places[2] && places[2] < places[0], 'the thumb follows the scroll');
+	// Dragging the thumb scrolls the text and leaves the focus in the box.
+	await page.click('#chat-input');
+	const held = await page.locator('.chat-thumb').boundingBox();
+	await page.mouse.move(held.x + held.width / 2, held.y + 4);
+	await page.mouse.down();
+	await page.mouse.move(held.x + held.width / 2, held.y + 24, {steps: 4});
+	await page.mouse.up();
+	assert.ok(await page.evaluate(() => document.getElementById('chat-input').scrollTop) > 30,
+		'dragged down, the text scrolled down');
+	assert.equal(await page.evaluate(() => document.activeElement.id), 'chat-input');
 	// A press on the line Send has to itself is a press on the box.
 	await page.evaluate(() => document.activeElement.blur());
 	const frame = await page.locator('#chat-box').boundingBox();

@@ -1412,7 +1412,14 @@ covers the stage as before, and in full screen the floating panel holds both
   line reaches it, or the text is past five lines and scrolls, the box is one line taller and
   Send has that line to itself (`fit` and `reaches` in `ui/chat-view.js`; a textarea does not
   tell where its last line ends, so the page lays that line out again, out of sight, at the
-  box's width). The box grows upward, so Send stays where it is on the screen. A message holds 1000 characters, and the box never cuts what
+  box's exact width). Spaces typed at a line's end stay on that line in the box, past its
+  edge, with the caret after them, so they count as reaching Send once they near it or run
+  past the edge (a mark after them in the copy would start the next line, and the box would
+  drop back a line with its text under Send, as it did on Dec 20). The box grows upward, so
+  Send stays where it is on the screen. While the text scrolls, the box's own scroll bar is
+  hidden (it sat in the rounded corner and ran down beside Send): a slim thumb in the box's
+  right margin, from under the corner to just above Send, shows where the text is and can be
+  dragged (`place`), and lines fade at the box's top or bottom edge while there is more of the text past it. A message holds 1000 characters, and the box never cuts what
   is pasted into it (it takes up to 20,000 UTF-16 units, only as a sanity bound): past 900
   characters a count shows under it, `940 / 1,000`, and past 1,000 the count is in the error
   colour, the box is `aria-invalid`, and Send and Enter do nothing (`send` answers `'long'`). While the page reconnects or does not hold the room's
