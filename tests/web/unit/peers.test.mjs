@@ -388,3 +388,21 @@ test('a connection through a TURN relay is told from a direct one by its chosen 
 	assert.equal(peers.relayed(2), null, 'unknown until a connection is looked at');
 });
 
+
+test('a page reaches someone directly once any connection it looked at is not relayed', async () => {
+	const {peers} = await page(1);
+	assert.equal(peers.anyDirect(), false, 'nothing seen');
+	peers.sawRoute(2, true);
+	peers.sawRoute(3, true);
+	assert.equal(peers.anyDirect(), false, 'only relayed routes');
+	assert.equal(peers.relayed(2), true);
+	peers.sawRoute(4, false);
+	assert.equal(peers.anyDirect(), true);
+	peers.sawRoute(4, null);
+	assert.equal(peers.relayed(4), null);
+	assert.equal(peers.anyDirect(), false, 'forgotten');
+	peers.sawRoute(4, false);
+	peers.reset();
+	assert.equal(peers.anyDirect(), false, 'after reset');
+	assert.equal(peers.relayed(2), null);
+});

@@ -39,9 +39,11 @@ const {route} = await import('../../../web/js/engine/joins.js');
 const {ladder} = await import('../../../web/js/engine/ladder.js');
 const {links} = await import('../../../web/js/engine/state.js');
 const codecs = await import('../../../web/js/engine/codecs.js');
+const peers = await import('../../../web/js/engine/peers.js');
 
 const {
-	BALANCE, BUSY, DIRECT_MOVE, ELSE, FAN_OUT, MOVABLE, MOVES, OWN_FULL, SAID, STEPPED, TAKES, TOLD, WEAK,
+	BALANCE, BUSY, DIRECT_MOVE, ELSE, FAN_OUT, MOVABLE, MOVES, OWN_FULL, SAID, STEPPED, TAKES, TOLD,
+	TURNED, WEAK,
 } = direct;
 const {AV1, H264, HEVC, STRONG_CODECS, codecBit, naturalRung, pickTarget} = codecs;
 const {SPARE_MS} = await import('../../../web/js/engine/cover.js');
@@ -82,11 +84,14 @@ const channel = () => ({bufferedAmount: 0, readyState: 'open', sent: [],
 
 // A room sharing a 1080p60 screen: `strong`, with stronger compression on, in `codec` ('av01'
 // or 'hvc1': what the sharer's GPU encodes). `room.text` is what its picture shows now: a share
-// in AV1 says so in its plan's hint, one in HEVC plans H.264 while it is text.
+// in AV1 says so in its plan's hint, one in HEVC plans H.264 while it is text. A test sets
+// `room.sharerTurn` before anyone joins for a sharer whose network lets nothing through but the
+// TURN server; what the sharer's page saw of its routes (peers.js) starts over with the room.
 export const makeRoom = ({strong = true, codec = 'av01', width = 1920, height = 1080,
 	rung = 2} = {}) => {
 	const rungs = ladder().rungs, told = [];
 	timers.length = 0;
+	peers.reset();
 	const share = {id: ids++, role: 'share', state: 'live', peers: new Map(), refused: new Map(),
 		layers: [direct.layerState(), direct.layerState()], upstream: 0, directBytes: 0, bytes: 0,
 		outbox: [], tree: true, told: [0, 0, 0, 0], ladder: {rungs}, plan: null,
@@ -214,7 +219,7 @@ const entries = (room, viewer, parent) => {
 	const caps = offers(room, viewer) ? viewer.caps : null, enc = caps ? caps.enc : {};
 	const more = viewer.old ? (wantsPlain(viewer) && parent ? TOLD : 0)
 		: SAID | (viewer.makes ? BUSY : 0) | (viewer.stepped ? STEPPED : 0)
-			| (viewer.elsewhere ? ELSE : 0);
+			| (viewer.elsewhere ? ELSE : 0) | (viewer.viaTurn ? TURNED : 0);
 	const own = [viewer.id, parent, below.length, flags, more,
 		viewer.old ? 0 : viewer.takes | (caps ? caps.dec << 2 : 0), enc[H264] || 0, enc[HEVC] || 0,
 		enc[AV1] || 0, viewer.fineUp || 0];
@@ -276,13 +281,16 @@ export const returns = (room, viewer) => {
 // `plain` for neither), which the room's list knows of it; `caps`, what its GPU converts;
 // `wants`, it watches full screen; `leaf`, its bandwidth saver is on; `old`, a page from before
 // wide reports; `elsewhere`, its page converts another screen on an older watch, so its own
-// report sets ELSE (convert.js's `elsewhere`). A test sets `away` on a viewer whose page has been
-// hidden for AWAY_MS; its report keeps OWN_FULL from `wants`.
+// report sets ELSE (convert.js's `elsewhere`); `turn`, its network lets nothing through but the
+// TURN server, which the sharer's page sees of their connection (peers.js's `relayed`). A test
+// sets `away` on a viewer whose page has been hidden for AWAY_MS; its report keeps OWN_FULL
+// from `wants`.
 export const join = (room, name, {plain = false, takes = plain ? 0 : AV1 | HEVC, caps = null,
-	wants = true, leaf = false, old = false, elsewhere = false} = {}) => {
-	const viewer = {id: ids++, name, takes, caps, wants, leaf, old, elsewhere, stepped: false,
+	wants = true, leaf = false, old = false, elsewhere = false, turn = false} = {}) => {
+	const viewer = {id: ids++, name, takes, caps, wants, leaf, old, elsewhere, turn, stepped: false,
 		away: false, parent: -1, asked: 0, named: 0, says: 0, got: null, makes: null};
 	room.viewers.set(viewer.id, viewer);
+	peers.sawRoute(viewer.id, turn || !!room.sharerTurn);
 	if (~takes & STRONG_CODECS) room.share.cannot.set(viewer.id, ~takes & STRONG_CODECS);
 	ask(room, viewer);
 	return viewer;
@@ -330,10 +338,18 @@ export const part = (room, viewer) => {
 	leave(room, viewer);
 	room.viewers.delete(viewer.id);
 	room.share.cannot.delete(viewer.id);
+	peers.sawRoute(viewer.id, null);
 };
 // Everyone asks, the stream flows, and each direct viewer reports; twice, since what a viewer
 // asks for depends on what it last got.
 export const settle = (room) => {
+	// Whether each viewer's connection to its source runs through TURN (`viaTurn`, its report's
+	// TURNED): one end's network lets nothing else through.
+	for (const viewer of room.viewers.values()) {
+		const source = viewer.parent > 0 ? room.viewers.get(viewer.parent) : null;
+		viewer.viaTurn = viewer.parent >= 0 && (!!viewer.turn
+			|| (source ? !!source.turn : !!room.sharerTurn));
+	}
 	for (let pass = 0; pass < 2; pass++) {
 		requests(room);
 		for (const peer of room.share.peers.values()) {
@@ -344,8 +360,22 @@ export const settle = (room) => {
 		feed(room);
 	}
 	for (const peer of room.share.peers.values()) {
-		peer.tree = entries(room, room.viewers.get(peer.id), 0);
+		peer.tree = direct.heard(room.share, peer, entries(room, room.viewers.get(peer.id), 0));
 	}
+};
+// How many viewers' streams cross the server: through TURN on their way from their source
+// (`turn`), or through the relay (`relay`); `extra` counts the hops through TURN only because of
+// who passes the stream on (the viewer could have had it from someone else for nothing).
+export const crossing = (room) => {
+	let turn = 0, relay = 0, extra = 0;
+	for (const viewer of room.viewers.values()) {
+		if (viewer.parent < 0) relay++;
+		else if (viewer.viaTurn) {
+			turn++;
+			if (!viewer.turn && !(viewer.parent === 0 && room.sharerTurn)) extra++;
+		}
+	}
+	return {turn, relay, extra};
 };
 // One second: requests and reports, the viewers without a source asking again, the worker's
 // plan, the planner, then its moves.

@@ -81,6 +81,14 @@ const look = (pair) => {
 // Whether what reaches member `id` goes through a relay: true or false as last seen, null
 // while unknown.
 export const relayed = (id) => (seen.has(id) ? seen.get(id) : null);
+// Whether this page reaches any member without a relay, as last seen: then a relayed route to
+// another says something about that member, not about this page's own network.
+export const anyDirect = () => [...seen.values()].includes(false);
+// For tests: what a look at the connection to member `id` found (null: nothing yet).
+export const sawRoute = (id, found) => {
+	if (found === null) seen.delete(id);
+	else seen.set(id, !!found);
+};
 let me = 0, ice = [], send = () => {}, incoming = () => false;
 
 // Who this page is (its member id), the room's ICE servers, `send(to, signal, payload)` for a

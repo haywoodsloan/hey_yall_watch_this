@@ -95,6 +95,12 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   surplus for `SPARE_MS`. The module and `direct.js` import each other, so it reads their
   exports only inside functions. Play any change through `tests/web/unit/room-sim.mjs`
   (`seats.test.mjs`) before a browser.
+- **TURN.** A viewer whose stream reaches it through the TURN server from a source whose own
+  does not is costly to put anyone under: the sharer's page keeps its report without `TAKES`
+  (`heard` in `direct.js`) and names it only as the last thing before the relay (`forwarders`
+  with `last`). Never make such a viewer refuse viewers itself (`accepting`): a room of
+  TURN-only viewers then leaves people on the relay for good (measured, 2026-12-20). The
+  sharer's own look counts only while it reaches someone directly (`anyDirect`).
 - **Opening messages.** A source never sends on a viewer's channel inside the `datachannel`
   event: Chromium can drop those sends without a word. The viewer speaks first (`join`), and
   the source admits it on that word or, for an older page, from `upkeep` after `ADMIT_MS`,

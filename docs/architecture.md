@@ -383,7 +383,10 @@ browser has not yet said that it stopped.
   measures its upload and rebalances the tree; a viewer whose source leaves moves to
   another and keeps its picture. A viewer that cannot connect to the sharer says so, and
   is named forwarders it may be able to reach instead, so the server's relay is only for
-  someone who can reach nobody that has the stream. A watch that is a leaf (a return probe,
+  someone who can reach nobody that has the stream. The sharer's answer to an ask (`route` in
+  `joins.js`) is, in order: a forwarder that costs nothing, a wait for one, its own spare seat,
+  the swap seat (below), a forwarder reached only through TURN (below), and only then the
+  relay. A watch that is a leaf (a return probe,
   a voice, or any watch while the bandwidth saver is on) forwards to nobody. A forwarder's
   viewers get whatever layer it receives, so a forwarder asks its source for the highest
   request among them (`wantsFull`), and a viewer's report says it watches full screen only
@@ -518,6 +521,26 @@ browser has not yet said that it stopped.
   surplus, seat, relief, undo, a viewer left without its codec), a layer move (a viewer that
   turns full screen on and off gets its place back), and a promotion or a swap (with rests of
   their own) are not held back by the five minutes.
+- **Viewers reached through TURN** (`heard` in `direct.js`, `anyDirect` in `peers.js`). A
+  viewer whose stream reaches it through the TURN server, from a source whose own does not, is
+  costly to put anyone under: every stream it passed on would cross the server too, where the
+  viewers it would serve could have the stream from someone else for nothing (about $0.24 an
+  hour each at 1080p60). The sharer's page keeps such a viewer's report without `TAKES`, so no
+  newcomer is named it, no planned move targets it, and an idle one in a seat gives the seat up
+  by the seat rules above; it is named only as the last thing before the relay (`forwarders`
+  with `last`, which claims a place like any naming). The viewers it already has stay: a move is
+  an interruption and would buy the room nothing. The sharer's page knows two ways: for its own
+  direct viewers, its own look at their connection (`relayed`, `turned`), which counts only
+  while it reaches some member without a relay (`anyDirect`); for viewers further down, the
+  viewer's own word in its report (`TURNED`), which counts only where its source is not itself
+  reached through TURN. It cannot tell, and plans as without the rule, where the sharer reaches
+  everyone through TURN (then the sharer is the one behind the strict network), under a source
+  that is reached so too (the route may be the source's doing), behind an older forwarder (which
+  strips the bit), and in a room with no connection through TURN, where every report is kept
+  as it came and every byte sent is the same. A viewer still says it takes more (`accepting`):
+  one that refused viewers itself left people on the relay for good in rooms of many TURN-only
+  viewers (measured, 2026-12-20). A costly viewer whose GPU could convert is given nobody to
+  convert for.
 - **Back from the relay** (`return.js`). Sloan's rule: nobody stays on the server relay for
   good. A viewer on it tries the direct route again after ten seconds, then twice as long
   after each try that fails, but never more than a minute apart, for as long as the share
@@ -939,7 +962,9 @@ whose computer converts the layer for it, and the share stays as it is.
   whether its page converts another stream that a conversion of this one would come second to
   (`ELSE`, `elsewhere` in `convert.js`: of two conversions on one page only the newer watch's
   report says so, and a watch that converts nothing says so while another of its page's
-  watches does), the strong codecs it takes and those its GPU decodes, the three rung masks,
+  watches does), whether its source reaches it through a relay (`TURNED`, from `relayed` in
+  `peers.js`: [viewers reached through TURN](#the-engine-webjsengine)), the strong codecs it
+  takes and those its GPU decodes, the three rung masks,
   and its upload in finer steps than the narrow entry's bucket (`fine` in `capacity.js`). A
   page strips the `more` bits it does not know (`MORE_BITS`), reading and passing on, so an
   older page never forwards `ELSE`. A wide report from a
@@ -1786,7 +1811,7 @@ code. None of the game's UI came across.
   throwing, the slowest inputs timed, the words a preview shows, and Enter inside an open
   code block), what the Chat section makes of a
   message (name lines, the time's words, the preview's cut, and the unread count), the one connection two members share played the same
-  way over a stand-in for WebRTC, the page's one upload measure, weak viewers and the
+  way over a stand-in for WebRTC (and whether a page reaches anyone without a relay), the page's one upload measure, weak viewers and the
   moves that rescue theirs, the cryptography, generated passwords, the grid, quality
   stepping and what made it step, the ladder's AV1 and HEVC plans, codec families and their
   names, and what each layer is counted as
@@ -1833,7 +1858,13 @@ code. None of the game's UI came across.
   a freed seat filled from below and never on a crept measure, a weak seat-holder making way
   only for a forwarder, a late viewer's one move, which is undone only where the tree gets
   shallower or the room has needed more delay since (`needing` plays the needs), a saver kept to its layer's
-  branch, and codecs kept through all of it; with unit tests of `swaps` and `route`.
+  branch, and codecs kept through all of it; and viewers reached only through TURN (`turn`,
+  `room.sharerTurn`, with the streams that cross the server counted by `crossing`): one that
+  joined first giving up its seat, newcomers going under viewers that cost nothing, rooms where
+  the sharer cannot tell planned as before, nobody left on the relay while a costly forwarder
+  has room, and a costly forwarder's viewers staying; with unit tests of `swaps` and `route`.
+  `turned.test.mjs` tests which reports the sharer keeps without `TAKES` (`heard`) and the
+  `TURNED` bit a watch sends.
   `moves.test.mjs` lays rooms out by hand (`layout`) for the calm moves: a lift made only where
   the deepest level can empty, its places dealt so every deepest viewer has one, and a viewer
   not put back where a planned move took it from by a peak move, a lift, or a late cover
@@ -1966,8 +1997,11 @@ Globals that exist only for those tests include `__hywtTest` (the page exposes i
 exercises forwarding), `__hywtMediaNoRoute` (members this page's connections find no
 route to), `__hywtMediaTurnOnly` (members reached only through the TURN servers it
 names), and `__hywtMediaConvert` (`true` lets a page convert with the browser's software
-coders, since the test machine has no GPU; `false` keeps it from ever offering). `turn.test.cjs` uses the last with a real coturn on the same machine and is skipped
-where `turnserver` is not installed (`apt-get install coturn`).
+coders, since the test machine has no GPU; `false` keeps it from ever offering).
+`turn.test.cjs` uses `__hywtMediaTurnOnly` with a real coturn on the same machine: a watch
+through it is marked relayed, and a viewer reached only through it passes the stream to nobody
+while the fourth viewer goes under the second or third. It is skipped where `turnserver` is not
+installed (`apt-get install coturn`).
 
 ## Limits
 
