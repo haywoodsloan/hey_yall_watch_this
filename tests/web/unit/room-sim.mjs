@@ -3,9 +3,10 @@
 // can know of them. Each simulated second every viewer's request climbs the tree as watch.js
 // and direct.js make it (a converter answers requests for another codec itself), each direct
 // viewer's report is rebuilt from where everyone is, the share's worker holds its plan to
-// H.264 while it is told of a viewer asking for a plain codec and for FORM_HOLD_MS after, the
-// planner runs, and its moves are carried out as streams.js would. The engine reads the
-// simulated clock (`sim.clock`), set here before it loads.
+// H.264 while it is told of a viewer asking for a plain codec (by the sharer's page, or by the
+// relay for its own viewers) and for FORM_HOLD_MS after, the planner runs, and its moves are
+// carried out as streams.js would. The engine reads the simulated clock (`sim.clock`), set here
+// before it loads.
 
 export const sim = {clock: 100000};
 performance.now = () => sim.clock;
@@ -38,12 +39,18 @@ const {route} = await import('../../../web/js/engine/joins.js');
 const {ladder} = await import('../../../web/js/engine/ladder.js');
 const {links} = await import('../../../web/js/engine/state.js');
 const codecs = await import('../../../web/js/engine/codecs.js');
+const peers = await import('../../../web/js/engine/peers.js');
 
 const {
-	BALANCE, BUSY, DIRECT_MOVE, ELSE, FAN_OUT, MOVABLE, MOVES, OWN_FULL, SAID, STEPPED, TAKES, TOLD, WEAK,
+	BALANCE, BUSY, DIRECT_MOVE, ELSE, FAN_OUT, MOVABLE, MOVES, OWN_FULL, SAID, STEPPED, TAKES, TOLD,
+	TURNED, WEAK,
 } = direct;
 const {AV1, H264, HEVC, STRONG_CODECS, codecBit, naturalRung, pickTarget} = codecs;
-export {AV1, H264, HEVC};
+const {SPARE_MS} = await import('../../../web/js/engine/cover.js');
+const convert = await import('../../../web/js/engine/convert.js');
+const {steerState} = await import('../../../web/js/engine/sync.js');
+const {wallNow} = await import('../../../web/js/engine/timing.js');
+export {AV1, H264, HEVC, direct};
 const CONVERTS = 32, FORM_HOLD_MS = 10000;
 // A GPU that decodes both strong codecs and encodes H.264 at every rung a 1080p60 share could
 // be converted to; one that encodes HEVC there too; and one that encodes all three.
@@ -51,6 +58,25 @@ export const GPU = {dec: AV1 | HEVC, enc: {[H264]: 0xfc}};
 export const GPU_HEVC = {dec: AV1 | HEVC, enc: {[H264]: 0xfc, [HEVC]: 0xfc}};
 export const GPU_ALL = {dec: AV1 | HEVC, enc: {[H264]: 0xfc, [HEVC]: 0xfc, [AV1]: 0xfc}};
 const NAMES = {[AV1]: 'av1', [HEVC]: 'hevc', [H264]: 'h264'};
+// Whether a watch the stream reaches late by its own measure (timing.js's `lagging`) still offers
+// to convert, as convert.js's `offers` answers it: [for one that converts nothing, for one that
+// converts]. Asked of the real module, on a watch whose timing says it is late, so the
+// simulator's late converters do what a page does: a real one stops offering in the tick its
+// stream turns late, and a running conversion ends a tick later.
+const offersLate = (converting) => {
+	const steer = steerState();
+	steer.worst = [0.35, 0.35, 0.35, 0.05, 0.05, 0.05, 0.05, 0.05];
+	const link = {role: 'watch', direct: true, tree: true, leaf: false, voice: false,
+		state: 'live', form: 1, fullRefused: false, conv: converting ? {} : null,
+		timing: {steer, time: {at: wallNow()}}};
+	convert.setCaps(GPU);
+	try {
+		return !!convert.offers(link);
+	} finally {
+		convert.setCaps(null);
+	}
+};
+const LATE_OFFERS = [offersLate(false), offersLate(true)];
 
 let ids = 900;
 const channel = () => ({bufferedAmount: 0, readyState: 'open', sent: [],
@@ -58,11 +84,14 @@ const channel = () => ({bufferedAmount: 0, readyState: 'open', sent: [],
 
 // A room sharing a 1080p60 screen: `strong`, with stronger compression on, in `codec` ('av01'
 // or 'hvc1': what the sharer's GPU encodes). `room.text` is what its picture shows now: a share
-// in AV1 says so in its plan's hint, one in HEVC plans H.264 while it is text.
+// in AV1 says so in its plan's hint, one in HEVC plans H.264 while it is text. A test sets
+// `room.sharerTurn` before anyone joins for a sharer whose network lets nothing through but the
+// TURN server; what the sharer's page saw of its routes (peers.js) starts over with the room.
 export const makeRoom = ({strong = true, codec = 'av01', width = 1920, height = 1080,
 	rung = 2} = {}) => {
 	const rungs = ladder().rungs, told = [];
 	timers.length = 0;
+	peers.reset();
 	const share = {id: ids++, role: 'share', state: 'live', peers: new Map(), refused: new Map(),
 		layers: [direct.layerState(), direct.layerState()], upstream: 0, directBytes: 0, bytes: 0,
 		outbox: [], tree: true, told: [0, 0, 0, 0], ladder: {rungs}, plan: null,
@@ -90,10 +119,23 @@ export const makeRoom = ({strong = true, codec = 'av01', width = 1920, height = 
 };
 export const kids = (room, id) => [...room.viewers.values()].filter((viewer) => viewer.parent === id);
 const wantsPlain = (viewer) => Math.max(viewer.asked, viewer.named) >= 2;
+// Whether a viewer's page wants the full layer now: its tile is large and its page has not been
+// hidden for AWAY_MS (`away`, watch.js's `link.away`).
+const wanting = (viewer) => viewer.wants && !viewer.away;
+// Whether a viewer on the relay keeps its request for a plain codec to itself: it had a
+// converter's stream within SPARE_MS (`coveredAt`, watch.js's `ask` with `link.spared`).
+export const held = (viewer) => sim.clock - (viewer.coveredAt ?? -Infinity) < SPARE_MS;
+// How many viewers on the relay ask it for a plain codec, which the relay tells the share's
+// worker without the sharer's page hearing of it: each that wants the full layer, does not take
+// the share's codec, and does not hold its request.
+const relayAsks = (room) => [...room.viewers.values()].filter((viewer) => room.relayed.has(viewer.id)
+	&& wanting(viewer) && !(viewer.takes & room.codec) && !held(viewer)).length;
 // Whether a viewer offers to convert (convert.js's `offers`): it takes the share's codec at its
-// best form and is no leaf.
+// best form and is no leaf, and while the stream reaches it late by its own measure (`lateOwn`,
+// with `weakUntil`), only as `offers` answers for one that converts (`makes`) or not.
 const offers = (room, viewer) => !!viewer.caps && !viewer.leaf && !viewer.stepped
-	&& !!(viewer.takes & room.codec);
+	&& !probing(viewer) && !!(viewer.takes & room.codec)
+	&& (!late(viewer) || !viewer.lateOwn || LATE_OFFERS[viewer.makes ? 1 : 0]);
 // What a converter makes for the viewers under it that need it (convert.js's `targetFor`).
 const target = (room, viewer) => {
 	const asking = kids(room, viewer.id).filter((kid) => wantsPlain(kid)
@@ -121,9 +163,12 @@ const requests = (room) => {
 		const least = Math.max(asked, named);
 		viewer.says = viewer.old ? 0 : viewer.takes
 			& (mine ? STRONG_CODECS : below.reduce((set, kid) => set & kid.says, STRONG_CODECS));
-		if (viewer.wants || asked) viewer.asked = viewer.named = Math.max(form, least);
+		// Away, its own form counts for nothing: it asks for its viewers alone, and names nothing
+		// of its own (watch.js's `ownRequest`).
+		const own = viewer.away ? (asked ? 1 : 0) : form;
+		if (wanting(viewer) || asked) viewer.asked = viewer.named = Math.max(own, least);
 		else {
-			const made = viewer.parent ? Math.max(form >= 2 ? form : 0, least) : 0;
+			const made = viewer.parent ? Math.max(!viewer.away && form >= 2 ? form : 0, least) : 0;
 			viewer.asked = 0;
 			viewer.named = made >= 2 ? made : 0;
 		}
@@ -138,6 +183,7 @@ const feed = (room) => {
 	const {share} = room;
 	const visit = (viewer, got) => {
 		viewer.got = got;
+		if (got.layer === 'conv') viewer.coveredAt = sim.clock;
 		const to = got.layer === 'sent' && absorbs(room, viewer) ? target(room, viewer) : null;
 		const needs = (kid) => wantsPlain(kid) && !(kid.says & room.codec);
 		const below = kids(room, viewer.id);
@@ -159,9 +205,12 @@ const feed = (room) => {
 };
 export const gets = (room, viewer) => viewer.got || {layer: 'relay'};
 // Whether a viewer takes nobody now: its bandwidth saver is on, it says it has no room
-// (`noRoom`), or the stream reaches it late (`weakUntil`, while the clock is before it).
+// (`noRoom`), or the stream reaches it late (`weakUntil`, while the clock is before it: by its
+// own measure too with `lateOwn`, else only by its source's).
 const late = (viewer) => (viewer.weakUntil || 0) > sim.clock;
-const closed = (viewer) => viewer.leaf || viewer.noRoom || late(viewer);
+// Whether it watches through its return's probe still (`returns`).
+const probing = (viewer) => (viewer.probeUntil || 0) > sim.clock;
+const closed = (viewer) => viewer.leaf || viewer.noRoom || late(viewer) || probing(viewer);
 // A viewer's report entries, its own first: `fineUp` is its measured upload's fine byte.
 const entries = (room, viewer, parent) => {
 	const below = kids(room, viewer.id);
@@ -170,7 +219,7 @@ const entries = (room, viewer, parent) => {
 	const caps = offers(room, viewer) ? viewer.caps : null, enc = caps ? caps.enc : {};
 	const more = viewer.old ? (wantsPlain(viewer) && parent ? TOLD : 0)
 		: SAID | (viewer.makes ? BUSY : 0) | (viewer.stepped ? STEPPED : 0)
-			| (viewer.elsewhere ? ELSE : 0);
+			| (viewer.elsewhere ? ELSE : 0) | (viewer.viaTurn ? TURNED : 0);
 	const own = [viewer.id, parent, below.length, flags, more,
 		viewer.old ? 0 : viewer.takes | (caps ? caps.dec << 2 : 0), enc[H264] || 0, enc[HEVC] || 0,
 		enc[AV1] || 0, viewer.fineUp || 0];
@@ -220,21 +269,28 @@ export const ask = (room, viewer, waited = 0, avoid = -1, back = false) => {
 	}
 	toRelay();
 };
-// `viewer`, on the relay, asks to come back to the direct route.
+// `viewer`, on the relay, asks to come back to the direct route. Its first second there is its
+// return's probe (return.js), which takes no viewers and offers to convert nothing until it
+// becomes the watch.
 export const returns = (room, viewer) => {
 	room.relayed.delete(viewer.id);
+	viewer.probeUntil = sim.clock + 2000;
 	ask(room, viewer, 0, -1, true);
 };
 // A viewer joins. `takes`: the strong codecs its browser decodes (AV1 and HEVC unless said;
 // `plain` for neither), which the room's list knows of it; `caps`, what its GPU converts;
 // `wants`, it watches full screen; `leaf`, its bandwidth saver is on; `old`, a page from before
 // wide reports; `elsewhere`, its page converts another screen on an older watch, so its own
-// report sets ELSE (convert.js's `elsewhere`).
+// report sets ELSE (convert.js's `elsewhere`); `turn`, its network lets nothing through but the
+// TURN server, which the sharer's page sees of their connection (peers.js's `relayed`). A test
+// sets `away` on a viewer whose page has been hidden for AWAY_MS; its report keeps OWN_FULL
+// from `wants`.
 export const join = (room, name, {plain = false, takes = plain ? 0 : AV1 | HEVC, caps = null,
-	wants = true, leaf = false, old = false, elsewhere = false} = {}) => {
-	const viewer = {id: ids++, name, takes, caps, wants, leaf, old, elsewhere, stepped: false,
-		parent: -1, asked: 0, named: 0, says: 0, got: null, makes: null};
+	wants = true, leaf = false, old = false, elsewhere = false, turn = false} = {}) => {
+	const viewer = {id: ids++, name, takes, caps, wants, leaf, old, elsewhere, turn, stepped: false,
+		away: false, parent: -1, asked: 0, named: 0, says: 0, got: null, makes: null};
 	room.viewers.set(viewer.id, viewer);
+	peers.sawRoute(viewer.id, turn || !!room.sharerTurn);
 	if (~takes & STRONG_CODECS) room.share.cannot.set(viewer.id, ~takes & STRONG_CODECS);
 	ask(room, viewer);
 	return viewer;
@@ -262,6 +318,15 @@ export const drops = (room, viewer) => ask(room, viewer, 0, viewer.parent);
 const orphan = (room, viewer) => {
 	for (const kid of kids(room, viewer.id)) kid.parent = -1;
 };
+// `viewer` falls to the relay now (its source went away, or its route broke): its own viewers
+// lose it as their source.
+export const toRelay = (room, viewer) => {
+	orphan(room, viewer);
+	leave(room, viewer);
+	viewer.parent = -1;
+	room.waiting.delete(viewer.id);
+	room.relayed.add(viewer.id);
+};
 // `viewer` turns its bandwidth saver on: it lets its viewers go and takes none.
 export const saver = (room, viewer) => {
 	viewer.leaf = true;
@@ -273,10 +338,18 @@ export const part = (room, viewer) => {
 	leave(room, viewer);
 	room.viewers.delete(viewer.id);
 	room.share.cannot.delete(viewer.id);
+	peers.sawRoute(viewer.id, null);
 };
 // Everyone asks, the stream flows, and each direct viewer reports; twice, since what a viewer
 // asks for depends on what it last got.
 export const settle = (room) => {
+	// Whether each viewer's connection to its source runs through TURN (`viaTurn`, its report's
+	// TURNED): one end's network lets nothing else through.
+	for (const viewer of room.viewers.values()) {
+		const source = viewer.parent > 0 ? room.viewers.get(viewer.parent) : null;
+		viewer.viaTurn = viewer.parent >= 0 && (!!viewer.turn
+			|| (source ? !!source.turn : !!room.sharerTurn));
+	}
 	for (let pass = 0; pass < 2; pass++) {
 		requests(room);
 		for (const peer of room.share.peers.values()) {
@@ -287,8 +360,22 @@ export const settle = (room) => {
 		feed(room);
 	}
 	for (const peer of room.share.peers.values()) {
-		peer.tree = entries(room, room.viewers.get(peer.id), 0);
+		peer.tree = direct.heard(room.share, peer, entries(room, room.viewers.get(peer.id), 0));
 	}
+};
+// How many viewers' streams cross the server: through TURN on their way from their source
+// (`turn`), or through the relay (`relay`); `extra` counts the hops through TURN only because of
+// who passes the stream on (the viewer could have had it from someone else for nothing).
+export const crossing = (room) => {
+	let turn = 0, relay = 0, extra = 0;
+	for (const viewer of room.viewers.values()) {
+		if (viewer.parent < 0) relay++;
+		else if (viewer.viaTurn) {
+			turn++;
+			if (!viewer.turn && !(viewer.parent === 0 && room.sharerTurn)) extra++;
+		}
+	}
+	return {turn, relay, extra};
 };
 // One second: requests and reports, the viewers without a source asking again, the worker's
 // plan, the planner, then its moves.
@@ -297,6 +384,8 @@ export const second = (room) => simulated(() => {
 	const {share} = room;
 	sim.clock += 1000;
 	due();
+	// The members present, as the sharer's page's room knows them (engine.tick's `here`).
+	share.here = new Set(room.viewers.keys());
 	settle(room);
 	for (const viewer of [...room.viewers.values()]) {
 		if (viewer.parent >= 0 || room.relayed.has(viewer.id)) continue;
@@ -311,12 +400,14 @@ export const second = (room) => simulated(() => {
 	room.over = serves > direct.MAX_DIRECT ? room.over + 1 : 0;
 	room.overMost = Math.max(room.overMost, room.over);
 	direct.refresh(share);
+	// The worker adds the relay's count of viewers asking for a plain codec to the page's
+	// (encoder.worker.js's `audience`).
 	const act = () => {
-		for (const message of room.told.splice(0)) {
-			if (message.plain > 0) room.until = 0;
-			else if (room.asks > 0) room.until = sim.clock + FORM_HOLD_MS;
-			room.asks = message.plain;
-		}
+		for (const message of room.told.splice(0)) room.directAsks = message.plain;
+		const asks = (room.directAsks || 0) + relayAsks(room);
+		if (asks > 0) room.until = 0;
+		else if (room.asks > 0) room.until = sim.clock + FORM_HOLD_MS;
+		room.asks = asks;
 		room.replan();
 	};
 	act();
@@ -366,9 +457,9 @@ export const picture = (room) => [...room.viewers.values()].map((viewer) => {
 export const trouble = (room, strict = true) => [...room.viewers.values()].filter((viewer) => {
 	const got = gets(room, viewer);
 	if (viewer.parent < 0 || got.layer === 'relay') return true;
-	if (got.layer === 'world') return viewer.wants;
+	if (got.layer === 'world') return wanting(viewer);
 	if (!((viewer.takes | H264) & got.codec)) return true;
-	return strict && viewer.wants && !!(viewer.takes & room.codec) && got.codec !== room.codec;
+	return strict && wanting(viewer) && !!(viewer.takes & room.codec) && got.codec !== room.codec;
 }).map((viewer) => viewer.name);
 // How many viewers a converter's stream reaches, by the codec it is in.
 export const converted = (room) => {

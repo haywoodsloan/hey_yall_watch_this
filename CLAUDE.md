@@ -53,7 +53,10 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   is only ever asked of `isConfigSupported`). H.264 High is only ever asked for where `prefer-hardware` says the
   GPU takes it, so a software encoder's configuration stays as it was. Use the GPU only for
   the sizes and rates the browser lists it for: no workaround that tells an encoder another
-  frame rate to get the GPU (Sloan's decision, 2026-12-14).
+  frame rate to get the GPU (Sloan's decision, 2026-12-14). A page hidden for `AWAY_MS`
+  (`away` in `watch.js`) asks for the world layer and names no form, so it never holds a share
+  to H.264; its report keeps `OWN_FULL`, or the planner would move people each time someone
+  minimized.
 - **HEVC.** A rung's strong plan is the first of AV1 on the GPU, HEVC on the GPU, AV1 on the
   CPU (`strongPick` in `encoder.worker.js`, mirrored by `strongPlace` in `engine/index.js`:
   change both). HEVC is only ever a GPU's and only for moving pictures: while the content look
@@ -71,7 +74,11 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   change to it changes both. A conversion decodes the stream with a decoder of its own
   (`convertChunk`), never from the pictures its page shows: those wait for their time to play,
   and a hidden page shows none. The whole room in H.264 stays the fallback: `link.absorb` only
-  ever keeps plain requests from the worker while `planCover` says every viewer is covered.
+  ever keeps plain requests from the worker while `planCover` says every viewer is covered, or
+  one that was covered within `SPARE_MS` waits on the world layer as the sharer's own direct
+  viewer for a converter still in the room (`spared`, `link.here`); a covered viewer on the
+  relay holds its own request for the same time (`link.spared`). Never lengthen that wait
+  without Sloan: it is the bound on a viewer's time at the small picture (2026-12-20).
   A planned move goes through `veto`. The planner tells an idle GPU from one busy with another
   screen only by `ELSE` in the report, which `elsewhere` in `convert.js` owns. Reports and
   requests grew by bytes and bits only a page offering `CONVERTS` is sent, so an older page and
@@ -86,9 +93,16 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   or never undone). A relief is only ever undone where the room is better for it (`better` in
   `track`: a shallower tree, or less delay to need), never because the viewer is still late: a
   move back is a second interruption and must buy something (Sloan, 2026-12-19). A promotion
-  reads `sureFor`, never a crept measure. The module and
-  `direct.js` import each other, so it reads their exports only inside functions. Play any
-  change through `tests/web/unit/room-sim.mjs` (`seats.test.mjs`) before a browser.
+  reads `sureFor`, never a crept measure. A direct viewer that waits so (`room.waiting`) is no
+  surplus for `SPARE_MS`. The module and `direct.js` import each other, so it reads their
+  exports only inside functions. Play any change through `tests/web/unit/room-sim.mjs`
+  (`seats.test.mjs`) before a browser.
+- **TURN.** A viewer whose stream reaches it through the TURN server from a source whose own
+  does not is costly to put anyone under: the sharer's page keeps its report without `TAKES`
+  (`heard` in `direct.js`) and names it only as the last thing before the relay (`forwarders`
+  with `last`). Never make such a viewer refuse viewers itself (`accepting`): a room of
+  TURN-only viewers then leaves people on the relay for good (measured, 2026-12-20). The
+  sharer's own look counts only while it reaches someone directly (`anyDirect`).
 - **Opening messages.** A source never sends on a viewer's channel inside the `datachannel`
   event: Chromium can drop those sends without a word. The viewer speaks first (`join`), and
   the source admits it on that word or, for an older page, from `upkeep` after `ADMIT_MS`,

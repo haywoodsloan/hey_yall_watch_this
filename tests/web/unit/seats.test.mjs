@@ -8,8 +8,8 @@ import {execFileSync} from 'node:child_process';
 import {afterEach, test} from 'node:test';
 
 import {
-	GPU, gets, join, kids, layout, level, makeRoom, part, picture, returns, run, second, sim,
-	trouble,
+	GPU, crossing, gets, join, kids, layout, level, makeRoom, part, picture, returns, run, second,
+	sim, trouble,
 } from './room-sim.mjs';
 
 const direct = await import('../../../web/js/engine/direct.js');
@@ -594,4 +594,107 @@ test('route gives the swap seat where it would wait or relay for want of a seat'
 	const out = execFileSync(process.execPath, ['--input-type=module', '-e', script],
 		{encoding: 'utf8', timeout: 10000});
 	assert.deepEqual(JSON.parse(out), [3, 3, 'direct', 'wait']);
+});
+
+// Viewers the room reaches only through its TURN server (direct.js's `heard`, joins.js's last
+// resort). A room of an H.264 share whose viewers of `list` ([name, options] each) join three
+// seconds apart (after `before(room)`), then `seconds` more in which the viewers on the relay
+// try the direct route again every minute.
+const T = {turn: true};
+const turnRoom = (list, {seconds = 180, before = () => {}} = {}) => {
+	links.clear();
+	capacity.forget();
+	const room = makeRoom({strong: false});
+	before(room);
+	const made = {};
+	for (const [name, options] of list) {
+		made[name] = join(room, name, options);
+		run(room, 3);
+	}
+	for (let at = 0; at < seconds; at++) {
+		second(room);
+		if (at % 60 !== 59) continue;
+		for (const viewer of room.viewers.values()) if (room.relayed.has(viewer.id)) returns(room, viewer);
+	}
+	return {room, ...made};
+};
+const named = (prefix, count, options = {}) =>
+	Array.from({length: count}, (unused, at) => [`${prefix}${at + 1}`, options]);
+// Everyone is in the tree: nobody on the relay or waiting.
+const placed = (room) => {
+	const shown = told(room);
+	assert.deepEqual([...room.viewers.values()].filter((viewer) => viewer.parent < 0)
+		.map((viewer) => viewer.name), [], shown);
+	assert.equal(room.relayed.size, 0, shown);
+	assert.equal(room.waiting.size, 0, shown);
+};
+
+test('a TURN-only viewer who joined first gives up its seat and passes the stream to nobody', () => {
+	const {room, Tia} = turnRoom([['Tia', T], ...['Ann', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Gil']
+		.map((name) => [name, {}])]);
+	assert.deepEqual(crossing(room), {turn: 1, relay: 0, extra: 0}, told(room));
+	assert.deepEqual(kids(room, Tia.id), [], told(room));
+	placed(room);
+	bounded(room);
+});
+
+test('newcomers go under viewers that cost nothing, deeper if they must', () => {
+	// Twenty viewers, every fourth TURN-only: each crosses the server for its own stream alone.
+	const {room} = turnRoom(Array.from({length: 20}, (unused, at) =>
+		(at % 4 === 0 ? [`T${at + 1}`, T] : [`V${at + 1}`, {}])));
+	assert.deepEqual(crossing(room), {turn: 5, relay: 0, extra: 0}, told(room));
+	placed(room);
+	bounded(room);
+});
+
+test('a room of TURN-only viewers is placed as it always was', () => {
+	// The sharer reaches nobody directly, so it cannot tell who is behind the strict network.
+	for (const count of [5, 20]) {
+		const {room} = turnRoom(named('T', count, T));
+		placed(room);
+		assert.equal(room.flips, 0);
+		assert.ok([...room.share.peers.values()].every((peer) => !peer.costly), told(room));
+		bounded(room);
+	}
+});
+
+test('a sharer behind the strict network changes nothing', () => {
+	for (const count of [8, 20]) {
+		const list = named('V', count);
+		const turned = turnRoom(list, {before: (room) => { room.sharerTurn = true; }});
+		assert.ok([...turned.room.share.peers.values()].every((peer) => !peer.costly));
+		// The same room with no TURN anywhere: nothing is costly there either.
+		const plain = turnRoom(list);
+		assert.equal(picture(turned.room), picture(plain.room));
+		assert.deepEqual(turned.room.moves, plain.room.moves);
+		assert.deepEqual(crossing(turned.room), {turn: 3, relay: 0, extra: 0}, told(turned.room));
+	}
+});
+
+test('nobody is left on the relay while a costly forwarder has room', () => {
+	// Three TURN-only seat-holders joined first, then ten viewers of which five are TURN-only.
+	const {room} = turnRoom([...named('T', 3, T), ...Array.from({length: 10}, (unused, at) =>
+		(at % 2 ? [`V${at + 1}`, {}] : [`U${at + 1}`, T]))], {seconds: 240});
+	placed(room);
+	bounded(room);
+	// There the viewers that cost nothing always have room. Here the one the sharer reaches
+	// directly has its saver on, so only costly forwarders are left: without the last resort
+	// five of these six stayed on the relay for the whole four minutes.
+	const strict = turnRoom([...named('T', 3, T), ['Vi', saver], ...named('U', 6, T)],
+		{seconds: 240});
+	placed(strict.room);
+	bounded(strict.room);
+	assert.deepEqual(kids(strict.room, strict.Vi.id), []);
+});
+
+test('viewers already under a TURN-only forwarder stay', () => {
+	links.clear();
+	capacity.forget();
+	const room = makeRoom({strong: false});
+	const {Tia, Cy, Di} = layout(room, [['Tia', T], ['Ann', {}], ['Bo', {}], ['Cy', {}],
+		['Di', {}]], {Cy: 'Tia', Di: 'Tia'});
+	run(room, 120);
+	assert.equal(Cy.parent, Tia.id, told(room));
+	assert.equal(Di.parent, Tia.id, told(room));
+	assert.deepEqual(room.moves.filter(([who]) => who === 'Cy' || who === 'Di'), [], told(room));
 });

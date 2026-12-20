@@ -18,7 +18,9 @@
 // share is not turned to H.264 by the requests that reach it (`link.absorb`, direct.js's
 // `refresh`), but a viewer nothing can cover within COVER_MS, a request no report explains, or
 // a room without a converter ends that at once, and the share goes out in H.264 for everyone
-// exactly as before converters, until the room is covered again.
+// exactly as before converters, until the room is covered again. A viewer that had a
+// converter's stream and lost it ends it only SPARE_MS later, while a converter the room had in
+// that time may still come back (below).
 
 import {holds, uploadFor} from './capacity.js';
 import {
@@ -40,6 +42,23 @@ export const COVER_MS = 4000, COVER_RETRY_MS = 5000, COVER_GAP_MS = 1000, GRACE_
 // sends HEVC plans H.264 while its picture is text) is planned as still strong for KEEP_MS, so
 // the room stays covered for when the codec comes back.
 export const KEEP_MS = 60000;
+// A viewer that had the stream from a converter and lost it (its converter went to the relay
+// for a moment, or it did itself, or a rescue took it off a converter that stayed weak) is no
+// reason for the whole room to turn to H.264 at once: most such gaps close by themselves. It
+// waits on the world layer as the sharer's own direct viewer (direct.js's `refuses`), and the
+// room stays as it is, for up to SPARE_MS after it last had the conversion, while a converter
+// the room had in that time is still in the room (`link.here`) and its reports do not say it
+// no longer converts (`lately`); then the fallback is what it always was. SPARE_MS is one visit
+// to the relay and back: return.js's first wait (10 s), the probe, a second of reports, the
+// cover move, and a conversion's start (2 s), with a few seconds to spare. It bounds a viewer's
+// time at the small picture.
+export const SPARE_MS = 20000;
+// Whether viewer `id` had a converter's stream within SPARE_MS of `now`, as `planCover` last saw,
+// while a converter the room had in that time is still in the room.
+export const spares = (link, id, now) => !!link.coverSeen
+	&& now - (link.coverSeen.get(id) ?? -Infinity) < SPARE_MS
+	&& [...link.ableSeen].some(([seen, at]) => now - at < SPARE_MS
+		&& (!link.here || link.here.has(seen)));
 
 // The strong codec a share's full layer is in (codecs.js's family bit), or would be but for a
 // viewer asking for a plain codec (the plan's `instead`), or was within KEEP_MS (`strongWas`,
@@ -169,6 +188,12 @@ const worsens = (share) => (node, target) => {
 	const next = would(share, node, target);
 	if (!next) return true;
 	const [then, less] = tally(share, node, next.got, next.via, next.stuck, !target);
+	// A direct viewer the sharer turns away from the layer as sent has a picture there, the
+	// world layer it waits on (SPARE_MS): under a source whose stream it does not take it would
+	// have none.
+	if (node.level === 1 && node.open && target && (next.stuck || !(node.fit & next.got))) {
+		return true;
+	}
 	return then > open || (then === open && less > off) || next.downs > 0 || next.fresh
 		|| (next.got === H264 && node.fed !== H264 && !node.open);
 };
@@ -318,8 +343,9 @@ const fitMove = (room, tried) => {
 // from under that viewer, or a place made for it; one in H.264 that a place would bring a
 // strong codec; one converted for by a GPU busy with another screen, to one that is not; then
 // `fitMove`), `pins` (whether a viewer under a place would keep that place's
-// viewer in a conversion, for the calm moves), and `covered` (the ids of those that do not take
-// the stream as sent and have it from a converter).
+// viewer in a conversion, for the calm moves), `covered` (the ids of those that do not take
+// the stream as sent and have it from a converter), and `waiting` (the ids of the sharer's
+// direct viewers that wait on the world layer for a converter: SPARE_MS).
 // A share with no strong codec has nothing to cover and nothing is absorbed.
 export const planCover = (room) => {
 	const {link, nodes, branches, seen, moved, now} = room;
@@ -327,11 +353,41 @@ export const planCover = (room) => {
 	if (!strongPlan(link, now)) {
 		link.needAt = null;
 		link.looseAt = 0;
-		return {absorb: false, move: null, veto: null, pins: null, late: () => null, covered: []};
+		link.coverSeen = link.ableSeen = null;
+		return {absorb: false, move: null, veto: null, pins: null, late: () => null, covered: [],
+			waiting: new Set()};
 	}
 	const share = room.share = shareOf(link, now), {codec} = share;
 	const list = model(nodes, share);
 	const needAt = link.needAt || (link.needAt = new Map());
+	// When each viewer that does not take the codec last had it from a converter (`coverSeen`),
+	// and when each viewer last could convert (`ableSeen`), for SPARE_MS.
+	const coverSeen = link.coverSeen || (link.coverSeen = new Map());
+	const ableSeen = link.ableSeen || (link.ableSeen = new Map());
+	for (const node of list) {
+		if (!(node.fit & codec) && !node.open) coverSeen.set(node.id, now);
+		if (node.able) ableSeen.set(node.id, now);
+	}
+	for (const kept of [coverSeen, ableSeen]) {
+		for (const [id, at] of [...kept]) if (now - at >= SPARE_MS) kept.delete(id);
+	}
+	// Whether a converter the room had within SPARE_MS may be back: it is in the room still
+	// (`link.here`; while the page has not said, it may be), and the reports do not show it as one
+	// that no longer converts (its bandwidth saver went on, or its GPU gave up). One the stream
+	// only reaches late for now (weak) still counts; one that left, or gave up, is not waited for.
+	// Nor does a report under SETTLE_MS old say so: a converter coming back from the relay is
+	// first its return's probe (return.js), which takes no viewers and offers nothing until it
+	// becomes the watch a moment later.
+	const settling = (id) => !!seen && !!seen.get(id) && now - seen.get(id).since < SETTLE_MS;
+	const lately = [...ableSeen.keys()].some((id) => (!link.here || link.here.has(id))
+		&& (!nodes.has(id) || nodes.get(id).able || nodes.get(id).weak || settling(id)));
+	// Whether a viewer left without a codec it takes waits on the world layer: the direct viewer
+	// it is, or watches through, is one the sharer turns away from the layer as sent, and had a
+	// converter's stream within SPARE_MS.
+	const spared = (node) => {
+		const top = nodes.get(node.branch.peer.id);
+		return lately && !!top && top.open && coverSeen.has(top.id);
+	};
 	const tried = link.coverAt || (link.coverAt = new Map());
 	for (const [id, at] of [...tried]) if (now - at >= COVER_RETRY_MS) tried.delete(id);
 	const open = list.filter((node) => node.open);
@@ -363,12 +419,14 @@ export const planCover = (room) => {
 	const making = now - (link.roomAt || -Infinity) < COVER_MS;
 	const way = (node) => {
 		const age = now - needAt.get(node.id), last = tried.get(node.id);
-		return age < GRACE_MS || (age < COVER_MS && (places.has(node.id) || !!makes || making
-			|| (last !== undefined && now - last < COVER_MS)));
+		return age < GRACE_MS || spared(node) || (age < COVER_MS && (places.has(node.id)
+			|| !!makes || making || (last !== undefined && now - last < COVER_MS)));
 	};
 	const able = list.some((node) => node.able && !node.shaky && !node.blocked);
+	// A converter that may be back within SPARE_MS keeps the hope of cover too.
+	const hope = able || lately;
 	const explained = !loose || now - link.looseAt < GRACE_MS;
-	const absorb = able && explained && (link.absorb ? urgent.every(way) : !urgent.length);
+	const absorb = hope && explained && (link.absorb ? urgent.every(way) : !urgent.length);
 	let move = null;
 	if (now - (link.coveredAt || -Infinity) >= COVER_GAP_MS) {
 		const first = urgent.filter((node) => places.has(node.id) && !tried.has(node.id))
@@ -443,7 +501,8 @@ export const planCover = (room) => {
 		return send(fitMove(room, tried));
 	};
 	return {absorb, move, veto: worsens(share), pins: pins(share), late,
-		covered: list.filter((node) => !(node.fit & codec) && !node.open).map((node) => node.id)};
+		covered: list.filter((node) => !(node.fit & codec) && !node.open).map((node) => node.id),
+		waiting: new Set(urgent.filter(spared).map((node) => node.branch.peer.id))};
 };
 // Where the sharer first sends a joiner (or a viewer re-attaching) that does not take the
 // stream as sent, while the share has a strong codec: the id of the best place that covers it

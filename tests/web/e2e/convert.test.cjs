@@ -216,3 +216,68 @@ scene('a converter goes on converting while its own page shows nothing', async (
 	assert.deepEqual([share.codec, share.plain, share.covered], ['av01', false, [cyId]]);
 	assert.deepEqual(await room(ana.page, () => window.__hywtTest.room().plainFor), []);
 });
+
+scene('a viewer whose converter drops to the relay waits on the small picture, and the share '
+	+ 'stays AV1', async () => {
+	const ana = await visit({init: `(${fakeScreen})();`});
+	const code = await create(ana.page, 'Ana');
+	await pickQuality(ana.page, '720p · 60 fps');
+	await room(ana.page, () => window.__hywtTest.room().setStrongCompression(true));
+	await ana.page.click('#tool-screen');
+	const ben = await visit({hash: code, viewport: large, init: converter});
+	await join(ben.page, 'Ben');
+	await watches(ben.page, 'Ana', 'screen', 'direct');
+	await showing(ben.page, 'av01');
+	const benId = await me(ben.page), anaId = await me(ana.page);
+	await sleep(2500);
+	const cy = await visit({hash: code, viewport: large, init: `(${noAv1})();`});
+	await join(cy.page, 'Cy');
+	await watches(cy.page, 'Ana', 'screen', 'forwarded');
+	await converted(cy.page, true);
+	assert.equal((await seen(cy.page)).peer, benId);
+	// Ana's page has seen Ben's conversion reach Cy: what Cy waits on is that it had one.
+	await ana.page.waitForFunction((id) => {
+		const share = window.__hywtTest.room().streams.shares.get('screen');
+		return !!share.stats && share.stats.quality.covered.includes(id);
+	}, await me(cy.page), {timeout: 15000});
+	// Ben's watch gives its direct route up, as it does when that route fails: he goes to the
+	// relay for the ten seconds until his first try to come back, and Cy loses his source.
+	await ben.page.evaluate(() => {
+		const [watcher] = window.__hywtTest.room().streams.watchers.values();
+		watcher.endWatch();
+		watcher.toRelay(performance.now());
+	});
+	await watches(ben.page, 'Ana', 'screen', 'relay');
+	// Cy waits as Ana's own direct viewer, on the world layer, and is told why.
+	await cy.page.waitForFunction((sharer) => {
+		const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+		return !!watcher && watcher.live && watcher.peer === sharer && watcher.stats.layer === 0;
+	}, anaId, {timeout: 15000});
+	await cy.page.waitForSelector('.tile-lowered:not([hidden])');
+	assert.equal(await cy.page.textContent('.tile-lowered:not([hidden])'), '720p');
+	await cy.page.hover('.tile-lowered:not([hidden])');
+	await cy.page.waitForSelector('#tip:not([hidden])');
+	assert.deepEqual(await cy.page.$$eval('#tip p', (nodes) =>
+		nodes.map((node) => node.textContent)), ['The computer that was converting Ana\'s stream '
+		+ 'for this browser has stopped for a moment, so it is showing at 720p. A higher quality '
+		+ 'will come back by itself within a few seconds.']);
+	assert.equal(await cy.page.$$eval('#tip button', (nodes) => nodes.length), 0);
+	await cy.page.mouse.move(0, 0);
+	// Until Ben is back and converting for Cy again, the share is never turned to H.264.
+	const plans = [];
+	const back = converted(cy.page, true, 40000).then(() => true);
+	let done = false;
+	back.then(() => { done = true; }, () => { done = true; });
+	while (!done) {
+		const share = await sent(ana.page);
+		plans.push(share ? `${share.codec}${share.plain ? ' held' : ''}` : 'none');
+		await sleep(250);
+	}
+	assert.ok(await back);
+	assert.deepEqual([...new Set(plans)], ['av01'], 'AV1 throughout');
+	assert.equal((await seen(cy.page)).peer, benId, 'Cy watches through Ben again');
+	assert.equal((await watching(ben.page, 'Ana')).path, 'direct', 'Ben is back');
+	assert.ok(await moving(cy.page, 'Ana'));
+	await cy.page.waitForSelector('.tile-lowered:not([hidden])');
+	assert.equal(await cy.page.textContent('.tile-lowered:not([hidden])'), 'H.264');
+});

@@ -128,6 +128,10 @@ export class Room {
 				.map((member) => member.id),
 			noHevc: () => this.others().filter((member) => !member.away && member.no_hevc)
 				.map((member) => member.id),
+			// The members here, by id: a screen share waits for a converter only while it is
+			// in the room (engine/cover.js's SPARE_MS). `away` is the server's word for a member
+			// whose connection it holds open for a while, not a hidden page.
+			here: () => this.others().filter((member) => !member.away).map((member) => member.id),
 			requestTicket: (sharer, kind, role) =>
 				this.net.send({type: 'media_ticket', sharer, kind, role}),
 			signal: (sharer, kind, to, signal, payload) =>

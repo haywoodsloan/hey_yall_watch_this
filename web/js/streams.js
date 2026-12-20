@@ -44,6 +44,7 @@
 // and one watch for a player standing at a venue.
 
 import {AutoQuality} from './auto-quality.js';
+import {SPARE_MS} from './engine/cover.js';
 import {engine} from './engine/index.js';
 import {DEFAULT, ladder, validRung} from './engine/ladder.js';
 import {Return} from './return.js';
@@ -141,6 +142,10 @@ export class Watcher {
 		this.progressAt = 0;
 		// When this watch last told the sharer it holds the share to H.264.
 		this.behindAt = -Infinity;
+		// When it last had a converter's stream: within SPARE_MS of that it waits for another
+		// on the small picture (engine/cover.js), and on the relay keeps its request for H.264 to
+		// itself (`spared`). Kept here, since the link is replaced when the watch moves.
+		this.coveredAt = -Infinity;
 		this.ret = this.newReturn();
 	}
 
@@ -195,15 +200,17 @@ export class Watcher {
 
 	// A probe takes no viewers, and nor does any watch while the person saves their upload
 	// (Settings' bandwidth saver).
-	options(probe) {
+	options(probe, now) {
 		return {level: probe || this.muted ? 0 : this.level, full: this.full && !this.voice,
-			videoOff: this.videoOff, tree: !this.voice, leaf: !!probe || !!this.env.bandwidthSaver};
+			videoOff: this.videoOff, tree: !this.voice, leaf: !!probe || !!this.env.bandwidthSaver,
+			spared: now - this.coveredAt < SPARE_MS};
 	}
 
 	// Keeps the watch in step; call a few times a second.
 	update(now) {
-		this.stats = this.link ? engine.tick(this.link, this.options(false)) : null;
-		this.ret.stats = this.ret.link ? engine.tick(this.ret.link, this.options(true)) : null;
+		this.stats = this.link ? engine.tick(this.link, this.options(false, now)) : null;
+		this.ret.stats = this.ret.link ? engine.tick(this.ret.link, this.options(true, now)) : null;
+		if (this.stats && this.stats.quality && this.stats.quality.converted) this.coveredAt = now;
 		if (!this.wanted || !this.env.sharing(this.sharer, this.kind)) {
 			if (this.phase !== NONE || this.link) this.forget();
 			return;
@@ -689,6 +696,7 @@ export class Share {
 			if (!this.voice) options.strong = this.strong;
 			if (!this.voice && this.env.noAv1) options.plain = this.env.noAv1();
 			if (!this.voice && this.env.noHevc) options.noHevc = this.env.noHevc();
+			if (!this.voice && this.env.here) options.here = this.env.here();
 			this.stats = engine.tick(this.link, options);
 			engine.mute(this.link, this.muted);
 		}

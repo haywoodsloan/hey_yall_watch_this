@@ -86,8 +86,20 @@ export const HELD_MS = 120000;
 // shown, so a retry that fails soon after the person comes back counts as one that failed at
 // once. Playwright's own pages report themselves visible and focused throughout, so the browser
 // tests override `document.hidden` and dispatch `blur` and `focus` on the window.
+//
+// A page hidden for AWAY_MS is away; shown without focus it is not, since it may be on a second
+// monitor with someone watching. An away watch asks as if its tile did not want the full layer:
+// with no viewers it takes the world layer, its own form adds nothing to what its viewers ask
+// for, and a forwarded one names no form, so a page nobody sees never holds a share in H.264
+// nor costs anyone a full copy. Its report does not change (`OWN_FULL` is the person's choice).
+// It asks as before on the first tick after the page shows again.
 export const WATCHED_GRACE_MS = 5000;
+// A page hidden for AWAY_MS (minimized, another tab in front, or its window covered) is away:
+// nobody sees its pictures, so each of its screen watches takes the small picture and asks for
+// nothing of its own until the page shows again (`away`, read once a tick into `link.away`).
+export const AWAY_MS = 10000;
 let shown = true, focused = true, shownAt = -Infinity, returnedAt = -Infinity;
+let hiddenAt = -Infinity;
 let clockFrom = 0, clocked = 0;
 const attended = () => shown && focused;
 // The forms in order of quality, best first: 1, 2, 3, 0.
@@ -117,6 +129,7 @@ const turned = (on, focus, now) => {
 		for (const link of links.values()) if (link.role === 'watch') link.slowAt = [];
 	} else if (!on && shown) {
 		clocked += Math.max(0, now - clockFrom);
+		hiddenAt = now;
 	}
 	shown = on;
 	focused = focus;
@@ -129,6 +142,9 @@ export const pageFocused = (on, now = performance.now()) => turned(shown, !!on, 
 // How long, in milliseconds, the page has been shown by `now`, all told.
 export const watchedFor = (now = performance.now()) =>
 	clocked + (shown ? Math.max(0, now - clockFrom) : 0);
+// Whether the page has been hidden for AWAY_MS by `now`. One that loaded hidden is away from
+// the start.
+export const away = (now = performance.now()) => !shown && now - hiddenAt >= AWAY_MS;
 // Whether a slow picture at `now` counts toward stepping down.
 export const judged = (now) => shown && now - shownAt >= WATCHED_GRACE_MS
 	&& now - returnedAt >= WATCHED_GRACE_MS;
@@ -200,7 +216,7 @@ export const resetForms = () => {
 	plainOnly = false;
 	undecodable.clear();
 	shown = focused = true;
-	shownAt = returnedAt = -Infinity;
+	shownAt = returnedAt = hiddenAt = -Infinity;
 	clockFrom = clocked = 0;
 };
 // Whether this watch names H.264 for the full layer while it rests at form 0: a forwarded one,
@@ -373,11 +389,16 @@ export const awaits = (link) => !!link.forwarded && link.form >= ASK_PLAIN
 // 'small' (the world layer, with its picture's `height`: `smallHeight`), or 'converted' (what
 // another viewer's computer makes of the share's strong codec for this one, convert.js, which
 // costs the rest of the room nothing: `codec` is the family this page did not take and `to` the
-// one it gets); `cause` is 'browser' (this browser cannot decode it) or 'behind' (this computer
-// could not keep up). Form 2 on a share in H.264 anyway costs nobody anything, and says nothing.
+// one it gets); `cause` is 'browser' (this browser cannot decode it), 'behind' (this computer
+// could not keep up), or 'waiting' (the small picture, while the computer that converted for this
+// page has stopped for a moment: `link.spared`, cover.js's SPARE_MS). Form 2 on a share in
+// H.264 anyway costs nobody anything, and says nothing.
 export const lowered = (link) => {
 	if (!link || link.role !== 'watch' || !link.fullScreen) return null;
 	if (link.fullRefused) return {what: 'small', cause: 'browser', height: smallHeight(link)};
+	if (link.spared && link.form >= ASK_PLAIN && !link.forwarded && link.layer !== 1) {
+		return {what: 'small', cause: 'waiting', height: smallHeight(link)};
+	}
 	if (link.form === 0 && !link.forwarded) {
 		const cause = fellBehind(link) ? 'behind' : 'browser';
 		return {what: 'small', cause, height: smallHeight(link)};
@@ -423,9 +444,14 @@ export const request = (link, wanted, below, named = below) => {
 // the world layer whatever its viewers want).
 const ownRequest = (link, wanted, below) => {
 	if (link.form && !link.fullRefused && !(link.noFull && link.layer) && (wanted || below)) {
-		return {takes: true, form: link.form};
+		// Away, it asks only for its viewers: its own form adds nothing to theirs. A source
+		// without FORMS sends the full layer as it is, which one taking a plain codec cannot
+		// play, so there it asks as before.
+		return {takes: true, form: link.away && link.caps & FORMS ? ASK_FULL : link.form};
 	}
 	if (!link.forwarded || !(link.caps & FORMS)) return null;
+	// Away, it names no form either: nothing is turned to H.264 for a page nobody sees.
+	if (link.away) return {takes: false, form: 0};
 	const resting = plainBound(link) || attended() ? ASK_STEPPED : 0;
 	return {takes: false, form: link.fullRefused ? 0 : !link.form ? resting
 		: link.form >= ASK_PLAIN ? link.form : 0};
@@ -898,7 +924,7 @@ export const watcher = (options) => {
 		strongIn: false, layered: false, plainIn: false, plainFor: '', convertedIn: false,
 		convertedFor: '', fullVideo: null, sealWith: 0, skipped: 0, forwarded: false, audioKey: '', epoch: null,
 		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false,
-		sounds: [], missed: null, staleAt: null});
+		sounds: [], missed: null, staleAt: null, spared: false, away: false});
 	return link;
 };
 export const watch = (url, ticket, options) => {
@@ -943,8 +969,13 @@ export const ask = (link, wanted, below, named = below, now = performance.now(),
 		: link.dc && link.dc.readyState === 'open' ? link.dc : null;
 	// The relay takes no ASK_IF: only a forwarder is ever sent one.
 	const made = request(link, wanted, below, named);
-	link.holds = holds(link, wanted, below);
-	const form = out === link.ws && made & ASK_IF ? 0 : made;
+	// On the relay within SPARE_MS of the last picture a converter made for it (`link.spared`,
+	// from the page's Watcher), a watch keeps its request for a plain codec to itself and takes
+	// the small picture: the relay would pass it to the sharer's worker, and the sharer's page is
+	// finding it a converter again (cover.js). When the time is up it asks as before.
+	const waits = out === link.ws && !!link.spared && !(made & ASK_IF) && made >= ASK_PLAIN;
+	link.holds = holds(link, wanted, below) && !waits;
+	const form = out === link.ws && (made & ASK_IF || waits) ? 0 : made;
 	// A page that reads them (CONVERTS) also hears which strong codecs this watch and the
 	// viewers it serves (`taken`, direct.js's `takenBelow`) take.
 	const want = out && out === link.dc && link.caps & CONVERTS

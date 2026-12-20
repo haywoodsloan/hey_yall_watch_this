@@ -17,7 +17,7 @@ import {
 import {planCover, strongOf} from './cover.js';
 import {route} from './joins.js';
 import {worldBits} from './ladder.js';
-import {ensure, open, reachable, rtc} from './peers.js';
+import {anyDirect, ensure, open, reachable, relayed, rtc} from './peers.js';
 import {
 	ACCEPTED, ASK_FULL, ASK_IF, ASK_PLAIN, ASK_STEPPED, ASK_TAKES, ASK_WORLD, AUDIO, CONFIG,
 	CONVERTS, FORMS, FULL, KEY, LAYER, LAYERS, START, STRONG, VIDEO, WIRE, fail, links, supported,
@@ -63,7 +63,8 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // TOLD, its source's word instead, for a viewer that sends none: what its request for a plain
 // codec said it takes; BUSY, it converts now (convert.js); STEPPED, it takes the layer only
 // with pictures it may skip (watch.js's `steppedNeed`); ELSE, its page converts another
-// stream that a conversion of this one comes second to (convert.js's `elsewhere`). `codecs`:
+// stream that a conversion of this one comes second to (convert.js's `elsewhere`); TURNED, this
+// watch's source reaches it through a relay (peers.js's `relayed`: `heard`). `codecs`:
 // in its low two bits the strong
 // codecs it takes the full layer in now (codecs.js's family bits, watch.js's `takesNow`: with
 // neither it takes the layer only in H.264), and in the next two those its GPU decodes for
@@ -73,7 +74,7 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // unmeasured. A stored entry is [id, parent, children, flags, more, codecs, plain, hevc, av1,
 // rate], the last six 0 from a TREE report.
 export const TREE_WIDE = 14, WIDE_ENTRY = 16, TOLD = 1, BUSY = 2, STEPPED = 4, SAID = 8;
-export const ELSE = 16, MORE_BITS = TOLD | BUSY | STEPPED | SAID | ELSE;
+export const ELSE = 16, TURNED = 32, MORE_BITS = TOLD | BUSY | STEPPED | SAID | ELSE | TURNED;
 // A stored entry's converter capabilities, as codecs.js's `pickTarget` reads them, or null.
 export const entryCaps = (entry) => {
 	const dec = ((entry[5] || 0) >> 2) & STRONG_CODECS;
@@ -381,6 +382,41 @@ export const readTree = (peer, bytes) => {
 	}
 	return tree;
 };
+// A viewer whose own stream reaches it through the TURN server, from a source whose own does
+// not, is costly to put anyone under: every stream it passed on would cross the server too,
+// where the viewers it would serve could have the stream from someone else for nothing. So the
+// sharer's page keeps its report without TAKES, and nobody is named it nor moved under it but
+// as the last thing before the relay (joins.js's `forwarders` with `last`); the viewers it
+// already has stay, since a move is an interruption that would buy the room nothing. A direct
+// viewer is costly by the sharer's own look at their connection (`turned`), which counts only
+// while the sharer reaches some member without a relay (`anyDirect`): a sharer that reaches
+// everyone through TURN is itself the one behind the strict network, and then the route says
+// nothing of the viewer. A viewer further down is costly by its own word (TURNED), unless its
+// source is reached through TURN too: then the route may be the source's doing. The viewer
+// itself still says it takes more (`accepting`): only the sharer's page decides when to use it.
+export const turned = (link, peer) => link.role === 'share' && !link.voice
+	&& relayed(peer.id) === true && anyDirect();
+// A direct viewer's report as its source keeps it: the entries of costly viewers without TAKES,
+// in a copy (the array given is never changed). `peer.costly` keeps their ids for joins.js's
+// last resort before the relay. A watch's own source and a voice keep every report as it came.
+export const heard = (link, peer, tree) => {
+	peer.costly = null;
+	if (link.role !== 'share' || link.voice) return tree;
+	const through = new Map();
+	let out = tree;
+	for (let at = 0; at < tree.length; at++) {
+		const entry = tree[at], [id, parent, , flags] = entry;
+		const here = at ? !!((entry[4] || 0) & TURNED) : relayed(peer.id) === true;
+		through.set(id, here);
+		const costly = at ? here && through.get(parent) === false : turned(link, peer);
+		if (!costly || !(flags & TAKES)) continue;
+		if (out === tree) out = [...tree];
+		out[at] = [...entry];
+		out[at][3] &= ~TAKES;
+		(peer.costly || (peer.costly = new Set())).add(id);
+	}
+	return out;
+};
 // A forwarder takes another viewer while it is live, below FAN_OUT, hearing its own source,
 // keeping up with those it has and, once its page's upload is measured, holding one more of
 // what its source sends it (`inBits`) within SAFE of what that leaves this stream (`uploadFor`),
@@ -409,7 +445,7 @@ export const treeBytes = (link) => {
 	const bits = (link.caps & BALANCE ? BALANCE_BITS : TAKES)
 		| (link.caps & MOVES ? DIRECT_MOVE : 0);
 	const more = SAID | (link.conv ? BUSY : 0) | (steppedNeed(link) ? STEPPED : 0)
-		| (elsewhere(link) ? ELSE : 0);
+		| (elsewhere(link) ? ELSE : 0) | (relayed(link.sharer) === true ? TURNED : 0);
 	const caps = offers(link, now), enc = caps ? caps.enc : {};
 	const entries = [[0, 0, link.peers.size, own, more,
 		takesNow(link) | (caps ? caps.dec << 2 : 0), enc[H264] || 0, enc[HEVC] || 0,
@@ -501,11 +537,11 @@ export const fromViewer = (link, peer, data) => {
 		&& (bytes[1] === TREE || bytes[1] === TREE_WIDE)) {
 		const tree = ++peer.reports <= TREE_RATE ? readTree(peer, bytes) : null;
 		if (!tree) return demote(link, peer);
-		peer.tree = tree;
-		// When each reported viewer last took more, for `soon`.
+		peer.tree = heard(link, peer, tree);
+		// When each reported viewer last took more, for `soon`: a costly one never does.
 		if (link.role !== 'share') return;
 		const took = link.took || (link.took = new Map());
-		for (const [id, , , flags] of tree) if (flags & TAKES) took.set(id, now);
+		for (const [id, , , flags] of peer.tree) if (flags & TAKES) took.set(id, now);
 		return;
 	}
 	if (!bytes || bytes.length !== 4 || bytes[0] !== WIRE || bytes[1] !== LAYER || bytes[2] !== 0
@@ -631,6 +667,10 @@ export const balance = (link) => {
 	// H.264 decides what the share's worker hears (`refresh`), and a viewer left without it
 	// moves ahead of any other move, with a gap of its own.
 	const cover = planCover(room);
+	// The sharer's direct viewers that wait on the world layer for a converter (cover.js's
+	// SPARE_MS): no surplus to move off (capacity.js's `leaving`), and none that keeps a viewer
+	// coming back from the relay waiting (joins.js's `route`), which may be that converter.
+	room.waiting = link.sparing = cover.waiting;
 	// Those the reports say take the layer only with pictures they may skip, in a branch that
 	// carries it: a converter above one answers its request itself, so the sharer hears of it
 	// here, for the layers of a plan in H.264.

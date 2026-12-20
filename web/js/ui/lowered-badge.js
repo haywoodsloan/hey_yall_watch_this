@@ -6,7 +6,9 @@
 // a 540p quality) with only the world layer.
 // Its note (hover, focus, or tap) says why: this browser cannot play the stream as sent, or this
 // computer could not keep up, in which case the page tries the better form again by itself, and
-// a "Try again now" button in the note tries it at once (`Watcher.restore`).
+// a "Try again now" button in the note tries it at once (`Watcher.restore`), or the computer that
+// was converting the stream for this browser has stopped for a moment (the small picture while
+// the room finds it a converter again: engine/cover.js's SPARE_MS), with no button.
 //
 // Where the person could do something about a browser that cannot play HEVC (browser.js's
 // `codecFix`), the note says what: Edge on Windows gets a button that opens the Microsoft Store
@@ -72,6 +74,10 @@ const note = (name, lowered, restore) => {
 		lines.push(`This computer couldn't keep up with ${name}'s stream, so it is showing at `
 			+ 'half the frame rate.');
 		lines.push('It will automatically try the full frame rate again every few minutes.');
+	} else if (cause === 'waiting') {
+		lines.push(`The computer that was converting ${name}'s stream for this browser has stopped `
+			+ `for a moment, so it is showing at ${small(lowered)}. A higher quality will come back `
+			+ 'by itself within a few seconds.');
 	} else if (cause === 'browser') {
 		lines.push(`This browser can't play ${name}'s stream at full quality, so it is showing `
 			+ `at ${small(lowered)}.`);

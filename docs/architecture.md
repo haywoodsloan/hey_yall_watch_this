@@ -349,7 +349,15 @@ browser has not yet said that it stopped.
   the window can take a share from AV1 (or HEVC) to H.264: out of focus, a watch behind on it
   rests on the world layer instead, and a hidden or unfocused page climbs from there straight
   back to it
-  ([what viewers get](#stronger-compression)).
+  ([what viewers get](#stronger-compression)). A page hidden for `AWAY_MS` (ten seconds:
+  `away` in `watch.js`, read each tick into `link.away`) is away, and each of its screen
+  watches asks as if its tile did not want the full layer: with no viewers of its own it takes
+  the world layer, its own form adds nothing to what its viewers ask for, and a forwarded one
+  names no form, so a page nobody sees neither holds a share in H.264 nor costs anyone a full
+  copy. A window shown without focus is not away. Its report does not change (`OWN_FULL` stays
+  the person's choice), or the sharer's planner would move people each time someone minimized.
+  It asks as before on the first tick after the page shows again, and the full picture is back
+  within about a second.
 - **One connection per pair** (`peers.js`). Two members share a single WebRTC connection
   (direct, or through the server's TURN server when no direct route is found), whatever
   passes between them: each stream one takes from the other,
@@ -377,7 +385,10 @@ browser has not yet said that it stopped.
   measures its upload and rebalances the tree; a viewer whose source leaves moves to
   another and keeps its picture. A viewer that cannot connect to the sharer says so, and
   is named forwarders it may be able to reach instead, so the server's relay is only for
-  someone who can reach nobody that has the stream. A watch that is a leaf (a return probe,
+  someone who can reach nobody that has the stream. The sharer's answer to an ask (`route` in
+  `joins.js`) is, in order: a forwarder that costs nothing, a wait for one, its own spare seat,
+  the swap seat (below), a forwarder reached only through TURN (below), and only then the
+  relay. A watch that is a leaf (a return probe,
   a voice, or any watch while the bandwidth saver is on) forwards to nobody. A forwarder's
   viewers get whatever layer it receives, so a forwarder asks its source for the highest
   request among them (`wantsFull`), and a viewer's report says it watches full screen only
@@ -512,6 +523,26 @@ browser has not yet said that it stopped.
   surplus, seat, relief, undo, a viewer left without its codec), a layer move (a viewer that
   turns full screen on and off gets its place back), and a promotion or a swap (with rests of
   their own) are not held back by the five minutes.
+- **Viewers reached through TURN** (`heard` in `direct.js`, `anyDirect` in `peers.js`). A
+  viewer whose stream reaches it through the TURN server, from a source whose own does not, is
+  costly to put anyone under: every stream it passed on would cross the server too, where the
+  viewers it would serve could have the stream from someone else for nothing (about $0.24 an
+  hour each at 1080p60). The sharer's page keeps such a viewer's report without `TAKES`, so no
+  newcomer is named it, no planned move targets it, and an idle one in a seat gives the seat up
+  by the seat rules above; it is named only as the last thing before the relay (`forwarders`
+  with `last`, which claims a place like any naming). The viewers it already has stay: a move is
+  an interruption and would buy the room nothing. The sharer's page knows two ways: for its own
+  direct viewers, its own look at their connection (`relayed`, `turned`), which counts only
+  while it reaches some member without a relay (`anyDirect`); for viewers further down, the
+  viewer's own word in its report (`TURNED`), which counts only where its source is not itself
+  reached through TURN. It cannot tell, and plans as without the rule, where the sharer reaches
+  everyone through TURN (then the sharer is the one behind the strict network), under a source
+  that is reached so too (the route may be the source's doing), behind an older forwarder (which
+  strips the bit), and in a room with no connection through TURN, where every report is kept
+  as it came and every byte sent is the same. A viewer still says it takes more (`accepting`):
+  one that refused viewers itself left people on the relay for good in rooms of many TURN-only
+  viewers (measured, 2026-12-20). A costly viewer whose GPU could convert is given nobody to
+  convert for.
 - **Back from the relay** (`return.js`). Sloan's rule: nobody stays on the server relay for
   good. A viewer on it tries the direct route again after ten seconds, then twice as long
   after each try that fails, but never more than a minute apart, for as long as the share
@@ -771,10 +802,11 @@ sends are what they are without it.
   costs nobody anything and shows nothing; the sharer, and everyone else watching, are shown
   no viewer's badge. A watch that gets the share from a [converter](#converters) is shown the
   codec it gets instead, with a note of its own.
-- **The holds.** While any viewer asks for 2 or 3 (the relay's and the direct counts; a
-  request a [converter](#converters) answers, or one the room's converters cover, is not
-  counted), and for
-  ten seconds after the last stops, the worker plans the full layer as without the setting:
+- **The holds.** While any viewer asks for 2 or 3 from a page that is not
+  [away](#the-engine-webjsengine) (the relay's and the direct counts; a request a
+  [converter](#converters) answers, or one the room's converters cover, is not counted, nor
+  for up to `SPARE_MS` one from a viewer whose converter went away a moment ago:
+  [converters](#converters)), and for ten seconds after the last stops, the worker plans the full layer as without the setting:
   H.264 for every viewer, and back to AV1 or HEVC by itself once the hold runs out. The plan
   says which strong codec it would have been in (`plan.instead`, 'av01' or 'hvc1'; the
   configuration's `video.instead` when it is HEVC), and the words that follow name that codec
@@ -839,9 +871,13 @@ whose computer converts the layer for it, and the share stays as it is.
   HEVC, and AV1 which rungs its GPU encodes (a byte each, bit `at` for rung `at`). A watch
   offers that (`offers`) while it is live in a tree room on a source it hears, takes viewers
   (so never with the bandwidth saver on, which is the way to opt out), decodes the stream at
-  form 1, is not reached late, has not lately failed to keep up, and fewer than two other
+  form 1, is not reached late (`lagging`) unless it converts already, has not lately failed to
+  keep up, and fewer than two other
   watches of the page convert: a page converts up to two streams at a time (`MAX_CONVERTS`), so
-  a viewer in two sharers' trees may convert for both. Each screen is planned by its own
+  a viewer in two sharers' trees may convert for both. No conversion starts on a late stream,
+  but one that runs carries on through a late spell: its report keeps its GPU and `BUSY`, with
+  `WEAK`, so the sharer's page moves its viewers only once the spell has lasted `LATE_MS`
+  (below), where letting go within a tick would turn the room to H.264. Each screen is planned by its own
   sharer's page, which learns that a converter's GPU is already busy with another screen only
   from its report (`ELSE`, below). After one of two conversions could not
   keep up, the other carries on and the page converts only one stream for a while
@@ -928,7 +964,9 @@ whose computer converts the layer for it, and the share stays as it is.
   whether its page converts another stream that a conversion of this one would come second to
   (`ELSE`, `elsewhere` in `convert.js`: of two conversions on one page only the newer watch's
   report says so, and a watch that converts nothing says so while another of its page's
-  watches does), the strong codecs it takes and those its GPU decodes, the three rung masks,
+  watches does), whether its source reaches it through a relay (`TURNED`, from `relayed` in
+  `peers.js`: [viewers reached through TURN](#the-engine-webjsengine)), the strong codecs it
+  takes and those its GPU decodes, the three rung masks,
   and its upload in finer steps than the narrow entry's bucket (`fine` in `capacity.js`). A
   page strips the `more` bits it does not know (`MORE_BITS`), reading and passing on, so an
   older page never forwards `ELSE`. A wide report from a
@@ -982,7 +1020,8 @@ whose computer converts the layer for it, and the share stays as it is.
   converters and the whole room gets H.264: with no converter in the room; when a viewer has
   been open for a second and a half (`GRACE_MS`, while reports are on their way) with no place
   found or being made for it, or for four seconds (`COVER_MS`) with one; or when a direct
-  viewer asks for a plain codec and no report says who for. The share returns to its strong
+  viewer asks for a plain codec and no report says who for. For a viewer that had a converter's
+  stream, that comes up to `SPARE_MS` later (below). The share returns to its strong
   codec once the room is covered again and the worker's ten second hold has run out. A
   converter that cannot keep up (five pictures in ten seconds that its encoder's queue had no
   room for or the conversion's decoder fell behind on, or an error from either) stops offering
@@ -994,6 +1033,36 @@ whose computer converts the layer for it, and the share stays as it is.
   twice as long each time up to eight minutes, and its viewers are covered elsewhere or the
   room falls back. One that broke while another of its page's conversions ran leaves the page
   converting one stream at most for a wait of its own that grows the same way.
+- **When a converter goes away for a moment** (`SPARE_MS`, `spares` and `waiting` in
+  `cover.js`). A viewer that had a converter's stream and lost it (its converter dropped to the
+  relay for a few seconds, or it did, or a rescue took it off a converter that stayed weak) is
+  no reason to turn the room to H.264 at once. It waits on the world layer as the sharer's own
+  direct viewer, and the room keeps its codec, for up to `SPARE_MS` (20 seconds) after the
+  sharer's page last saw it converted for, while a converter the room had in that time may
+  still come back. `SPARE_MS` is one visit to the relay and back: `return.js`'s first wait (10
+  seconds), the probe, a second of reports, the cover move, and a conversion's start (2
+  seconds), with a few seconds to spare. The sharer's page keeps when each viewer that does not
+  take the codec last had it from a converter (`coverSeen`) and when each viewer last could
+  convert (`ableSeen`). A converter is waited for while it is still in the room (`link.here`,
+  the members present as the page's room knows them: `here` in `room.js`, passed through the
+  tick) and its reports do not say it no longer converts; one only reached late still counts,
+  and so does a report under `SETTLE_MS` old, since a converter coming back from the relay
+  reports first through its return's probe, which offers nothing until it becomes the watch.
+  Three cases are not waited for: a converter that left the room, one whose bandwidth saver
+  went on, and one whose GPU gave up; nor is a viewer that never had a converter (a newcomer
+  to a room whose converter is away). The waiting viewer must be the sharer's own direct
+  viewer, where `refuses` gives it the world layer while `absorb` holds; under a forwarder it
+  would be sent a stream it cannot play. So `route` gives it any seat up to `MAX_DIRECT` that
+  the sharer's upload holds one more world layer on, a rescue off a converter offers it the
+  sharer's seat (`invite`, ranked first among the places `veto` refuses), `veto` keeps a
+  planned move from putting it under a source whose stream it cannot take, and those that
+  wait (`link.sparing`, `room.waiting`) are no surplus for the seat rules or a surplus move,
+  nor a reason for a viewer coming back from the relay to wait: that viewer may be the
+  converter. A viewer on the relay holds its own request for a plain codec for the same time
+  (`link.spared`, from the `Watcher`'s `coveredAt`, which outlives the link), since the relay
+  would pass it straight to the sharer's worker; a direct channel's request goes as ever, and
+  the sharer's page answers it. When the time is up the request goes through and the room is
+  in H.264, as before. A page from before this change asks at once, as it always did.
 - **A share that changes codec by itself.** A share in HEVC plans H.264 while its picture is
   text. Converters then make nothing and pass requests on, and the sharer's page goes on
   reading the room as covered for a minute (`KEEP_MS`, `strongOf`) without telling the worker
@@ -1004,7 +1073,11 @@ whose computer converts the layer for it, and the share stays as it is.
   "AV1": `lowered`'s `what: 'converted'`, with the share's codec and the one it gets), and its
   note says another viewer's computer is converting the stream for it and that everyone else
   still gets the share's codec; where its computer fell behind, the note has the usual "Try
-  again now". A converter is shown nothing. The bandwidth saver's line in Settings says it
+  again now". A viewer that waits for a converter (`lowered`'s `cause: 'waiting'`) is shown
+  "720p" (the small picture's height), and its note says: "The computer that was converting
+  {name}'s stream for this browser has stopped for a moment, so it is showing at 720p. A
+  higher quality will come back by itself within a few seconds." The sharer is shown nothing
+  for it: the share has not changed. A converter is shown nothing. The bandwidth saver's line in Settings says it
   also keeps the computer from converting.
 
 Measured on an RTX 5070 Ti (Chrome 159, eight-second runs of a game-like scene, the share
@@ -1746,7 +1819,7 @@ project, so not linked here). None of the game's UI came across.
   throwing, the slowest inputs timed, the words a preview shows, and Enter inside an open
   code block), what the Chat section makes of a
   message (name lines, the time's words, the preview's cut, and the unread count), the one connection two members share played the same
-  way over a stand-in for WebRTC, the page's one upload measure, weak viewers and the
+  way over a stand-in for WebRTC (and whether a page reaches anyone without a relay), the page's one upload measure, weak viewers and the
   moves that rescue theirs, the cryptography, generated passwords, the grid, quality
   stepping and what made it step, the ladder's AV1 and HEVC plans, codec families and their
   names, and what each layer is counted as
@@ -1756,7 +1829,8 @@ project, so not linked here). None of the game's UI came across.
   of focus (once, no higher than the form it left, and not a form proven too much unless it
   has since held), a page that is not attended never beginning to ask for H.264 (resting
   on the world layer instead, with the H.264 form a proven step needs as its return form,
-  climbing from there straight to AV1, and naming no form to a forwarder), the grace after a return (and nothing for a watch lowered for its browser),
+  climbing from there straight to AV1, and naming no form to a forwarder), a page hidden for
+  `AWAY_MS` asking only for its viewers and naming nothing, the grace after a return (and nothing for a watch lowered for its browser),
   the world layer's bits, codecs, and box, when a full layer repeats it, the floor quality
   stepping stops at, the watched clock a failed retry is measured on, "Try again
   now" taking a watch to its top form, what the viewer's badge says of each (`lowered`), the requests a watch makes and the ones a
@@ -1775,18 +1849,34 @@ project, so not linked here). None of the game's UI came across.
   viewers left without a picture (ten viewers of two kinds settling with no move, the fallback
   with no converter and the way back, a converter leaving, a viewer that left its converter
   asking before the reports say so, HEVC and H.264 viewers of one AV1
-  share, an HEVC share's text phase). `seats.test.mjs` plays the [seats](#the-engine-webjsengine)
+  share, an HEVC share's text phase, and a viewer whose converter goes away for a moment
+  waiting at the sharer for `SPARE_MS` and no longer: a converter or its viewer on the relay,
+  a converter late by its own measure, one that left or gave up, all with the sharer within
+  `MAX_DIRECT`; and a viewer whose page is away giving the room its codec back from a seat,
+  under another viewer and on the relay, costing its converter nothing, and going on serving
+  as a forwarder or a converter). A viewer is away while a test says so (`away`), and its
+  report keeps `OWN_FULL`. Its viewers on the relay ask the worker for a plain codec themselves, unless
+  they hold that request (`held`); a converter late by its own measure (`lateOwn`) offers as
+  the real `offers` answers for one, so it stops in the tick it turns late unless it converts;
+  and a viewer coming back from the relay is its return's probe for its first second
+  (`returns`). `seats.test.mjs` plays the [seats](#the-engine-webjsengine)
   through the same simulator, whose viewers can also be late (`weakUntil`), have no room
   (`noRoom`), come back from the relay (`returns`) and be sent there by the sharer: savers
   that asked first giving up their seats to viewers that forward, the swap seat and its bounce,
   a freed seat filled from below and never on a crept measure, a weak seat-holder making way
   only for a forwarder, a late viewer's one move, which is undone only where the tree gets
   shallower or the room has needed more delay since (`needing` plays the needs), a saver kept to its layer's
-  branch, and codecs kept through all of it; with unit tests of `swaps` and `route`.
+  branch, and codecs kept through all of it; and viewers reached only through TURN (`turn`,
+  `room.sharerTurn`, with the streams that cross the server counted by `crossing`): one that
+  joined first giving up its seat, newcomers going under viewers that cost nothing, rooms where
+  the sharer cannot tell planned as before, nobody left on the relay while a costly forwarder
+  has room, and a costly forwarder's viewers staying; with unit tests of `swaps` and `route`.
+  `turned.test.mjs` tests which reports the sharer keeps without `TAKES` (`heard`) and the
+  `TURNED` bit a watch sends.
   `moves.test.mjs` lays rooms out by hand (`layout`) for the calm moves: a lift made only where
   the deepest level can empty, its places dealt so every deepest viewer has one, and a viewer
   not put back where a planned move took it from by a peak move, a lift, or a late cover
-  move. The watch's side (what it takes at each form, a converted layer it falls behind on, the
+  move, and a rescue that offers a covered viewer the sharer's seat. The watch's side (what it takes at each form, a converted layer it falls behind on, the
   badge's facts, a long decoder queue the page's own
   pictures explain, a converter that stopped) is in `slow-decode.test.mjs`. The browser tests
   have no GPU, so `pooled` in `helpers.cjs` gives a page a GPU's way with decoded pictures (a
@@ -1872,7 +1962,7 @@ project, so not linked here). None of the game's UI came across.
   screen sending half as much in AV1 as in H.264 and switching both ways while shared, a page
   of text hinted as text and then as motion once it turns busy, a viewer that cannot decode
   AV1 (on the relay and direct) turning the share to H.264 for everyone while it watches large
-  and back to AV1 after, a viewer that cannot keep up stepping to H.264, to half the frame rate
+  and back to AV1 after, and back to AV1 while its page is hidden and to H.264 once it shows, a viewer that cannot keep up stepping to H.264, to half the frame rate
   and to 720p (at a 720p60 choice) with a notice for each it should hear and its badge on the sharer's tile and its
   chip in her people row saying each with the same note (on the H.264 viewer only, never the
   sharer or another viewer), the sharer's own tile badge and people chip naming that viewer as
@@ -1906,7 +1996,9 @@ project, so not linked here). None of the game's UI came across.
   AV1 and gets H.264 that another viewer's page converts for it (in software there, by the
   seam below) while the share stays AV1 and the sharer's badge names nobody; the converter
   turns the bandwidth saver on and the whole room falls back to H.264 with the viewer named;
-  off again, AV1 and the conversion return.
+  off again, AV1 and the conversion return. In another, the converter drops to the relay: the
+  viewer waits at the sharer on the world layer with the waiting note, the share stays AV1
+  throughout, and the converter's return brings the conversion back.
 
 The tree's reactions to a weak uplink, a slow viewer or a lost route are tested with
 stand-ins for the channels and the clock, and the browser tests run on one machine where
@@ -1917,8 +2009,11 @@ Globals that exist only for those tests include `__hywtTest` (the page exposes i
 exercises forwarding), `__hywtMediaNoRoute` (members this page's connections find no
 route to), `__hywtMediaTurnOnly` (members reached only through the TURN servers it
 names), and `__hywtMediaConvert` (`true` lets a page convert with the browser's software
-coders, since the test machine has no GPU; `false` keeps it from ever offering). `turn.test.cjs` uses the last with a real coturn on the same machine. Both TURN tests run the
-coturn release the virtual machine runs, not Ubuntu's package (`turnServer` in `helpers.cjs`:
+coders, since the test machine has no GPU; `false` keeps it from ever offering).
+`turn.test.cjs` uses `__hywtMediaTurnOnly` with a real coturn on the same machine: a watch
+through it is marked relayed, and a viewer reached only through it passes the stream to nobody
+while the fourth viewer goes under the second or third. Both TURN tests run the coturn release
+the virtual machine runs, not Ubuntu's package (`turnServer` in `helpers.cjs`:
 `HYWT_TURNSERVER`, or `turnserver` on the PATH, built by
 `bash infra/azure-vm/host/setup.sh turn-build <folder>`), and are skipped without it.
 

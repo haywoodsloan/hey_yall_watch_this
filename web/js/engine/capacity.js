@@ -262,12 +262,15 @@ export const overloadMove = (room, fit) => {
 	}
 	return best;
 };
-// How many of the sharer's direct viewers are still on their way off: moved in the last
-// MOVE_GAP_MS.
-export const leaving = ({link, moved, now}) => {
+// How many of the sharer's direct viewers are still on their way off (moved in the last
+// MOVE_GAP_MS), or wait on the world layer for a converter (`waiting`, cover.js's SPARE_MS): no
+// surplus either way, so neither the seat rules nor a surplus move takes a waiting viewer off.
+export const leaving = ({link, moved, now, waiting}) => {
 	let count = 0;
 	for (const id of link.peers.keys()) {
-		if (moved.has(id) && now - moved.get(id) < MOVE_GAP_MS) count++;
+		if ((moved.has(id) && now - moved.get(id) < MOVE_GAP_MS) || (waiting && waiting.has(id))) {
+			count++;
+		}
 	}
 	return count;
 };

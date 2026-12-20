@@ -3,7 +3,7 @@
 
 import {entryUpload, holds, rated, sharerBits, uploadFor} from './capacity.js';
 import {STRONG_CODECS} from './codecs.js';
-import {coverJoin, model, shareOf, strongPlan} from './cover.js';
+import {coverJoin, model, shareOf, spares, strongPlan} from './cover.js';
 import {
 	CONNECT_MS, FAN_OUT, MAX_DEPTH, MAX_VIA, OWN_FULL, REJOIN_MS, SIGNALS, SLOW_MS, STAY_MS, TAKES,
 	WAIT_MS, WEAK, claim, layerBits, maxDirect, pendingAt, serving, sharerFanOut, survey, weak,
@@ -51,7 +51,10 @@ export const joinTakes = (link, from) => {
 // through a direct viewer the sharer turns away), and, after the layer, one that is no
 // converter before one that is (`kept`), so a converter's places stay free for the viewers
 // that need them.
-export const forwarders = (link, from, spare) => {
+// With `last`, the forwarders named are the costly ones instead (direct.js's `heard`: reached
+// through the TURN server, kept without TAKES), with room: `route`'s last resort before the
+// relay, ranked and claimed the same way, and never a place that covers by converting.
+export const forwarders = (link, from, spare, last = false) => {
 	const now = performance.now();
 	if (!link.named) {
 		link.named = new Map();
@@ -59,7 +62,7 @@ export const forwarders = (link, from, spare) => {
 	}
 	const view = coverView(link, now), takes = joinTakes(link, from);
 	const plain = !!view && !(takes & view.share.codec);
-	const cover = plain ? coverJoin(view, from, takes) : 0;
+	const cover = plain && !last ? coverJoin(view, from, takes) : 0;
 	const depth = new Map(), blocked = new Set(), mine = new Set(), found = [];
 	const parents = new Map();
 	for (const peer of serving(link)) {
@@ -87,7 +90,8 @@ export const forwarders = (link, from, spare) => {
 				blocked.add(id);
 				continue;
 			}
-			if (level >= MAX_DEPTH || !(flags & TAKES)) continue;
+			const open = last ? !!peer.costly && peer.costly.has(id) : !!(flags & TAKES);
+			if (level >= MAX_DEPTH || !open) continue;
 			const named = link.named.get(id), load = children + pendingAt(link, id, now, parents);
 			const seen = view && !plain ? view.nodes.get(id) : null;
 			found.push({id, level, load, full: load >= FAN_OUT ? 1 : 0, told,
@@ -104,8 +108,8 @@ export const forwarders = (link, from, spare) => {
 		entry.share = (entry.load + 1) / rated(entry.up);
 		entry.fits = holds(entry.up, (entry.load + 1) * bits[Math.max(entry.branch, layer)]);
 	}
-	const ranked = spare ? found.filter((entry) => entry.told && !entry.full && entry.fits
-		&& entry.levels <= MAX_DEPTH) : found;
+	const ranked = spare || last ? found.filter((entry) => !entry.full && (!spare
+		|| (entry.told && entry.fits && entry.levels <= MAX_DEPTH))) : found;
 	ranked.sort((one, other) => one.full - other.full || one.away - other.away
 		|| one.levels - other.levels || one.other - other.other || one.kept - other.kept
 		|| one.level - other.level || one.share - other.share || one.order - other.order);
@@ -157,35 +161,59 @@ export const soon = (link, from) => {
 // swap seat, which the idle seat-holders then move under). A `blind` viewer, one whose
 // connection to the sharer cannot be made, goes to forwarders alone: any of them, or coming
 // back only one with room, and it waits for that; it is never given the swap seat.
+// Before each answer of the relay, or of a wait for a viewer coming back, a costly forwarder
+// with room is tried (`forwarders` with `last`): a stream through it crosses the server as the
+// relay's would, but the viewer is in the tree. So the order is a forwarder that costs nothing,
+// a wait for one, the sharer's own spare seat, the swap seat, a costly forwarder, the relay.
+// A viewer that does not take the share's strong codec, had a converter's stream within
+// SPARE_MS (cover.js's `spares`), and has no place that covers it now waits for one as the
+// sharer's own direct viewer, on the world layer, on any seat up to MAX_DIRECT the sharer's
+// upload holds one more world layer on: under a forwarder it would be sent a stream it cannot
+// play. Those that wait so (`link.sparing`, from direct.js's `balance`) are no surplus that keeps
+// a viewer coming back waiting: that viewer may be the converter they wait for.
 // Returns 'direct', the `via` list, 'wait' or 'relay'.
 export const route = (link, from, waited, back, blind) => {
 	const bits = layerBits(link), now = performance.now();
 	const spare = link.peers.size < maxDirect(link)
 		&& holds(uploadFor(link), sharerBits(link, bits) + bits[0]);
 	const held = link.waiting ? link.waiting.size : 0;
+	// Called only once the earlier answers failed: it claims a place, so at most once an ask.
+	const costly = () => forwarders(link, from, true, true);
 	if (blind) {
 		const named = forwarders(link, from, back);
 		if (named.length) return named;
-		return back && held < SIGNALS ? 'wait' : 'relay';
+		const last = costly();
+		return last.length ? last : back && held < SIGNALS ? 'wait' : 'relay';
 	}
 	// The swap seat (seats.js's `swaps`) is taken wherever the viewer would otherwise wait or go
 	// to the relay for want of a seat.
 	const swap = () => swaps(link, from, now);
-	if (back && link.peers.size > sharerFanOut(link)) {
-		return swap() ? 'direct' : held < SIGNALS ? 'wait' : 'relay';
+	let sparing = 0;
+	for (const id of link.sparing || []) if (link.peers.has(id)) sparing++;
+	if (back && link.peers.size - sparing > sharerFanOut(link)) {
+		if (swap()) return 'direct';
+		const last = costly();
+		return last.length ? last : held < SIGNALS ? 'wait' : 'relay';
 	}
 	// A viewer that does not take the share's strong codec goes where a converter covers it,
 	// ahead of a slot of the sharer's own, which would send it the layer as sent.
 	const view = coverView(link, now), takes = joinTakes(link, from);
 	const covered = !!view && !(takes & view.share.codec) && !!coverJoin(view, from, takes);
-	if (spare && link.peers.size < sharerFanOut(link) && !covered) return 'direct';
+	const waits = !!view && !(takes & view.share.codec) && !covered && spares(link, from, now);
+	if (spare && (link.peers.size < sharerFanOut(link) || waits) && !covered) return 'direct';
 	const via = forwarders(link, from, spare || back);
 	if (via.length) return via;
-	if (back) return swap() ? 'direct' : held < SIGNALS ? 'wait' : 'relay';
+	if (back) {
+		if (swap()) return 'direct';
+		const last = costly();
+		return last.length ? last : held < SIGNALS ? 'wait' : 'relay';
+	}
 	const seen = link.known && link.known.get(from);
 	const bound = seen && now - seen < STAY_MS ? REJOIN_MS : WAIT_MS;
 	if (waited < bound && held < SIGNALS && soon(link, from)) {
 		return 'wait';
 	}
-	return spare || swap() ? 'direct' : 'relay';
+	if (spare || swap()) return 'direct';
+	const last = costly();
+	return last.length ? last : 'relay';
 };
