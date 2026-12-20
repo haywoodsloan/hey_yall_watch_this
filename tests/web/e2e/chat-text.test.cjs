@@ -238,6 +238,80 @@ scene('scrolled up to read, the list stays put and offers a way down to what is 
 	});
 });
 
+scene('Send is inside the box and never over the text, which runs the box\'s full width', async () => {
+	const ana = await visit();
+	await create(ana.page, 'Ana');
+	const {page} = ana;
+	await ready(page);
+	// The box and Send as they are laid out, in CSS pixels; `copy` is the height the page's
+	// own copy of the last line takes, which says how many lines it broke that line into.
+	const look = () => page.evaluate(() => {
+		const frame = document.getElementById('chat-box');
+		const box = document.getElementById('chat-input');
+		const send = document.getElementById('chat-send').getBoundingClientRect();
+		const text = box.getBoundingClientRect();
+		const edges = frame.getBoundingClientRect();
+		return {below: frame.classList.contains('below'), frame: frame.offsetHeight,
+			box: box.offsetHeight, wide: box.clientWidth === frame.clientWidth,
+			scrolls: box.scrollHeight > box.clientHeight,
+			copy: frame.querySelector('.chat-mirror').scrollHeight,
+			inside: send.left > edges.left && send.right < edges.right && send.top > edges.top
+				&& send.bottom < edges.bottom,
+			// How far Send's top is above the bottom of the last line the box shows.
+			over: text.bottom - parseFloat(getComputedStyle(box).paddingBottom) - send.top};
+	});
+	const empty = await look();
+	assert.ok(empty.inside && empty.wide && !empty.below, 'Send is in the box, which is the frame\'s width');
+	assert.equal(empty.frame, empty.box + 2, 'one line, and the frame\'s border');
+	await page.click('#chat-input');
+	// One line grows toward Send: the box stays one line, and before the words reach Send the
+	// frame is a line taller and Send is under them.
+	let reached = null;
+	const words = 'the quick brown fox jumps over the lazy dog and runs on and on';
+	for (const letter of words) {
+		await page.keyboard.type(letter);
+		const now = await look();
+		if (now.box > empty.box) break;
+		if (now.below) reached = reached || now;
+		else assert.equal(reached, null, 'once the line reaches Send it stays under until the line breaks');
+	}
+	assert.ok(reached, 'the line reached Send before it broke');
+	assert.equal(reached.frame, empty.frame + 20, 'a line taller');
+	assert.ok(reached.over <= 4, 'Send is under the line');
+	// The line broke: two lines the box's full width, the short last one with Send beside it.
+	const two = await look();
+	assert.equal(two.box, empty.box + 20);
+	assert.ok(two.wide && two.inside && !two.below);
+	assert.equal(two.frame, two.box + 2, 'no line for Send alone');
+	assert.equal(two.copy, two.box, 'the page\'s copy of the line breaks where the box does');
+	// A word with no spaces breaks in the copy where it breaks in the box.
+	await page.fill('#chat-input', 'https://example.com/a/long/address/with-no-spaces/in-it/that-breaks/index.html');
+	const word = await look();
+	assert.equal(word.copy, word.box);
+	// Past five lines the box scrolls, and Send keeps a line of its own whatever line is lowest.
+	await page.fill('#chat-input', ['one', 'two', 'three', 'four', 'five', 'six', 'seven'].join('\n'));
+	for (const top of [1e6, 0, 30]) {
+		await page.evaluate((to) => { document.getElementById('chat-input').scrollTop = to; }, top);
+		const long = await look();
+		assert.ok(long.scrolls && long.below && long.inside);
+		assert.equal(long.frame, long.box + 22);
+		assert.ok(long.over <= 4, 'Send is under the lowest line shown');
+	}
+	// A press on the line Send has to itself is a press on the box.
+	await page.evaluate(() => document.activeElement.blur());
+	const frame = await page.locator('#chat-box').boundingBox();
+	await page.mouse.click(frame.x + 40, frame.y + frame.height - 8);
+	assert.equal(await page.evaluate(() => document.activeElement.id), 'chat-input');
+	// Tab goes from the box to Send.
+	await page.keyboard.press('Tab');
+	assert.equal(await page.evaluate(() => document.activeElement.id), 'chat-send');
+	// Emptied, the box is one line again with Send beside it.
+	await page.fill('#chat-input', '');
+	const again = await look();
+	assert.ok(again.inside && !again.below);
+	assert.deepEqual([again.box, again.frame], [empty.box, empty.frame]);
+});
+
 scene('in full screen a message shows as a toast, and the panel stays out while writing', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');

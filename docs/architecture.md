@@ -1405,8 +1405,14 @@ covers the stage as before, and in full screen the floating panel holds both
 - **Writing.** The box at the bottom says "Message the room". Enter sends, Shift+Enter makes a
   new line (and Enter during an input method's composition belongs to the composition), and
   the box grows to five lines, then scrolls. Inside a code block that is still open (a fence
-  before the caret with no closing one), Enter adds a line instead. Send beside it sends too,
-  and the focus stays in the box. A message holds 1000 characters, and the box never cuts what
+  before the caret with no closing one), Enter adds a line instead. Send sends too, and the
+  focus stays in the box. Send is inside the box, at its bottom right, so the box is as wide
+  as the panel allows and every line of the text runs its full width. Send never covers a
+  word: it stands beside the last line while that line ends short of it, and when the last
+  line reaches it, or the text is past five lines and scrolls, the box is one line taller and
+  Send has that line to itself (`fit` and `reaches` in `ui/chat-view.js`; a textarea does not
+  tell where its last line ends, so the page lays that line out again, out of sight, at the
+  box's width). The box grows upward, so Send stays where it is on the screen. A message holds 1000 characters, and the box never cuts what
   is pasted into it (it takes up to 20,000 UTF-16 units, only as a sanity bound): past 900
   characters a count shows under it, `940 / 1,000`, and past 1,000 the count is in the error
   colour, the box is `aria-invalid`, and Send and Enter do nothing (`send` answers `'long'`). While the page reconnects or does not hold the room's

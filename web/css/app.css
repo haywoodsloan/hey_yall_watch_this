@@ -732,42 +732,75 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 /* Down to the newest message, while the list is scrolled up to read. */
 .chip.chat-new { left: 50%; bottom: 8px; transform: translateX(-50%); }
-/* The box: the site's field, a little tighter, with Send beside it at its height. */
-.chat-form {
-	display: flex;
-	align-items: flex-end;
-	gap: 8px;
-	padding: 8px 16px 16px;
-}
-.chat-input {
-	flex: 1;
-	min-width: 0;
-	height: auto;
+/* The box: the site's field, a little tighter, as wide as the panel allows, with Send inside
+   it at the bottom right. Every line of the text runs the box's full width. Send stands
+   beside the last line while that line ends short of it; when the last line reaches it, or
+   the text is longer than the box shows and scrolls, the box is one line taller (`below`,
+   from `fit` in chat-view.js) and Send has that line to itself, so it never covers a word.
+   The frame draws the border; the textarea inside it has none. */
+.chat-form { padding: 8px 16px 16px; }
+.chat-box {
+	position: relative;
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
 	background: var(--bg);
-	color: var(--text);
+	cursor: text;
+}
+.chat-box:has(.chat-input:focus) { border-color: var(--accent); }
+.chat-box.below { padding-bottom: 20px; }
+.chat-input, .chat-mirror {
+	width: 100%;
+	border: 0;
 	font: inherit;
 	font-size: 14px;
 	line-height: 20px;
 	padding: 8px 12px;
+	tab-size: 4;
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+}
+.chat-input {
+	display: block;
+	height: auto;
+	margin: 0;
+	border-radius: calc(var(--radius) - 1px);
+	background: transparent;
+	color: var(--text);
 	resize: none;
 	overflow-y: hidden;
-	tab-size: 4;
 }
 .chat-input::placeholder { color: #5f6878; }
-.chat-input:focus { outline: none; border-color: var(--accent); }
+.chat-input:focus { outline: none; }
 .chat-input:disabled { opacity: .6; }
+/* The last line of the text again, out of sight, with a mark after it: where that line ends
+   is something a textarea does not tell. */
+.chat-mirror {
+	position: absolute;
+	top: 0;
+	left: 0;
+	height: 0;
+	overflow: hidden;
+	visibility: hidden;
+	pointer-events: none;
+}
 .people .icon-button.chat-send {
-	width: 38px;
-	height: 38px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--raised);
+	position: absolute;
+	right: 6px;
+	bottom: 6px;
+	width: 24px;
+	height: 24px;
+	border-radius: 6px;
 	color: var(--accent);
 }
+/* A press a little outside the button still lands on it, out to the box's corner. */
+.chat-send::after {
+	content: '';
+	position: absolute;
+	inset: -2px -6px -6px -4px;
+}
 .people .icon-button.chat-send:hover { background: var(--hover); color: var(--accent-strong); }
-.people .icon-button.chat-send:disabled { opacity: .45; cursor: default; background: var(--raised); color: var(--muted); }
+.people .icon-button.chat-send:disabled { opacity: .45; cursor: default; background: transparent; color: var(--muted); }
+.chat-send:focus-visible { outline-offset: 0; }
 .chat-error { padding: 0 16px 14px; margin-top: -8px; font-size: 13px; }
 /* How long the text in the box is, once it nears the most a message holds; past it, in the
    error colour. */

@@ -13,6 +13,11 @@
 // nothing, rather than cutting what was pasted. Enter sends, except inside a code block that is
 // still open, where it adds a line.
 //
+// Send is inside the box, at its bottom right, and never over a word: every line runs the
+// box's full width, Send stands beside the last line while that line ends short of it, and
+// when the last line reaches it, or the text scrolls, the box is one line taller and Send has
+// that line to itself (`fit`).
+//
 // The room's view redraws several times a second, so `render` does nothing while the list's
 // version, whether a message can be sent, and whether the chat is on screen are as they were,
 // and only appends when all that changed is that messages arrived.
@@ -30,6 +35,9 @@ export const PREVIEW_LENGTH = 120;
 export const COUNT_FROM = 900;
 // The most lines the box grows to before it scrolls.
 const BOX_LINES = 5;
+// How near Send the end of the last line may come, in CSS pixels, before Send takes a line of
+// its own: room for the caret.
+const SEND_GAP = 6;
 // How near the end, in CSS pixels, the list counts as at the newest message.
 const NEAR_END = 16;
 const PLACEHOLDER = 'Message the room', CONNECTING = 'Connecting…';
@@ -120,6 +128,14 @@ export class ChatView {
 		this.list = $('chat-list');
 		this.input = $('chat-input');
 		this.send = $('chat-send');
+		// The frame around the box and Send, and the last line of the box's text again, out of
+		// sight, with a mark where it ends (`reaches`).
+		this.frame = $('chat-box');
+		this.last = document.createTextNode('');
+		this.mark = el('span', {text: '\u200b'});
+		this.frame.append(el('div', {className: 'chat-mirror', 'aria-hidden': 'true'},
+			this.last, this.mark));
+		this.frameWidth = 0;
 		this.error = $('chat-error');
 		this.counter = $('chat-count');
 		this.newer = $('chat-new');
@@ -163,6 +179,20 @@ export class ChatView {
 		});
 		// A press on Send leaves the focus in the box, where the next message is written.
 		this.send.addEventListener('mousedown', (event) => event.preventDefault());
+		// A press on the frame, such as on the line Send has to itself, is a press on the box.
+		this.frame.addEventListener('mousedown', (event) => {
+			if (event.target !== this.frame) return;
+			event.preventDefault();
+			this.input.focus();
+		});
+		// A box of another width (the panel in full screen, a narrow window) breaks its lines
+		// elsewhere.
+		new ResizeObserver(() => {
+			const width = this.frame.clientWidth;
+			if (width === this.frameWidth) return;
+			this.frameWidth = width;
+			this.fit();
+		}).observe(this.frame);
 		this.list.addEventListener('scroll', () => {
 			this.stuck = this.atEnd();
 			// What is scrolled past fades under the heading rather than being cut by it.
@@ -380,13 +410,16 @@ export class ChatView {
 		this.list.scrollTop = this.list.scrollHeight;
 	}
 
-	// The box grows with what is in it, up to BOX_LINES lines, then scrolls.
+	// The box grows with what is in it, up to BOX_LINES lines, then scrolls. Send has a line of
+	// its own under the text (`below`) when the last line reaches it, and while the text
+	// scrolls, where it would otherwise cover whichever line is lowest.
 	fit() {
-		const box = this.input;
+		const box = this.input, frame = this.frame;
 		// Out of sight it has no size to measure, and one line is what it shows next.
 		if (!box.offsetParent || !box.value) {
 			box.style.height = '';
 			box.style.overflowY = '';
+			frame.classList.remove('below');
 			return;
 		}
 		if (!this.boxMost) {
@@ -398,7 +431,19 @@ export class ChatView {
 		}
 		box.style.height = 'auto';
 		const wanted = box.scrollHeight + this.boxEdges;
+		const scrolls = wanted > this.boxMost;
 		box.style.height = `${Math.min(wanted, this.boxMost)}px`;
-		box.style.overflowY = wanted > this.boxMost ? 'auto' : 'hidden';
+		box.style.overflowY = scrolls ? 'auto' : 'hidden';
+		frame.classList.toggle('below', scrolls || this.reaches());
+	}
+
+	// Whether the last line of the text in the box ends too near Send to leave it beside that
+	// line. A line breaks where it would in the box: only the text after the last line break
+	// is laid out, at the box's width, in its font.
+	reaches() {
+		const box = this.input, value = box.value;
+		this.mark.parentNode.style.width = `${box.clientWidth}px`;
+		this.last.data = value.slice(value.lastIndexOf('\n') + 1);
+		return this.mark.offsetLeft > this.send.offsetLeft - SEND_GAP;
 	}
 }
