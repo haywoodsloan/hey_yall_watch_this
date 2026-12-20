@@ -238,50 +238,59 @@ scene('scrolled up to read, the list stays put and offers a way down to what is 
 	});
 });
 
-scene('Send is inside the box and never over the text, which runs the box\'s full width', async () => {
+scene('Send is beside the last line, or small in the box\'s corner, and never over the text', async () => {
 	const ana = await visit();
 	await create(ana.page, 'Ana');
 	const {page} = ana;
+	// Send's shrink is a short transition: without it, what is measured is where it ends.
+	await page.emulateMedia({reducedMotion: 'reduce'});
 	await ready(page);
-	// The box and Send as they are laid out, in CSS pixels; `copy` is the height the page's
-	// own copy of the last line takes, which says how many lines it broke that line into.
+	// The box and Send's icon as they are laid out, in CSS pixels; `copy` is the height the
+	// page's own copy of the last line takes, which says how many lines it broke that line into.
 	const look = () => page.evaluate(() => {
 		const frame = document.getElementById('chat-box');
 		const box = document.getElementById('chat-input');
-		const send = document.getElementById('chat-send').getBoundingClientRect();
+		const icon = document.querySelector('#chat-send svg').getBoundingClientRect();
 		const text = box.getBoundingClientRect();
 		const edges = frame.getBoundingClientRect();
-		return {below: frame.classList.contains('below'), frame: frame.offsetHeight,
+		const style = getComputedStyle(box);
+		const bottom = text.bottom - parseFloat(style.paddingBottom);
+		return {tucked: frame.classList.contains('tucked'), frame: frame.offsetHeight,
 			box: box.offsetHeight, wide: box.clientWidth === frame.clientWidth,
 			scrolls: box.scrollHeight > box.clientHeight,
 			copy: frame.querySelector('.chat-mirror').scrollHeight,
-			inside: send.left > edges.left && send.right < edges.right && send.top > edges.top
-				&& send.bottom < edges.bottom,
-			// How far Send's top is above the bottom of the last line the box shows.
-			over: text.bottom - parseFloat(getComputedStyle(box).paddingBottom) - send.top};
+			inside: icon.left > edges.left && icon.right < edges.right && icon.top > edges.top
+				&& icon.bottom < edges.bottom,
+			// In the box's right margin, where no text reaches.
+			margin: icon.left >= text.right - parseFloat(style.paddingRight),
+			// Level with the last line the box shows (it is 20px tall), and with no other.
+			level: icon.top >= bottom - 20 && icon.bottom <= bottom + 1,
+			size: Math.round(icon.width)};
 	});
 	const empty = await look();
-	assert.ok(empty.inside && empty.wide && !empty.below, 'Send is in the box, which is the frame\'s width');
+	assert.ok(empty.inside && empty.wide && empty.level && !empty.tucked,
+		'Send is beside the line, in the box, which is the frame\'s width');
 	assert.equal(empty.frame, empty.box + 2, 'one line, and the frame\'s border');
+	const full = empty.size;
 	await page.click('#chat-input');
-	// One line grows toward Send: the box stays one line, and before the words reach Send the
-	// frame is a line taller and Send is under them.
+	// One line grows toward Send: once the words near its icon, Send shrinks into the corner,
+	// in the margin, and the box stays one line until the line breaks.
 	let reached = null;
 	const words = 'the quick brown fox jumps over the lazy dog and runs on and on';
 	for (const letter of words) {
 		await page.keyboard.type(letter);
 		const now = await look();
 		if (now.box > empty.box) break;
-		if (now.below) reached = reached || now;
-		else assert.equal(reached, null, 'once the line reaches Send it stays under until the line breaks');
+		assert.equal(now.frame, empty.frame, 'the box never grows for Send');
+		if (now.tucked) reached = reached || now;
+		else assert.equal(reached, null, 'once the line reaches Send it stays small until the line breaks');
 	}
 	assert.ok(reached, 'the line reached Send before it broke');
-	assert.equal(reached.frame, empty.frame + 20, 'a line taller');
-	assert.ok(reached.over <= 4, 'Send is under the line');
-	// The line broke: two lines the box's full width, the short last one with Send beside it.
+	assert.ok(reached.inside && reached.margin && reached.size < full, 'small, in the margin');
+	// The line broke: two lines the box's full width, Send full size beside the short last one.
 	const two = await look();
 	assert.equal(two.box, empty.box + 20);
-	assert.ok(two.wide && two.inside && !two.below);
+	assert.ok(two.wide && two.inside && two.level && !two.tucked && two.size === full);
 	assert.equal(two.frame, two.box + 2, 'no line for Send alone');
 	assert.equal(two.copy, two.box, 'the page\'s copy of the line breaks where the box does');
 	// A word with no spaces breaks in the copy where it breaks in the box.
@@ -289,31 +298,33 @@ scene('Send is inside the box and never over the text, which runs the box\'s ful
 	const word = await look();
 	assert.equal(word.copy, word.box);
 	// Spaces typed at a line's end stay on that line in the box, past its edge, with the caret
-	// after them: Send goes under the line once they near it, and stays there while they run
-	// past the edge (laid out with a mark after them, that mark starts the next line).
+	// after them: Send shrinks once they near it, and stays small while they run past the edge
+	// (laid out with a mark after them, that mark starts the next line).
 	await page.fill('#chat-input', '');
 	await page.keyboard.type('hi');
-	let tallest = (await look()).frame;
 	for (let space = 0; space < 120; space++) {
 		await page.keyboard.type(' ');
 		const now = await look();
-		assert.ok(now.frame >= tallest, `typing a space never makes the box shorter (${space + 1})`);
-		tallest = now.frame;
+		assert.equal(now.frame, empty.frame, `a space never changes the box's height (${space + 1})`);
 	}
 	const spaced = await look();
-	assert.ok(spaced.below && spaced.box === empty.box, 'one line of words and spaces, Send under it');
-	// Typing on never makes the box shorter, whichever word or space lands at a line's end.
+	assert.ok(spaced.tucked && spaced.margin, 'one line of words and spaces, Send small');
+	// Whichever word or space lands at a line's end, the box is only as tall as its text, and
+	// Send is either full size level with the last line or small in the margin.
 	await page.fill('#chat-input', '');
-	tallest = (await look()).frame;
+	let tallest = (await look()).frame;
 	for (const letter of 'It looks smooth here, no lag at all on my side and the twelve thirteen '
 		+ 'fourteen fifteen sixteen numbers came through') {
 		await page.keyboard.type(letter);
 		const now = await look();
 		if (now.scrolls) break;
 		assert.ok(now.frame >= tallest, `the box never gets shorter while typing (${letter})`);
+		assert.equal(now.frame, now.box + 2, 'the box is only as tall as its text');
+		assert.ok(now.tucked ? now.margin : now.level && now.size === full, 'Send is clear of the text');
 		tallest = now.frame;
 	}
-	// Past five lines the box scrolls, and Send keeps a line of its own whatever line is lowest.
+	// Past five lines the box scrolls. At the end, Send stands full size beside the last line;
+	// scrolled up from it, Send is small in the corner, so no line scrolling past runs under it.
 	// The box's own scroll bar is hidden; a slim thumb above Send shows where the text is.
 	// A scroll's event comes with the next frame, so the thumb is read after it.
 	const thumb = () => page.evaluate(async () => {
@@ -327,16 +338,18 @@ scene('Send is inside the box and never over the text, which runs the box\'s ful
 			inside: at.top > edges.top && at.right < edges.right,
 			bar: box.offsetWidth - box.clientWidth};
 	});
+	await page.fill('#chat-input', 'short');
 	assert.equal((await thumb()).shown, false, 'no thumb while nothing scrolls');
 	await page.fill('#chat-input', ['one', 'two', 'three', 'four', 'five', 'six', 'seven'].join('\n'));
 	const places = [];
 	for (const top of [1e6, 0, 30]) {
 		await page.evaluate((to) => { document.getElementById('chat-input').scrollTop = to; }, top);
-		const long = await look();
-		assert.ok(long.scrolls && long.below && long.inside);
-		assert.equal(long.frame, long.box + 22);
-		assert.ok(long.over <= 4, 'Send is under the lowest line shown');
 		const bar = await thumb();
+		const long = await look();
+		assert.ok(long.scrolls && long.inside);
+		assert.equal(long.frame, long.box + 2, 'no line for Send alone');
+		if (top > 30) assert.ok(!long.tucked && long.level, 'at the end, Send is beside the last line');
+		else assert.ok(long.tucked && long.margin, `scrolled up, Send is small in the margin ${JSON.stringify(long)} ${await page.evaluate(() => [document.getElementById('chat-input').scrollTop, document.getElementById('chat-box').className])}`);
 		assert.ok(bar.shown && bar.above && bar.inside, 'the thumb is in the box, above Send');
 		assert.equal(bar.bar, 0, 'no scroll bar of the box\'s own');
 		places.push(bar.top);
@@ -344,26 +357,29 @@ scene('Send is inside the box and never over the text, which runs the box\'s ful
 	assert.ok(places[1] < places[2] && places[2] < places[0], 'the thumb follows the scroll');
 	// Dragging the thumb scrolls the text and leaves the focus in the box.
 	await page.click('#chat-input');
+	await page.evaluate(() => { document.getElementById('chat-input').scrollTop = 0; });
+	await thumb();
 	const held = await page.locator('.chat-thumb').boundingBox();
 	await page.mouse.move(held.x + held.width / 2, held.y + 4);
 	await page.mouse.down();
 	await page.mouse.move(held.x + held.width / 2, held.y + 24, {steps: 4});
 	await page.mouse.up();
-	assert.ok(await page.evaluate(() => document.getElementById('chat-input').scrollTop) > 30,
+	assert.ok(await page.evaluate(() => document.getElementById('chat-input').scrollTop) > 10,
 		'dragged down, the text scrolled down');
 	assert.equal(await page.evaluate(() => document.activeElement.id), 'chat-input');
-	// A press on the line Send has to itself is a press on the box.
-	await page.evaluate(() => document.activeElement.blur());
-	const frame = await page.locator('#chat-box').boundingBox();
-	await page.mouse.click(frame.x + 40, frame.y + frame.height - 8);
-	assert.equal(await page.evaluate(() => document.activeElement.id), 'chat-input');
+	// Typing at the end shows the end again, with Send full size.
+	await page.keyboard.press('Control+End');
+	await page.keyboard.type('!');
+	await thumb();
+	const typed = await look();
+	assert.ok(!typed.tucked && typed.level, 'typing at the end brings Send back beside the last line');
 	// Tab goes from the box to Send.
 	await page.keyboard.press('Tab');
 	assert.equal(await page.evaluate(() => document.activeElement.id), 'chat-send');
 	// Emptied, the box is one line again with Send beside it.
 	await page.fill('#chat-input', '');
 	const again = await look();
-	assert.ok(again.inside && !again.below);
+	assert.ok(again.inside && !again.tucked && again.level);
 	assert.deepEqual([again.box, again.frame], [empty.box, empty.frame]);
 });
 

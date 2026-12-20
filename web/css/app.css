@@ -733,21 +733,17 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 /* Down to the newest message, while the list is scrolled up to read. */
 .chip.chat-new { left: 50%; bottom: 8px; transform: translateX(-50%); }
 /* The box: the site's field, a little tighter, as wide as the panel allows, with Send inside
-   it at the bottom right. Every line of the text runs the box's full width. Send stands
-   beside the last line while that line ends short of it; when the last line reaches it, or
-   the text is longer than the box shows and scrolls, the box is one line taller (`below`,
-   from `fit` in chat-view.js) and Send has that line to itself, so it never covers a word.
-   The frame draws the border; the textarea inside it has none. */
+   it at the bottom right (`.chat-send` below). Every line of the text runs the box's full
+   width, and the box is only as tall as its text. The frame draws the border; the textarea
+   inside it has none. */
 .chat-form { padding: 8px 16px 16px; }
 .chat-box {
 	position: relative;
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
 	background: var(--bg);
-	cursor: text;
 }
 .chat-box:has(.chat-input:focus) { border-color: var(--accent); }
-.chat-box.below { padding-bottom: 20px; }
 .chat-input, .chat-mirror {
 	width: 100%;
 	border: 0;
@@ -777,7 +773,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .chat-input:focus { outline: none; }
 .chat-input:disabled { opacity: .6; }
 /* Where the text is scrolled to, while it is longer than the box shows: a slim thumb in the
-   box's right margin, from under its rounded corner to just above Send (`place` in
+   box's right margin, from under its rounded corner to just above Send's full size (`place` in
    chat-view.js), which can be dragged. */
 .chat-thumb {
 	position: absolute;
@@ -814,20 +810,28 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	visibility: hidden;
 	pointer-events: none;
 }
+/* Send, beside the last line: its icon level with that line and 6px from the box's right
+   edge. The box never grows for it. Where the last line runs into the icon (with a 3px gap),
+   or while the text is scrolled up from its end, Send shrinks into the box's corner, inside
+   the margin no text reaches (`tucked`, from `place` in chat-view.js), so no line ever wraps
+   around it or runs under it. */
 .people .icon-button.chat-send {
 	position: absolute;
-	right: 6px;
+	right: 3px;
 	bottom: 6px;
 	width: 24px;
 	height: 24px;
 	border-radius: 6px;
 	color: var(--accent);
+	transform-origin: 100% 100%;
+	transition: transform .14s ease, background-color .14s ease;
 }
+.people .chat-box.tucked .icon-button.chat-send { transform: translate(2px, 2px) scale(.5); }
 /* A press a little outside the button still lands on it, out to the box's corner. */
 .chat-send::after {
 	content: '';
 	position: absolute;
-	inset: -2px -6px -6px -4px;
+	inset: -2px -3px -6px -4px;
 }
 .people .icon-button.chat-send:hover { background: var(--hover); color: var(--accent-strong); }
 .people .icon-button.chat-send:disabled { opacity: .45; cursor: default; background: transparent; color: var(--muted); }
