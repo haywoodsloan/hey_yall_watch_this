@@ -1461,19 +1461,27 @@ covers the stage as before, and in full screen the floating panel holds both
   the box grows to five lines, then scrolls. Inside a code block that is still open (a fence
   before the caret with no closing one), Enter adds a line instead. Send sends too, and the
   focus stays in the box. Send is inside the box, at its bottom right, so the box is as wide
-  as the panel allows and every line of the text runs its full width. Send never covers a
-  word: it stands beside the last line while that line ends short of it, and when the last
-  line reaches it, or the text is past five lines and scrolls, the box is one line taller and
-  Send has that line to itself (`fit` and `reaches` in `ui/chat-view.js`; a textarea does not
-  tell where its last line ends, so the page lays that line out again, out of sight, at the
-  box's exact width). Spaces typed at a line's end stay on that line in the box, past its
-  edge, with the caret after them, so they count as reaching Send once they near it or run
-  past the edge (a mark after them in the copy would start the next line, and the box would
-  drop back a line with its text under Send, as it did on Dec 20). The box grows upward, so
-  Send stays where it is on the screen. While the text scrolls, the box's own scroll bar is
-  hidden (it sat in the rounded corner and ran down beside Send): a slim thumb in the box's
-  right margin, from under the corner to just above Send, shows where the text is and can be
-  dragged (`place`), and lines fade at the box's top or bottom edge while there is more of the text past it. A message holds 1000 characters, and the box never cuts what
+  as the panel allows, every line of the text runs its full width, and the box is only ever as
+  tall as its text (Sloan, 2026-12-20: no spare line for Send). Send never covers a word: its
+  icon stands full size beside the last line, level with it, while that line ends at least
+  3px short of the icon's box; where the last line runs into it, and while the text scrolls
+  and is scrolled up from its end, Send shrinks to half size into the box's bottom right
+  corner, inside the 12px margin no text reaches (`tucked`, from `place` in
+  `ui/chat-view.js`; Sloan's idea for the scrolled-up case). So no line ever wraps around
+  Send or moves for it: a text line around a corner that follows the last line would have to
+  move words between lines as each one fills. Whether the last line reaches the icon comes
+  from `reaches`: a textarea does not tell where its last line ends, so the page lays that
+  line out again, out of sight, at the box's exact width. Spaces typed at a line's end stay
+  on that line in the box, past its edge, with the caret after them, so they count as
+  reaching the icon once they near it or run past the edge (a mark after them in the copy
+  would start the next line, as it did on Dec 20). While the caret is at the end of text
+  that scrolls, the end shows with the box's padding under the last line, where Send stands
+  beside it (`toCaret`: the browser brings the caret into view without the padding). The box
+  grows upward, so Send stays where it is on the screen. While the text scrolls, the box's
+  own scroll bar is hidden (it sat in the rounded corner and ran down beside Send): a slim
+  thumb in the box's right margin, from under the corner to just above Send, shows where the
+  text is and can be dragged (`place`), and lines fade at the box's top or bottom edge while
+  there is more of the text past it. A message holds 1000 characters, and the box never cuts what
   is pasted into it (it takes up to 20,000 UTF-16 units, only as a sanity bound): past 900
   characters a count shows under it, `940 / 1,000`, and past 1,000 the count is in the error
   colour, the box is `aria-invalid`, and Send and Enter do nothing (`send` answers `'long'`). While the page reconnects or does not hold the room's
