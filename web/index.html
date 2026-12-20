@@ -158,9 +158,13 @@
 					<button type="button" id="chat-new" class="chip attention chat-new" hidden>New messages</button>
 				</div>
 				<form id="chat-form" class="chat-form" novalidate autocomplete="off">
-					<!-- Send sits in the box's bottom corner; chat-view.js keeps the text clear of it. -->
-					<div id="chat-box" class="chat-box">
-						<textarea id="chat-input" class="chat-input" rows="1" maxlength="20000" placeholder="Message the room" aria-label="Message the room" aria-describedby="chat-count chat-error"></textarea>
+					<!-- Send sits in the box's bottom corner; chat-view.js wraps the text around it. The
+					     box is an editable element (ui/plain-box.js), switched on once connected. -->
+					<div id="chat-box" class="chat-box blank">
+						<div id="chat-scroll" class="chat-scroll">
+							<div id="chat-input" class="chat-input" role="textbox" aria-multiline="true" aria-label="Message the room" aria-placeholder="Connecting…" aria-disabled="true" aria-describedby="chat-count chat-error" spellcheck="true"></div>
+						</div>
+						<div id="chat-placeholder" class="chat-placeholder" aria-hidden="true">Connecting…</div>
 						<button type="submit" id="chat-send" class="icon-button chat-send" title="Send" aria-label="Send"><svg class="icon"><use href="#i-send"/></svg></button>
 					</div>
 				</form>

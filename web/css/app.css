@@ -734,8 +734,9 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .chip.chat-new { left: 50%; bottom: 8px; transform: translateX(-50%); }
 /* The box: the site's field, a little tighter, as wide as the panel allows, with Send inside
    it at the bottom right (`.chat-send` below). Every line of the text runs the box's full
-   width, and the box is only as tall as its text. The frame draws the border; the textarea
-   inside it has none. */
+   width but the last, which wraps around Send's icon, and the box is only as tall as its text.
+   The frame draws the border; inside it, `.chat-scroll` scrolls the editable text (`.chat-input`)
+   and the floats it wraps around (`fit` in chat-view.js). */
 .chat-form { padding: 8px 16px 16px; }
 .chat-box {
 	position: relative;
@@ -744,34 +745,46 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	background: var(--bg);
 }
 .chat-box:has(.chat-input:focus) { border-color: var(--accent); }
-.chat-input, .chat-mirror {
-	width: 100%;
-	border: 0;
-	font: inherit;
-	font-size: 14px;
-	line-height: 20px;
-	padding: 8px 12px;
-	tab-size: 4;
-	white-space: pre-wrap;
-	overflow-wrap: break-word;
-}
-.chat-input {
-	display: block;
-	height: auto;
-	margin: 0;
+.chat-scroll {
 	border-radius: calc(var(--radius) - 1px);
-	background: transparent;
-	color: var(--text);
-	resize: none;
 	overflow-y: hidden;
 	/* Its own scroll bar would sit in the corner and run down beside Send: `.chat-thumb`
 	   shows the scroll instead. */
 	scrollbar-width: none;
 }
-.chat-input::-webkit-scrollbar { display: none; }
-.chat-input::placeholder { color: #5f6878; }
-.chat-input:focus { outline: none; }
-.chat-input:disabled { opacity: .6; }
+.chat-scroll::-webkit-scrollbar { display: none; }
+/* The text, with its padding inside it, so a press anywhere in the box lands in it. A space
+   that does not fit at a line's end goes to the next line, as a letter would, rather than
+   hanging past the edge, where its caret would run into Send. */
+.chat-input {
+	min-height: 36px;
+	padding: 8px 12px;
+	font-size: 14px;
+	line-height: 20px;
+	tab-size: 4;
+	white-space: break-spaces;
+	overflow-wrap: break-word;
+	color: var(--text);
+	cursor: text;
+	outline: none;
+}
+.chat-input[aria-disabled='true'] { opacity: .6; cursor: default; }
+/* What the text wraps around: the first float has no width and only holds the second, as wide
+   as Send's icon and its gap, down beside the text's last lines (`fit` in chat-view.js). */
+.chat-float { float: right; clear: right; pointer-events: none; }
+.chat-float.lead { width: 0; }
+/* Shown while the box is empty, where its text starts. */
+.chat-placeholder {
+	position: absolute;
+	top: 9px;
+	left: 13px;
+	font-size: 14px;
+	line-height: 20px;
+	color: #5f6878;
+	pointer-events: none;
+}
+.chat-box:not(.blank) .chat-placeholder { display: none; }
+.chat-box:has(.chat-input[aria-disabled='true']) .chat-placeholder { opacity: .6; }
 /* Where the text is scrolled to, while it is longer than the box shows: a slim thumb in the
    box's right margin, from under its rounded corner to just above Send's full size (`place` in
    chat-view.js), which can be dragged. */
@@ -790,31 +803,20 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .chat-box.scrolls .chat-thumb { display: block; }
 /* Lines scrolled past the box's top or bottom edge fade there, as the list's do, while there
    is more of the text that way (`place` in chat-view.js). */
-.chat-box.scrolls .chat-input {
+.chat-box.scrolls .chat-scroll {
 	--above: 0px;
 	--below: 0px;
 	mask-image: linear-gradient(transparent, #000 var(--above), #000 calc(100% - var(--below)),
 		transparent);
 }
-.chat-box.scrolls.more-above .chat-input { --above: 8px; }
-.chat-box.scrolls.more-below .chat-input { --below: 8px; }
+.chat-box.scrolls.more-above .chat-scroll { --above: 8px; }
+.chat-box.scrolls.more-below .chat-scroll { --below: 8px; }
 .chat-thumb:hover, .chat-thumb.held { background: var(--muted); }
-/* The last line of the text again, out of sight, with a mark after it: where that line ends
-   is something a textarea does not tell. */
-.chat-mirror {
-	position: absolute;
-	top: 0;
-	left: 0;
-	height: 0;
-	overflow: hidden;
-	visibility: hidden;
-	pointer-events: none;
-}
 /* Send, beside the last line: its icon level with that line and 6px from the box's right
-   edge. The box never grows for it. Where the last line runs into the icon (with a 3px gap),
-   or while the text is scrolled up from its end, Send shrinks into the box's corner, inside
-   the margin no text reaches (`tucked`, from `place` in chat-view.js), so no line ever wraps
-   around it or runs under it. */
+   edge, with the text wrapping around it (a 3px gap). The box never grows for it. While the
+   text is scrolled up from its end, Send shrinks into the box's corner, inside the margin no
+   text reaches (`tucked`, from `place` in chat-view.js), so no line scrolling past runs under
+   it; under the pointer or with the focus it is full size again, to show it is the one there. */
 .people .icon-button.chat-send {
 	position: absolute;
 	right: 3px;
@@ -827,6 +829,9 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	transition: transform .14s ease, background-color .14s ease;
 }
 .people .chat-box.tucked .icon-button.chat-send { transform: translate(2px, 2px) scale(.5); }
+.people .chat-box.tucked .icon-button.chat-send:not(:disabled):is(:hover, :focus-visible) {
+	transform: none;
+}
 /* A press a little outside the button still lands on it, out to the box's corner. */
 .chat-send::after {
 	content: '';

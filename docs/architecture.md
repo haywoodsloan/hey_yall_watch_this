@@ -193,6 +193,7 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `engine/` | The streaming engine (below). |
 | `ui/` | The lobby, the stage and its tiles, the people panel, the toolbar, full screen. |
 | `ui/chat-view.js` | The Chat section: the list, the box, the way down to new messages, and the unread count ([below](#chat)). |
+| `ui/plain-box.js` | The chat's box to write in: an editable element that takes plain text, read back as it shows ([below](#chat)). |
 | `ui/markdown.js` | A message's markdown as a tree of plain objects, the words a preview shows, and which addresses are links ([below](#chat)). |
 | `ui/settings-dialog.js` | Settings: the name, the microphone and speakers, the bandwidth saver, stronger compression ([below](#settings)). |
 
@@ -1462,19 +1463,25 @@ covers the stage as before, and in full screen the floating panel holds both
   before the caret with no closing one), Enter adds a line instead. Send sends too, and the
   focus stays in the box. Send is inside the box, at its bottom right, so the box is as wide
   as the panel allows, every line of the text runs its full width, and the box is only ever as
-  tall as its text (Sloan, 2026-12-20: no spare line for Send). Send never covers a word: its
-  icon stands full size beside the last line, level with it, while that line ends at least
-  3px short of the icon's box; where the last line runs into it, and while the text scrolls
-  and is scrolled up from its end, Send shrinks to half size into the box's bottom right
-  corner, inside the 12px margin no text reaches (`tucked`, from `place` in
-  `ui/chat-view.js`; Sloan's idea for the scrolled-up case). So no line ever wraps around
-  Send or moves for it: a text line around a corner that follows the last line would have to
-  move words between lines as each one fills. Whether the last line reaches the icon comes
-  from `reaches`: a textarea does not tell where its last line ends, so the page lays that
-  line out again, out of sight, at the box's exact width. Spaces typed at a line's end stay
-  on that line in the box, past its edge, with the caret after them, so they count as
-  reaching the icon once they near it or run past the edge (a mark after them in the copy
-  would start the next line, as it did on Dec 20). While the caret is at the end of text
+  tall as its text (Sloan, 2026-12-20: no spare line for Send). Send never covers a word: at
+  the end of the text its icon stands full size beside the last line, level with it, and that
+  line wraps around the icon's box (with a 3px gap) as text wraps around a picture (Sloan,
+  2026-12-20: "the text should do it's wrap then"). A textarea's lines all have one width, so
+  the box is an editable element (`ui/plain-box.js`, plain text only, `contenteditable`), with
+  two floats before the text in what scrolls (`fit` in `ui/chat-view.js`): laid out at full
+  width first, the text's last line is found, and from its top to the end a float as wide as
+  the icon stands beside it. Only those last lines are narrower, so a word that runs into the
+  icon goes to the next line, and comes back up to the end of its line once the next word
+  makes that line no longer the last: the price of full-width lines above a last line that
+  wraps. While the text scrolls and is scrolled up from its end, Send shrinks to half size into
+  the box's bottom right corner, inside the 12px margin no text reaches (`tucked`, from `place`;
+  Sloan's idea, so lines scrolling past need not wrap around it), and is full size again under
+  the pointer or with the keyboard's focus (Sloan). Spaces take room like letters
+  (`white-space: break-spaces`), so a run of them goes on to the next line rather than hanging
+  past the edge with the caret under Send. What the box holds is read back as plain text the
+  way it shows (`plainOf`): browsers keep a line break as a line feed, a `<br>`, or a line of
+  its own, and the element has a `value` as a textarea has. A paste goes in as plain text.
+  While the caret is at the end of text
   that scrolls, the end shows with the box's padding under the last line, where Send stands
   beside it (`toCaret`: the browser brings the caret into view without the padding). The box
   grows upward, so Send stays where it is on the screen. While the text scrolls, the box's

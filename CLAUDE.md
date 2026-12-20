@@ -158,6 +158,10 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   and a link only ever goes to http or https through the `URL` parser. A new thing kept in the
   browser has a cap and a row in the Privacy section. The CHAT allowance counts a message's
   bytes times its recipients.
+- **Chat box.** `#chat-input` is an editable element, not a textarea (`ui/plain-box.js`), so
+  its last line can wrap around Send: read and set its text through `value` (`plainOf`),
+  never `textContent` or `innerText` (a browser keeps a line break as a line feed, a `<br>`,
+  or a `<div>`), and a test reads it with `$eval`: Playwright's `inputValue` takes fields only.
 - **Browser test waits.** `page.waitForFunction` takes a returned promise for a yes, so its
   function must not be `async`: load what it needs in a `page.evaluate` first. The headless
   browser gives every page load new device ids; a test of remembered devices runs Chromium on

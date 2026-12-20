@@ -102,7 +102,7 @@ const open = (node, content) => {
 // What the keyboard reaches after `node` in the page's order, or null.
 const after = (node) => {
 	const all = [...document.querySelectorAll('button, [href], input, select, textarea, '
-		+ '[tabindex]')].filter((item) => item.tabIndex >= 0 && !item.disabled
+		+ '[contenteditable], [tabindex]')].filter((item) => item.tabIndex >= 0 && !item.disabled
 		&& !note.contains(item) && item.getClientRects().length > 0);
 	return all[all.indexOf(node) + 1] || null;
 };

@@ -45,7 +45,7 @@ after(async () => {
 });
 
 // The box takes a message once the page is connected and holds the room's keys.
-const ready = (page) => page.waitForSelector('#chat-input:not([disabled])');
+const ready = (page) => page.waitForSelector('#chat-input:not([aria-disabled])');
 // Writes `text` in the box and sends it with Enter, then waits for it to come back from the
 // server, which is when it shows.
 const say = async (page, text) => {
@@ -98,7 +98,7 @@ scene('two people chat, and each sees both messages in the same order', async ()
 	assert.equal(await ana.page.textContent('#chat-empty'), 'Messages are encrypted, only '
 		+ 'people in this room can read them. Someone who joins later doesn\'t see earlier '
 		+ 'messages.');
-	assert.equal(await ana.page.getAttribute('#chat-input', 'placeholder'), 'Message the room');
+	assert.equal(await ana.page.getAttribute('#chat-input', 'aria-placeholder'), 'Message the room');
 	assert.equal(await ana.page.getAttribute('#chat-list', 'role'), 'log');
 	assert.equal(await ana.page.getAttribute('#people', 'aria-label'), 'People and chat');
 	assert.equal(await ana.page.getAttribute('#room-people-toggle', 'title'),
@@ -121,7 +121,7 @@ scene('two people chat, and each sees both messages in the same order', async ()
 	// Each name line has the time its first message arrived.
 	assert.match(await ana.page.textContent('.chat-time'), /^\d{1,2}:\d{2}(\s[AP]M)?$/);
 	// Sending keeps the focus in the emptied box, for the next message.
-	assert.equal(await ben.page.inputValue('#chat-input'), '');
+	assert.equal(await ben.page.$eval('#chat-input', (box) => box.value), '');
 	assert.equal(await ben.page.evaluate(() => document.activeElement.id), 'chat-input');
 	// The button sends too, and the focus stays in the box.
 	await ben.page.fill('#chat-input', 'sent with the button');
@@ -371,7 +371,7 @@ scene('a room with a password chats, and a page without its keys reads nothing',
 	const cy = await visit({hash: code, init: keyless});
 	assert.equal(await join(cy.page, 'Cy'), 'password');
 	assert.equal(await join(cy.page, 'Cy', {password: 'correct horse'}), '');
-	assert.equal(await cy.page.getAttribute('#chat-input', 'placeholder'), 'Connecting…');
+	assert.equal(await cy.page.getAttribute('#chat-input', 'aria-placeholder'), 'Connecting…');
 	assert.ok(await cy.page.isDisabled('#chat-input'));
 	await say(ana.page, 'only for those with keys');
 	await shows(ben.page, 'only for those with keys');
@@ -395,7 +395,7 @@ scene('a dropped connection gets what was said while it was down, once', async (
 	});
 	// The box says so while the page reconnects.
 	await ben.page.waitForFunction(() => window.__hywtTest.room().connection === 'reconnecting'
-		&& document.getElementById('chat-input').placeholder === 'Connecting…');
+		&& document.getElementById('chat-input').getAttribute('aria-placeholder') === 'Connecting…');
 	await say(ana.page, 'said while Ben was down');
 	await ben.page.waitForFunction(() => window.__hywtTest.room().connection === 'open');
 	assert.equal(await room(ben.page, () => window.__hywtTest.room().me), me, 'the same place');

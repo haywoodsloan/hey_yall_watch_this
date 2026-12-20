@@ -27,8 +27,9 @@ const DWELL_MS = 100, LINGER_MS = 350, IDLE_MS = 2500;
 // pinned open) is not at rest, and is not asking for an edge's panel, which would slide in over
 // the very thing reached for.
 const OVERLAY = '.chip, .tile-frame > :not(canvas, video), .tip.acts';
-// What is typed in: focus here holds its panel out, even focus a click left.
-const TYPED = 'textarea, input[type="text"]';
+// What is typed in: focus here holds its panel out, even focus a click left. The chat's box is
+// an editable element (plain-box.js).
+const TYPED = 'textarea, input[type="text"], [role="textbox"][contenteditable]';
 const typing = (node) => !!node && !!node.matches && node.matches(TYPED);
 
 export class Immersive {

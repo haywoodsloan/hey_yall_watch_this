@@ -58,7 +58,7 @@ const routes = (page) => page.evaluate(async () => {
 // arrived formatted, and whether the browser that got it kept it for a return to the room.
 const chatted = async (from, to, code) => {
 	try {
-		await from.waitForSelector('#chat-input:not([disabled])', {timeout: 10000});
+		await from.waitForSelector('#chat-input:not([aria-disabled])', {timeout: 10000});
 		await from.fill('#chat-input', '**live** check https://example.com/');
 		await from.press('#chat-input', 'Enter');
 	} catch (error) {

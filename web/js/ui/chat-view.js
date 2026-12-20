@@ -13,11 +13,12 @@
 // nothing, rather than cutting what was pasted. Enter sends, except inside a code block that is
 // still open, where it adds a line.
 //
-// Send is inside the box, at its bottom right, and never over a word: every line runs the
-// box's full width, Send stands beside the last line while that line ends short of its icon,
-// and where the last line runs into the icon, or while the text is scrolled up from its end,
-// Send shrinks into the box's corner, in the margin no text reaches (`place`). The box is
-// never taller for Send.
+// Send is inside the box, at its bottom right, and never over a word. Every line runs the
+// box's full width, except the last, which wraps around Send's icon as text wraps around a
+// picture: the box is an editable element (plain-box.js), not a textarea, with a float beside
+// its last lines (`fit`). While the text is scrolled up from its end, Send shrinks into the
+// box's corner, in the margin no text reaches, so lines scrolling past need not wrap around it
+// (Sloan, 2026-12-20), and grows back under the pointer. The box is never taller for Send.
 //
 // The room's view redraws several times a second, so `render` does nothing while the list's
 // version, whether a message can be sent, and whether the chat is on screen are as they were,
@@ -27,6 +28,7 @@ import {MAX_CHAT_LENGTH, chatLength} from '../chat.js';
 import {ERROR_TEXT} from '../net/protocol.js';
 import {$, el, set} from './dom.js';
 import {linkTitle, openFence, parseMarkdown, plainText} from './markdown.js';
+import {PlainBox} from './plain-box.js';
 
 // Messages from one sender this close together share a name line.
 export const GROUP_MS = 5 * 60 * 1000;
@@ -34,10 +36,10 @@ export const GROUP_MS = 5 * 60 * 1000;
 export const PREVIEW_LENGTH = 120;
 // Past this many characters the box shows its count.
 export const COUNT_FROM = 900;
-// The most lines the box grows to before it scrolls.
+// The most lines the box grows to before it scrolls, and the most characters it takes.
 const BOX_LINES = 5;
-// How near Send's icon the end of the last line may come, in CSS pixels, before Send shrinks
-// into the corner: room for the caret.
+export const BOX_MOST = 20000;
+// How near Send's icon the text beside it may come, in CSS pixels: room for the caret.
 const SEND_GAP = 3;
 // The scroll thumb's gap from the box's top edge and from Send, and its shortest length, in
 // CSS pixels.
@@ -133,25 +135,22 @@ export class ChatView {
 		this.room = null;
 		this.list = $('chat-list');
 		this.input = $('chat-input');
+		this.plain = new PlainBox(this.input, {most: BOX_MOST});
 		this.send = $('chat-send');
-		// The frame around the box and Send, and the last line of the box's text again, out of
-		// sight (`reaches`): its words with a mark where they end, then any spaces after them
-		// with a mark after those.
+		// The frame around the box and Send; inside it, what scrolls: two floats, then the text,
+		// whose last lines wrap around the second (`fit`).
 		this.frame = $('chat-box');
-		this.words = document.createTextNode('');
-		this.spaces = document.createTextNode('');
-		this.mark = el('span', {text: '\u2060'});
-		this.spaceMark = el('span', {text: '\u2060'});
-		this.mirror = el('div', {className: 'chat-mirror', 'aria-hidden': 'true'},
-			this.words, this.mark, this.spaces, this.spaceMark);
+		this.scroller = $('chat-scroll');
+		this.lead = el('div', {className: 'chat-float lead', 'aria-hidden': 'true'});
+		this.beside = el('div', {className: 'chat-float', 'aria-hidden': 'true'});
+		this.scroller.prepend(this.lead, this.beside);
+		this.placeholder = $('chat-placeholder');
 		// The box's own scroll bar is hidden: this thumb shows where the text is scrolled to, in
 		// the column above Send, and can be dragged.
 		this.thumb = el('div', {className: 'chat-thumb', 'aria-hidden': 'true'});
-		this.frame.append(this.mirror, this.thumb);
+		this.frame.append(this.thumb);
 		this.frameWidth = 0;
-		// Whether the last line runs into Send's icon (`reaches`), as of the last `fit`, and when
-		// a key was last pressed in the box.
-		this.reached = false;
+		// When a key was last pressed in the box.
 		this.keyAt = -Infinity;
 		this.error = $('chat-error');
 		this.counter = $('chat-count');
@@ -184,8 +183,7 @@ export class ChatView {
 			if (event.key !== 'Enter' || event.shiftKey || event.isComposing
 				|| event.keyCode === 229) return;
 			// Inside a code block still open, Enter adds a line, as it would in the code.
-			const input = this.input;
-			if (openFence(input.value.slice(0, input.selectionStart))) return;
+			if (openFence(this.plain.before)) return;
 			event.preventDefault();
 			this.submit();
 		});
@@ -198,18 +196,15 @@ export class ChatView {
 		this.send.addEventListener('mousedown', (event) => event.preventDefault());
 		// The caret at the end, brought into view by a key (Ctrl+End, an arrow) or moved there by
 		// a click: the end shows, padding and all, so Send stands full size beside the last line
-		// again. A scroll by the wheel or the thumb is left where it is. Firefox tells the box of
-		// a caret moved, Chromium the document.
+		// again. A scroll by the wheel or the thumb is left where it is.
 		this.input.addEventListener('keydown', () => {
 			this.keyAt = performance.now();
 		});
-		this.input.addEventListener('scroll', () => {
+		this.scroller.addEventListener('scroll', () => {
 			if (performance.now() - this.keyAt < KEY_SCROLL_MS) this.toCaret(true);
 			this.place();
 		});
-		const toCaret = () => this.toCaret();
-		this.input.addEventListener('selectionchange', toCaret);
-		document.addEventListener('selectionchange', toCaret);
+		document.addEventListener('selectionchange', () => this.toCaret());
 		this.bindThumb();
 		// A box of another width (the panel in full screen, a narrow window) breaks its lines
 		// elsewhere.
@@ -248,7 +243,7 @@ export class ChatView {
 		this.stuck = true;
 		this.onScreen = false;
 		this.unread = 0;
-		this.input.value = '';
+		this.plain.value = '';
 		this.fit();
 		this.measure();
 		this.clearError();
@@ -350,27 +345,31 @@ export class ChatView {
 	box(ready) {
 		if (!ready && document.activeElement === this.input) this.refocus = true;
 		this.ready = ready;
-		set(this.input, 'disabled', !ready);
+		if (this.plain.on !== ready) this.plain.on = ready;
 		set(this.send, 'disabled', !ready || this.long);
-		set(this.input, 'placeholder', ready ? PLACEHOLDER : CONNECTING);
+		const words = ready ? PLACEHOLDER : CONNECTING;
+		if (this.input.getAttribute('aria-placeholder') !== words) {
+			this.input.setAttribute('aria-placeholder', words);
+		}
+		set(this.placeholder, 'textContent', words);
 		if (ready && this.refocus) {
 			this.refocus = false;
-			this.input.focus();
+			this.plain.focus();
 		}
 	}
 
 	submit() {
 		const room = this.room;
 		if (!room) return;
-		const result = room.chat.send(this.input.value);
+		const result = room.chat.send(this.plain.value);
 		if (result === '') {
-			this.input.value = '';
+			this.plain.value = '';
 			this.fit();
 			this.measure();
 			this.clearError();
 			this.stuck = true;
 		}
-		this.input.focus();
+		this.plain.focus();
 	}
 
 	// One message arrived live. Another person's counts as unread while the newest message is
@@ -390,8 +389,8 @@ export class ChatView {
 
 	// The server did not take a message: its text comes back into an empty box, with why.
 	refused(reason, text) {
-		if (!this.input.value) {
-			this.input.value = text;
+		if (!this.plain.value) {
+			this.plain.value = text;
 			this.fit();
 			this.measure();
 		}
@@ -402,7 +401,7 @@ export class ChatView {
 	// The count under the box, shown past COUNT_FROM characters; past MAX_CHAT_LENGTH it is in
 	// the error colour, the box is marked invalid, and Send is off until the text is shorter.
 	measure() {
-		const length = chatLength(this.input.value);
+		const length = chatLength(this.plain.value);
 		const long = length > MAX_CHAT_LENGTH;
 		set(this.counter, 'hidden', length <= COUNT_FROM);
 		if (length > COUNT_FROM) {
@@ -436,35 +435,46 @@ export class ChatView {
 		this.list.scrollTop = this.list.scrollHeight;
 	}
 
-	// The box grows with what is in it, up to BOX_LINES lines, then scrolls. While the caret is
-	// at the end, the end shows, with the box's padding under the last line, where Send stands
-	// beside it.
+	// The box grows with what is in it, up to BOX_LINES lines, then scrolls. Its last line
+	// wraps around Send's icon: laid out the box's full width first, the text's last line is
+	// found, and from its top to the text's end a float as wide as the icon (and SEND_GAP)
+	// stands beside it (the other float, with no width, only pushes it down there). The text
+	// is laid out again: only those last lines are narrower, so a word that runs into the icon
+	// goes to the next line, and comes back up to its line's end once the next line is full
+	// enough to be the last. While the caret is at the end, the end shows, padding and all,
+	// with Send beside it.
 	fit() {
-		const box = this.input, frame = this.frame;
+		const box = this.input, scroller = this.scroller, frame = this.frame;
+		frame.classList.toggle('blank', !box.value);
 		// Out of sight it has no size to measure, and one line is what it shows next.
-		if (!box.offsetParent || !box.value) {
-			box.style.height = '';
-			box.style.overflowY = '';
+		if (!box.offsetParent) {
+			scroller.style.height = '';
+			scroller.style.overflowY = '';
 			frame.classList.remove('scrolls', 'more-above', 'more-below', 'tucked');
-			this.reached = false;
 			return;
 		}
 		if (!this.boxMost) {
 			const look = getComputedStyle(box);
-			const border = parseFloat(look.borderTopWidth) + parseFloat(look.borderBottomWidth);
-			this.boxEdges = border;
+			this.lineHeight = parseFloat(look.lineHeight) || 20;
 			this.boxPad = [parseFloat(look.paddingTop), parseFloat(look.paddingBottom)];
-			this.boxMost = (parseFloat(look.lineHeight) || 20) * BOX_LINES
-				+ parseFloat(look.paddingTop) + parseFloat(look.paddingBottom) + border;
+			this.boxMost = this.lineHeight * BOX_LINES + this.boxPad[0] + this.boxPad[1];
 		}
-		box.style.height = 'auto';
-		const wanted = box.scrollHeight + this.boxEdges;
+		const icon = parseFloat(getComputedStyle(this.send.firstElementChild).width) || 18;
+		const send = this.send, beside = this.beside;
+		const iconLeft = send.offsetLeft + (send.clientWidth - icon) / 2;
+		beside.style.display = 'none';
+		const top = Math.max(0, box.offsetHeight - this.boxPad[1] - this.lineHeight);
+		this.lead.style.height = `${top}px`;
+		beside.style.width = `${Math.max(0, scroller.clientWidth - iconLeft + SEND_GAP)}px`;
+		beside.style.height = '100000px';
+		beside.style.display = '';
+		const wanted = box.offsetHeight;
+		beside.style.height = `${Math.max(this.lineHeight, wanted - this.boxPad[1] - top)}px`;
 		const scrolls = wanted > this.boxMost;
-		box.style.height = `${Math.min(wanted, this.boxMost)}px`;
-		box.style.overflowY = scrolls ? 'auto' : 'hidden';
+		scroller.style.height = `${Math.min(wanted, this.boxMost)}px`;
+		scroller.style.overflowY = scrolls ? 'auto' : 'hidden';
 		frame.classList.toggle('scrolls', scrolls);
-		if (scrolls && box.selectionStart === box.value.length) box.scrollTop = box.scrollHeight;
-		this.reached = this.reaches();
+		if (scrolls && this.plain.atEnd) scroller.scrollTop = scroller.scrollHeight;
 		this.place();
 	}
 
@@ -472,37 +482,12 @@ export class ChatView {
 	// under the last line: the browser brings the caret into view without it. After a scroll,
 	// only where it stopped that short of the end, as bringing the caret into view does.
 	toCaret(scrolled = false) {
-		const box = this.input;
-		if (document.activeElement !== box || !this.frame.classList.contains('scrolls')) return;
-		const end = box.value.length;
-		if (box.selectionStart !== end || box.selectionEnd !== end) return;
-		const short = box.scrollHeight - box.clientHeight - box.scrollTop;
+		const scroller = this.scroller;
+		if (document.activeElement !== this.input || !this.frame.classList.contains('scrolls')) return;
+		const short = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
 		if (short <= 1 || (scrolled && short > this.boxPad[1] + 1)) return;
-		box.scrollTop = box.scrollHeight;
-	}
-
-	// Whether the last line of the text in the box ends too near Send's icon to leave it full
-	// size beside that line. A line breaks where it would in the box: only the text after the last line break
-	// is laid out, at the box's width (as laid out, to the fraction of a pixel, which
-	// `clientWidth` rounds; the box has no border, and no scroll bar while this is asked), in
-	// its font. Spaces at the end of a line stay on it in the box, past its edge if need be,
-	// with the caret after them; laid out with a mark after them, that mark goes to the next
-	// line instead. So the words' end is measured, and the spaces' end only while it is still
-	// on their line: past it, they reach Send.
-	reaches() {
-		const box = this.input, value = box.value;
-		const line = value.slice(value.lastIndexOf('\n') + 1);
-		const words = line.replace(/[ \t]+$/, '');
-		this.mirror.style.width = getComputedStyle(box).width;
-		this.words.data = words;
-		this.spaces.data = line.slice(words.length);
-		// The icon's left edge where Send stands full size (`offsetLeft` leaves out the shrink).
-		const send = this.send;
-		const icon = parseFloat(getComputedStyle(send.firstElementChild).width) || 18;
-		const most = send.offsetLeft + (send.clientWidth - icon) / 2 - SEND_GAP;
-		if (this.mark.offsetLeft > most) return true;
-		if (words.length === line.length) return false;
-		return this.spaceMark.offsetTop > this.mark.offsetTop || this.spaceMark.offsetLeft > most;
+		if (!this.plain.atEnd) return;
+		scroller.scrollTop = scroller.scrollHeight;
 	}
 
 	// Where the thumb runs: from just under the box's top edge to just above Send.
@@ -512,15 +497,15 @@ export class ChatView {
 	}
 
 	// Whether Send stands full size beside the last line or shrinks into the corner: it shrinks
-	// where the last line runs into it, and while the text is scrolled up from its end, so no
-	// line scrolling past ever runs under it. While the text scrolls, also the thumb's length
-	// and place, and which edges have more of the text past them: more than the box's padding,
-	// which is all that is left below when the caret on the last line scrolled it into view.
+	// while the text is scrolled up from its end, so no line scrolling past ever runs under it.
+	// While the text scrolls, also the thumb's length and place, and which edges have more of
+	// the text past them: more than the box's padding, which is all that is left below when the
+	// caret on the last line scrolled it into view.
 	place() {
-		const box = this.input, frame = this.frame;
+		const box = this.scroller, frame = this.frame;
 		const scrolls = frame.classList.contains('scrolls');
 		const most = box.scrollHeight - box.clientHeight;
-		frame.classList.toggle('tucked', this.reached || (scrolls && most - box.scrollTop > 1));
+		frame.classList.toggle('tucked', scrolls && most - box.scrollTop > 1);
 		if (!scrolls) return;
 		const {top, length} = this.track();
 		const [padTop, padBottom] = this.boxPad;
@@ -534,7 +519,7 @@ export class ChatView {
 
 	// Dragging the thumb scrolls the text, and leaves the focus where it was.
 	bindThumb() {
-		const thumb = this.thumb, box = this.input;
+		const thumb = this.thumb, box = this.scroller;
 		let from = null;
 		thumb.addEventListener('pointerdown', (event) => {
 			if (event.button !== 0) return;
