@@ -347,7 +347,15 @@ browser has not yet said that it stopped.
   the window can take a share from AV1 (or HEVC) to H.264: out of focus, a watch behind on it
   rests on the world layer instead, and a hidden or unfocused page climbs from there straight
   back to it
-  ([what viewers get](#stronger-compression)).
+  ([what viewers get](#stronger-compression)). A page hidden for `AWAY_MS` (ten seconds:
+  `away` in `watch.js`, read each tick into `link.away`) is away, and each of its screen
+  watches asks as if its tile did not want the full layer: with no viewers of its own it takes
+  the world layer, its own form adds nothing to what its viewers ask for, and a forwarded one
+  names no form, so a page nobody sees neither holds a share in H.264 nor costs anyone a full
+  copy. A window shown without focus is not away. Its report does not change (`OWN_FULL` stays
+  the person's choice), or the sharer's planner would move people each time someone minimized.
+  It asks as before on the first tick after the page shows again, and the full picture is back
+  within about a second.
 - **One connection per pair** (`peers.js`). Two members share a single WebRTC connection
   (direct, or through the server's TURN server when no direct route is found), whatever
   passes between them: each stream one takes from the other,
@@ -769,11 +777,11 @@ sends are what they are without it.
   costs nobody anything and shows nothing; the sharer, and everyone else watching, are shown
   no viewer's badge. A watch that gets the share from a [converter](#converters) is shown the
   codec it gets instead, with a note of its own.
-- **The holds.** While any viewer asks for 2 or 3 (the relay's and the direct counts; a
-  request a [converter](#converters) answers, or one the room's converters cover, is not
-  counted, nor for up to `SPARE_MS` one from a viewer whose converter went away a moment ago:
-  [converters](#converters)), and for
-  ten seconds after the last stops, the worker plans the full layer as without the setting:
+- **The holds.** While any viewer asks for 2 or 3 from a page that is not
+  [away](#the-engine-webjsengine) (the relay's and the direct counts; a request a
+  [converter](#converters) answers, or one the room's converters cover, is not counted, nor
+  for up to `SPARE_MS` one from a viewer whose converter went away a moment ago:
+  [converters](#converters)), and for ten seconds after the last stops, the worker plans the full layer as without the setting:
   H.264 for every viewer, and back to AV1 or HEVC by itself once the hold runs out. The plan
   says which strong codec it would have been in (`plan.instead`, 'av01' or 'hvc1'; the
   configuration's `video.instead` when it is HEVC), and the words that follow name that codec
@@ -1788,7 +1796,8 @@ code. None of the game's UI came across.
   of focus (once, no higher than the form it left, and not a form proven too much unless it
   has since held), a page that is not attended never beginning to ask for H.264 (resting
   on the world layer instead, with the H.264 form a proven step needs as its return form,
-  climbing from there straight to AV1, and naming no form to a forwarder), the grace after a return (and nothing for a watch lowered for its browser),
+  climbing from there straight to AV1, and naming no form to a forwarder), a page hidden for
+  `AWAY_MS` asking only for its viewers and naming nothing, the grace after a return (and nothing for a watch lowered for its browser),
   the world layer's bits, codecs, and box, when a full layer repeats it, the floor quality
   stepping stops at, the watched clock a failed retry is measured on, "Try again
   now" taking a watch to its top form, what the viewer's badge says of each (`lowered`), the requests a watch makes and the ones a
@@ -1810,7 +1819,10 @@ code. None of the game's UI came across.
   share, an HEVC share's text phase, and a viewer whose converter goes away for a moment
   waiting at the sharer for `SPARE_MS` and no longer: a converter or its viewer on the relay,
   a converter late by its own measure, one that left or gave up, all with the sharer within
-  `MAX_DIRECT`). Its viewers on the relay ask the worker for a plain codec themselves, unless
+  `MAX_DIRECT`; and a viewer whose page is away giving the room its codec back from a seat,
+  under another viewer and on the relay, costing its converter nothing, and going on serving
+  as a forwarder or a converter). A viewer is away while a test says so (`away`), and its
+  report keeps `OWN_FULL`. Its viewers on the relay ask the worker for a plain codec themselves, unless
   they hold that request (`held`); a converter late by its own measure (`lateOwn`) offers as
   the real `offers` answers for one, so it stops in the tick it turns late unless it converts;
   and a viewer coming back from the relay is its return's probe for its first second
@@ -1907,7 +1919,7 @@ code. None of the game's UI came across.
   screen sending half as much in AV1 as in H.264 and switching both ways while shared, a page
   of text hinted as text and then as motion once it turns busy, a viewer that cannot decode
   AV1 (on the relay and direct) turning the share to H.264 for everyone while it watches large
-  and back to AV1 after, a viewer that cannot keep up stepping to H.264, to half the frame rate
+  and back to AV1 after, and back to AV1 while its page is hidden and to H.264 once it shows, a viewer that cannot keep up stepping to H.264, to half the frame rate
   and to 720p (at a 720p60 choice) with a notice for each it should hear and its badge on the sharer's tile and its
   chip in her people row saying each with the same note (on the H.264 viewer only, never the
   sharer or another viewer), the sharer's own tile badge and people chip naming that viewer as

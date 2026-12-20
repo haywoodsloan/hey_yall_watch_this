@@ -694,3 +694,89 @@ test('a viewer that never had a converter turns the room at once', () => {
 	assert.ok(at >= 3 && at <= 3 + 3, `H.264 at ${at} s, N joined at 3 s`);
 	assert.ok(log.slice(at - 1, 11).every((entry) => !entry.strong), shown(scene));
 });
+
+// A room whose page `name` hides for good at second 1 and is away from second 11 (AWAY_MS),
+// laid out from `list` and `under`, after 30 s to settle.
+const settledRoom = (list, under = {}) => {
+	const room = makeRoom();
+	const made = layout(room, list, under);
+	run(room, 30);
+	room.flips = 0;
+	room.moves.length = 0;
+	return {room, ...made};
+};
+const firstStrong = (log) => (log.find((entry) => entry.strong) || {at: Infinity}).at;
+
+test('a hidden viewer without AV1 gives the room its codec back, and takes H.264 again when it shows', () => {
+	const scenes = {
+		seat: () => settledRoom([['Ann', {}], ['Bo', {}], ['Vi', plain], ['Cy', {}]]),
+		under: () => settledRoom([['Ann', {}], ['Bo', {}], ['Cy', {}], ['Vi', plain]], {Vi: 'Ann'}),
+		relay: () => {
+			const made = settledRoom([['Ann', {}], ['Bo', {}], ['Cy', {}], ['Vi', plain]]);
+			toRelay(made.room, made.Vi);
+			run(made.room, 15);
+			made.room.flips = 0;
+			return made;
+		},
+	};
+	for (const [name, make] of Object.entries(scenes)) {
+		const {room, Vi} = make();
+		const where = {seat: 0, under: room.viewers.get(Vi.parent)?.id, relay: -1}[name];
+		assert.equal(Vi.parent, where, `${name}\n${picture(room)}`);
+		assert.equal(room.share.plan.strong, false, `${name}: the room is in H.264 for Vi`);
+		// Vi has been hidden for AWAY_MS: within the worker's hold on the last request, the room
+		// is in AV1 again, and stays so for as long as Vi is away.
+		Vi.away = true;
+		const log = spell(room, 40), at = firstStrong(log);
+		assert.ok(at <= 12, `${name}: AV1 at ${at} s\n${picture(room)}`);
+		assert.ok(log.slice(at - 1).every((entry) => entry.strong), name);
+		assert.equal(Vi.parent, where, `${name}: Vi stays where it is\n${picture(room)}`);
+		// Shown again, it asks as before.
+		Vi.away = false;
+		const back = spell(room, 5);
+		assert.ok(firstPlain(back) <= 2, `${name}: H.264 at ${firstPlain(back)} s`);
+		// The relay is no trouble here: it is where this scene keeps Vi.
+		assert.deepEqual(trouble(room, false), name === 'relay' ? ['Vi'] : [],
+			`${name}\n${picture(room)}`);
+	}
+});
+
+test('a hidden viewer that a converter covers costs the converter nothing', () => {
+	const {room, Gus, Vi} = settledRoom([['Gus', {caps: GPU}], ['Ann', {}], ['Bo', {}],
+		['Vi', plain]], {Vi: 'Gus'});
+	assert.deepEqual(converted(room), {h264: 1}, picture(room));
+	Vi.away = true;
+	const log = spell(room, 30);
+	assert.deepEqual(converted(room), {}, picture(room));
+	assert.equal(Gus.makes, null, 'Gus converts nothing');
+	Vi.away = false;
+	const back = spell(room, 2);
+	assert.equal(gets(room, Vi).by, Gus.id, picture(room));
+	assert.deepEqual(converted(room), {h264: 1});
+	assert.ok([...log, ...back].every((entry) => entry.strong), 'the share never left AV1');
+	assert.equal(room.flips, 0);
+	assert.deepEqual(room.moves, []);
+});
+
+test('a hidden forwarder and a hidden converter go on serving', () => {
+	// Ann passes the stream on to Di and Ed, who watch; Ann's page is hidden.
+	const forwarder = settledRoom([['Ann', {}], ['Bo', {}], ['Cy', {}], ['Di', {}], ['Ed', {}]],
+		{Di: 'Ann', Ed: 'Ann'});
+	forwarder.Ann.away = true;
+	run(forwarder.room, 30);
+	for (const viewer of [forwarder.Di, forwarder.Ed]) {
+		assert.equal(viewer.parent, forwarder.Ann.id, picture(forwarder.room));
+		assert.equal(codecOf(forwarder.room, viewer), 'av1', picture(forwarder.room));
+	}
+	assert.deepEqual(trouble(forwarder.room), [], picture(forwarder.room));
+	assert.deepEqual(forwarder.room.moves, []);
+	// Gus converts for Vi, who watches; Gus's page is hidden.
+	const converter = settledRoom([['Gus', {caps: GPU}], ['Ann', {}], ['Bo', {}], ['Vi', plain]],
+		{Vi: 'Gus'});
+	converter.Gus.away = true;
+	run(converter.room, 30);
+	assert.equal(gets(converter.room, converter.Vi).by, converter.Gus.id, picture(converter.room));
+	assert.deepEqual(trouble(converter.room), [], picture(converter.room));
+	assert.deepEqual(converter.room.moves, []);
+	assert.equal(converter.room.flips, 0);
+});

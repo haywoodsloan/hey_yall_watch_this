@@ -21,7 +21,7 @@ import {clock, mute, regrab, requalify, share, stopShare, strengthen} from './sh
 import {CONFIG, drop, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
 import {
-	ask, cannotDecode, decoders, opened, pictureOff, present, reclock, restore, watch,
+	ask, away, cannotDecode, decoders, opened, pictureOff, present, reclock, restore, watch,
 } from './watch.js';
 
 const rtc = peers.rtc;
@@ -164,16 +164,16 @@ export const engine = {
 	peers,
 	attach,
 	// Runs a link's upkeep and returns its stats, or null for a link that is gone. `level` is
-	// a watch's volume (0 to 5); `full` whether it wants the full layer; `videoOff` whether its
-	// picture is turned off; `tree` whether the room forwards (a voice's does not) and `leaf`
-	// whether this watch takes no viewers of its own (one that becomes a leaf lets those it has
-	// go); `quality` the rung a share sends, and `choice` the rung its sharer picked, which its
-	// capture is held to (`quality` itself when not given); `strong` whether a share's full
-	// layer uses stronger compression; `plain` and `noHevc` the ids of the members whose
-	// browsers cannot decode AV1 and HEVC, as the room knows them, and `here` those of every
-	// member present; `spared` whether a watch had a converter's stream within SPARE_MS
-	// (cover.js), which on the relay keeps its request for a plain codec to itself (watch.js's
-	// `ask`).
+	// a watch's volume (0 to 5); `full` whether it wants the full layer (a screen watch on a page
+	// that is away asks as if it did not: watch.js's `away`); `videoOff` whether its picture is
+	// turned off; `tree` whether the room forwards (a voice's does not) and `leaf` whether this
+	// watch takes no viewers of its own (one that becomes a leaf lets those it has go); `quality`
+	// the rung a share sends, and `choice` the rung its sharer picked, which its capture is held
+	// to (`quality` itself when not given); `strong` whether a share's full layer uses stronger
+	// compression; `plain` and `noHevc` the ids of the members whose browsers cannot decode AV1
+	// and HEVC, as the room knows them, and `here` those of every member present; `spared`
+	// whether a watch had a converter's stream within SPARE_MS (cover.js), which on the relay
+	// keeps its request for a plain codec to itself (watch.js's `ask`).
 	tick(id, options) {
 		const link = links.get(id);
 		if (!link) return null;
@@ -187,6 +187,7 @@ export const engine = {
 		if (!sharing) {
 			becomeLeaf(link, !!leaf || !!link.voice);
 			link.spared = !!(options && options.spared);
+			link.away = !link.voice && away();
 			link.fullScreen = !!full && !videoOff;
 			pictureOff(link, videoOff);
 			// A direct watch asks from the moment its source takes it, not only once live: one
@@ -195,7 +196,7 @@ export const engine = {
 			if (link.state === 'live' || (link.state === 'connecting' && link.direct
 				&& link.accepted)) {
 				reclock(link);
-				ask(link, link.fullScreen, wantsFull(link), namedBelow(link), undefined,
+				ask(link, link.fullScreen && !link.away, wantsFull(link), namedBelow(link), undefined,
 					takenBelow(link));
 			}
 		}

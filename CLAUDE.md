@@ -51,7 +51,10 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   is only ever asked of `isConfigSupported`). H.264 High is only ever asked for where `prefer-hardware` says the
   GPU takes it, so a software encoder's configuration stays as it was. Use the GPU only for
   the sizes and rates the browser lists it for: no workaround that tells an encoder another
-  frame rate to get the GPU (Sloan's decision, 2026-12-14).
+  frame rate to get the GPU (Sloan's decision, 2026-12-14). A page hidden for `AWAY_MS`
+  (`away` in `watch.js`) asks for the world layer and names no form, so it never holds a share
+  to H.264; its report keeps `OWN_FULL`, or the planner would move people each time someone
+  minimized.
 - **HEVC.** A rung's strong plan is the first of AV1 on the GPU, HEVC on the GPU, AV1 on the
   CPU (`strongPick` in `encoder.worker.js`, mirrored by `strongPlace` in `engine/index.js`:
   change both). HEVC is only ever a GPU's and only for moving pictures: while the content look

@@ -637,6 +637,28 @@ const watchPlans = (page) => page.evaluate(() => {
 	}, 50);
 });
 
+scene('a viewer that cannot decode AV1 gives the share back its AV1 while its page is hidden',
+	async () => {
+		// Nobody converts, so while Ben's page shows the share is in H.264 for him.
+		const {ana, ben} = await sharing({ready: (page) => strongly(page, true),
+			viewerInit: noAv1});
+		await planned(ana.page, 'avc1', true, 30000);
+		await showing(ben.page, 'avc1', 30000);
+		// Hidden for AWAY_MS (watch.js), his page asks for the small picture and nothing of its
+		// own: AV1 again once the worker's hold on his last request runs out.
+		await visible(ben.page, false);
+		await planned(ana.page, 'av01', false, 25000);
+		await ben.page.waitForFunction(() => {
+			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+			return watcher.live && watcher.stats.layer === 0;
+		}, null, {timeout: 5000});
+		// Shown again, it asks as before: the full picture, in H.264, within a few seconds.
+		await visible(ben.page, true);
+		await showing(ben.page, 'avc1', 5000);
+		assert.equal((await sent(ana.page)).codec, 'avc1');
+		assert.ok(await pictured(ben.page, 'Ana'));
+	});
+
 // Stands in for the picker with a 1280x720 canvas that changes 60 times a second: shapes moving
 // over a flat page, light enough that software coders keep up with every one of them.
 const fastScreen = () => {

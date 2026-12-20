@@ -114,8 +114,9 @@ export const makeRoom = ({strong = true, codec = 'av01', width = 1920, height = 
 };
 export const kids = (room, id) => [...room.viewers.values()].filter((viewer) => viewer.parent === id);
 const wantsPlain = (viewer) => Math.max(viewer.asked, viewer.named) >= 2;
-// Whether a viewer's page wants the full layer now: its tile is large.
-const wanting = (viewer) => viewer.wants;
+// Whether a viewer's page wants the full layer now: its tile is large and its page has not been
+// hidden for AWAY_MS (`away`, watch.js's `link.away`).
+const wanting = (viewer) => viewer.wants && !viewer.away;
 // Whether a viewer on the relay keeps its request for a plain codec to itself: it had a
 // converter's stream within SPARE_MS (`coveredAt`, watch.js's `ask` with `link.spared`).
 export const held = (viewer) => sim.clock - (viewer.coveredAt ?? -Infinity) < SPARE_MS;
@@ -157,9 +158,12 @@ const requests = (room) => {
 		const least = Math.max(asked, named);
 		viewer.says = viewer.old ? 0 : viewer.takes
 			& (mine ? STRONG_CODECS : below.reduce((set, kid) => set & kid.says, STRONG_CODECS));
-		if (viewer.wants || asked) viewer.asked = viewer.named = Math.max(form, least);
+		// Away, its own form counts for nothing: it asks for its viewers alone, and names nothing
+		// of its own (watch.js's `ownRequest`).
+		const own = viewer.away ? (asked ? 1 : 0) : form;
+		if (wanting(viewer) || asked) viewer.asked = viewer.named = Math.max(own, least);
 		else {
-			const made = viewer.parent ? Math.max(form >= 2 ? form : 0, least) : 0;
+			const made = viewer.parent ? Math.max(!viewer.away && form >= 2 ? form : 0, least) : 0;
 			viewer.asked = 0;
 			viewer.named = made >= 2 ? made : 0;
 		}
@@ -272,11 +276,12 @@ export const returns = (room, viewer) => {
 // `plain` for neither), which the room's list knows of it; `caps`, what its GPU converts;
 // `wants`, it watches full screen; `leaf`, its bandwidth saver is on; `old`, a page from before
 // wide reports; `elsewhere`, its page converts another screen on an older watch, so its own
-// report sets ELSE (convert.js's `elsewhere`).
+// report sets ELSE (convert.js's `elsewhere`). A test sets `away` on a viewer whose page has been
+// hidden for AWAY_MS; its report keeps OWN_FULL from `wants`.
 export const join = (room, name, {plain = false, takes = plain ? 0 : AV1 | HEVC, caps = null,
 	wants = true, leaf = false, old = false, elsewhere = false} = {}) => {
 	const viewer = {id: ids++, name, takes, caps, wants, leaf, old, elsewhere, stepped: false,
-		parent: -1, asked: 0, named: 0, says: 0, got: null, makes: null};
+		away: false, parent: -1, asked: 0, named: 0, says: 0, got: null, makes: null};
 	room.viewers.set(viewer.id, viewer);
 	if (~takes & STRONG_CODECS) room.share.cannot.set(viewer.id, ~takes & STRONG_CODECS);
 	ask(room, viewer);

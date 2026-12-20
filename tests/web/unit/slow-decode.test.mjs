@@ -13,8 +13,8 @@ import {
 	FULL_QUEUE, KEY, LAYER, LAYERS, STRONG, WIRE, links,
 } from '../../../web/js/engine/state.js';
 import {
-	HELD_FREE, HELD_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES,
-	WATCHED_GRACE_MS, ask,
+	AWAY_MS, HELD_FREE, HELD_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES,
+	WATCHED_GRACE_MS, ask, away,
 	awaits, cannotDecode, configure, declines, decodes, freshLadder, handle, holds, isPlainOnly,
 	judged, lowered, pageFocused, pageWatched, plainWait,
 	request, resetForms, restore, rested, setPlainOnly, slowDecode, smallHeight, takesNow,
@@ -759,6 +759,58 @@ test('on the relay a watch that was converted for holds its plain request while 
 	assert.equal(lowered({...direct, forwarded: true, layer: 1, convertedIn: true}).what,
 		'converted');
 	assert.equal(lowered({...direct, layer: 1, plainIn: true}).what, 'plain');
+});
+
+test('a page is away once it has been hidden for ten seconds, and back the moment it shows', () => {
+	assert.equal(AWAY_MS, 10000);
+	assert.equal(away(0), false);
+	pageWatched(false, 1000);
+	assert.equal(away(1000 + AWAY_MS - 1), false);
+	assert.equal(away(1000 + AWAY_MS), true);
+	pageWatched(true, 50000);
+	assert.equal(away(50000), false);
+	// Hidden again: the ten seconds start over.
+	pageWatched(false, 51000);
+	assert.equal(away(52000), false);
+	assert.equal(away(51000 + AWAY_MS), true);
+	// A window shown without focus is not away: someone may watch it on another monitor.
+	pageWatched(true, 70000);
+	pageFocused(false, 70000);
+	assert.equal(away(100000), false);
+});
+
+test('an away watch asks only for its viewers and names nothing', () => {
+	setPlainOnly(true);
+	const direct = watchLink({form: 2});
+	assert.equal(request(direct, true, 0), 2);
+	assert.equal(holds(direct, true, 0), true);
+	// index.js's tick gives an away watch `wanted` false.
+	direct.away = true;
+	assert.equal(request(direct, false, 0), 0, 'the world layer');
+	assert.equal(holds(direct, false, 0), false);
+	assert.equal(request(direct, false, 1), 1, 'its viewers\' request, not its own form');
+	assert.equal(request(direct, false, 3), 3);
+	assert.equal(holds(direct, false, 1), false);
+	const forwarded = watchLink({form: 2, forwarded: true});
+	assert.equal(request(forwarded, false, 0), ASK_IF | 2, 'shown with a small tile, it names its form');
+	forwarded.away = true;
+	assert.equal(request(forwarded, false, 0), 0);
+	assert.equal(request(forwarded, false, 0, 3), ASK_IF | 3, 'what its viewers name still goes up');
+	assert.equal(holds(forwarded, false, 0), false);
+	forwarded.away = false;
+	assert.equal(request(forwarded, true, 0), 2, 'shown again, it asks as before');
+	// A source without FORMS sends the full layer as it is, which a watch at form 2 cannot play:
+	// away or not, that watch does not ask for it.
+	const older = watchLink({form: 2, caps: LAYERS, away: true});
+	assert.equal(request(older, false, 1), 0);
+	assert.equal(request({...older, away: false}, false, 1), 0);
+});
+
+test('an away watch at form 1 asks for the world layer, and for the full layer while a viewer under it wants it', () => {
+	const link = watchLink({form: 1, away: true});
+	assert.equal(request(link, false, 0), 0);
+	assert.equal(request(link, false, 1), 1);
+	assert.equal(holds(link, false, 1), false);
 });
 
 test('a strong full layer still arriving five seconds after asking for H.264 rests the watch', () => {
