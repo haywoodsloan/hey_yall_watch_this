@@ -392,10 +392,10 @@ export class SettingsDialog {
 		this.showDevices();
 	}
 
-	// The microphone in use while one is shared; otherwise the one remembered.
+	// The microphone open now, on or off; otherwise the one remembered.
 	micInUse() {
 		const room = this.room();
-		const capture = room && room.captures.get('mic');
+		const capture = room && room.mic;
 		if (!capture) return settings.get('micId');
 		const id = capture.deviceId;
 		return id === 'default' ? '' : id;

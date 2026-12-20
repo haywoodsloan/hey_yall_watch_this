@@ -183,6 +183,8 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `return.js` | Trying the direct route again after falling back to the relay. |
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
 | `capture.js` | The browser's screen picker and the microphone, with its noise cancelling. |
+| `muted-talk.js` | When to tell this person they are talking with their microphone off ([below](#mic-off)). |
+| `mic-memory.js` | How this tab's microphone was in its room, for a reload into it ([below](#mic-off)). |
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen, and talk. |
 | `settings.js` | What is remembered in `localStorage` (besides the person, the kept messages, and the choices for others, [below](#privacy)): name, whether the people panel is out, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
 | `devices.js` | The microphones and speakers for Settings, and the speakers the page's sound plays on ([below](#devices-and-the-bandwidth-saver)). |
@@ -1162,7 +1164,9 @@ changed during a share it takes effect at once ([quality](#the-engine-webjsengin
 audio, See my screen, Quality and Noise cancelling are remembered between rooms and visits
 (`settings.js`). The second group is the
 microphone: **Mic**, and **Noise cancelling** beside it, which can be set before the
-microphone is on and switches while it is. Full screen stands apart.
+microphone is on and switches while it is. Mic is green while on and red while off, as Stop
+sharing is red, so a person can see at a glance that the room cannot hear them
+([Mic off](#mic-off)). Full screen stands apart.
 
 **Quality** shows the quality in use and opens a menu above it (`ui/menu.js`) of the eight,
 the one in use checked. Once the browser has said (`engine.encodePlaces()`), each quality is
@@ -1210,7 +1214,7 @@ the devices and the saver do underneath is in
 
 **Joining straight from a link.** With a name remembered and "Always ask" off, an invite link
 joins at once (`ui/lobby.js`'s `straight`): the card says "Joining room CODE as NAME…" in
-place of the form, and the room opens with a toast saying how to change the name. A room with
+place of the form, and the room opens with a toast, "Joined as Ben (can be changed in Settings)." (Sloan's words, 2026-12-20). A room with
 a password shows the form asking for it; any other refusal shows the form with the reason.
 It happens only when a link is opened: when the page loads with no message carried over from
 a room it lost (`main.js`), and on a `hashchange` to a room code while the lobby waits with
@@ -1388,6 +1392,43 @@ fill on a decibel scale, empty at -50 dB and full at -10 dB, so talking fills mo
 icon. The fill rises at once and falls over 300 ms, so it does not flicker between
 syllables. The filled shape is a rectangle clipped to the microphone's body in the icon
 sprite (`#i-mic-body` in `index.html`).
+
+### Mic off
+
+Sloan's asks (2026-12-20): tell a person who talks, or makes noise loud enough to notice, with
+their microphone off; not again until there have been a few minutes of quiet, or the sound
+has gone on for five minutes; only once they have turned the microphone on (a microphone
+nobody turned on is never opened); a reload into the same room puts it back as it was; joining
+a room says it is off; and the button is red while it is.
+
+- **Off is held open.** The first click on Mic opens the microphone and shares it
+  (`room.startMic`). Off (`room.micOff`) takes the share away, so the room is sent nothing and
+  its people see no microphone, but keeps the capture open (`room.heldMic`), noise cancelling
+  and all, until the room ends (`shutdown`), the person leaves, or the microphone is unplugged.
+  On again shares that same capture at once, with no new permission or opening. Settings'
+  microphone and noise cancelling act on the held one too (`room.mic` is the one open, on or
+  off). While it is held the browser shows the microphone in use, and Bluetooth headphones stay
+  in their call mode, as they are while it is on. `stopCapture('mic')` closes it for good.
+- **Talking into it.** Every upkeep tick (50 ms, so also behind other windows) the room reads
+  how loud the open microphone is (`gauge`, after noise cancelling), on or off, and
+  `muted-talk.js` decides. A tick at -40 dBFS or louder (a quarter up the
+  [icon](#microphone-icons)) is sound, and 600 ms of sound within 2 s is talking: a few words,
+  where a cough, a click or one word is less. Sound in the first 1.5 s after turning it off is
+  the end of a sentence and does not count. Talking while it is off shows a toast for 8 s, "Your
+  mic is off, so nobody can hear you.", while the page shows (a hidden page keeps it for when
+  it shows). The next one waits until talking follows 3 minutes with none (heard on or off), or
+  until 5 minutes after the last while it goes on: a steady noise says so once every 5
+  minutes. Turning the microphone on and off again does not start this over. "A few minutes"
+  as 3, and the levels, are Claude's calls.
+- **After a reload.** `mic-memory.js` keeps in `sessionStorage` (`hywt.mic`, which a reload
+  keeps and a new tab does not start with) the room's code and whether its microphone is on or
+  held off, written at each change. Joining a room with a note for it (`view.greetMic`) opens
+  the microphone again as it was, without a click, once the page's sound runs (a share's
+  sound needs the clock; after a reload that may wait for the first click, which the stage
+  asks for). A microphone that cannot be opened says why, as a click would, and is forgotten.
+  Leave forgets it (`room.leave(true)`); a tab that closes or reloads leaves the room too, but
+  keeps it. In a room with no note, a toast says "Your mic is off. Click Mic to talk." (Tap on
+  a touch screen).
 
 ### Chat
 
@@ -1724,7 +1765,9 @@ The server is built to know as little as it can and to write down less.
   messages it received (`hywt.chat.v1.<CODE>`: the newest 200 and 100,000 characters a room,
   six rooms, seven days, and forgotten when the room is found gone or this page creates a room);
   and what this person set for others (`hywt.people.v1`: at most 200 people, only what differs
-  from the defaults). The kept messages are plain text in the browser's own storage, as any web
+  from the defaults). In `sessionStorage`, for one tab: the code of the room it last had a
+  microphone open in and whether that was on or off (`hywt.mic`, one), until it leaves that
+  room ([Mic off](#mic-off)). The kept messages are plain text in the browser's own storage, as any web
   chat's cache is: readable by someone using that browser profile, and gone with the site's
   data.
 - **Azure.** `infra/azure-vm` makes no log workspace, flow log or diagnostic setting, so
@@ -1852,6 +1895,10 @@ project, so not linked here). None of the game's UI came across.
   on the world layer instead, with the H.264 form a proven step needs as its return form,
   climbing from there straight to AV1, and naming no form to a forwarder), a page hidden for
   `AWAY_MS` asking only for its viewers and naming nothing, the grace after a return (and nothing for a watch lowered for its browser),
+  when a microphone that is off says it is talked into (talking, steady noise, and what is
+  too short or too quiet to count, the grace after turning it off, again after 3 minutes of
+  quiet or 5 of sound, never twice in between, and nothing while the page is hidden:
+  `muted-talk.test.mjs`),
   the world layer's bits, codecs, and box, when a full layer repeats it, the floor quality
   stepping stops at, the watched clock a failed retry is measured on, "Try again
   now" taking a watch to its top form, what the viewer's badge says of each (`lowered`), the requests a watch makes and the ones a
@@ -1937,6 +1984,11 @@ project, so not linked here). None of the game's UI came across.
   keyboard), and a page that gives Firefox's name being kept from sharing a screen while it
   still watches and talks. That page is still Chromium underneath, so the tests show what
   the site decides, not that Firefox itself can decode a stream or send a microphone.
+  `mic.test.cjs`, with its own server, covers [Mic off](#mic-off): the note and the red
+  button on joining, the microphone held open and sending nothing while off, the toast when
+  it is talked into (once, and on that page only), the same capture going out again when
+  on, leaving closing it, and a reload putting it back on, or open and off, while leaving on
+  purpose and a new tab start with it closed.
   `chat.test.cjs`, with its own server, covers the chat between people and the same person
   across visits: two people seeing their messages in one order with their own names marked,
   a later joiner seeing nothing earlier, a rename changing every earlier name line on both

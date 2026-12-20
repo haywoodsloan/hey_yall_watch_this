@@ -20,7 +20,10 @@ talk, and share a screen of their own.
   the picture (before sharing or during, and it is remembered), and separately whether their
   microphone is on. Viewers can talk too. A
   microphone's icon fills with how loud it is, so you can see who is talking and that your
-  own is being sent. **Noise cancelling**, beside the microphone, asks how hard to work when
+  own is being sent. **Mic** is red while it is off. Once you have turned it on in a room,
+  turning it off keeps the microphone open but sends nothing, so the page can tell you when
+  you talk with it off (at most once in a few minutes), and turning it on again is instant;
+  it closes when you leave. Reloading puts it back as it was. **Noise cancelling**, beside the microphone, asks how hard to work when
   you turn it on. **Standard** takes out fans, typing and other background noise with
   RNNoise, the suppressor OBS and Jitsi Meet use. **Advanced** is DeepFilterNet 3, for loud
   places like a TV, a crowd or traffic: much stronger, at some cost to your voice and more

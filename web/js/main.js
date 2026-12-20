@@ -38,7 +38,7 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	// from a link has had no click, so the sound may wait for one ("Click to turn sound on").
 	resumeAudio();
 	const next = new Room();
-	next.onNotice = (text) => toast(text);
+	next.onNotice = (text, shown) => toast(text, false, shown);
 	next.onNamed = (named) => {
 		lobby.rename(named);
 		settingsDialog.named(named);
@@ -74,9 +74,11 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	lobby.hide();
 	view.open(next);
 	if (!code) toast('Room created. Copy the invite link to bring people in.');
-	else if (straight) toast(`Joined as ${name}. Change your name in Settings.`);
+	else if (straight) toast(`Joined as ${name} (can be changed in Settings).`);
 	// A join straight from a link never showed the lobby's notice about AV1, so the room says it.
 	if (straight && !await engine.decodesStrong()) toast($('lobby-no-av1').textContent, false, 12000);
+	// The microphone as it was in this room before a reload, or a note that it is off.
+	view.greetMic();
 });
 
 // One Settings dialog for the lobby and the room: it acts on the room while there is one.

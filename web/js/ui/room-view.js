@@ -116,13 +116,15 @@ export class RoomView {
 		this.hinted = false;
 		// The password Generate last made and copied, until its dialog closes.
 		this.generated = '';
+		// Whether the microphone waits to be put back as it was before a reload (`greetMic`).
+		this.micWaits = false;
 		this.bind();
 	}
 
 	bind() {
 		$('room-copy').addEventListener('click', () => this.copyLink());
 		$('room-lock').addEventListener('click', () => this.openPassword());
-		$('room-leave').addEventListener('click', () => this.room && this.room.leave());
+		$('room-leave').addEventListener('click', () => this.room && this.room.leave(true));
 		$('room-people-toggle').addEventListener('click', () => {
 			if (NARROW.matches) this.peopleOver = !this.peopleOver;
 			else settings.set('people', !settings.get('people'));
@@ -242,6 +244,7 @@ export class RoomView {
 	close() {
 		this.chat.close();
 		this.room = null;
+		this.micWaits = false;
 		this.clearTiles();
 		this.busy.clear();
 		if ($('password-dialog').open) $('password-dialog').close();
@@ -305,6 +308,36 @@ export class RoomView {
 	// picture's shape, the viewer count).
 	refresh() {
 		this.render();
+		this.putMicBack();
+	}
+
+	// Once in a room. A microphone that was on in this room before the page reloaded comes back
+	// on, and one that was off comes back open and off (Sloan, 2026-12-20): as soon as the page's
+	// sound runs, which after a reload may wait for the first click, as the stage says. In a
+	// room this tab was not in with a microphone, a toast says the microphone is off.
+	greetMic() {
+		const room = this.room;
+		if (!room || !canShareMic()) return;
+		if (!room.micBefore) {
+			toast(`Your mic is off. ${HOVERS.matches ? 'Click' : 'Tap'} Mic to talk.`);
+			return;
+		}
+		this.micWaits = true;
+		this.putMicBack();
+	}
+
+	async putMicBack() {
+		const room = this.room, ctx = audioContext();
+		if (!room || !this.micWaits || this.busy.has('mic') || !ctx || ctx.state !== 'running') return;
+		this.micWaits = false;
+		this.busy.add('mic');
+		try {
+			await room.restoreMic();
+		} catch (error) {
+			if (this.room === room) toast(captureTrouble(error, 'mic'), true);
+		} finally {
+			this.busy.delete('mic');
+		}
 	}
 
 	// Once a display frame: the microphone icons fill with how loud each microphone is, the
@@ -348,8 +381,10 @@ export class RoomView {
 		const audio = settings.get('streamAudio');
 		$('tool-audio').setAttribute('aria-pressed', String(audio));
 		swap($('tool-audio-icon'), audio ? 'sound' : 'sound-off');
+		// Off, it is red, as a share that is on is: the room cannot hear this person.
 		const mic = room.captures.has('mic');
 		$('tool-mic').setAttribute('aria-pressed', String(mic));
+		$('tool-mic').classList.toggle('muted', !mic && canShareMic());
 		swap($('tool-mic-icon'), mic ? 'mic' : 'mic-off');
 		// Set before the microphone is on, or while it is: it switches in place. On, a line under
 		// its name says at which level, and how far Advanced has downloaded the first time.
@@ -540,7 +575,9 @@ export class RoomView {
 	async toggleMic() {
 		const room = this.room;
 		if (!room || this.busy.has('mic')) return;
-		if (room.captures.has('mic')) return room.stopCapture('mic');
+		// The person decides now, instead of the reload's microphone coming back.
+		this.micWaits = false;
+		if (room.captures.has('mic')) return room.micOff();
 		this.busy.add('mic');
 		try {
 			await room.startMic();

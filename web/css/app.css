@@ -890,8 +890,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tool { padding: 10px 16px; }
 .tool[aria-pressed="true"] { border-color: #2f6b48; background: #16301f; color: #a5f0c5; }
 .tool[aria-pressed="true"]:hover { background: #1b3b27; }
-.tool.sharing { border-color: #5a2a30; background: var(--danger-bg); color: #ffb4b4; }
-.tool.sharing:hover { background: #4a2228; }
+.tool.sharing, .tool.muted { border-color: #5a2a30; background: var(--danger-bg); color: #ffb4b4; }
+.tool.sharing:hover, .tool.muted:hover { background: #4a2228; }
 /* Quality: its name in the muted colour, the quality in use, a mark for what encodes it here
    (the GPU or the CPU), and an arrow for the menu it opens. */
 .tool.quality { gap: 6px; padding-right: 10px; }

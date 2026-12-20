@@ -21,6 +21,8 @@ import {loadAdvanced} from './engine/deepfilter.js';
 import {canDenoise} from './engine/denoise.js';
 import {engine} from './engine/index.js';
 import {RUNGS, codecName} from './engine/ladder.js';
+import {micIn, rememberMic} from './mic-memory.js';
+import {MutedTalk} from './muted-talk.js';
 import {CHAT_ERRORS, ERROR_TEXT, RENAME_ERRORS, cleanName} from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
 import {PersonPrefs} from './person-prefs.js';
@@ -37,6 +39,9 @@ const SHARE_TROUBLE = {
 	codec: 'This browser could not encode the stream.',
 	capacity: 'The server has no room for another stream right now. Trying again.',
 };
+// Said when this person talks with their microphone off (muted-talk.js), and for how long (ms).
+export const MUTED_TALK = 'Your mic is off, so nobody can hear you.';
+const MUTED_TALK_MS = 8000;
 
 export class Room {
 	constructor() {
@@ -68,6 +73,10 @@ export class Room {
 		this.connection = 'idle';
 		// kind -> the capture being shared.
 		this.captures = new Map();
+		// The microphone while it is off: still open, sending nothing, so the page hears when
+		// this person talks into it anyway (`micOff`). Null while it is on or closed.
+		this.heldMic = null;
+		this.mutedTalk = new MutedTalk();
 		this.leftPending = false;
 		this.joinedPending = [];
 		this.rosterAt = 0;
@@ -486,11 +495,25 @@ export class Room {
 		return capture;
 	}
 
-	async startMic() {
-		await resumeAudio();
+	// Opens the microphone, as Settings and the toolbar have it set. Resolves null where the
+	// room ended while the browser was asked.
+	async openMic() {
 		const capture = await captureMic({on: settings.get('noiseCancel'),
 			level: settings.get('noiseLevel'), onTrouble: (why) => this.noiseTrouble(why)},
 		settings.get('micId'));
+		if (this.connection !== 'closed') return capture;
+		capture.stop();
+		return null;
+	}
+
+	// Turns the microphone on: the one held open since it was turned off, at once, or else it is
+	// opened. Call it from a click: opening may ask the browser's permission.
+	async startMic() {
+		await resumeAudio();
+		let capture = this.heldMic;
+		this.heldMic = null;
+		if (!capture || capture.stopped) capture = await this.openMic();
+		if (!capture) return null;
 		this.stopCapture('mic');
 		this.captures.set('mic', capture);
 		capture.onEnded = () => {
@@ -500,9 +523,67 @@ export class Room {
 			this.onChange();
 		};
 		this.shareCapture('mic', capture);
+		rememberMic(this.code, 'on');
 		this.onChange();
 		this.wantAdvanced();
 		return capture;
+	}
+
+	// Turns the microphone off. The room is sent nothing from then on, but the microphone stays
+	// open, noise cancelling and all, until the room ends: so the page can tell this person when
+	// they talk into it anyway (muted-talk.js), and turning it on again takes no time.
+	micOff() {
+		const capture = this.captures.get('mic');
+		if (!capture) return;
+		this.captures.delete('mic');
+		this.told.delete('mic');
+		if (this.streams) this.streams.unshare('mic');
+		this.hold(capture);
+	}
+
+	// Keeps `capture` open and off. One that ends meanwhile (unplugged) is just let go.
+	hold(capture) {
+		this.heldMic = capture;
+		capture.onEnded = () => {
+			if (this.heldMic !== capture) return;
+			this.heldMic = null;
+			rememberMic(this.code, '');
+			this.onChange();
+		};
+		rememberMic(this.code, 'off');
+		this.onChange();
+	}
+
+	// How the microphone was left in this room before the page reloaded: 'on', 'off' (open and
+	// held off), or '' (closed, or never opened in this room on this tab: mic-memory.js).
+	get micBefore() {
+		return micIn(this.code);
+	}
+
+	// Puts the microphone back as it was in this room before the page reloaded, without a click:
+	// on, or open and off. Call it once the page's sound runs, which a share's sound needs.
+	// Rejects as `startMic` does where it cannot be opened, and forgets it.
+	async restoreMic() {
+		const before = this.micBefore;
+		if (!before || this.mic) return;
+		try {
+			if (before === 'on') {
+				await this.startMic();
+				return;
+			}
+			const capture = await this.openMic();
+			if (!capture) return;
+			if (this.mic) capture.stop();
+			else this.hold(capture);
+		} catch (e) {
+			rememberMic(this.code, '');
+			throw e;
+		}
+	}
+
+	// The microphone open now, on or off; null when none is.
+	get mic() {
+		return this.captures.get('mic') || this.heldMic;
 	}
 
 	shareCapture(kind, capture) {
@@ -527,7 +608,13 @@ export class Room {
 		return this.strongAvailable && strongOn(this.strongHard);
 	}
 
+	// Ends a capture for good; a microphone's closes, on or off.
 	stopCapture(kind) {
+		if (kind === 'mic') {
+			if (this.heldMic) this.heldMic.stop();
+			this.heldMic = null;
+			rememberMic(this.code, '');
+		}
 		const capture = this.captures.get(kind);
 		if (!capture) return;
 		this.captures.delete(kind);
@@ -538,12 +625,13 @@ export class Room {
 	}
 
 	// The microphone to use, by the browser's device id ('' for the system default);
-	// remembered. A microphone shared now moves to it in place (capture.js's `useDevice`).
+	// remembered. A microphone open now, on or off, moves to it in place (capture.js's
+	// `useDevice`).
 	// Resolves false when that device could not be opened: the microphone stays as it was, and
 	// so does the remembered one, so Settings never names a microphone other than the one in use.
 	async setMic(deviceId) {
 		const id = typeof deviceId === 'string' ? deviceId : '';
-		const capture = this.captures.get('mic');
+		const capture = this.mic;
 		if (!capture) {
 			settings.set('micId', id);
 			return true;
@@ -576,14 +664,14 @@ export class Room {
 	}
 
 	// Whether the microphone's noise is cancelled, and how hard (`level`, one of
-	// engine/denoise.js's LEVELS); both remembered. A microphone shared now switches in place,
-	// without a new share (capture.js's `denoise`).
+	// engine/denoise.js's LEVELS); both remembered. A microphone open now, on or off, switches in
+	// place, without a new share (capture.js's `denoise`).
 	async setNoiseCancel(on, level = settings.get('noiseLevel')) {
 		settings.set('noiseCancel', !!on);
 		settings.set('noiseLevel', level);
 		this.onChange();
 		this.wantAdvanced();
-		const capture = this.captures.get('mic');
+		const capture = this.mic;
 		if (capture) await capture.denoise(!!on, level, true);
 		this.onChange();
 	}
@@ -602,7 +690,7 @@ export class Room {
 			return;
 		}
 		loadAdvanced().then(() => {
-			const capture = this.captures.get('mic');
+			const capture = this.mic;
 			if (capture && wanted()) capture.denoise(true, 'advanced').then(() => this.onChange());
 			this.onChange();
 		}, () => {
@@ -656,6 +744,7 @@ export class Room {
 		}
 		this.chat.tick();
 		this.streams.tick(now);
+		this.hearMutedTalk(now);
 		if (++this.ticks % PREFS_TICKS === 0) this.savePrefs();
 		for (const [kind, share] of this.streams.shares) {
 			const trouble = share.error || share.trouble;
@@ -680,6 +769,17 @@ export class Room {
 				+ 'screen in H.264 for now, which requires about twice as much bandwidth.');
 		}
 		this.tellForms();
+	}
+
+	// Tells this person, now and then, that they are talking with their microphone off: only
+	// while the page shows, where the toast is seen (muted-talk.js).
+	hearMutedTalk(now) {
+		const capture = this.mic;
+		if (!capture) return;
+		const seen = typeof document === 'undefined' || document.visibilityState === 'visible';
+		if (this.mutedTalk.hear(loudness(capture.gauge), now, capture === this.heldMic, seen)) {
+			this.onNotice(MUTED_TALK, MUTED_TALK_MS);
+		}
 	}
 
 	// Member `id`'s card arrived: its messages and name are the person's, and what this person
@@ -759,12 +859,16 @@ export class Room {
 		if (this.streams) this.streams.show();
 	}
 
-	// Leaves the room for good.
-	leave() {
+	// Leaves the room for good. The person choosing to (`chosen`) also forgets how their
+	// microphone was here; a tab closing or reloading keeps it, for a reload into the room.
+	leave(chosen = false) {
+		if (chosen) rememberMic(this.code, '');
 		this.net.leave();
 	}
 
 	shutdown() {
+		if (this.heldMic) this.heldMic.stop();
+		this.heldMic = null;
 		for (const kind of [...this.captures.keys()]) {
 			const capture = this.captures.get(kind);
 			this.captures.delete(kind);

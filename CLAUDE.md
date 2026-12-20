@@ -119,6 +119,12 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   third slow. While any share or watch exists the page keeps an analyser with nothing after
   it, which stops that (`steady` in `audio.js`, from `create` to `drop` in `state.js`): take a
   link out of `links` only through `drop`, and never connect that analyser to anything.
+- **Mic off.** A microphone turned off stays open and sends nothing (`room.heldMic`), so the
+  page can say when its person talks into it (`muted-talk.js`): only one the person turned on
+  in this room, never one opened by itself on joining (Sloan, 2026-12-20). `room.mic` is the
+  one open, on or off; anything that acts on the microphone (Settings, noise cancelling) acts
+  on that, and every way out of a room closes it (`shutdown`). A reload into the same room
+  puts it back as it was (`mic-memory.js`, `sessionStorage`); only Leave forgets that.
 - **Staying awake.** In a room the computer and its screen stay awake until the person leaves
   (Sloan, 2026-12-18; `awake.js`, from `main.js`'s join to `onClosed`). The screen is a wake
   lock, which a browser gives only to a showing page and takes back when it hides: ask again

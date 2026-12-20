@@ -1517,6 +1517,8 @@ scene('a browser that is not Chromium cannot share a screen, and still watches a
 	await page.click('#tool-mic');
 	await page.waitForSelector('#tool-mic[aria-pressed="false"]');
 	await ana.page.waitForFunction(() => !document.querySelector('.person-row'));
+	// Off, it stays open (mic.test.cjs): closed for good here, the next click opens it again.
+	await room(page, () => window.__hywtTest.room().stopCapture('mic'));
 	// A browser that opens the microphone and cannot take its sound (Firefox before 148, on a
 	// computer whose sound runs at another rate) says so, and shares nothing.
 	await page.evaluate(() => {

@@ -207,7 +207,7 @@ scene('an invite link with a remembered name joins straight away, unless asked n
 	const ben = await visit({hash: code, init: remembering({name: 'Ben'})});
 	const {page} = ben;
 	await inRoom(page);
-	await toasted(page, 'Joined as Ben. Change your name in Settings.');
+	await toasted(page, 'Joined as Ben (can be changed in Settings).');
 	await ana.page.waitForFunction(() => document.querySelectorAll('.person').length === 2);
 	// Leaving goes to the lobby and stays there.
 	await page.click('#room-leave');
@@ -236,7 +236,7 @@ scene('an invite link with a remembered name joins straight away, unless asked n
 	await page.click('#settings-done');
 	await page.evaluate((which) => { location.hash = which; }, code);
 	await inRoom(page);
-	await toasted(page, 'Joined as Ben. Change your name in Settings.');
+	await toasted(page, 'Joined as Ben (can be changed in Settings).');
 	// With "Always ask" on, the same link shows the lobby with the name filled in.
 	await page.click('#room-settings');
 	assert.equal(await page.getAttribute('#settings-ask-name', 'aria-checked'), 'false');
