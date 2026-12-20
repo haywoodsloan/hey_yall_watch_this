@@ -27,7 +27,7 @@ it again; it changes only what differs and restarts only what changed.
 | --- | --- |
 | `hywt.service` | The room server from `server/hywt`, in a Python virtual environment, as its own user, listening on `127.0.0.1:8080` with `HYWT_SITE=0` (it serves no files). |
 | Caddy | Gets and renews a Let's Encrypt certificate for the machine's name and passes `https://` and `wss://` to the room server. It appends the visitor's address to `X-Forwarded-For`, so the server runs with `HYWT_PROXY_HOPS=1`. |
-| coturn | The TURN and STUN server, on UDP 3478. |
+| coturn | The TURN and STUN server, on UDP 3478: [coturn's own release](#the-turn-servers-release), built on the machine. |
 | `hywt-turn-quota.service` | A firewall rule that holds each address to its TURN allowance. |
 | unattended-upgrades | Security updates install themselves. When one needs a restart, the machine restarts at 09:00 UTC, which ends open rooms. |
 
@@ -49,6 +49,43 @@ packet. The WebSocket relay stays as the last resort, for networks that block UD
   [its own allowance](../../docs/architecture.md#holding-one-visitor-back). The rule keeps a
   keyed hash of each address, never the address, and forgets it after three days.
 - **UDP only.** No TURN over TCP or TLS: a network that blocks UDP uses the WebSocket relay.
+
+#### The TURN server's release
+
+Ubuntu 24.04's coturn package is 4.6.1 and has had no security fix since 24.04 came out, so
+the machine runs coturn's own release instead, named at the top of
+[host/setup.sh](host/setup.sh) by its version and a checksum of its source
+(`COTURN_VERSION`, `COTURN_SHA256`). The machine fetches that release from coturn's
+repository, refuses it unless it matches the checksum, builds the server alone (no
+database, no Prometheus, as a user with no rights) and keeps it in
+`/opt/hywt/coturn/<version>-<checksum>/`. Ubuntu's package stays installed for its systemd
+unit and its `turnserver` user, which is the user the allowance counts by; its own program
+never runs. OpenSSL and libevent are Ubuntu's, and get Ubuntu's security updates.
+
+Nothing updates coturn by itself. To move to a later release:
+
+1. In a clone of <https://github.com/coturn/coturn>, take the checksum of the release's
+   source: `git archive --format=tar --prefix=coturn-<version>/ refs/tags/<version> | sha256sum`.
+2. Put the version and that checksum in `COTURN_VERSION` and `COTURN_SHA256`.
+3. Build it and run the TURN tests against it. They also start it with the machine's
+   configuration and fail if it complains about a line: coturn drops options between
+   releases, and only warns about one it does not know. The build needs gcc, make,
+   pkg-config, git, libssl-dev, libevent-dev and libsystemd-dev.
+
+   ```sh
+   bash infra/azure-vm/host/setup.sh turn-build ~/.cache/hywt-coturn
+   HYWT_TURNSERVER=~/.cache/hywt-coturn/bin/turnserver node --test --test-concurrency=1 \
+       tests/web/e2e/turn_machine.test.cjs tests/web/e2e/turn.test.cjs
+   ```
+
+4. Deploy. The machine builds the new release (a minute or two), tries it on a spare port
+   with the configuration, and only then restarts coturn, and nothing else. Anyone on a
+   TURN connection at that moment drops to the WebSocket relay for a few seconds and comes
+   back. The script's last line says `turn_restarted=yes coturn=<version>`; a deployment
+   that leaves the two lines alone builds nothing and restarts nothing.
+
+A build or a trial that fails stops the deployment with the old coturn still running. The
+build before the current one is kept on the machine, so going back is the same two lines.
 
 ## What it costs
 
@@ -103,7 +140,7 @@ python infra/azure-vm/deploy.py --yes
 It runs Terraform, sends the server's code and `host/setup.sh` to the machine, uploads the
 page (with the server's address written into it), waits until both answer, and prints the
 page's address. The first run takes about ten minutes, because the machine installs its
-packages and Caddy gets its certificate; later runs take two or three.
+packages, builds coturn and Caddy gets its certificate; later runs take two or three.
 
 - **A deployment ends open rooms** only when the server's code or settings changed. A
   change to the page alone restarts nothing: the machine compares the new release's server

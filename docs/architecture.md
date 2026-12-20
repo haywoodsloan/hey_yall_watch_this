@@ -33,7 +33,9 @@ The site is hosted in two parts ([infra/azure-vm](../infra/azure-vm/README.md)):
   runs with `HYWT_SITE=0`, serves no files, and takes connections only from that page
   (`HYWT_ALLOWED_ORIGINS`).
 - **The server** is one small virtual machine: the room server behind Caddy, which holds
-  the HTTPS certificate, and a TURN server (coturn) of the site's own. TURN is why it is a
+  the HTTPS certificate, and a TURN server (coturn) of the site's own: coturn's own release,
+  pinned and built on the machine, since Ubuntu's package gets no security fixes
+  ([the TURN server's release](../infra/azure-vm/README.md#the-turn-servers-release)). TURN is why it is a
   virtual machine: TURN runs over UDP, and a container platform's ingress passes only
   HTTP. Two browsers that cannot connect directly meet at the TURN server over UDP, where
   one lost packet delays only itself; the WebSocket relay, whose TCP holds a whole stream
@@ -1797,7 +1799,8 @@ code. None of the game's UI came across.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual
-  machine's own configuration (`turn_machine.test.cjs`, skipped where coturn is not installed), four
+  machine's own configuration (`turn_machine.test.cjs`, which also has that coturn say whether it
+  takes every line of it; skipped without the coturn release the machine runs), four
   streams between two people on one connection, a viewer cut off from the sharer watching
   through another viewer, a viewer on the relay coming back to the direct route at its first
   try, a viewer whose page never says its hello still being let in (`opening.test.cjs`, with
@@ -1905,8 +1908,10 @@ Globals that exist only for those tests include `__hywtTest` (the page exposes i
 exercises forwarding), `__hywtMediaNoRoute` (members this page's connections find no
 route to), `__hywtMediaTurnOnly` (members reached only through the TURN servers it
 names), and `__hywtMediaConvert` (`true` lets a page convert with the browser's software
-coders, since the test machine has no GPU; `false` keeps it from ever offering). `turn.test.cjs` uses the last with a real coturn on the same machine and is skipped
-where `turnserver` is not installed (`apt-get install coturn`).
+coders, since the test machine has no GPU; `false` keeps it from ever offering). `turn.test.cjs` uses the last with a real coturn on the same machine. Both TURN tests run the
+coturn release the virtual machine runs, not Ubuntu's package (`turnServer` in `helpers.cjs`:
+`HYWT_TURNSERVER`, or `turnserver` on the PATH, built by
+`bash infra/azure-vm/host/setup.sh turn-build <folder>`), and are skipped without it.
 
 ## Limits
 

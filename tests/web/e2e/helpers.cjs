@@ -5,7 +5,7 @@
 // screen and a beeping tone for the microphone. Everything else is the real thing: the real
 // server, real WebCodecs, real WebRTC between pages, real encryption.
 
-const {spawn} = require('node:child_process');
+const {spawn, spawnSync} = require('node:child_process');
 const path = require('node:path');
 const {chromium} = require('playwright');
 
@@ -13,6 +13,27 @@ const ROOT = path.resolve(__dirname, '../../..');
 const PYTHON = process.env.HYWT_PYTHON || path.join(ROOT, '.venv',
 	process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 const WAIT_MS = 20000;
+const SETUP = path.join(ROOT, 'infra', 'azure-vm', 'host', 'setup.sh');
+
+// The TURN server the tests run: the coturn release the virtual machine builds and runs
+// (`COTURN_VERSION` in its setup script), named by HYWT_TURNSERVER or found as `turnserver`
+// on the PATH. `missing` says why a test is skipped: no bash, no coturn, or a coturn of
+// another release, whose options are not the machine's.
+const turnServer = () => {
+	const program = process.env.HYWT_TURNSERVER || 'turnserver';
+	const said = (command, words) => {
+		const done = spawnSync(command, words, {encoding: 'utf8'});
+		return done.error || done.status !== 0 ? '' : done.stdout.trim();
+	};
+	const wanted = said('bash', [SETUP, 'turn-version']);
+	const found = said(program, ['--version']);
+	const how = 'build it with `bash infra/azure-vm/host/setup.sh turn-build <folder>` and set '
+		+ 'HYWT_TURNSERVER to <folder>/bin/turnserver';
+	const missing = !wanted ? 'bash is not installed'
+		: !found ? `coturn is not installed: ${how}`
+			: found !== wanted ? `coturn here is ${found} and the machine runs ${wanted}: ${how}` : '';
+	return {program, missing, setup: SETUP};
+};
 
 // Starts the server; resolves with {url, stop}.
 const startServer = (env = {}) => new Promise((resolve, reject) => {
@@ -337,4 +358,4 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 module.exports = {WAIT_MS, asFirefox, create, fakeMic, fakeNoisyMic, fakeTabWithSound,
 	firefoxSpeakers, join, launch, loudness, person, pickQuality, pictured, pooled, room, sleep,
-	startServer, watches, watching};
+	startServer, turnServer, watches, watching};

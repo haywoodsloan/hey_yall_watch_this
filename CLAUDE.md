@@ -146,4 +146,14 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
 - **The machine is set up by one script.** `infra/azure-vm/host/setup.sh` runs again on
   every deploy, so anything it does must be safe to repeat, and it restarts only what
   changed (a restart of the room server ends open rooms).
+- **coturn.** The machine runs coturn's own release, pinned at the top of `setup.sh`
+  (`COTURN_VERSION` and `COTURN_SHA256`, changed together) and built there once per pin;
+  Ubuntu's package (4.6.1, never patched) is installed only for its unit and its `turnserver`
+  user, which the allowance counts by. coturn only warns about an option it does not know and
+  runs without it, and drops options between releases: after changing the pin or
+  `turn_config`, build it (`setup.sh turn-build <folder>`) and run `turn_machine.test.cjs`
+  against it (`HYWT_TURNSERVER`), which fails on any complaint. The log lines stay first in
+  `turn_config`: coturn reads from the top and writes a complaint about an earlier line to a
+  file. Changing the pin restarts coturn alone; a change under `server/` in the same commit
+  would restart the room server too and end its rooms.
 - **Deploy only when asked.** `infra/azure-vm/deploy.py` creates billable Azure resources.
