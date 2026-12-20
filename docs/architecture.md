@@ -33,7 +33,9 @@ The site is hosted in two parts ([infra/azure-vm](../infra/azure-vm/README.md)):
   runs with `HYWT_SITE=0`, serves no files, and takes connections only from that page
   (`HYWT_ALLOWED_ORIGINS`).
 - **The server** is one small virtual machine: the room server behind Caddy, which holds
-  the HTTPS certificate, and a TURN server (coturn) of the site's own. TURN is why it is a
+  the HTTPS certificate, and a TURN server (coturn) of the site's own: coturn's own release,
+  pinned and built on the machine, since Ubuntu's package gets no security fixes
+  ([the TURN server's release](../infra/azure-vm/README.md#the-turn-servers-release)). TURN is why it is a
   virtual machine: TURN runs over UDP, and a container platform's ingress passes only
   HTTP. Two browsers that cannot connect directly meet at the TURN server over UDP, where
   one lost packet delays only itself; the WebSocket relay, whose TCP holds a whole stream
@@ -1176,14 +1178,21 @@ thinner. With a spoken sentence under noise 9 dB louder, Standard took out 22 dB
 and Advanced 36 dB, each keeping the voice within 2 dB (2026-12-06, in the sandbox's
 Chromium).
 
-- **Downloaded once, when chosen.** Its two files (an 11 MB module and its 8 MB model) are
-  fetched only when someone chooses Advanced (`engine/deepfilter.js`'s `loadAdvanced`, which
-  `room.js` starts, even with the microphone off), checked against their SHA-256, and kept in
-  the browser's Cache Storage under a name made of those hashes; every later room and visit
-  reads them from there, and a new build is downloaded once and the old one let go. Until
-  both are kept, a smaller, dimmer line under Advanced in the menu says it needs a one-time
-  download. Until the files are in, the microphone keeps Standard and moves over when they
-  are. A download that fails leaves Standard on and chosen, and says so.
+- **Downloaded once, when chosen.** Its two files (an 11 MB module and its 8 MB model, about
+  10 MB to download) are fetched only when someone chooses Advanced
+  (`engine/deepfilter.js`'s `loadAdvanced`, which `room.js` starts, even with the microphone
+  off), checked against their SHA-256, and kept in the browser's Cache Storage under a name
+  made of those hashes; every later room and visit reads them from there, and a new build is
+  downloaded once and the old one let go. The module is sent gzipped (2.2 MB,
+  `df_bg.wasm.gz.bin`) and unpacked with `DecompressionStream`, since a host sends a `.wasm`
+  whole and the model, compressed already, would barely shrink; it is checked packed and
+  again unpacked, and kept unpacked under its own name, as it was before it was packed, so a
+  browser that kept it then downloads nothing. Its name ends in `.bin`, like the model's, so
+  no host sends it with `Content-Encoding: gzip`, which the browser would undo on the way;
+  should one, bytes that do not start as gzip's are taken as the module itself and checked as
+  that. Until both are kept, a smaller, dimmer line under Advanced in the menu says it needs a
+  one-time download. Until the files are in, the microphone keeps Standard and moves over when
+  they are. A download that fails leaves Standard on and chosen, and says so.
 - **Off the audio thread.** The network runs in a worker (`engine/deepfilter.worker.js`):
   building it takes most of a second, and each 10 ms frame about 2.5 ms of a 2.3 GHz server
   core, which the audio thread, playing everyone else in the room, must never wait for. The
@@ -1702,9 +1711,8 @@ and how many refusals of each kind: counts, never who.
 
 ## Where the code came from
 
-The streaming engine and the relay are ports of
-[Untitled Friends Game](https://github.com/haywoodsloan/untitled-friends-game)'s media
-code. None of the game's UI came across.
+The streaming engine and the relay are ports of Untitled Friends Game's media code (a private
+project, so not linked here). None of the game's UI came across.
 
 | Here | From the game | What changed |
 | --- | --- | --- |
@@ -1797,7 +1805,8 @@ code. None of the game's UI came across.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual
-  machine's own configuration (`turn_machine.test.cjs`, skipped where coturn is not installed), four
+  machine's own configuration (`turn_machine.test.cjs`, which also has that coturn say whether it
+  takes every line of it; skipped without the coturn release the machine runs), four
   streams between two people on one connection, a viewer cut off from the sharer watching
   through another viewer, a viewer on the relay coming back to the direct route at its first
   try, a viewer whose page never says its hello still being let in (`opening.test.cjs`, with
@@ -1817,25 +1826,28 @@ code. None of the game's UI came across.
   keyboard), and a page that gives Firefox's name being kept from sharing a screen while it
   still watches and talks. That page is still Chromium underneath, so the tests show what
   the site decides, not that Firefox itself can decode a stream or send a microphone.
-  `chat.test.cjs`, with its own server, covers the chat and the same person across visits:
-  two people seeing their messages in one order with their own names marked, a later joiner
-  seeing nothing earlier, a rename changing every earlier name line on both pages, a reload
-  and a return showing the kept messages, the line for the absence, and nothing said while
-  away, someone who leaves and returns under another name keeping their messages, what one
-  person set for another (a microphone's volume, a screen muted and hidden) holding through
-  that other's return under another name and into a new room while someone else gets the
-  defaults, a link being a link and markup being text, markdown shown formatted on every
-  page, a hostile message making only the allowed elements and http or https links, pasted
-  markdown going as one message and drawn again after a reload, the count under the box and
-  a text past 1,000 characters kept and not sent, Enter inside an open code block, a
-  formatted message's preview, Shift+Enter and Enter and the box
-  growing to five lines, the unread bubble, the title of a hidden tab and the previews, the
-  "New messages" button, a preview in full screen and the floating panel staying out while
-  the box has focus, a room with a password (and a page never handed its keys reading
-  nothing), a dropped connection getting what was said while it was down exactly once, an
-  ended room's kept messages going when its link is opened again, and, last because it
+  `chat.test.cjs`, with its own server, covers the chat between people and the same person
+  across visits: two people seeing their messages in one order with their own names marked,
+  a later joiner seeing nothing earlier, a rename changing every earlier name line on both
+  pages, a reload and a return showing the kept messages, the line for the absence, and
+  nothing said while away, someone who leaves and returns under another name keeping their
+  messages, what one person set for another (a microphone's volume, a screen muted and
+  hidden) holding through that other's return under another name and into a new room while
+  someone else gets the defaults, a room with a password (and a page never handed its keys
+  reading nothing), a dropped connection getting what was said while it was down exactly
+  once, and an ended room's kept messages going when its link is opened again.
+  `chat-text.test.cjs`, with its own server too, covers what is written and how it shows: a
+  link being a link and markup being text, Shift+Enter and Enter and the box growing to five
+  lines, the unread bubble, the title of a hidden tab and the previews, the "New messages"
+  button, a preview in full screen and the floating panel staying out while the box has
+  focus, markdown shown formatted on every page, a hostile message making only the allowed
+  elements and http or https links, pasted markdown going as one message and drawn again
+  after a reload, the count under the box and a text past 1,000 characters kept and not
+  sent, Enter inside an open code block, a formatted message's preview, and, last because it
   spends the address's chat allowance, a message refused as too fast coming back into the
-  box with the reason.
+  box with the reason. They were one file until its pages ran out the address's requests (a
+  page in them spends about 70 of the 2,000 saved up, which come back at 25 a second) and a
+  late scene's page loaded blank; a new chat scene goes where there is room for its pages.
   `settings-plumbing.test.cjs` drives what Settings calls (a rename reaching the room once
   the server has taken it, one it does not take changing nothing, one lost with the socket
   asked again, the
@@ -1905,8 +1917,10 @@ Globals that exist only for those tests include `__hywtTest` (the page exposes i
 exercises forwarding), `__hywtMediaNoRoute` (members this page's connections find no
 route to), `__hywtMediaTurnOnly` (members reached only through the TURN servers it
 names), and `__hywtMediaConvert` (`true` lets a page convert with the browser's software
-coders, since the test machine has no GPU; `false` keeps it from ever offering). `turn.test.cjs` uses the last with a real coturn on the same machine and is skipped
-where `turnserver` is not installed (`apt-get install coturn`).
+coders, since the test machine has no GPU; `false` keeps it from ever offering). `turn.test.cjs` uses the last with a real coturn on the same machine. Both TURN tests run the
+coturn release the virtual machine runs, not Ubuntu's package (`turnServer` in `helpers.cjs`:
+`HYWT_TURNSERVER`, or `turnserver` on the PATH, built by
+`bash infra/azure-vm/host/setup.sh turn-build <folder>`), and are skipped without it.
 
 ## Limits
 

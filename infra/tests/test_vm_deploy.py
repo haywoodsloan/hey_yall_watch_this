@@ -376,14 +376,235 @@ def test_the_turn_server_relays_only_to_itself_over_udp_and_logs_nothing() -> No
     assert [line for line in lines if line.startswith("allowed-peer-ip=")] == [
         "allowed-peer-ip=10.70.0.4"
     ]
-    for line in ("use-auth-secret", "no-tcp", "no-tls", "no-dtls", "no-tcp-relay", "no-cli"):
-        assert line in lines
-    # coturn's log lines name visitors' addresses, so it has no log at all.
-    for line in ("log-file=/dev/null", "simple-log", "no-stdout-log"):
-        assert line in lines
-    assert "syslog" not in lines and not any(line.startswith("redis") for line in lines)
-    script = SETUP.read_text("utf-8")
-    assert "StandardOutput=null" in script and "StandardError=null" in script
+    # coturn's log lines name visitors' addresses, so it has no log at all, and is told so
+    # before anything else: it reads the file from the top, and a line it did not like ahead
+    # of these would be written to its output and to a file of its own choosing.
+    assert lines[0].startswith("#")
+    assert lines[1:4] == ["log-file=/dev/null", "simple-log", "no-stdout-log"]
+    # The whole of it, by name: UDP only, one shared secret, and nothing that turns on what
+    # coturn leaves off (dtls, cli, web-admin, prometheus, rfc5780, software-attribute,
+    # syslog, a database).
+    assert [line.split("=")[0] for line in lines[4:]] == [
+        "listening-ip",
+        "relay-ip",
+        "external-ip",
+        "listening-port",
+        "realm",
+        "server-name",
+        "use-auth-secret",
+        "static-auth-secret",
+        "fingerprint",
+        "no-tcp",
+        "no-tls",
+        "no-tcp-relay",
+        "no-multicast-peers",
+        "denied-peer-ip",
+        "allowed-peer-ip",
+        "min-port",
+        "max-port",
+        "user-quota",
+        "total-quota",
+        "stale-nonce",
+    ]
+    unit = generated("turn-unit")
+    assert "StandardOutput=null" in unit and "StandardError=null" in unit
+
+
+# The TURN server's own release ------------------------------------------------------------------
+
+
+def functions(*names: str) -> str:
+    """The setup script's functions of these names, as written."""
+    script = SETUP.read_text(encoding="utf-8")
+    found = []
+    for name in names:
+        start = script.index(f"\n{name}() {{")
+        found.append(script[start : script.index("\n}\n", start) + 3])
+    return "\n".join(found)
+
+
+def pinned() -> tuple[str, str]:
+    script = SETUP.read_text(encoding="utf-8")
+    version = re.search(r"^COTURN_VERSION=(\d+(?:\.\d+){2,3})$", script, re.M)
+    checksum = re.search(r"^COTURN_SHA256=([0-9a-f]{64})$", script, re.M)
+    assert version and checksum, "coturn is pinned by a version and a SHA-256"
+    return version.group(1), checksum.group(1)
+
+
+@needs_bash
+def test_the_turn_server_is_coturns_own_release_pinned_by_version_and_checksum() -> None:
+    version, checksum = pinned()
+    assert generated("turn-version").strip() == version
+    unit = generated("turn-unit")
+    # The unit Ubuntu's package brings is kept (its user is the one the allowance counts by),
+    # and only the program it starts is replaced: the one built here, never the package's.
+    program = f"/opt/hywt/coturn/{version}-{checksum[:12]}/bin/turnserver"
+    assert f"ExecStart=\nExecStart={program} -c /etc/turnserver.conf --pidfile=\n" in unit
+    assert "/usr/bin/turnserver" not in unit
+    assert "User=" not in unit and "Type=" not in unit
+    assert "Requires=hywt-turn-quota.service" in unit
+    assert "meta skuid != $user return" in generated("quota-rules")
+    script = SETUP.read_text(encoding="utf-8")
+    assert "coturn.git" in re.search(r"^COTURN_SOURCE=(\S+)$", script, re.M).group(1)
+    # Ubuntu's package is still installed, for that unit and user.
+    order = script.split("\ninstall_everything() {", 1)[1].split("\n}\n", 1)[0]
+    assert "\tpackages caddy coturn nftables python3-venv curl\n" in order
+
+
+@needs_bash
+def test_a_new_pin_is_what_restarts_the_turn_server_and_nothing_else_does(tmp_path) -> None:
+    """The unit names the build's folder, and a changed unit file is what restarts coturn:
+    the same pin writes the same file, so a deployment that leaves it alone restarts nothing."""
+    version, checksum = pinned()
+    assert generated("turn-unit") == generated("turn-unit")
+    later = tmp_path / "setup.sh"
+    for change in (
+        (f"COTURN_VERSION={version}", "COTURN_VERSION=99.0.0"),
+        (f"COTURN_SHA256={checksum}", f"COTURN_SHA256={'0' * 64}"),
+    ):
+        later.write_text(SETUP.read_text("utf-8").replace(*change), "utf-8", newline="\n")
+        other = subprocess.run(
+            [BASH, str(later), "turn-unit"], text=True, capture_output=True, check=True
+        ).stdout
+        assert other != generated("turn-unit")
+    script = SETUP.read_text(encoding="utf-8")
+    server = functions("turn_server")
+    assert 'turn_unit | write "$addition" 0644 root:root changed' in server
+    assert "turn_config | write /etc/turnserver.conf 0640 root:turnserver changed" in server
+    assert script.count("systemctl restart coturn.service") == 1
+    assert 'if [ -n "$changed" ] || ! systemctl is-active --quiet coturn.service; then' in server
+
+
+def test_the_turn_server_is_built_and_tried_before_the_running_one_is_touched() -> None:
+    server = functions("turn_server")
+    # Built first, as a user with no rights, and only when that build is not there yet.
+    assert server.index("\tturn_release\n") < server.index("write ")
+    release = functions("turn_release")
+    assert release.index('[ -f "$COTURN_HOME/.ready" ] && return 0') < release.index("packages ")
+    assert 'turn_build "$COTURN_HOME" nobody' in release
+    assert functions("turn_build").index('[ -f "$home/.ready" ] && return 0') < functions(
+        "turn_build"
+    ).index("mktemp")
+    # The source is checked against the pin before any of it is unpacked or run.
+    compile_ = functions("turn_compile")
+    assert (
+        compile_.index("sha256sum --check")
+        < compile_.index("tar -xf")
+        < compile_.index("./configure")
+    )
+    for unused in ("SQLITE", "PQ", "MYSQL", "MONGO", "HIREDIS", "PROMETHEUS", "SCTP"):
+        assert f"TURN_NO_{unused}=1" in compile_
+    # Then tried on a spare port, as coturn's user, before either file it reads is written.
+    assert server.index("turn_accepts ") < server.index('write "$addition"')
+    assert server.index("turn_accepts ") < server.index("write /etc/turnserver.conf")
+    assert '"$((HYWT_TURN_PORT + 1))" turnserver' in server
+    # And asked whether it answers once it runs.
+    assert server.index("systemctl restart coturn.service") < server.index(
+        'turn_answers "$HYWT_PRIVATE_IP" "$HYWT_TURN_PORT"'
+    )
+    # What a refused configuration prints never holds a line's value, which may be the secret.
+    assert "-e 's/=.*//'" in functions("turn_accepts")
+
+
+def test_installing_the_build_tools_leaves_every_running_service_alone() -> None:
+    packages = functions("packages")
+    # coturn is masked only while it is itself being installed, never on a machine where it
+    # runs: a mask left behind by a build that failed would keep it down after a restart.
+    assert '*" coturn "*) systemctl mask coturn.service' in packages
+    assert packages.count("systemctl mask") == 1
+    # And apt's needrestart hook, which would restart the room server, does not run.
+    assert "NEEDRESTART_SUSPEND=1" in packages
+    assert packages.index("NEEDRESTART_SUSPEND=1") < packages.index(" install ")
+
+
+GIT = shutil.which("git", path="/usr/bin:/bin")
+MAKE = shutil.which("make", path="/usr/bin:/bin")
+needs_build_tools = pytest.mark.skipif(
+    BASH is None or os.name == "nt" or GIT is None or MAKE is None,
+    reason="needs bash, git and make",
+)
+
+
+def stand_in_coturn(folder: Path, version: str) -> tuple[str, str]:
+    """A repository tagged like coturn's whose build makes a `turnserver` that only says its
+    version; returns where it is and the checksum of its source as the setup script takes it."""
+
+    def git(*words: str) -> bytes:
+        return subprocess.run(
+            [GIT, "-c", "user.name=t", "-c", "user.email=t@example.org", *words],
+            cwd=folder,
+            check=True,
+            capture_output=True,
+            env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(folder)},
+        ).stdout
+
+    folder.mkdir()
+    (folder / "configure").write_text(
+        "#!/bin/sh\n"
+        "printf 'bin/turnserver:\\n\\tmkdir -p bin\\n"
+        f'\\tprintf "#!/bin/sh\\\\necho {version}\\\\n" > $@\\n\\tchmod +x $@\\n\' > Makefile\n',
+        "utf-8",
+        newline="\n",
+    )
+    (folder / "configure").chmod(0o755)
+    git("init", "-q", "-b", "master")
+    git("add", "configure")
+    git("commit", "-q", "-m", "a release")
+    git("tag", "-a", "-m", version, version)
+    packed = git("archive", "--format=tar", f"--prefix=coturn-{version}/", f"refs/tags/{version}")
+    return f"file://{folder}", hashlib.sha256(packed).hexdigest()
+
+
+def build(home: Path, version: str, checksum: str, source: str) -> subprocess.CompletedProcess:
+    script = (
+        "set -euo pipefail\n"
+        'say() { printf \'%s\\n\' "$*"; }\nfail() { say "HYWT_FAILED $*"; exit 1; }\n'
+        f"COTURN_VERSION={version}\nCOTURN_SHA256={checksum}\nCOTURN_SOURCE={source}\n"
+        f'{functions("turn_compile", "turn_build")}\nturn_build "$1"\n'
+    )
+    return subprocess.run(
+        [BASH, "-c", script, "bash", str(home)],
+        text=True,
+        capture_output=True,
+        env={"PATH": os.environ["PATH"], "TMPDIR": str(home.parent)},
+    )
+
+
+@needs_build_tools
+def test_coturn_is_built_from_the_source_its_checksum_names_and_only_once(tmp_path) -> None:
+    source, checksum = stand_in_coturn(tmp_path / "upstream", "9.9.9")
+    home = tmp_path / "coturn" / "9.9.9"
+    done = build(home, "9.9.9", checksum, source)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "building coturn 9.9.9" in done.stdout
+    assert sorted(path.name for path in home.rglob("*")) == [".ready", "bin", "turnserver"]
+    built = [home / "bin" / "turnserver", "--version"]
+    assert subprocess.run(built, text=True, capture_output=True).stdout == "9.9.9\n"
+    # A second deployment finds it ready and builds nothing: there is no source to fetch now.
+    again = build(home, "9.9.9", checksum, "file:///nonexistent")
+    assert again.returncode == 0 and again.stdout == "", again.stdout + again.stderr
+
+
+@needs_build_tools
+def test_source_that_is_not_what_the_checksum_names_is_never_built(tmp_path) -> None:
+    source, checksum = stand_in_coturn(tmp_path / "upstream", "9.9.9")
+    home = tmp_path / "coturn" / "9.9.9"
+    wrong = checksum[::-1] if checksum[::-1] != checksum else "0" * 64
+    done = build(home, "9.9.9", wrong, source)
+    assert done.returncode == 1
+    assert "HYWT_FAILED coturn's source does not match its checksum" in done.stdout
+    assert not home.exists()
+    # Nor a build that turns out to be another version than the one pinned.
+    other, checksum = stand_in_coturn(tmp_path / "other", "9.9.8")
+    subprocess.run([GIT, "tag", "9.9.9", "9.9.8"], cwd=tmp_path / "other", check=True)
+    packed = subprocess.run(
+        [GIT, "archive", "--format=tar", "--prefix=coturn-9.9.9/", "refs/tags/9.9.9"],
+        cwd=tmp_path / "other", check=True, capture_output=True,
+    ).stdout  # fmt: skip
+    done = build(home, "9.9.9", hashlib.sha256(packed).hexdigest(), other)
+    assert done.returncode == 1
+    assert "HYWT_FAILED the coturn that was built is not 9.9.9" in done.stdout
+    assert not home.exists()
 
 
 @needs_bash

@@ -768,6 +768,7 @@ scene('noise cancelling asks how hard when turned on; Advanced downloads once an
 	assert.deepEqual(await menuMarks(page), []);
 	assert.equal(await page.evaluate(() => document.activeElement.dataset.level), 'standard');
 	await page.waitForSelector('#noise-download:not([hidden])');
+	assert.equal(await page.textContent('#noise-download'), 'Needs a one-time 10 MB download.');
 	// Escape, a second click on the button or a click elsewhere closes it, with nothing chosen.
 	await page.keyboard.press('ArrowDown');
 	assert.equal(await page.evaluate(() => document.activeElement.dataset.level), 'advanced');
@@ -790,7 +791,12 @@ scene('noise cancelling asks how hard when turned on; Advanced downloads once an
 	await noiseOn(page, 'advanced');
 	assert.match(await page.textContent('#tool-noise-level'), /^Advanced( \d+%)?$/);
 	await noiseLevel(page, 'Advanced');
-	assert.deepEqual(fetched.sort(), ['DeepFilterNet3_onnx.bin', 'df_bg.wasm']);
+	assert.deepEqual(fetched.sort(), ['DeepFilterNet3_onnx.bin', 'df_bg.wasm.gz.bin']);
+	// The program comes gzipped, so the two are about 10 MB, as the menu said.
+	assert.deepEqual(await page.evaluate(() => performance.getEntriesByType('resource')
+		.filter((entry) => entry.name.includes('/vendor/deepfilternet/'))
+		.map((entry) => [entry.name.split('/').pop(), entry.encodedBodySize]).sort()),
+	[['DeepFilterNet3_onnx.bin', 7983136], ['df_bg.wasm.gz.bin', 2161675]]);
 	assert.deepEqual(await remembered(page), [true, 'advanced']);
 	// The microphone starts with it, and the hiss never reaches the room.
 	await page.click('#tool-mic');
@@ -820,7 +826,7 @@ scene('noise cancelling asks how hard when turned on; Advanced downloads once an
 	await suppressedBy(page, 'standard');
 	await staysEmpty(ana.page, 'Ben');
 	assert.ok(await sameMicShare(page));
-	assert.deepEqual(fetched.sort(), ['DeepFilterNet3_onnx.bin', 'df_bg.wasm']);
+	assert.deepEqual(fetched.sort(), ['DeepFilterNet3_onnx.bin', 'df_bg.wasm.gz.bin']);
 	// Another visit remembers both choices, and takes Advanced from the browser's store, not
 	// the site. (On the room's link with the name remembered, a reload joins straight away.)
 	await page.click('#tool-noise');

@@ -10,12 +10,17 @@
 #   caddy    HTTPS on 443 with a certificate it gets and renews itself, passing everything
 #            to the room server.
 #   hywt     The room server (server/hywt), on 127.0.0.1:8080, as its own user.
-#   coturn   The TURN server on UDP 3478, for pairs of browsers with no direct route.
+#   coturn   The TURN server on UDP 3478, for pairs of browsers with no direct route: coturn's
+#            own release, built here from its source (COTURN_VERSION below).
 #   nftables One rule that holds each address to its allowance of TURN data.
 #
 # Other ways to run it print one generated file and change nothing, for the tests and for a
 # TURN server on your own computer:
-#   setup.sh turn-config | caddy-config | quota-rules | unit
+#   setup.sh turn-config | caddy-config | quota-rules | unit | turn-unit | turn-version
+# and two are for the tests, which run the machine's own TURN server:
+#   setup.sh turn-build <folder>       builds it, as <folder>/bin/turnserver
+#   setup.sh turn-check <turnserver>   whether it takes turn-config as written, started for a
+#                                      moment on HYWT_PRIVATE_IP and HYWT_TURN_PORT
 set -euo pipefail
 # `config | write <path> ... <flag>` has to set the flag in this shell, not in a copy of it
 # that ends with the pipe; without this a changed file never restarts what reads it.
@@ -50,10 +55,27 @@ HYWT_TURN_SECRET="${HYWT_TURN_SECRET:-}"
 # The hour (UTC) the machine restarts itself when a security update needs it to.
 HYWT_REBOOT_TIME="${HYWT_REBOOT_TIME:-09:00}"
 
+# The TURN server: coturn's own release, built on the machine from its source. Ubuntu 24.04's
+# package (4.6.1) has had no security fix since 24.04 came out, so it is installed only for
+# its user and its systemd unit, and its program never runs. To move to a later release,
+# change these two lines together and deploy: the machine builds the new one and restarts
+# coturn alone. The checksum is of the release's source as git packs it; in any clone of
+# COTURN_SOURCE:
+#   git archive --format=tar --prefix=coturn-<version>/ refs/tags/<version> | sha256sum
+COTURN_VERSION=4.19.2
+COTURN_SHA256=2c8de99e83329f30805a48eabc3d0ba2da823034bfd07f298e40fc9c440f0201
+COTURN_SOURCE=https://github.com/coturn/coturn.git
+# What the build needs that the machine may lack. The libraries coturn then runs with
+# (OpenSSL, libevent, libsystemd) are Ubuntu's own, which do get their security updates.
+COTURN_BUILD_PACKAGES=(gcc libc6-dev make pkg-config git ca-certificates libssl-dev libevent-dev
+	libsystemd-dev)
+
 ROOT=/opt/hywt
 ETC=/etc/hywt
 PORT=8080
 KEPT_RELEASES=3
+# Where a built coturn lives: one folder per version and checksum, made once.
+COTURN_HOME="$ROOT/coturn/${COTURN_VERSION}-${COTURN_SHA256:0:12}"
 
 say() { printf '%s\n' "$*"; }
 fail() { say "HYWT_FAILED $*"; exit 1; }
@@ -85,10 +107,22 @@ write() {
 #   relay. Both browsers of a pair hold a relay and their packets cross from one to the other
 #   here, so a pass cannot be used to reach anything on the internet or inside Azure.
 # - writes no log at all: every line coturn logs about a session holds its visitor's address.
+#   The three log lines come first because coturn reads its file from the top and, until it
+#   has read them, would put a complaint about any other line on its output and in a file.
+#
+# The options are those of COTURN_VERSION. Since 4.6 coturn has turned DTLS, its telnet
+# console, the SOFTWARE attribute, RFC 5780 and the oldest STUN off unless asked (`dtls`,
+# `cli`, `software-attribute`, `rfc5780`, `stun-backward-compatibility`), and the options
+# that used to turn them off are gone or complained about, so none is here. An option coturn
+# does not know is skipped with a warning only: turn_accepts refuses a configuration that
+# draws one, on the machine and in the tests.
 turn_config() {
 	need HYWT_HOST; need HYWT_PRIVATE_IP; need HYWT_TURN_SECRET
 	cat <<EOF
 # Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
+log-file=/dev/null
+simple-log
+no-stdout-log
 listening-ip=${HYWT_PRIVATE_IP}
 relay-ip=${HYWT_PRIVATE_IP}
 EOF
@@ -105,14 +139,8 @@ static-auth-secret=${HYWT_TURN_SECRET}
 fingerprint
 no-tcp
 no-tls
-no-dtls
 no-tcp-relay
-no-cli
 no-multicast-peers
-no-software-attribute
-no-rfc5780
-no-stun-backward-compatibility
-response-origin-only-with-rfc5780
 denied-peer-ip=0.0.0.0-255.255.255.255
 allowed-peer-ip=${HYWT_PRIVATE_IP}
 min-port=${HYWT_TURN_MIN_PORT}
@@ -120,9 +148,6 @@ max-port=${HYWT_TURN_MAX_PORT}
 user-quota=128
 total-quota=8000
 stale-nonce=600
-log-file=/dev/null
-simple-log
-no-stdout-log
 EOF
 }
 
@@ -188,6 +213,97 @@ table inet hywt_turn {
 }
 RULES
 EOF
+}
+
+# What is added to the coturn unit Ubuntu's package brings (its user, `Type=notify`): the
+# allowance it waits for, nowhere for its output to go, and the program to run, which is the
+# one built here and not the package's /usr/bin/turnserver. The program's path names its
+# version, so a new version changes this file, and a changed file is what restarts coturn.
+turn_unit() {
+	cat <<EOF
+# Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
+[Unit]
+Requires=hywt-turn-quota.service
+After=hywt-turn-quota.service network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=
+ExecStart=${COTURN_HOME}/bin/turnserver -c /etc/turnserver.conf --pidfile=
+# coturn's own output would name visitors' addresses; it has nowhere to go.
+StandardOutput=null
+StandardError=null
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+MemoryMax=1G
+EOF
+}
+
+# Builds the pinned coturn in the folder given and leaves <folder>/out/turnserver. It runs
+# as whoever calls it and needs nothing but that folder: on the machine that is a user with
+# no rights (turn_release), so nothing in the source is ever run as root.
+#
+# The source comes from coturn's repository by its release tag and is used only if, packed
+# as a tar, it is byte for byte what COTURN_SHA256 names; the build is made from that very
+# tar. Only the server is built, and without what this site never uses: no database of any
+# kind (a pass is checked against the one shared secret), no Prometheus, no SCTP.
+turn_compile() {
+	local work="$1" source="coturn-${COTURN_VERSION}"
+	local git=(git -c tar.umask=0002 -c core.autocrlf=false -c advice.detachedHead=false)
+	export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 HOME="$work"
+	cd "$work"
+	"${git[@]}" init -q git
+	"${git[@]}" -C git fetch -q --depth 1 "$COTURN_SOURCE" "refs/tags/${COTURN_VERSION}" \
+		|| fail "coturn ${COTURN_VERSION} could not be fetched"
+	"${git[@]}" -C git archive --format=tar --prefix="${source}/" FETCH_HEAD > source.tar
+	echo "${COTURN_SHA256}  source.tar" | sha256sum --check --status \
+		|| fail "coturn's source does not match its checksum"
+	tar -xf source.tar --no-same-owner
+	cd "$source"
+	# As Ubuntu builds its own packages: optimised, which is also what turns on the
+	# compiler's checks of buffer sizes; its other protections are gcc's defaults here.
+	if ! CFLAGS="-O2" TURN_NO_SQLITE=1 TURN_NO_PQ=1 TURN_NO_MYSQL=1 TURN_NO_MONGO=1 \
+		TURN_NO_HIREDIS=1 TURN_NO_PROMETHEUS=1 TURN_NO_SCTP=1 \
+		./configure --prefix=/nonexistent > ../build.log 2>&1 \
+		|| ! make -j"$(nproc)" bin/turnserver >> ../build.log 2>&1; then
+		tail -n 30 ../build.log
+		fail "coturn ${COTURN_VERSION} did not build"
+	fi
+	# The unit is `Type=notify`: a coturn built without systemd would never say it is up.
+	grep -q -- '-DTURN_NO_SYSTEMD' Makefile && fail "coturn was built without systemd"
+	bin/turnserver --version 2>/dev/null | grep -q -x -F "$COTURN_VERSION" \
+		|| fail "the coturn that was built is not ${COTURN_VERSION}"
+	install -d ../out
+	install -m 0755 bin/turnserver ../out/turnserver
+}
+
+# Makes the pinned coturn at <home>/bin/turnserver, once: a home that is ready is left alone,
+# so a deployment that does not change the pin downloads and builds nothing.
+# turn_build <home> [user to build as]
+turn_build() {
+	local home="$1" builder="${2:-}" work
+	[ -f "$home/.ready" ] && return 0
+	say "building coturn ${COTURN_VERSION}"
+	work="$(mktemp -d /var/tmp/hywt-coturn.XXXXXX)"
+	local as=()
+	if [ -n "$builder" ]; then
+		chown "$builder" "$work"
+		as=(runuser -u "$builder" --)
+	fi
+	# The function and what it needs, handed to a shell of its own (the builder's, when one
+	# is named), with nothing else of this one's in it.
+	"${as[@]}" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+		COTURN_VERSION="$COTURN_VERSION" COTURN_SHA256="$COTURN_SHA256" \
+		COTURN_SOURCE="$COTURN_SOURCE" ${https_proxy:+https_proxy="$https_proxy"} \
+		${SSL_CERT_FILE:+SSL_CERT_FILE="$SSL_CERT_FILE"} bash -c \
+		"set -euo pipefail; $(declare -f say fail turn_compile); turn_compile \"\$1\"" \
+		turn-compile "$work" || { rm -rf "$work"; exit 1; }
+	rm -rf "$home"
+	install -d -m 0755 "$home/bin"
+	install -m 0755 "$work/out/turnserver" "$home/bin/turnserver"
+	rm -rf "$work"
+	touch "$home/.ready"
 }
 
 # The room server's systemd unit: its own user, and no way to touch the rest of the machine.
@@ -263,9 +379,10 @@ healthy() {
 	curl --silent --show-error --fail --max-time 3 "http://127.0.0.1:${PORT}/healthz" 2>/dev/null
 }
 
+# Installs whichever of the packages named the machine lacks; with none lacking, touches nothing.
 packages() {
 	local missing=() package
-	for package in caddy coturn nftables python3-venv curl; do
+	for package in "$@"; do
 		dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q "install ok installed" \
 			|| missing+=("$package")
 	done
@@ -274,9 +391,14 @@ packages() {
 	# A new machine may still be finishing its own first-boot setup, which holds apt's lock.
 	command -v cloud-init >/dev/null 2>&1 && cloud-init status --wait >/dev/null 2>&1 || true
 	# coturn must not start before its configuration is in place: as packaged it would
-	# listen on every address and log who connects.
-	systemctl mask coturn.service >/dev/null 2>&1 || true
-	export DEBIAN_FRONTEND=noninteractive
+	# listen on every address and log who connects. Only when it is coturn being installed:
+	# a mask left on a machine whose coturn runs would keep it from starting after a restart.
+	case " ${missing[*]} " in
+		*" coturn "*) systemctl mask coturn.service >/dev/null 2>&1 || true ;;
+	esac
+	# Installing a package never restarts a service here: Ubuntu's needrestart would restart
+	# the room server, and end its rooms, if a library it has loaded was updated meanwhile.
+	export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
 	local apt=(apt-get -q -y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold)
 	"${apt[@]}" update >/dev/null || "${apt[@]}" update >/dev/null
 	"${apt[@]}" install --no-install-recommends "${missing[@]}" >/dev/null
@@ -316,8 +438,70 @@ EOF
 	fi
 }
 
+# The machine's coturn: built as a user with no rights, before anything of the running TURN
+# server is touched, so a build that fails leaves the one that runs as it was. The build's
+# packages are asked for only when there is something to build.
+turn_release() {
+	[ -f "$COTURN_HOME/.ready" ] && return 0
+	packages "${COTURN_BUILD_PACKAGES[@]}"
+	install -d -m 0755 "$ROOT/coturn"
+	turn_build "$COTURN_HOME" nobody
+}
+
+# Whether a TURN server answers a STUN request. turn_answers <address> <port>
+turn_answers() {
+	python3 - "$1" "$2" <<'EOF'
+import os, socket, sys
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as asked:
+    asked.settimeout(1)
+    request = bytes([0, 1, 0, 0, 0x21, 0x12, 0xA4, 0x42]) + os.urandom(12)
+    try:
+        asked.sendto(request, (sys.argv[1], int(sys.argv[2])))
+        answer = asked.recv(512)
+    except OSError:
+        sys.exit(1)
+sys.exit(0 if answer[:2] == b"\x01\x01" and answer[8:20] == request[8:] else 1)
+EOF
+}
+
+# Whether the coturn given takes the configuration as it is written here: it is started for
+# a few seconds on a spare port with its log on its output, and must answer there and
+# complain about no line. coturn only warns about an option it does not know and runs
+# without it, so a release that renamed `no-tcp` would otherwise open TCP without a word.
+# Nobody can reach the spare port, so what it says here names no visitor.
+# turn_accepts <turnserver> <spare port> [user to run it as]
+turn_accepts() {
+	local binary="$1" port="$2" user="${3:-}" as=() scratch tries answered="" complaints
+	"$binary" --version 2>/dev/null | grep -q -x -F "$COTURN_VERSION" \
+		|| { say "$binary is not coturn ${COTURN_VERSION}"; return 1; }
+	scratch="$(mktemp -d /tmp/hywt-turn-check.XXXXXX)"
+	HYWT_TURN_PORT="$port" turn_config \
+		| sed -e 's/^log-file=.*/log-file=stdout/' -e '/^simple-log$/d' -e '/^no-stdout-log$/d' \
+		> "$scratch/turnserver.conf"
+	grep -q -x 'log-file=stdout' "$scratch/turnserver.conf" || fail "the TURN configuration names no log"
+	if [ -n "$user" ]; then
+		chown -R "$user" "$scratch"
+		as=(runuser -u "$user" --)
+	fi
+	(cd "$scratch" && "${as[@]}" timeout 4 "$binary" -c "$scratch/turnserver.conf" --pidfile= \
+		> "$scratch/said" 2>&1 || true) &
+	for tries in $(seq 1 15); do
+		sleep 0.2
+		if turn_answers "$HYWT_PRIVATE_IP" "$port"; then answered=yes; break; fi
+	done
+	wait
+	# Only the option's name is repeated: a line's value may be the secret.
+	complaints="$(grep -E 'Bad configuration format|ERROR|[Dd]eprecated|DEPRECATED' "$scratch/said" \
+		| sed -e 's/^[^ ]* //' -e 's/=.*//' | sort -u || true)"
+	rm -rf "$scratch"
+	[ -z "$complaints" ] || { say "coturn ${COTURN_VERSION} says: $complaints"; return 1; }
+	[ -n "$answered" ] || { say "coturn ${COTURN_VERSION} did not answer with this configuration"; return 1; }
+}
+
 turn_server() {
-	local secret="$ETC/turn.secret" changed="" rules=""
+	local secret="$ETC/turn.secret" changed="" rules="" tries
+	local addition=/etc/systemd/system/coturn.service.d/hywt.conf
+	turn_release
 	if [ ! -s "$secret" ]; then
 		(umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$secret.new"; echo >> "$secret.new")
 		mv -f "$secret.new" "$secret"
@@ -343,22 +527,14 @@ ExecStop=/usr/sbin/nft delete table inet hywt_turn
 [Install]
 WantedBy=multi-user.target
 EOF
+	# A new coturn or a new configuration is tried beside the running one before it replaces
+	# it: one that fails stops the deployment here, with the TURN server as it was.
+	if ! turn_config | cmp -s - /etc/turnserver.conf || ! turn_unit | cmp -s - "$addition"; then
+		turn_accepts "$COTURN_HOME/bin/turnserver" "$((HYWT_TURN_PORT + 1))" turnserver \
+			|| fail "coturn ${COTURN_VERSION} does not take the TURN configuration"
+	fi
 	install -d -m 0755 /etc/systemd/system/coturn.service.d
-	write /etc/systemd/system/coturn.service.d/hywt.conf 0644 root:root changed <<EOF
-[Unit]
-Requires=hywt-turn-quota.service
-After=hywt-turn-quota.service network-online.target
-Wants=network-online.target
-
-[Service]
-# coturn's own output would name visitors' addresses; it has nowhere to go.
-StandardOutput=null
-StandardError=null
-Restart=always
-RestartSec=3
-LimitNOFILE=65536
-MemoryMax=1G
-EOF
+	turn_unit | write "$addition" 0644 root:root changed
 	turn_config | write /etc/turnserver.conf 0640 root:turnserver changed
 	systemctl unmask coturn.service >/dev/null 2>&1 || true
 	systemctl daemon-reload
@@ -376,9 +552,14 @@ EOF
 		systemctl restart hywt-turn-quota.service
 	fi
 	if [ -n "$changed" ] || ! systemctl is-active --quiet coturn.service; then
-		systemctl restart coturn.service
+		systemctl restart coturn.service || fail "the TURN server did not start"
 		TURN_RESTARTED=yes
 	fi
+	for tries in $(seq 1 10); do
+		turn_answers "$HYWT_PRIVATE_IP" "$HYWT_TURN_PORT" && return 0
+		sleep 1
+	done
+	fail "the TURN server does not answer"
 }
 
 proxy() {
@@ -484,6 +665,9 @@ tidy() {
 	kept="$(readlink "$ROOT/venv")"
 	ls -1dt "$ROOT"/venvs/*/ 2>/dev/null | sed 's:/$::' | tail -n +3 \
 		| while read -r old; do [ "$old" = "$kept" ] || rm -rf "$old"; done
+	# And builds of coturn: the one that runs and the one before it, to go back to.
+	ls -1dt "$ROOT"/coturn/*/ 2>/dev/null | sed 's:/$::' | tail -n +3 \
+		| while read -r old; do [ "$old" = "$COTURN_HOME" ] || rm -rf "$old"; done
 }
 
 install_everything() {
@@ -494,7 +678,7 @@ install_everything() {
 	fi
 	need HYWT_PRIVATE_IP
 	TURN_RESTARTED=no ROOM_RESTARTED=no ROOMS_BEFORE=""
-	packages
+	packages caddy coturn nftables python3-venv curl
 	machine_settings
 	release
 	turn_server
@@ -503,7 +687,7 @@ install_everything() {
 	tidy
 	# `server` is the release whose server runs: an earlier one, when this one's is the same.
 	say "HYWT_OK tag=${HYWT_TAG} server=${RELEASE##*/} room_server_restarted=${ROOM_RESTARTED}" \
-		"rooms_ended=${ROOMS_BEFORE:-0} turn_restarted=${TURN_RESTARTED}"
+		"rooms_ended=${ROOMS_BEFORE:-0} turn_restarted=${TURN_RESTARTED} coturn=${COTURN_VERSION}"
 	say "HYWT_HEALTH $(healthy)"
 }
 
@@ -513,5 +697,21 @@ case "${1:-install}" in
 	caddy-config) caddy_config ;;
 	quota-rules) quota_rules ;;
 	unit) unit ;;
+	turn-unit) turn_unit ;;
+	turn-version) say "$COTURN_VERSION" ;;
+	turn-check)
+		[ -n "${2:-}" ] || fail "turn-check needs the turnserver to check"
+		turn_accepts "$2" "$HYWT_TURN_PORT" || fail "the TURN configuration is not taken"
+		say "coturn ${COTURN_VERSION} takes the TURN configuration"
+		;;
+	turn-build)
+		[ -n "${2:-}" ] || fail "turn-build needs a folder"
+		# The folder is emptied before it is filled, so it has to be the build's own.
+		[ -f "$2/.ready" ] || [ -z "$(ls -A "$2" 2>/dev/null)" ] \
+			|| fail "turn-build needs a new or empty folder"
+		install -d "$2"
+		turn_build "$(cd "$2" && pwd)"
+		say "$(cd "$2" && pwd)/bin/turnserver"
+		;;
 	*) fail "unknown command $1" ;;
 esac

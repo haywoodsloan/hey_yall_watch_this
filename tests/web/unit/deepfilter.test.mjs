@@ -8,26 +8,95 @@ import {gunzipSync} from 'node:zlib';
 import {DOWNLOAD_BYTES, FILES, STORE} from '../../../web/js/engine/deepfilter.js';
 
 const read = (url) => readFileSync(fileURLToPath(url));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const source = (name) => readFileSync(new URL(`../../../web/js/engine/${name}`, import.meta.url),
 	'utf8');
+
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 test('Advanced\'s files are the ones the page checks a download against', () => {
 	for (const file of Object.values(FILES)) {
 		const bytes = read(file.url);
 		assert.equal(bytes.length, file.bytes, file.url.pathname);
-		assert.equal(createHash('sha256').update(bytes).digest('hex'), file.sha256,
-			file.url.pathname);
+		assert.equal(sha256(bytes), file.sha256, file.url.pathname);
 	}
+	// The program is downloaded gzipped, and unpacks to the program the page checks it against.
+	const program = gunzipSync(read(FILES.wasm.url));
+	assert.deepEqual([...read(FILES.wasm.url).subarray(0, 2)], [0x1f, 0x8b]);
+	assert.equal(program.length, FILES.wasm.unpacked.bytes);
+	assert.equal(sha256(program), FILES.wasm.unpacked.sha256);
+	assert.ok(WebAssembly.validate(program));
 	assert.equal(DOWNLOAD_BYTES, FILES.wasm.bytes + FILES.model.bytes);
 	// The menu says how much it downloads.
 	const page = readFileSync(new URL('../../../web/index.html', import.meta.url), 'utf8');
 	assert.match(page, new RegExp(`one-time ${Math.round(DOWNLOAD_BYTES / 1e6)} MB download`));
 });
 
+// deepfilter.js loading Advanced as a page does, in this process, each file answered by
+// `serve` (given its name), the model only once the program is in: whether it loaded, the
+// names asked for, and how far loading said it had got between the two.
+let pages = 0;
+const loadServed = async (serve) => {
+	const real = globalThis.fetch, asked = [];
+	let release;
+	const held = new Promise((resolve) => { release = resolve; });
+	globalThis.fetch = async (url) => {
+		const name = new URL(url).pathname.split('/').pop(), bytes = serve(name);
+		asked.push(name);
+		if (name !== 'DeepFilterNet3_onnx.bin') return new Response(bytes);
+		return new Response(new ReadableStream({async pull(controller) {
+			await held;
+			controller.enqueue(bytes);
+			controller.close();
+		}}));
+	};
+	try {
+		const page = await import(`../../../web/js/engine/deepfilter.js?${++pages}`);
+		const loading = page.loadAdvanced();
+		loading.catch(() => {});
+		const share = page.FILES.wasm.bytes / page.DOWNLOAD_BYTES;
+		for (const end = Date.now() + 10000; Date.now() < end; await sleep(10)) {
+			const now = page.advancedStatus();
+			if (now.state !== 'loading' || now.fraction > share - 1e-9) break;
+		}
+		const midway = page.advancedStatus().fraction;
+		release();
+		const loaded = await loading.then((ready) => ready.module instanceof WebAssembly.Module,
+			() => false);
+		return {loaded, asked: asked.sort(), midway, share};
+	} finally {
+		globalThis.fetch = real;
+	}
+};
+
+test('Advanced\'s program comes packed, is taken as it is where a host unpacked it, and is '
+	+ 'refused changed', async () => {
+	const packed = read(FILES.wasm.url), program = gunzipSync(packed), model = read(FILES.model.url);
+	const serving = (wasm) => (name) => (name === 'DeepFilterNet3_onnx.bin' ? model : wasm);
+	const changed = (bytes) => {
+		const copy = Uint8Array.from(bytes);
+		copy[copy.length >> 1] ^= 1;
+		return copy;
+	};
+	for (const [wasm, what] of [[packed, 'packed'], [program, 'unpacked on the way']]) {
+		const {loaded, asked, midway, share} = await loadServed(serving(wasm));
+		assert.ok(loaded, what);
+		assert.deepEqual(asked, ['DeepFilterNet3_onnx.bin', 'df_bg.wasm.gz.bin']);
+		// The program counts as its packed share of the download, however it came.
+		assert.ok(Math.abs(midway - share) < 1e-9, `${what}: ${midway}, not ${share}`);
+	}
+	for (const [wasm, what] of [[changed(packed), 'packed'], [changed(program), 'unpacked']]) {
+		assert.equal((await loadServed(serving(wasm))).loaded, false, what);
+	}
+});
+
 test('a new build of Advanced is kept under a new name, so browsers download it once', () => {
 	assert.ok(STORE.startsWith('hywt-deepfilternet-'));
-	assert.ok(STORE.includes(FILES.wasm.sha256.slice(0, 12)));
-	assert.ok(STORE.includes(FILES.model.sha256.slice(0, 12)));
+	// The program as it runs names the store, not as it is downloaded: a browser that kept
+	// this build before the program was packed has it still, under the program's own name.
+	assert.equal(STORE, `hywt-deepfilternet-${FILES.wasm.unpacked.sha256.slice(0, 12)}`
+		+ FILES.model.sha256.slice(0, 12));
+	assert.equal(FILES.wasm.unpacked.url.pathname.split('/').pop(), 'df_bg.wasm');
 });
 
 test('the worklet holds the sound back exactly as far as the model does', () => {
@@ -115,7 +184,7 @@ const spoken = (seconds, level, under = 30) => {
 };
 
 const advanced = () => ({
-	module: new WebAssembly.Module(read(FILES.wasm.url)),
+	module: new WebAssembly.Module(gunzipSync(read(FILES.wasm.url))),
 	model: new Uint8Array(read(FILES.model.url)).buffer,
 });
 

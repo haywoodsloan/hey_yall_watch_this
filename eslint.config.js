@@ -10,7 +10,7 @@ const browser = Object.fromEntries([
 	'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
 	'queueMicrotask', 'atob', 'btoa', 'globalThis', 'ResizeObserver', 'HTMLElement', 'Event',
 	'CustomEvent', 'EventTarget', 'AbortController', 'structuredClone', 'getComputedStyle',
-	'matchMedia', 'WebAssembly', 'caches', 'Response',
+	'matchMedia', 'WebAssembly', 'caches', 'Response', 'DecompressionStream',
 ].map((name) => [name, 'readonly']));
 const worker = {postMessage: 'readonly', close: 'readonly', onmessage: 'writable', self: 'readonly'};
 const worklet = {
@@ -47,7 +47,8 @@ export default [
 	},
 	{
 		files: ['tests/**/*.mjs'],
-		languageOptions: {globals: {process: 'readonly', Buffer: 'readonly'}},
+		languageOptions: {globals: {process: 'readonly', Buffer: 'readonly',
+			ReadableStream: 'readonly'}},
 	},
 	{
 		// The browser tests: CommonJS in Node, with functions that run inside the page.

@@ -2,8 +2,10 @@
 //
 // This starts coturn with the very configuration the virtual machine gets
 // (`infra/azure-vm/host/setup.sh turn-config`), the real room server handing out passes to
-// it, and two pages that may only use relayed routes. It needs coturn installed
-// (`apt install coturn`, 4.6 as on the machine) and bash, and is skipped without them.
+// it, and two pages that may only use relayed routes. It needs bash and the coturn the
+// machine runs, which is not Ubuntu's package but coturn's own release, built by
+// `bash infra/azure-vm/host/setup.sh turn-build <folder>` (`turnServer` in helpers.cjs finds
+// it), and is skipped without them.
 
 const assert = require('node:assert/strict');
 const {Buffer} = require('node:buffer');
@@ -15,18 +17,15 @@ const os = require('node:os');
 const path = require('node:path');
 const {after, before, test} = require('node:test');
 
-const {create, join, launch, person, pictured, sleep, startServer, watches} = require('./helpers.cjs');
+const {create, join, launch, person, pictured, sleep, startServer, turnServer, watches}
+	= require('./helpers.cjs');
 
-const ROOT = path.resolve(__dirname, '../../..');
-const SETUP = path.join(ROOT, 'infra', 'azure-vm', 'host', 'setup.sh');
-
-const has = (program) => spawnSync(program, ['--version'], {stdio: 'ignore'}).error === undefined;
+const TURN = turnServer();
+const SETUP = TURN.setup;
 // coturn never relays to a loopback address, so the test needs one of the machine's own.
 const ownAddress = () => Object.values(os.networkInterfaces()).flat()
 	.find((each) => each && each.family === 'IPv4' && !each.internal)?.address || '';
-const missing = !has('turnserver') ? 'coturn is not installed'
-	: !has('bash') ? 'bash is not installed'
-		: !ownAddress() ? 'this machine has no network address of its own' : '';
+const missing = TURN.missing || (ownAddress() ? '' : 'this machine has no network address of its own');
 
 const freeUdpPort = (address) => new Promise((resolve, reject) => {
 	const socket = dgram.createSocket('udp4');
@@ -97,7 +96,7 @@ before(async () => {
 	const settings = path.join(folder, 'turnserver.conf');
 	fs.writeFileSync(settings, made.stdout, {mode: 0o644});
 	fs.writeFileSync(path.join(folder, 'turn.secret'), `${secret}\n`);
-	turn = spawn('turnserver', ['-c', settings, '--pidfile='], {cwd: folder, stdio: 'pipe'});
+	turn = spawn(TURN.program, ['-c', settings, '--pidfile='], {cwd: folder, stdio: 'pipe'});
 	turn.said = '';
 	for (const stream of [turn.stdout, turn.stderr]) stream.on('data', (text) => { turn.said += text; });
 	for (let tries = 0; tries < 50 && !(await answers(address, port)); tries++) await sleep(100);
@@ -159,6 +158,19 @@ test('two people with no direct route share a screen and talk through the TURN s
 		assert.deepEqual(fs.readdirSync(folder).sort(), ['turn.secret', 'turnserver.conf']);
 		await ana.close();
 		await ben.close();
+	});
+
+// coturn only warns about an option it does not know, and runs without it. The machine tries
+// a new coturn or configuration this way before it replaces the running one.
+test('the machine\'s coturn takes every line of its configuration', {skip: missing || false},
+	async () => {
+		const address = ownAddress();
+		const checked = spawnSync('bash', [SETUP, 'turn-check', TURN.program], {encoding: 'utf8', env: {
+			...process.env, HYWT_HOST: 'turn.test', HYWT_PRIVATE_IP: address, HYWT_PUBLIC_IP: '',
+			HYWT_TURN_PORT: String(await freeUdpPort(address)),
+			HYWT_TURN_SECRET: crypto.randomBytes(32).toString('hex'),
+		}});
+		assert.equal(checked.status, 0, checked.stdout + checked.stderr);
 	});
 
 test('a pass that is not the room server\'s gets no relay', {skip: missing || false}, async () => {
