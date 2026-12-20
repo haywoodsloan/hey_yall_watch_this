@@ -4,6 +4,9 @@
 import {$, el} from './dom.js';
 
 const SHOWN_MS = 5000, MOST = 4;
+// What a room says as it opens (who you are, the microphone muted) stays longer, to be read
+// (Sloan, 2026-12-20).
+export const JOIN_SHOWN_MS = 8000;
 
 export const toast = (text, bad = false, shown = SHOWN_MS) => {
 	// An open dialog dims and silences the page behind it, so it shows its own messages.

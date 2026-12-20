@@ -1431,7 +1431,8 @@ it is.
   leaves it closed: that is how a person who is done talking gets their Bluetooth headphones
   back to full quality (Sloan). Leave forgets it too (`room.leave(true)`); a tab that closes or
   reloads leaves the room as well, but keeps it. Every other join shows a toast in Sloan's words,
-  "Your mic is currently muted."
+  "Your mic is currently muted.", for 8 s, as long as the toasts beside it ("Joined as Ben
+  (can be changed in Settings)." and "Room created. ...") stay, where others stay 5 s.
 
 ### Chat
 

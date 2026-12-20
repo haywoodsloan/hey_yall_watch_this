@@ -9,7 +9,7 @@ import {$} from './ui/dom.js';
 import {Lobby} from './ui/lobby.js';
 import {RoomView} from './ui/room-view.js';
 import {SettingsDialog} from './ui/settings-dialog.js';
-import {toast} from './ui/toast.js';
+import {JOIN_SHOWN_MS, toast} from './ui/toast.js';
 import {remember, updated} from './version.js';
 
 // How many 50 ms ticks pass between the page's own redraws.
@@ -73,8 +73,8 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	document.title = `${next.code} · ${TITLE}`;
 	lobby.hide();
 	view.open(next);
-	if (!code) toast('Room created. Copy the invite link to bring people in.');
-	else if (straight) toast(`Joined as ${name} (can be changed in Settings).`);
+	if (!code) toast('Room created. Copy the invite link to bring people in.', false, JOIN_SHOWN_MS);
+	else if (straight) toast(`Joined as ${name} (can be changed in Settings).`, false, JOIN_SHOWN_MS);
 	// A join straight from a link never showed the lobby's notice about AV1, so the room says it.
 	if (straight && !await engine.decodesStrong()) toast($('lobby-no-av1').textContent, false, 12000);
 	// The microphone as it was in this room before a reload, or a note that it is off.

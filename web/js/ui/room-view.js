@@ -20,7 +20,7 @@ import {People} from './people.js';
 import {stageEmpty} from './stage-empty.js';
 import {ScreenTile, SelfTile} from './tiles.js';
 import {tip} from './tip.js';
-import {toast} from './toast.js';
+import {JOIN_SHOWN_MS, toast} from './toast.js';
 
 // The space between tiles (app.css's --gap), and in full screen, where they nearly touch.
 const GAP = 8, IMMERSIVE_GAP = 4;
@@ -318,7 +318,7 @@ export class RoomView {
 		const room = this.room;
 		if (!room || !canShareMic()) return;
 		if (!room.micWasOn) {
-			toast('Your mic is currently muted.');
+			toast('Your mic is currently muted.', false, JOIN_SHOWN_MS);
 			return;
 		}
 		this.micWaits = true;
