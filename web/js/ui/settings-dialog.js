@@ -22,31 +22,25 @@ import {$, el, icon} from './dom.js';
 import {toast} from './toast.js';
 
 const SYSTEM_DEFAULT = 'System default';
-// What the switch does, by the codec this computer's stronger compression is in
-// (`engine.encodePlaces`'s `codec`): AV1, or a GPU's HEVC, which is kept for moving pictures (a
-// desktop there goes out as without the switch, engine/encoder.worker.js's `strongPick`).
-const STRONG_AV1 = 'Sends your screen as AV1 at about half the bitrate.';
-const STRONG_HEVC = 'Sends games and video on your screen as HEVC at about half the bitrate.';
-const strongLine = (codec) => (codec === 'hvc1' ? STRONG_HEVC : STRONG_AV1);
-const GPU_DOES = 'Your graphics card (GPU) does the encoding';
+// What the switch does, in Sloan's words (2026-12-20), by the codec this computer's stronger
+// compression is in (`engine.encodePlaces`'s `codec`): AV1, or a GPU's HEVC.
+const strongLine = (codec) => `Enables ${codec === 'hvc1' ? 'HEVC' : 'AV1'} compression, which `
+	+ 'can save about half the bandwidth.';
+// Where the GPU has an encoder for it: for most qualities (some on the CPU, which the warning
+// names when one is picked), or for all of them.
+const GPU_MOST = 'Your GPU supports this encoding for most resolutions and framerates.';
+const GPU_ALL = 'Your GPU supports this encoding for all resolutions and framerates.';
 // A quality as the toolbar names it, `1440p · 60 fps`.
 const rungName = (index) => {
 	const [size, rate] = RUNGS[index].id.split('p');
 	return `${size}p · ${rate} fps`;
 };
-// The GPU's note where its encoder does not take every quality (`engine.encodePlaces`): those
-// it names are encoded by the CPU.
-const strongGpuExcept = (codec, rungs) => {
-	const names = rungs.map(rungName);
-	const list = names.length < 3 ? names.join(' and ')
-		: `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
-	return `${strongLine(codec)} ${GPU_DOES}, except at ${list}, where your processor (CPU) does.`;
-};
-// The warning where the quality chosen is one of those, while stronger compression is on.
+// The warning where the GPU has an encoder for it but not at the quality chosen, while
+// stronger compression is on.
 const strongCpuAt = (index) => `Your processor (CPU) does the encoding at ${rungName(index)}, `
 	+ 'the quality you picked. Expect high CPU use, or pick a quality marked GPU.';
-const STRONG_CPU = 'No GPU encoder for AV1 or HEVC on this computer, so the CPU will encode it. '
-	+ 'Expect high CPU use at 1080p and up.';
+// The warning where the GPU has no encoder for it, so the CPU's AV1 does the work.
+const STRONG_CPU = 'Your GPU doesn\'t support this encoding, so your CPU will be used instead.';
 const NO_STRONG = 'This browser cannot encode AV1 or HEVC.';
 const STRONG_NO_SHARE = `Applies to a screen you share. ${SCREEN_SHARING_ONLY}`;
 const BLOCKED = 'The microphone is blocked for this site. Allow it in the browser\'s address bar '
@@ -170,9 +164,8 @@ export class SettingsDialog {
 			id: 'settings-strong',
 			label: 'Stronger compression',
 			note: () => (!mayShareScreen ? STRONG_NO_SHARE : !this.strongAble ? NO_STRONG
-				: !this.strongGpu ? STRONG_AV1
-					: this.strongCpu.length ? strongGpuExcept(strongCodec(), this.strongCpu)
-						: `${strongLine(strongCodec())} ${GPU_DOES}.`),
+				: !this.strongGpu ? strongLine('av01')
+					: `${strongLine(strongCodec())} ${this.strongCpu.length ? GPU_MOST : GPU_ALL}`),
 			warning: () => {
 				if (!this.strongAble) return '';
 				if (!this.strongGpu) return STRONG_CPU;

@@ -609,11 +609,15 @@ sends are what they are without it.
   series, Intel Arc and newer) and costs little CPU there; on any other computer libaom does
   the work on the CPU. `engine.strongHardware()` asks the browser which to expect
   (`prefer-hardware`): that answer is the default, and the switch's note or warning in
-  Settings says it. `engine.encodePlaces()` asks the same of every rung at its own size and
-  rate, for its AV1 plan and its H.264 one: the toolbar's quality menu marks each quality GPU
-  or CPU by it ([the toolbar](#the-toolbar)), and where the GPU has an AV1 encoder but not for
-  every quality, the switch's note names those the CPU encodes, and warns while stronger
-  compression is on and the quality chosen is one of them.
+  Settings says it, in Sloan's words (2026-12-20): "Enables AV1 compression, which can save
+  about half the bandwidth." (HEVC where that is the GPU's codec here), then "Your GPU
+  supports this encoding for most resolutions and framerates." ("all" where it takes every
+  quality), or, with no GPU encoder, the warning "Your GPU doesn't support this encoding, so
+  your CPU will be used instead." `engine.encodePlaces()` asks the same of every rung at its
+  own size and rate, for its AV1 plan and its H.264 one: the toolbar's quality menu marks each
+  quality GPU or CPU by it ([the toolbar](#the-toolbar)), and where the GPU has an encoder but
+  not for every quality, the switch warns while stronger compression is on and the quality
+  chosen is one the CPU encodes.
 
   The GPU is used only for the sizes and rates the browser lists it for (Sloan's decision,
   2026-12-14): nothing tells an encoder another frame rate to get the GPU. Chromium lists an

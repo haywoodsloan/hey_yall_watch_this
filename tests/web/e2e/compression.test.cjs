@@ -149,9 +149,9 @@ const sharing = async ({sharerInit = '', viewerInit, ready, quality = '720p · 3
 // Turns stronger compression on or off, as the switch in Settings does.
 const strongly = (page, on) => page.evaluate((value) =>
 	window.__hywtTest.room().setStrongCompression(value), on);
-const NOTE = 'Sends your screen as AV1 at about half the bitrate.';
-const WARNING = 'No GPU encoder for AV1 or HEVC on this computer, so the CPU will encode it. '
-	+ 'Expect high CPU use at 1080p and up.';
+const NOTE = 'Enables AV1 compression, which can save about half the bandwidth.';
+const WARNING = 'Your GPU doesn\'t support this encoding, so your CPU will be used instead.';
+const GPU_MOST = 'Your GPU supports this encoding for most resolutions and framerates.';
 // What the page remembers as this person's choice: 'on', 'off', or '' with none made.
 const choice = (page) => page.evaluate(async () =>
 	(await import('/js/settings.js')).settings.get('strongChoice'));
@@ -888,7 +888,7 @@ scene('where the GPU has an AV1 encoder it is on until turned off, with no warni
 	await ana.page.click('#room-settings');
 	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'true');
 	assert.equal(await ana.page.textContent('#settings-strong-note'),
-		`${NOTE} Your graphics card (GPU) does the encoding.`);
+		`${NOTE} Your GPU supports this encoding for all resolutions and framerates.`);
 	assert.equal(await ana.page.isHidden('#settings-strong-warning'), true);
 	// Turned off, it is this person's choice: H.264 now, and still off on the next visit.
 	await ana.page.click('#settings-strong');
@@ -985,9 +985,7 @@ scene('the quality menu marks what encodes each quality, and Settings warns of A
 			/ Your processor \(CPU\) does the encoding at 1440p · 60 fps\.$/);
 		assert.ok(await ana.page.isVisible('#tool-quality-place.cpu'));
 		await ana.page.click('#room-settings');
-		assert.equal(await ana.page.textContent('#settings-strong-note'), `${NOTE} Your graphics `
-			+ 'card (GPU) does the encoding, except at 1440p · 60 fps, where your processor (CPU) '
-			+ 'does.');
+		assert.equal(await ana.page.textContent('#settings-strong-note'), `${NOTE} ${GPU_MOST}`);
 		assert.equal(await ana.page.textContent('#settings-strong-warning'), 'Your processor (CPU) '
 			+ 'does the encoding at 1440p · 60 fps, the quality you picked. Expect high CPU use, or '
 			+ 'pick a quality marked GPU.');
@@ -1059,7 +1057,7 @@ const hevcPlays = () => {
 		}
 	};
 };
-const HEVC_NOTE = 'Sends games and video on your screen as HEVC at about half the bitrate.';
+const HEVC_NOTE = 'Enables HEVC compression, which can save about half the bandwidth.';
 // What each member's join said its browser cannot play: [name, no AV1, no HEVC].
 const cannotPlay = (page) => room(page, () => [...window.__hywtTest.room().members.values()]
 	.map((member) => [member.name, !!member.no_av1, !!member.no_hevc]));
@@ -1113,9 +1111,8 @@ scene('where the GPU encodes HEVC and not AV1, moving pictures go out in HEVC un
 	// Settings has the switch on with no warning, and says what it does on this computer.
 	await ana.page.click('#room-settings');
 	assert.equal(await ana.page.getAttribute('#settings-strong', 'aria-checked'), 'true');
-	assert.equal(await ana.page.textContent('#settings-strong-note'), `${HEVC_NOTE} Your graphics `
-		+ 'card (GPU) does the encoding, except at 1440p · 60 fps, where your processor (CPU) '
-		+ 'does.');
+	assert.equal(await ana.page.textContent('#settings-strong-note'),
+		`${HEVC_NOTE} ${GPU_MOST}`);
 	assert.equal(await ana.page.isHidden('#settings-strong-warning'), true);
 	await ana.page.click('#settings-done');
 	// The quality menu's marks: the GPU for every quality but 1440p60, which only AV1 on the
