@@ -23,7 +23,7 @@ talk, and share a screen of their own.
   own is being sent. **Mic** is red while it is off. Once you have turned it on in a room,
   turning it off keeps the microphone open but sends nothing, so the page can tell you when
   you talk with it off (at most once in a few minutes), and turning it on again is instant;
-  it closes when you leave. Reloading puts it back as it was. **Noise cancelling**, beside the microphone, asks how hard to work when
+  it closes when you leave or reload. Reloading with it on turns it back on. **Noise cancelling**, beside the microphone, asks how hard to work when
   you turn it on. **Standard** takes out fans, typing and other background noise with
   RNNoise, the suppressor OBS and Jitsi Meet use. **Advanced** is DeepFilterNet 3, for loud
   places like a TV, a crowd or traffic: much stronger, at some cost to your voice and more

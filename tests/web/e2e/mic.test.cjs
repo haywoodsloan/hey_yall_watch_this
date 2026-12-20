@@ -1,7 +1,7 @@
 // The microphone turned off: it stays open and sends nothing, the page says so when its person
-// talks into it anyway, the button is red while it is off, and a reload into the same room puts
-// it back as it was. Its own file, and so its own server: room.test.cjs has no room creation
-// to spare. Run with `npm run test:e2e`.
+// talks into it anyway, the button is red while it is off, and a reload into the same room turns
+// one that was on back on. Its own file, and so its own server: room.test.cjs has no room
+// creation to spare. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
@@ -108,7 +108,7 @@ scene('a microphone turned off stays open, sends nothing and says so when talked
 	assert.equal(await ben.page.evaluate(() => window.__hywtTrack.readyState), 'ended');
 });
 
-scene('a reload into the same room puts the microphone back as it was', async () => {
+scene('a reload turns a microphone that was on back on, and closes one that was off', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
 	const ben = await visit({hash: code, init: fakeMic});
@@ -124,21 +124,21 @@ scene('a reload into the same room puts the microphone back as it was', async ()
 	await watches(ana.page, 'Ben', 'mic');
 	assert.deepEqual(await micButton(ben.page), {on: true, red: false});
 	assert.equal(await toasts(ben.page, OFF), 0);
-	// Off and reloaded, it comes back open and off, and still says so when talked into.
+	// Off and reloaded, it is closed: nothing listens for talking any more.
 	await ben.page.click('#tool-mic');
 	await unheard(ana.page);
+	assert.deepEqual(await openMic(ben.page), {on: false, held: true, live: true});
 	await ben.page.reload();
 	await ben.page.waitForSelector('#room:not([hidden])');
-	await ben.page.waitForFunction(() => {
-		const current = window.__hywtTest.room();
-		return !!current && !!current.heldMic;
-	});
-	assert.deepEqual(await openMic(ben.page), {on: false, held: true, live: true});
+	await toasted(ben.page, OFF);
+	await sleep(3000);
+	assert.equal(await openMic(ben.page), null);
 	assert.deepEqual(await micButton(ben.page), {on: false, red: true});
-	assert.equal(await toasts(ben.page, OFF), 0);
-	await toasted(ben.page, TALKING);
-	assert.equal(await ana.page.locator('.person-row').count(), 0, 'Ana hears nothing');
-	// Leaving on purpose forgets it: joining the room again, the microphone is off and closed.
+	assert.equal(await toasts(ben.page, TALKING), 0);
+	// On, then leaving on purpose forgets it: joining the room again, the microphone is off and
+	// closed.
+	await ben.page.click('#tool-mic');
+	await watches(ana.page, 'Ben', 'mic');
 	await ben.page.click('#room-leave');
 	await ben.page.waitForSelector('#lobby:not([hidden])');
 	await join(ben.page, 'Ben', {code});

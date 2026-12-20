@@ -184,7 +184,7 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
 | `capture.js` | The browser's screen picker and the microphone, with its noise cancelling. |
 | `muted-talk.js` | When to tell this person they are talking with their microphone off ([below](#mic-off)). |
-| `mic-memory.js` | How this tab's microphone was in its room, for a reload into it ([below](#mic-off)). |
+| `mic-memory.js` | Whether this tab's microphone was on in its room, for a reload into it ([below](#mic-off)). |
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen, and talk. |
 | `settings.js` | What is remembered in `localStorage` (besides the person, the kept messages, and the choices for others, [below](#privacy)): name, whether the people panel is out, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
 | `devices.js` | The microphones and speakers for Settings, and the speakers the page's sound plays on ([below](#devices-and-the-bandwidth-saver)). |
@@ -1398,13 +1398,15 @@ sprite (`#i-mic-body` in `index.html`).
 Sloan's asks (2026-12-20): tell a person who talks, or makes noise loud enough to notice, with
 their microphone off; not again until there have been a few minutes of quiet, or the sound
 has gone on for five minutes; only once they have turned the microphone on (a microphone
-nobody turned on is never opened); a reload into the same room puts it back as it was; joining
-a room says it is off; and the button is red while it is.
+nobody turned on is never opened); a reload into the same room turns a microphone that was on
+back on, but not one that was off; joining a room says it is off; and the button is red while
+it is.
 
 - **Off is held open.** The first click on Mic opens the microphone and shares it
   (`room.startMic`). Off (`room.micOff`) takes the share away, so the room is sent nothing and
   its people see no microphone, but keeps the capture open (`room.heldMic`), noise cancelling
-  and all, until the room ends (`shutdown`), the person leaves, or the microphone is unplugged.
+  and all, until the room ends (`shutdown`), the person leaves or reloads, or the microphone
+  is unplugged.
   On again shares that same capture at once, with no new permission or opening. Settings'
   microphone and noise cancelling act on the held one too (`room.mic` is the one open, on or
   off). While it is held the browser shows the microphone in use, and Bluetooth headphones stay
@@ -1421,14 +1423,15 @@ a room says it is off; and the button is red while it is.
   minutes. Turning the microphone on and off again does not start this over. "A few minutes"
   as 3, and the levels, are Claude's calls.
 - **After a reload.** `mic-memory.js` keeps in `sessionStorage` (`hywt.mic`, which a reload
-  keeps and a new tab does not start with) the room's code and whether its microphone is on or
-  held off, written at each change. Joining a room with a note for it (`view.greetMic`) opens
-  the microphone again as it was, without a click, once the page's sound runs (a share's
-  sound needs the clock; after a reload that may wait for the first click, which the stage
-  asks for). A microphone that cannot be opened says why, as a click would, and is forgotten.
-  Leave forgets it (`room.leave(true)`); a tab that closes or reloads leaves the room too, but
-  keeps it. In a room with no note, a toast says "Your mic is off. Click Mic to talk." (Tap on
-  a touch screen).
+  keeps and a new tab does not start with) the code of the room the microphone is on in.
+  Joining that room again (`view.greetMic`) turns the microphone on, without a click, once the
+  page's sound runs (a share's sound needs the clock; after a reload that may wait for the
+  first click, which the stage asks for). One that cannot be opened says why, as a click
+  would, and is forgotten. Turning it off forgets it, so a reload with the microphone off
+  leaves it closed: that is how a person who is done talking gets their Bluetooth headphones
+  back to full quality (Sloan). Leave forgets it too (`room.leave(true)`); a tab that closes or
+  reloads leaves the room as well, but keeps it. Every other join shows a toast, "Your mic is
+  off. Click Mic to talk." (Tap on a touch screen).
 
 ### Chat
 
@@ -1765,9 +1768,9 @@ The server is built to know as little as it can and to write down less.
   messages it received (`hywt.chat.v1.<CODE>`: the newest 200 and 100,000 characters a room,
   six rooms, seven days, and forgotten when the room is found gone or this page creates a room);
   and what this person set for others (`hywt.people.v1`: at most 200 people, only what differs
-  from the defaults). In `sessionStorage`, for one tab: the code of the room it last had a
-  microphone open in and whether that was on or off (`hywt.mic`, one), until it leaves that
-  room ([Mic off](#mic-off)). The kept messages are plain text in the browser's own storage, as any web
+  from the defaults). In `sessionStorage`, for one tab: the code of the room its microphone is
+  on in (`hywt.mic`, one), until it is turned off or the room is left
+  ([Mic off](#mic-off)). The kept messages are plain text in the browser's own storage, as any web
   chat's cache is: readable by someone using that browser profile, and gone with the site's
   data.
 - **Azure.** `infra/azure-vm` makes no log workspace, flow log or diagnostic setting, so
@@ -1987,8 +1990,8 @@ project, so not linked here). None of the game's UI came across.
   `mic.test.cjs`, with its own server, covers [Mic off](#mic-off): the note and the red
   button on joining, the microphone held open and sending nothing while off, the toast when
   it is talked into (once, and on that page only), the same capture going out again when
-  on, leaving closing it, and a reload putting it back on, or open and off, while leaving on
-  purpose and a new tab start with it closed.
+  on, leaving closing it, and a reload turning a microphone that was on back on and leaving
+  one that was off closed, as leaving on purpose and a new tab do.
   `chat.test.cjs`, with its own server, covers the chat between people and the same person
   across visits: two people seeing their messages in one order with their own names marked,
   a later joiner seeing nothing earlier, a rename changing every earlier name line on both

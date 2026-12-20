@@ -116,7 +116,7 @@ export class RoomView {
 		this.hinted = false;
 		// The password Generate last made and copied, until its dialog closes.
 		this.generated = '';
-		// Whether the microphone waits to be put back as it was before a reload (`greetMic`).
+		// Whether the microphone waits to be turned back on after a reload (`greetMic`).
 		this.micWaits = false;
 		this.bind();
 	}
@@ -311,14 +311,13 @@ export class RoomView {
 		this.putMicBack();
 	}
 
-	// Once in a room. A microphone that was on in this room before the page reloaded comes back
-	// on, and one that was off comes back open and off (Sloan, 2026-12-20): as soon as the page's
-	// sound runs, which after a reload may wait for the first click, as the stage says. In a
-	// room this tab was not in with a microphone, a toast says the microphone is off.
+	// Once in a room. A microphone that was on in this room when the page reloaded comes back on
+	// (Sloan, 2026-12-20), as soon as the page's sound runs, which after a reload may wait for
+	// the first click, as the stage says. Otherwise a toast says the microphone is off.
 	greetMic() {
 		const room = this.room;
 		if (!room || !canShareMic()) return;
-		if (!room.micBefore) {
+		if (!room.micWasOn) {
 			toast(`Your mic is off. ${HOVERS.matches ? 'Click' : 'Tap'} Mic to talk.`);
 			return;
 		}

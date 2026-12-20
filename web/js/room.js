@@ -21,7 +21,7 @@ import {loadAdvanced} from './engine/deepfilter.js';
 import {canDenoise} from './engine/denoise.js';
 import {engine} from './engine/index.js';
 import {RUNGS, codecName} from './engine/ladder.js';
-import {micIn, rememberMic} from './mic-memory.js';
+import {micWasOn, rememberMic} from './mic-memory.js';
 import {MutedTalk} from './muted-talk.js';
 import {CHAT_ERRORS, ERROR_TEXT, RENAME_ERRORS, cleanName} from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
@@ -523,7 +523,7 @@ export class Room {
 			this.onChange();
 		};
 		this.shareCapture('mic', capture);
-		rememberMic(this.code, 'on');
+		rememberMic(this.code);
 		this.onChange();
 		this.wantAdvanced();
 		return capture;
@@ -531,52 +531,38 @@ export class Room {
 
 	// Turns the microphone off. The room is sent nothing from then on, but the microphone stays
 	// open, noise cancelling and all, until the room ends: so the page can tell this person when
-	// they talk into it anyway (muted-talk.js), and turning it on again takes no time.
+	// they talk into it anyway (muted-talk.js), and turning it on again takes no time. One that
+	// ends meanwhile (unplugged) is just let go. A reload closes it (mic-memory.js).
 	micOff() {
 		const capture = this.captures.get('mic');
 		if (!capture) return;
 		this.captures.delete('mic');
 		this.told.delete('mic');
 		if (this.streams) this.streams.unshare('mic');
-		this.hold(capture);
-	}
-
-	// Keeps `capture` open and off. One that ends meanwhile (unplugged) is just let go.
-	hold(capture) {
+		rememberMic('');
 		this.heldMic = capture;
 		capture.onEnded = () => {
 			if (this.heldMic !== capture) return;
 			this.heldMic = null;
-			rememberMic(this.code, '');
 			this.onChange();
 		};
-		rememberMic(this.code, 'off');
 		this.onChange();
 	}
 
-	// How the microphone was left in this room before the page reloaded: 'on', 'off' (open and
-	// held off), or '' (closed, or never opened in this room on this tab: mic-memory.js).
-	get micBefore() {
-		return micIn(this.code);
+	// Whether the microphone was on in this room when the page reloaded (mic-memory.js).
+	get micWasOn() {
+		return micWasOn(this.code);
 	}
 
-	// Puts the microphone back as it was in this room before the page reloaded, without a click:
-	// on, or open and off. Call it once the page's sound runs, which a share's sound needs.
-	// Rejects as `startMic` does where it cannot be opened, and forgets it.
+	// Turns the microphone back on after a reload into the room it was on in, without a click.
+	// Call it once the page's sound runs, which a share's sound needs. Rejects as `startMic`
+	// does where it cannot be opened, and forgets it.
 	async restoreMic() {
-		const before = this.micBefore;
-		if (!before || this.mic) return;
+		if (!this.micWasOn || this.mic) return;
 		try {
-			if (before === 'on') {
-				await this.startMic();
-				return;
-			}
-			const capture = await this.openMic();
-			if (!capture) return;
-			if (this.mic) capture.stop();
-			else this.hold(capture);
+			await this.startMic();
 		} catch (e) {
-			rememberMic(this.code, '');
+			rememberMic('');
 			throw e;
 		}
 	}
@@ -613,7 +599,7 @@ export class Room {
 		if (kind === 'mic') {
 			if (this.heldMic) this.heldMic.stop();
 			this.heldMic = null;
-			rememberMic(this.code, '');
+			rememberMic('');
 		}
 		const capture = this.captures.get(kind);
 		if (!capture) return;
@@ -862,7 +848,7 @@ export class Room {
 	// Leaves the room for good. The person choosing to (`chosen`) also forgets how their
 	// microphone was here; a tab closing or reloading keeps it, for a reload into the room.
 	leave(chosen = false) {
-		if (chosen) rememberMic(this.code, '');
+		if (chosen) rememberMic('');
 		this.net.leave();
 	}
 

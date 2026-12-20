@@ -124,7 +124,8 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   in this room, never one opened by itself on joining (Sloan, 2026-12-20). `room.mic` is the
   one open, on or off; anything that acts on the microphone (Settings, noise cancelling) acts
   on that, and every way out of a room closes it (`shutdown`). A reload into the same room
-  puts it back as it was (`mic-memory.js`, `sessionStorage`); only Leave forgets that.
+  turns a microphone that was on back on (`mic-memory.js`, `sessionStorage`), and never
+  reopens one that was off: a reload is how a person closes it (Sloan, 2026-12-20).
 - **Staying awake.** In a room the computer and its screen stay awake until the person leaves
   (Sloan, 2026-12-18; `awake.js`, from `main.js`'s join to `onClosed`). The screen is a wake
   lock, which a browser gives only to a showing page and takes back when it hides: ask again
