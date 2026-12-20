@@ -9,7 +9,7 @@ const {create, fakeMic, join, launch, loudness, person, room, sleep, startServer
 	require('./helpers.cjs');
 
 const TALKING = 'Your mic is off, so nobody can hear you.';
-const OFF = 'Your mic is off. Click Mic to talk.';
+const OFF = 'Your mic is currently muted.';
 
 let server, browser;
 const open = [];

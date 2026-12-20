@@ -1430,8 +1430,8 @@ it is.
   would, and is forgotten. Turning it off forgets it, so a reload with the microphone off
   leaves it closed: that is how a person who is done talking gets their Bluetooth headphones
   back to full quality (Sloan). Leave forgets it too (`room.leave(true)`); a tab that closes or
-  reloads leaves the room as well, but keeps it. Every other join shows a toast, "Your mic is
-  off. Click Mic to talk." (Tap on a touch screen).
+  reloads leaves the room as well, but keeps it. Every other join shows a toast in Sloan's words,
+  "Your mic is currently muted."
 
 ### Chat
 

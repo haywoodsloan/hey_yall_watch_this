@@ -318,7 +318,7 @@ export class RoomView {
 		const room = this.room;
 		if (!room || !canShareMic()) return;
 		if (!room.micWasOn) {
-			toast(`Your mic is off. ${HOVERS.matches ? 'Click' : 'Tap'} Mic to talk.`);
+			toast('Your mic is currently muted.');
 			return;
 		}
 		this.micWaits = true;
