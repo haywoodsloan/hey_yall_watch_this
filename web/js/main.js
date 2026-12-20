@@ -2,6 +2,7 @@
 // room is lost. Settings opens over either.
 
 import {awakeTick, stayAwake} from './awake.js';
+import {chime} from './chimes.js';
 import {resumeAudio} from './engine/audio.js';
 import {engine} from './engine/index.js';
 import {Room, errorText} from './room.js';
@@ -39,6 +40,7 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	resumeAudio();
 	const next = new Room();
 	next.onNotice = (text, shown) => toast(text, false, shown);
+	next.onChime = chime;
 	next.onNamed = (named) => {
 		lobby.rename(named);
 		settingsDialog.named(named);

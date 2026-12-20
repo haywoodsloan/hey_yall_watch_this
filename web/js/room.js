@@ -1,7 +1,8 @@
 // One membership of one room: the signaling socket, the roster, the room's keys, the streams
 // shared and watched, who each member is (`cards`), and the room's messages (`chat`). The pages
 // in ui/ read it and call it; it calls `onChange` when what they show may have changed,
-// `onNotice` with something to tell the person, and `onClosed` when the membership is over.
+// `onNotice` with something to tell the person, `onChime` with a sound to play (chimes.js), and
+// `onClosed` when the membership is over.
 //
 // What this person set for someone's screen or microphone (a watch's `level`, `muted`, and
 // `videoOff`) is remembered by that someone's person ID (person-prefs.js), and applied to a
@@ -11,6 +12,7 @@ import {captureMic, captureScreen} from './capture.js';
 import {Cards, serial} from './cards.js';
 import {Chat} from './chat.js';
 import {ChatStore} from './chat-store.js';
+import {Chimes} from './chimes.js';
 import {MEDIA_URL, SIGNAL_URL} from './config.js';
 import {newIdentity, passwordKeys} from './crypto/keys.js';
 import {loadPerson} from './crypto/person.js';
@@ -77,6 +79,8 @@ export class Room {
 		// this person talks into it anyway (`micOff`). Null while it is on or closed.
 		this.heldMic = null;
 		this.mutedTalk = new MutedTalk();
+		// Which joins and screens make a sound (chimes.js).
+		this.chimes = new Chimes();
 		this.leftPending = false;
 		this.joinedPending = [];
 		this.rosterAt = 0;
@@ -104,6 +108,8 @@ export class Room {
 		});
 		this.onChange = () => {};
 		this.onNotice = () => {};
+		// Someone else joined ('join') or started sharing a screen ('screen'): a sound to play.
+		this.onChime = () => {};
 		this.onClosed = () => {};
 		// The server gave this person a name other than the one they had (`name`), or did not
 		// take the one asked for (`reason`, of protocol.RENAME_ERRORS).
@@ -369,6 +375,7 @@ export class Room {
 			this.syncKeys([message.member], false);
 			this.cards.joined(message.member);
 			this.onNotice(`${message.member.name} joined.`);
+			this.chimeFor('join', message.member.name, true);
 			this.onChange();
 		} else if (type === 'member_left') {
 			const member = this.members.get(message.id);
@@ -378,7 +385,10 @@ export class Room {
 			this.chat.left(member);
 			this.cards.left(message.id);
 			this.syncKeys([], true);
-			if (member) this.onNotice(`${member.name} left.`);
+			if (member) {
+				this.onNotice(`${member.name} left.`);
+				this.chimeFor('join', member.name, false);
+			}
 			this.onChange();
 		} else if (type === 'member_renamed') {
 			const member = this.members.get(message.id);
@@ -410,6 +420,9 @@ export class Room {
 			this.onChange();
 		} else if (type === 'stream') {
 			this.streams.announce(message.sharer, message.kind, !!message.on);
+			if (message.kind === 'screen' && message.sharer !== this.me) {
+				this.chimeFor('screen', streamKey(message.sharer, message.kind), !!message.on);
+			}
 			this.applyPrefs();
 			this.onChange();
 		} else if (type === 'key') {
@@ -427,6 +440,16 @@ export class Room {
 		} else if (type === 'peer_signal') {
 			this.streams.onPeerSignal(message);
 		}
+	}
+
+	// Someone else joined, or started sharing a screen (`on`), or left, or stopped (not `on`):
+	// a sound for the first two, unless it is a return (chimes.js). Only what the server says as
+	// it happens counts: whoever and whatever is here when this page joins makes no sound, nor
+	// does a microphone, nor this person's own join or screen.
+	chimeFor(sound, key, on) {
+		const now = performance.now();
+		if (!on) this.chimes.ended(sound, key, now);
+		else if (this.chimes.due(sound, key, now)) this.onChime(sound);
 	}
 
 	// One of the engine's signals about a stream, as the server takes it.

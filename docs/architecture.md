@@ -184,6 +184,7 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `auto-quality.js` | Stepping a share's quality down while its upload cannot keep up. |
 | `capture.js` | The browser's screen picker and the microphone, with its noise cancelling. |
 | `muted-talk.js` | When to tell this person they are talking with their microphone off ([below](#mic-off)). |
+| `chimes.js` | The sounds for someone joining and someone starting to share a screen ([below](#sounds)). |
 | `mic-memory.js` | Whether this tab's microphone was on in its room, for a reload into it ([below](#mic-off)). |
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen, and talk. |
 | `settings.js` | What is remembered in `localStorage` (besides the person, the kept messages, and the choices for others, [below](#privacy)): name, whether the people panel is out, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
@@ -1439,6 +1440,31 @@ it is.
   "Your mic is currently muted.", for 8 s, as long as the toasts beside it ("Joined as Ben
   (can be changed in Settings)." and "Room created. ...") stay, where others stay 5 s.
 
+### Sounds
+
+Sloan's ask (2026-12-20): a sound when someone joins and when someone starts a stream,
+different from each other, and not annoying to hear.
+
+- **The two sounds** (`chimes.js`'s `SOUNDS`) are made on the page's sound clock, so nothing
+  is downloaded: someone joined is two pure tones rising a fifth (D5, A5), like a soft
+  doorbell; someone started sharing a screen is three quicker, lower, rounder notes up a
+  G major chord (G4, B4, D5, triangle waves). Each note fades in over 10 ms and rings down to
+  silence before it stops, so nothing clicks; each peaks at about -17.5 dBFS and is over in
+  half a second, quieter than a voice. They play through the limiter every stream plays
+  through (`output` in `audio.js`), so they come out of the speakers chosen in Settings, and a
+  screen shared with its sound never carries them (`restrictOwnAudio`). Notes, waves and
+  levels are Claude's calls.
+- **When** (`room.chimeFor`, `Chimes`). Only what the server says as it happens: someone
+  else's `member_joined`, and a `stream` turned on of someone else's screen. Whoever and
+  whatever is already here when this page joins makes none, nor does this person's own join
+  or screen, nor a microphone (people turn those on and off all the time). Someone back under
+  the same name within 10 s of leaving (a reload, a lost place) and a screen shared again
+  within 10 s of stopping (another window picked, the relay connected again) are returns, not
+  news: no sound. The same sound plays at most once in 2 s, so a crowd joining at once makes
+  one. They play while the page is hidden too, which is when they help most; one the
+  browser's sound is held back for (a join straight from a link before any click) is let go,
+  not played late.
+
 ### Chat
 
 The side panel that holds People has a second section, **Chat**, under it
@@ -2007,6 +2033,11 @@ project, so not linked here). None of the game's UI came across.
   keyboard), and a page that gives Firefox's name being kept from sharing a screen while it
   still watches and talks. That page is still Chromium underneath, so the tests show what
   the site decides, not that Firefox itself can decode a stream or send a microphone.
+  `sounds.test.cjs`, with its own server, covers [Sounds](#sounds): the join sound heard by
+  those already in, at its level after the limiter, and not by the one joining; the screen
+  sound for the others, not the sharer, nor for a microphone or a screen shared again at
+  once; and no sound for someone back at once under the same name. `chimes.test.mjs` holds
+  the two sounds apart and to their fades, and plays the timing rules.
   `mic.test.cjs`, with its own server, covers [Mic off](#mic-off): the note and the red
   button on joining, the microphone held open and sending nothing while off, the toast when
   it is talked into (once, and on that page only), the same capture going out again when
