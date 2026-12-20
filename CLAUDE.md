@@ -33,7 +33,11 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   `cleanName` must only ever give a name `valid_name` takes; `tests/names.json` holds both
   to the same names. A name is the person's once the server says so (`member_renamed`).
 - **Hidden tabs.** Room upkeep runs from `ticker.worker.js` because a hidden page's own
-  timers are throttled, and the sharer is usually looking at another window.
+  timers are throttled, and the sharer is usually looking at another window. That includes
+  the signaling socket's keep-alive (`tick` in `net/signaling.js`): Chrome runs a repeating
+  timer of a page hidden for a minute once a minute unless it plays sound or holds a live
+  track or open data channel, and the server closes a socket silent for 10 seconds. Anything
+  that must keep running while hidden goes on the upkeep tick, never `setInterval`.
 - **Vendored builds.** `web/vendor/` holds other projects' code as they built it (RNNoise
   from Jitsi, DeepFilterNet 3 from its own repository, its program only gzipped by us, which
   the page unpacks); each folder's README says where it came from and how to replace it, and

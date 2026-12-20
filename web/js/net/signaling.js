@@ -25,7 +25,7 @@ export class Signaling {
 		this.onMessage = () => {};
 		this.onState = () => {};
 		this.heardAt = 0;
-		this.pingTimer = 0;
+		this.pingedAt = 0;
 		this.retryTimer = 0;
 		this.attempt = 0;
 		this.lostAt = 0;
@@ -136,7 +136,7 @@ export class Signaling {
 			this.attempt = 0;
 			this.lostAt = 0;
 			this.state = 'open';
-			this.beat();
+			this.pingedAt = performance.now();
 			if (this.pending) {
 				this.pending.resolve(message);
 				this.pending = null;
@@ -152,25 +152,28 @@ export class Signaling {
 		if (this.state === 'open') this.onMessage(message);
 	}
 
-	// Pings while open, and gives up on a socket that has gone silent.
-	beat() {
-		clearInterval(this.pingTimer);
-		this.pingTimer = setInterval(() => {
-			if (this.state !== 'open') return;
-			if (performance.now() - this.heardAt > SOCKET_TIMEOUT_MS) {
-				const socket = this.socket;
-				this.dropped(socket, 'unreachable');
-				try { if (socket) socket.close(); } catch (e) { /* already closed */ }
-				return;
-			}
-			this.send({type: 'ping'});
-		}, PING_INTERVAL_MS);
+	// Pings while open, and gives up on a socket that has gone silent: on every upkeep tick
+	// (room.js's `tick`, from ticker.worker.js), never on a timer of the page's own. Chrome
+	// runs a repeating timer of a page hidden for a minute only once a minute, unless the page
+	// plays sound or holds a live track or an open data channel, and the server closes a socket
+	// silent for SOCKET_TIMEOUT_MS: a minimised member watching nothing directly was marked
+	// away and joined again every 24 seconds (measured, 2026-12-20).
+	tick(now) {
+		if (this.state !== 'open' || !this.socket) return;
+		if (now - this.heardAt > SOCKET_TIMEOUT_MS) {
+			const socket = this.socket;
+			this.dropped(socket, 'unreachable');
+			try { socket.close(); } catch (e) { /* already closed */ }
+			return;
+		}
+		if (now - this.pingedAt < PING_INTERVAL_MS) return;
+		this.pingedAt = now;
+		this.send({type: 'ping'});
 	}
 
 	// The socket ended. A refusal settles the membership; anything else tries again.
 	dropped(socket, why) {
 		if (this.socket === socket) this.socket = null;
-		clearInterval(this.pingTimer);
 		if (this.state === 'closed' || this.state === 'idle') return;
 		const refused = this.refused;
 		this.refused = '';
@@ -193,7 +196,6 @@ export class Signaling {
 	}
 
 	stop(why) {
-		clearInterval(this.pingTimer);
 		clearTimeout(this.retryTimer);
 		const was = this.state;
 		this.state = 'closed';

@@ -110,7 +110,14 @@ name it sends is one the server takes. Emoji keep the joiners they are spelled w
 `tests/names.json` holds names both sides are tested against.
 
 A socket that drops without a goodbye keeps its place for 30 seconds; the page reconnects
-with its resume token and carries on with the same id and streams.
+with its resume token and carries on with the same id and streams. The server closes a socket
+it has heard nothing from for 10 seconds (`SOCKET_TIMEOUT_MS`), so the page pings every 2
+seconds (`PING_INTERVAL_MS`) and gives up on a socket silent for as long itself. Both run on
+the upkeep tick (`tick` in `net/signaling.js`, from `room.js`), never on a timer of the page's
+own: Chrome runs a repeating timer of a page hidden for a minute only once a minute, unless
+the page plays sound or holds a live track or an open data channel, and a minimised member
+watching nothing directly was marked away and joined again every 24 seconds (measured,
+2026-12-20).
 
 A room outlives its last member by 30 seconds (`EMPTY_ROOM_MS`), password and all, so a
 reload or everyone stepping out at once does not lose it; whoever comes back first owns it.
@@ -171,7 +178,7 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | --- | --- |
 | `main.js` | Lobby until in a room, then the room; the 50 ms upkeep tick and the draw loop. |
 | `room.js` | One membership: signaling, the roster, the keys, captures, streams, who each member is (`room.cards`), the messages (`room.chat`), and applying and saving what this person set for others. |
-| `net/signaling.js` | The signaling socket, with reconnect and resume. |
+| `net/signaling.js` | The signaling socket, with reconnect, resume, and its keep-alive on the upkeep tick. |
 | `room-keys.js`, `crypto/keys.js` | The room's secrets and the boxes that carry them. |
 | `crypto/password.js` | The strong password the owner's dialog can generate. |
 | `crypto/person.js` | This browser's lasting key pair, the person ID made from it, and making and reading a card. |

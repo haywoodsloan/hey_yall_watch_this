@@ -739,9 +739,10 @@ export class Room {
 		this.onChange();
 	}
 
-	// Each tick: the keys ask for what is missing, every link runs its upkeep, and a share in
-	// trouble says so once.
+	// Each tick: the signaling socket's keep-alive, the keys ask for what is missing, every link
+	// runs its upkeep, and a share in trouble says so once.
 	tick(now) {
+		this.net.tick(now);
 		if (this.connection !== 'open' && this.connection !== 'reconnecting') return;
 		if (this.rosterAt && now >= this.rosterAt && this.net.connected) {
 			this.rosterAt = 0;
