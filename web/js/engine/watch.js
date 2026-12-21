@@ -652,28 +652,32 @@ export const play = (link, data, sent, lost = 0) => {
 			for (let i = 0; i < fade; i++) plane[i] *= i / fade;
 		}
 	}
-	if (!link.gain) {
-		link.gain = ctx.createGain();
-		link.gain.gain.value = link.level;
-		// Through the page's limiter, so a stream turned up past 100% does not clip.
-		link.gain.connect(output(ctx));
-		// A voice is measured as it arrives, ahead of the listener's own volume for it.
-		if (link.voice) {
-			link.gauge = gauge(ctx);
-			link.gauge.connect(link.gain);
-		}
-	}
 	const speed = slot.speed;
 	const source = ctx.createBufferSource();
 	source.buffer = buffer;
 	source.playbackRate.value = speed;
-	source.connect(link.gauge || link.gain);
+	source.connect(outlet(link, ctx));
 	source.start(slot.at);
 	link.next = slot.at + length / speed;
 	link.lastSound = buffer;
 	while (link.sounds.length && link.sounds[0].end <= now) link.sounds.shift();
 	link.sounds.push({source, end: link.next});
 	link.audio++;
+};
+// Where a watch's sound goes: its volume, through the page's limiter so a stream turned up past
+// 100% does not clip, and for a voice, first the measure of how loud it arrives, ahead of the
+// listener's own volume for it. A voice on call audio goes the same way (call.js's `hear`).
+export const outlet = (link, ctx) => {
+	if (!link.gain) {
+		link.gain = ctx.createGain();
+		link.gain.gain.value = link.level;
+		link.gain.connect(output(ctx));
+		if (link.voice) {
+			link.gauge = gauge(ctx);
+			link.gauge.connect(link.gain);
+		}
+	}
+	return link.gauge || link.gain;
 };
 // Chromium stamps a sound decoder's output from its first chunk on by counting samples, so a
 // gap in what it is fed (a watch that moved kept its decoder) would shift every later chunk

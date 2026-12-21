@@ -10,6 +10,7 @@
 
 import {loudness} from './audio.js';
 import {page as uplink} from './capacity.js';
+import {SAY, callKeys, heardFrom} from './call.js';
 import {AV1, HEVC} from './codecs.js';
 import {
 	attach, attachSound, balance, becomeLeaf, closeDirect, direct, inbound, namedBelow, reattach,
@@ -124,7 +125,8 @@ const placesCheck = async () => {
 // own lead), `quality` the full layer's plan, `answered` whether a direct watch's source answered
 // its ask, `lost` whether a share's relay socket was lost (or a new one failed while the old
 // may have died unseen) and waits for a new ticket (`relink`), and `dialing` whether a new
-// socket is on its way.
+// socket is on its way. `call`: for a voice watch, whether it hears the voice on call audio
+// (call.js); for a voice share, how many listeners do.
 // Everyone a share reaches peer to peer: its direct viewers, and the viewers each one reports
 // forwarding to (a report lists the viewer itself first).
 const reach = (link) => serving(link).reduce(
@@ -156,6 +158,7 @@ const stats = (link) => {
 		sync: syncStatus(link),
 		quality: qualityStatus(link),
 		sound: sharing ? null : {...laneStats(link), concealed: link.concealed || 0},
+		call: sharing ? serving(link).filter((peer) => peer.call).length : !!link.call,
 		lanes: lanesOf(serving(link), performance.now()),
 		// For the connection report (report.js), counted over the link's life: keyframes this
 		// watch asked its source for, coders set up again after an error, pictures not shown
@@ -329,10 +332,12 @@ export const engine = {
 		if (!link) return;
 		if (link.role === 'share') {
 			if (link.worker) link.worker.postMessage({type: 'keys', list, current});
+			if (link.voice) callKeys(SAY, list, current);
 			syncKeys(link, list, current);
 			return;
 		}
 		link.kit.set(list);
+		if (link.voice && link.direct) callKeys(heardFrom(link.sharer), list);
 		for (const layer of [0, 1]) {
 			const stashed = link.stash[layer];
 			if (stashed && link.kit.has(link.kit.idOf(stashed.body))) {

@@ -10,7 +10,8 @@ const browser = Object.fromEntries([
 	'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
 	'queueMicrotask', 'atob', 'btoa', 'globalThis', 'ResizeObserver', 'HTMLElement', 'Event',
 	'CustomEvent', 'EventTarget', 'AbortController', 'structuredClone', 'getComputedStyle',
-	'matchMedia', 'WebAssembly', 'caches', 'Response', 'DecompressionStream',
+	'matchMedia', 'WebAssembly', 'caches', 'Response', 'DecompressionStream', 'Audio',
+	'RTCRtpSender', 'RTCRtpScriptTransform', 'TransformStream', 'WritableStream',
 ].map((name) => [name, 'readonly']));
 const worker = {postMessage: 'readonly', close: 'readonly', onmessage: 'writable', self: 'readonly'};
 const worklet = {

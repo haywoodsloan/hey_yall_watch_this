@@ -154,6 +154,24 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   it only, never reanchoring the sound. ACCEPTED's caps byte is full with `APART`: a new
   capability needs another byte that an older page ignores. Play a change through
   `sound-lane.test.mjs` and `recovery.test.cjs`.
+- **Call audio.** Between two current pages a voice rides the pair connection's RTP audio
+  (`call.js`), not a channel: the offerer's first offer carries one sendrecv audio transceiver
+  (`offerVoice` in `make`) and the answerer takes it up between applying the offer and
+  answering (`answerVoice`); a pair is `callable` only where both did, so a page from before it
+  answers receive-only and nothing changes for it. There is no renegotiation: never add a track
+  or transceiver later, put the sound on with `speak` (`replaceTrack`) and take it off with
+  `quiet`, which leaves a newer share's track alone. Every packet is sealed in
+  `call.worker.js` before it is sent and opened before it is played: a packet with no key is
+  dropped, never sent in the clear, so keep both transforms set before the description is
+  applied. A source says `[WIRE, CALL, 0, 1]` only to a listener on a callable pair, before
+  the cached sound, and then sends it no sound on its channel or lane; the listener drops what
+  still comes there and plays the receiver through a muted `<audio>` (Chromium's Web Audio
+  hears a remote track only so) into `outlet`, never twice (`hear` hangs up an older watch of
+  the same voice). A call that opens nothing within `CALL_WAIT_MS` goes back to the stream
+  (`[WIRE, CALL, 0, 0]`), which a source takes only from a listener it called; anyone else saying
+  it is sent to the relay as for anything unknown. A screen's sound never goes on call audio.
+  `__hywtMediaNoCall` makes a page as one from before it. Play a change through
+  `call.test.mjs` and `call.test.cjs`.
 - **Decoder queues.** A long `decodeQueueSize` is not a slow decoder while the page holds
   decoded pictures (`HELD_FREE` in `watch.js`): a GPU's decoder lends out a few pictures and
   stops until the page closes one, and the page keeps them for the room's delay. Every

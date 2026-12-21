@@ -443,7 +443,13 @@ browser has not yet said that it stopped.
   again before it is closed and made anew: left alone, a browser takes half a minute to call
   it failed.
   Every ten seconds a connection reads its own statistics for whether it runs through a
-  TURN server (`relayed`).
+  TURN server (`relayed`). Beside its channels, the offerer's first offer has one audio
+  transceiver, sending and receiving, which the answerer takes up before it answers: it
+  carries the two members' voices on the browser's own call audio
+  ([Voices](#the-engine-webjsengine)). A page that cannot seal call audio, or one from before
+  it, neither offers nor takes it up, and an answer that only receives leaves the pair without
+  it. Everything on a connection shares one route (`bundlePolicy: 'max-bundle'`), so the audio
+  adds no candidates to the handshake.
 - **Direct links** (`direct.js`, `joins.js`, `capacity.js`). A viewer asks the sharer for
   the stream and, once accepted, opens its channel. The viewer speaks first on that channel
   (a request for the world layer), and the source sends its opening messages only when it
@@ -498,7 +504,8 @@ browser has not yet said that it stopped.
   `direct.js`), where it would cost that picture. Sound that still comes on the stream's
   channel after the lane carried some was sent before the lane opened, and is dropped. A lane
   backed up past 16 KB skips sound rather than sending it stale. A viewer or source from before
-  the lane, the relay, and a lane that closes keep the sound on the stream's channel. Pictures
+  the lane, the relay, and a lane that closes keep the sound on the stream's channel. A voice
+  between two current pages takes neither: it rides call audio (below). Pictures
   stay on the reliable channel on purpose: a forwarder passes on what it received whole, so a
   loss is never repeated down the tree, and the channel's backlog is how a source sees a viewer
   falling behind (`behindBytes`), which a channel that dropped what it could not send would
@@ -729,6 +736,37 @@ browser has not yet said that it stopped.
     sound lane shares the connection, so it comes back with the pictures.
 - **Voices** are small, so a microphone skips the tree: its sharer sends it straight to
   every listener, with a shorter playback delay.
+- **Voices on call audio** (`call.js`, 2026-12-21). Between two current pages a voice rides
+  WebRTC's own audio path (RTP) on the pair's connection instead of a data channel, as any
+  video call sends its sound: the browser encodes it as Opus with its in-band loss cover
+  (FEC), held to the voice's own 64 kbps (`CALL_BITS`, where Chromium would pick 32 and still
+  lowers it on a short route), sends it unreliably, and plays it through its jitter buffer (NetEQ), which conceals
+  what is lost. A data channel waits on SCTP's resend timer after a cut, so a voice there came
+  back up to 3 s after the network did. Measured with the outage kit (a talker's or listener's
+  traffic dropped, one run each, sandbox loopback): after a talker's 3 s cut the voice came
+  back 0.1 s after the network for both listeners on call audio, 0.4 and 2.8 s on the stream;
+  after an 8 s cut 0.1 s against 0.3 and 0.4 s; after a listener's 3 s cut 0.1 s against
+  0.3 s. With 30% of the talker's packets lost for 10 s, call audio had no silence over 0.2 s
+  in two runs (Opus FEC rebuilt some packets, the jitter buffer concealed the rest at 20 to 37
+  ms of delay); the stream had none in one run and 2.3 s of it in the other. The voice share
+  still encodes for the relay and for listeners the call does not reach. When it admits a
+  listener whose pair is `callable` (both pages took the transceiver up), it puts its sound
+  on the pair's sender (`callTrack`: a `MediaStreamAudioDestinationNode` fed from the same node
+  its encoder taps, so a new microphone or noise cancelling carries over, and silent while the
+  share is muted), tells the listener `[WIRE, CALL, 0, 1]` before anything else (17, a kind
+  only pages send each other), and sends it no sound on its channel or lane from then on. The
+  listener plays the pair's receiver through a muted `<audio>` element (Chromium's Web Audio
+  hears a remote track only while an element plays it) into the same measure and volume as
+  the stream's sound (`outlet` in `watch.js`), so its icon and slider work as before, and
+  drops sound that still comes on the stream. What the call opens counts as the watch's sound
+  and what it cannot open as unopened, so a missing key is asked for again. A call that opens
+  nothing within `CALL_WAIT_MS` (3 s) goes back to the stream for that watch: the listener
+  says `[WIRE, CALL, 0, 0]` and the source sends its sound on the channel again. A share that
+  ends, or a listener let go, takes the track off the sender, unless a newer share already put
+  its own on. Each packet is sealed and opened in a worker (`call.worker.js`, through
+  `RTCRtpScriptTransform`) with the same keys as the stream, so the server that passes the
+  handshake never hears a voice; a browser without that API keeps voices on the stream. A
+  screen's sound stays on the stream (on its lane), where it keeps time with the pictures.
 - **Fallback.** A viewer that cannot get the stream from the sharer or a forwarder within
   eight seconds, or whose browser has no WebRTC, watches through the server's relay, and
   tries the direct route again later.
@@ -1927,7 +1965,10 @@ and `captureMic` gives it back; the room says the browser could not use it.
 ## Encryption
 
 Every picture and sound message is sealed in the browser with AES-256-GCM before it leaves,
-and opened only in the viewers' browsers. Forwarders and the relay pass sealed bytes.
+and opened only in the viewers' browsers. Forwarders and the relay pass sealed bytes. A voice
+on call audio is sealed packet by packet the same way, with the same keys, before the browser
+sends it (`call.worker.js`); a packet that cannot be sealed is never sent, and the browser's
+own DTLS-SRTP is a second layer under it, not the only one.
 
 - **Room secrets.** The room holds up to three 32-byte secrets, each with an id. The key
   for one stream is derived from a secret with HKDF, bound to that stream's kind and
@@ -2236,6 +2277,17 @@ project, so not linked here). None of the game's UI came across.
   across a move, none for a still desktop or a hidden page, counts summed over links, a share's
   steps down) and its words; `report.test.cjs` reads the report of a direct viewer, a relay
   viewer, and a sharer in real pages, and the button that copies it.
+  `call.test.mjs` plays [voices on call audio](#the-engine-webjsengine) over stand-ins for the
+  browser: the transceiver offered and taken up only where both pages can, a voice share
+  calling the listener it can and sending it no sound on the stream (and a screen's never
+  calling), a listener's CALL 0 bringing the stream back without sending it to the relay, a
+  listener let go stopping the sender unless a newer share took it, the listener hearing the
+  call through its measure and volume and counting it, going back to the stream after
+  `CALL_WAIT_MS`, and the worker's sealing (nothing sent without a key, another voice's key
+  opening nothing). `call.test.cjs`, with its own server, plays it in real pages: a voice on
+  call audio heard, silent when quiet, gone with the microphone and back on the call; a page
+  from before it hearing and being heard on the stream either way round; and a listener whose
+  call opens nothing (its worker kept from the keys) going back to the stream by itself.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual

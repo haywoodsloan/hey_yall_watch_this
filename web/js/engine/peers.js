@@ -25,12 +25,20 @@
 // connection is looked at once it forms and every LOOK_MS after (`relayed`): its chosen route
 // has a `relay` candidate at either end. What was last seen of a member is remembered while
 // they stay, connection or no connection.
+//
+// A connection also carries the two members' voices on the browser's own call audio where both
+// pages can (call.js): the offerer's first offer has one audio transceiver (`pair.voice`) beside
+// its channels, which the answerer takes up before it answers. Everything on the connection
+// shares one route (`max-bundle`), so the audio adds no candidates to the handshake.
+
+import {answerVoice, callable, offerVoice} from './call.js';
 
 export const CONNECT_MS = 7000, IDLE_MS = 30000, BLOCK_MS = 15000, MAX_BLOCK_MS = 60000;
 export const LOST_MS = 3000, LOOK_MS = 10000;
 // The channel the offerer makes so that its offer has something to carry.
 export const CONTROL = 'hywt';
 export const rtc = typeof RTCPeerConnection === 'function';
+const BUNDLE = {bundlePolicy: 'max-bundle'};
 
 const pairs = new Map(), blocked = new Map(), seen = new Map();
 // For the tests: the members this page's connections find no route to, as behind a network
@@ -141,15 +149,15 @@ const described = (pair) => {
 const make = (id, call) => {
 	let pc;
 	try {
-		pc = new RTCPeerConnection(cut(id) ? {iceServers: [], iceTransportPolicy: 'relay'}
-			: through(id) ? {iceServers: through(id), iceTransportPolicy: 'relay'}
-			: {iceServers: ice});
+		pc = new RTCPeerConnection(cut(id) ? {...BUNDLE, iceServers: [], iceTransportPolicy: 'relay'}
+			: through(id) ? {...BUNDLE, iceServers: through(id), iceTransportPolicy: 'relay'}
+			: {...BUNDLE, iceServers: ice});
 	} catch (e) {
 		return null;
 	}
 	const now = performance.now();
 	const pair = {id, pc, session: 0, offers: me < id, state: 'connecting', answered: false,
-		described: false, early: [], channels: new Set(), control: null, since: now,
+		described: false, early: [], channels: new Set(), control: null, voice: null, since: now,
 		idleSince: now, lostAt: 0, lookedAt: 0};
 	pairs.set(id, pair);
 	const live = () => pairs.get(id) === pair;
@@ -190,6 +198,7 @@ const make = (id, call) => {
 	}
 	pair.session = 1 + Math.floor(Math.random() * 0x7ffffffe);
 	pair.control = pc.createDataChannel(CONTROL);
+	pair.voice = offerVoice(pc, id);
 	pc.createOffer()
 		.then((made) => pc.setLocalDescription(made))
 		.then(() => {
@@ -215,6 +224,12 @@ export const reachable = (id) => {
 };
 // The connection to member `id`, started if there is none; null where none may be tried.
 export const ensure = (id) => (reachable(id) ? pairs.get(id) || make(id, true) : null);
+// The transceiver that carries voices between this page and member `id` on call audio, once
+// both pages took it up (call.js's `callable`); null otherwise.
+export const voiceWith = (id) => {
+	const pair = pairs.get(id);
+	return pair && callable(pair.voice) ? pair.voice : null;
+};
 // A channel named `label` to member `id`, open once their connection is, ordered and reliable
 // unless `options` say otherwise; null where none may be tried.
 export const open = (id, label, options = {ordered: true}) => {
@@ -259,6 +274,7 @@ export const inbound = (from, kind, body) => {
 		pc.setRemoteDescription({type: 'offer', sdp: payload.sdp})
 			.then(() => {
 				described(made);
+				made.voice = answerVoice(pc, from);
 				return pc.createAnswer();
 			})
 			.then((reply) => pc.setLocalDescription(reply))

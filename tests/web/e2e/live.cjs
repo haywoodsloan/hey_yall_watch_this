@@ -6,12 +6,15 @@
 // routes allowed, which a site with a TURN server carries through it, and then with Stronger
 // compression switched on in Settings, which a viewer with a large window must be shown in
 // AV1 (or in HEVC, from a computer whose GPU encodes that and not AV1). The first two also
-// send a chat message, which must arrive formatted and be kept by the browser that got it.
-// It prints what it saw and exits 1 when a stream did not arrive, the TURN server did not
-// carry the second one, the third one was in neither, or the message did not arrive.
+// send a chat message, which must arrive formatted and be kept by the browser that got it,
+// and talk (a steady note from a stand-in microphone), which must be heard, on the browser's
+// call audio where it can carry it. It prints what it saw and exits 1 when a stream did not
+// arrive, the TURN server did not carry the second one, the third one was in neither, the
+// message did not arrive, or the voice was not heard.
 // It needs `npm install` and `npx playwright install chromium`, as the browser tests do.
 
-const {create, join, launch, person, pictured, watches} = require('./helpers.cjs');
+const {create, fakeMic, join, launch, loudness, person, pictured, watches} =
+	require('./helpers.cjs');
 
 // Runs in each page before the site does: a moving picture stands in for the screen picker,
 // every connection is kept for a look at its route, and `relayOnly` forbids direct routes.
@@ -75,8 +78,26 @@ const chatted = async (from, to, code) => {
 	return {arrived, kept};
 };
 
+// Ben talks to Ana: whether she hears him, and on call audio (engine/call.js) or the stream.
+const talked = async (ana, ben) => {
+	try {
+		await ben.click('#tool-noise');
+		await ben.click('#tool-mic');
+		const seen = await watches(ana, 'Ben', 'mic');
+		const call = await ana.evaluate(() => {
+			const room = window.__hywtTest.room();
+			const member = [...room.members.values()].find((each) => each.name === 'Ben');
+			const watcher = member && room.streams.watchers.get(`${member.id}:mic`);
+			return !!(watcher && watcher.stats && watcher.stats.call);
+		});
+		return {heard: await loudness(ana) > 0.01, call, path: seen.path, sounds: seen.audio};
+	} catch (error) {
+		return {heard: false, call: false};
+	}
+};
+
 const look = async (browser, url, relayOnly) => {
-	const init = `(${visitor})(${relayOnly})`;
+	const init = `(${visitor})(${relayOnly}); (${fakeMic})();`;
 	const ana = await person(browser, url, {init});
 	const ben = await person(browser, url, {init});
 	try {
@@ -90,9 +111,10 @@ const look = async (browser, url, relayOnly) => {
 		const badge = await ben.page.waitForSelector('.relay-badge:not([hidden])',
 			{timeout: relayOnly ? 15000 : 1000}).then(() => true, () => false);
 		const chat = await chatted(ana.page, ben.page, code);
+		const voice = await talked(ana.page, ben.page);
 		return {
 			servers, path: seen.path, frames: seen.frames, picture: await pictured(ben.page, 'Ana'),
-			routes: await routes(ben.page), badge, chat, errors: [...ana.errors, ...ben.errors],
+			routes: await routes(ben.page), badge, chat, voice, errors: [...ana.errors, ...ben.errors],
 		};
 	} finally {
 		await ana.close();
@@ -154,6 +176,7 @@ const main = async (url) => {
 		for (const each of [open, relayed]) {
 			if (!each.chat.arrived) throw new Error('A chat message did not arrive formatted.');
 			if (!each.chat.kept) throw new Error('A chat message was not kept by the browser.');
+			if (!each.voice.heard) throw new Error('A voice was not heard.');
 		}
 		const arrived = {av01: 'AV1', hvc1: 'HEVC'}[compressed.codec];
 		if (!compressed.skipped && !arrived) {
@@ -162,6 +185,9 @@ const main = async (url) => {
 		console.log(turn ? 'OK: streams arrive, and the TURN server carries a pair with no direct route.'
 			: 'OK: streams arrive. This site names no TURN server.');
 		console.log('OK: chat messages arrive formatted and are kept.');
+		console.log([open, relayed].every((each) => each.voice.call)
+			? 'OK: a voice is heard, on call audio, direct and through the TURN server.'
+			: 'OK: a voice is heard, but not on call audio every time (see "voice" above).');
 		console.log(compressed.skipped ? 'Stronger compression was not tried: this browser cannot '
 			+ 'encode AV1 or HEVC.' : `OK: a share with Stronger compression on arrives in ${arrived}.`);
 	} finally {

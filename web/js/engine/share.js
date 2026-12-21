@@ -2,6 +2,7 @@
 // sends it to the relay and, through this page, to the direct viewers.
 // Ported from Untitled Friends Game (scripts/media/web_media_link.gd).
 
+import {endTrack} from './call.js';
 import {beat, layerState, serving} from './direct.js';
 import {worldBox} from './ladder.js';
 import {fanned, readLadder} from './quality.js';
@@ -112,6 +113,7 @@ export const mute = (link, on) => {
 	if (link.muted === !!on) return;
 	link.muted = !!on;
 	if (link.tap) link.tap.port.postMessage({mute: link.muted});
+	if (link.callTrack) link.callTrack.enabled = !link.muted;
 };
 // Each tick, a share on its element's frame callbacks grabs a still picture again, so a
 // viewer who arrives while nothing moves still gets one.
@@ -252,6 +254,7 @@ export const share = (item, url, ticket, options) => {
 // Ends a share: its capture's reader, its tap and its worker.
 export const stopShare = (link) => {
 	const el = link.item && link.item.el;
+	endTrack(link);
 	if (el && link.frameHandle && el.cancelVideoFrameCallback) {
 		el.cancelVideoFrameCallback(link.frameHandle);
 	}

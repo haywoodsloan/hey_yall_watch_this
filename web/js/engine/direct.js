@@ -9,6 +9,7 @@ import {
 	NOMINAL, SHARE_STEP, TOTAL_SHARE, TOTAL_STEP, UPLOAD, bucket, eased, entryUpload, fine, holds,
 	liftMove, loads, meter, overloadMove, overloaded, shed, surplusMove, uploadFor,
 } from './capacity.js';
+import {CALL, callTick, callTrack, hangUp, hear, quiet, speak} from './call.js';
 import {AV1, H264, HEVC, STRONG_CODECS} from './codecs.js';
 import {
 	CONVERTED, absorbs, convertBits, convertTick, converted, elsewhere, needs, offers, probe,
@@ -20,7 +21,7 @@ import {
 	attachLane, closeLane, laneCarries, laneTick, noApart, numbered, releaseLane, sent, toLane,
 } from './lane.js';
 import {worldBits} from './ladder.js';
-import {anyDirect, ensure, open, reachable, relayed, rtc, steadySince} from './peers.js';
+import {anyDirect, ensure, open, reachable, relayed, rtc, steadySince, voiceWith} from './peers.js';
 import {
 	ACCEPTED, APART, ASK_FULL, ASK_IF, ASK_PLAIN, ASK_STEPPED, ASK_TAKES, ASK_WORLD, AUDIO, CONFIG,
 	CONVERTS, FORMS, FULL, KEY, KEYS, KEY_ASK, KEY_ASK_MS, LAYER, LAYERS, START, STRONG, VIDEO, WIRE,
@@ -31,7 +32,7 @@ import {
 	bounce, noted, promoteMove, reliefMove, seatSurplus, swapMove, track, undoMove,
 } from './seats.js';
 import {heardAbove, heardBelow, lagging, syncCaps} from './timing.js';
-import {decoders, receive, receiveWhole, steppedNeed, takesNow, watcher} from './watch.js';
+import {decoders, outlet, receive, receiveWhole, steppedNeed, takesNow, watcher} from './watch.js';
 
 // A test may lower MAX_DIRECT and FAN_OUT (and with them SHARER_FAN_OUT) before this loads, so
 // a third member is forwarded and a fourth forwarded again; nothing raises them.
@@ -213,6 +214,7 @@ export const dropPeer = (link, id, delay) => {
 	link.peers.delete(id);
 	peer.open = false;
 	releaseLane(peer);
+	if (peer.call) quiet(peer.call, link.callTrack);
 	refresh(link);
 	if (delay) setTimeout(() => release(peer.dc), delay);
 	else release(peer.dc);
@@ -255,6 +257,27 @@ export const deliver = (link, peer, bytes) => {
 		return false;
 	}
 };
+// A voice's listener whose pair connection carries call audio (call.js) hears the voice there
+// from now on: the pair's sender gets the share's track, and the listener is told before the
+// cached sound, which it then ignores. Null where the call cannot carry it, or the listener
+// said it heard nothing there (`callOff`).
+const CALL_ON = control(CALL, 1), CALL_OFF = control(CALL, 0);
+const callOn = (link, peer) => {
+	if (link.role !== 'share' || !link.voice || peer.noCall) return null;
+	const voice = voiceWith(peer.id), track = voice && callTrack(link);
+	if (!track) return null;
+	peer.call = voice;
+	peer.rtp = voice.sender;
+	peer.called = true;
+	speak(voice, track);
+	return CALL_ON;
+};
+// The listener goes back to the voice on its stream's channel.
+const callOff = (link, peer) => {
+	quiet(peer.call, link.callTrack);
+	peer.call = peer.rtp = null;
+	peer.noCall = true;
+};
 export const admit = (link, peer) => {
 	peer.open = true;
 	const sharing = link.role === 'share', index = sharing ? 0 : link.upstream;
@@ -264,8 +287,8 @@ export const admit = (link, peer) => {
 	const caps = (sharing || link.tree ? LAYERS | FORMS | BALANCE | CONVERTS | KEYS
 		| (noApart() ? 0 : APART) : 0) | (sharing ? MOVES : 0) | syncCaps(link);
 	peer.caps = caps;
-	for (const bytes of [new Uint8Array([WIRE, ACCEPTED, 0, caps]), world.config,
-		...(world.keyed ? world.cache : [])]) {
+	for (const bytes of [new Uint8Array([WIRE, ACCEPTED, 0, caps]), callOn(link, peer),
+		world.config, ...(world.keyed ? world.cache : [])]) {
 		if (!bytes) continue;
 		if (!deliver(link, peer, bytes)) return;
 		burst += bytes.length;
@@ -346,16 +369,17 @@ const mainSound = (link, bytes, peers) => {
 		if (peer && peer.open) deliver(link, peer, bytes);
 	}
 };
-// A sound message to every direct viewer: on its lane where it has one (lane.js), else on the
-// stream's channel. A forwarder whose source is partway through a picture sent in parts has
-// passed those parts on as they came, so a sound that came on the lane meanwhile waits for the
-// picture's last part before it goes on a stream's channel or into the cache (`flushSounds`):
-// between two parts it would cost the viewer the picture. `lost` sounds the forwarder never had
-// leave a gap in its count, so that its own lane viewers hide them too.
+// A sound message to every direct viewer that does not hear it on call audio (`callOn`): on its
+// lane where it has one (lane.js), else on the stream's channel. A forwarder whose source is
+// partway through a picture sent in parts has passed those parts on as they came, so a sound
+// that came on the lane meanwhile waits for the picture's last part before it goes on a
+// stream's channel or into the cache (`flushSounds`): between two parts it would cost the
+// viewer the picture. `lost` sounds the forwarder never had leave a gap in its count, so that
+// its own lane viewers hide them too.
 export const sound = (link, bytes, lost = 0) => {
 	const number = numbered(link, lost), now = performance.now();
-	const peers = serving(link).filter((peer) => !toLane(link, peer, number, bytes, now))
-		.map((peer) => peer.id);
+	const peers = serving(link).filter((peer) => !peer.call
+		&& !toLane(link, peer, number, bytes, now)).map((peer) => peer.id);
 	sent(link, number, bytes);
 	if (!link.parts) return mainSound(link, bytes, peers);
 	const held = link.heldSounds || (link.heldSounds = []);
@@ -634,6 +658,11 @@ export const fromViewer = (link, peer, data) => {
 		if (link.role !== 'share') return;
 		const took = link.took || (link.took = new Map());
 		for (const [id, , , flags] of peer.tree) if (flags & TAKES) took.set(id, now);
+		return;
+	}
+	if (bytes && bytes.length === 4 && bytes[0] === WIRE && bytes[1] === CALL && peer.called
+		&& !bytes[2] && !bytes[3]) {
+		if (peer.call) callOff(link, peer);
 		return;
 	}
 	if (bytes && bytes.length === 4 && bytes[0] === WIRE && bytes[1] === KEY_ASK
@@ -1108,7 +1137,10 @@ export const closeDirect = (link, ended) => {
 	release(link.dc);
 	link.dc = null;
 	link.attempt = 0;
-	if (link.role === 'watch') closeLane(link);
+	if (link.role === 'watch') {
+		closeLane(link);
+		hangUp(link);
+	}
 };
 
 // Whether a watch takes no viewers of its own (`accepting`). One that becomes a leaf (the
@@ -1153,6 +1185,7 @@ export const orphan = (link, reason) => {
 	Object.assign(link, {orphan: reason, dc: null, attempt: 0, reached: false, parts: null});
 	release(dc);
 	closeLane(link);
+	hangUp(link);
 	flushSounds(link);
 	guard(link);
 };
@@ -1228,6 +1261,7 @@ export const arrived = (link, bytes) => {
 	if (bytes.length === 4 && bytes[0] === WIRE && bytes[1] >= BEAT && bytes[1] <= HOLD) {
 		return signalled(link, bytes[1], bytes[3]);
 	}
+	if (bytes.length === 4 && bytes[0] === WIRE && bytes[1] === CALL) return called(link, bytes[3]);
 	if (link.orphan === 'moving') {
 		link.orphan = '';
 		guard(link);
@@ -1237,8 +1271,9 @@ export const arrived = (link, bytes) => {
 	if (bytes.length >= 3 && bytes[0] === WIRE && bytes[1] >= CONFIG && bytes[1] <= AUDIO) {
 		link.holdSince = 0;
 	}
-	// Sound sent on the stream's channel before the lane opened, coming after the lane's own.
-	if (bytes.length >= 3 && bytes[1] === AUDIO && laneCarries(link)) return;
+	// Sound sent on the stream's channel before the lane opened, coming after the lane's own, or
+	// before the voice came on call audio.
+	if (bytes.length >= 3 && bytes[1] === AUDIO && (laneCarries(link) || link.call)) return;
 	receive(link, bytes);
 	fanout(link, bytes);
 	flushSounds(link);
@@ -1249,8 +1284,24 @@ export const laneArrived = (link, bytes, now, lost) => {
 	if (links.get(link.id) !== link) return;
 	link.heardAt = now;
 	link.holdSince = 0;
+	if (link.call) return;
 	receiveWhole(link, bytes, lost);
 	fanout(link, bytes, undefined, lost);
+};
+// The voice this watch hears now comes on call audio (1), or no longer does (0). One it cannot
+// hear there, from a call that opened nothing within CALL_WAIT_MS (`watchDirect`), goes back to
+// the stream's channel and stays there: the source hears CALL 0.
+const called = (link, on) => {
+	if (!on) return hangUp(link);
+	if (!link.voice || link.call || link.callRefused) return;
+	if (!hear(link, voiceWith(link.sharer), outlet)) refuseCall(link);
+};
+const refuseCall = (link) => {
+	hangUp(link);
+	link.callRefused = true;
+	try {
+		if (link.dc && link.dc.readyState === 'open') link.dc.send(CALL_OFF);
+	} catch (e) { /* closing: the link settles */ }
 };
 // BEAT reaches the viewers this watch serves while its own stream is whole; HOLD makes them
 // wait with it; LEAVE moves a forwarded watch, or ends it with its source's stream. A forwarded
@@ -1293,6 +1344,7 @@ export const watchDirect = (link) => {
 		tell(link, HOLD_BYTES);
 	}
 	laneTick(link, !!(link.caps & APART), now, laneArrived);
+	if (callTick(link, now)) refuseCall(link);
 	convertTick(link, now);
 };
 // Moves a live direct watch to `peer`, the sharer or a forwarder, keeping its picture, sound and
