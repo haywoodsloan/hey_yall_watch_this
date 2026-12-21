@@ -262,6 +262,16 @@ export const syncSlot = (link, ctx, now, stamp, length) => {
 	link.anchor = steer.anchor;
 	return slot;
 };
+// A picture whole at `now` on `ctx`, stamped `stamp`, while the watch's sound sets its time in
+// step: its lag counts toward the watch's need as a sound's does (`syncSteer`), unless a stall
+// held it back. False when the watch plays on its own lead.
+export const syncArrived = (link, ctx, now, stamp) => {
+	const clock = syncClock(link, ctx);
+	if (!clock) return false;
+	const arrival = now + SYNC_FLOOR - clock.zero - stamp;
+	if (syncCounts(clock.steer, arrival - clock.delay)) syncHeard(clock.steer, now, arrival);
+	return true;
+};
 // Keeps a watch's picture in step, reading `now` on the audible clock, with `last` the newest
 // decoded frame's stamp; false when it plays on its own lead. With sound, `play` steers the
 // anchor. Without, the anchor is the sharer's time plus the delay and the watch's own `late`,

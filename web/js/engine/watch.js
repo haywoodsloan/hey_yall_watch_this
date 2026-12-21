@@ -5,6 +5,7 @@ import {gauge, output} from './audio.js';
 import {AV1, HEVC, STRONG_CODECS, codecBit, familyOfBit} from './codecs.js';
 import {convertChunk, convertFrame, convertOwn, gpuDecodes} from './convert.js';
 import {askKey, replayed} from './direct.js';
+import {laneCarries} from './lane.js';
 import {STRONG_FAMILIES, familyOf} from './ladder.js';
 import {sealKit} from './seal.js';
 import {
@@ -16,7 +17,7 @@ import {
 	VIDEO, VOICE_START, WIRE, audible, create, fail, links, running, supported,
 } from './state.js';
 import {SYNC_GIVE_UP, SYNC_STALE, SYNC_TOL} from './sync.js';
-import {syncPicture, syncSlot} from './timing.js';
+import {syncArrived, syncPicture, syncSlot} from './timing.js';
 
 // Being live comes first: a picture or sound that comes more than SYNC_STALE after its time
 // is what a stall held back, and is skipped rather than played late or run through. Sound
@@ -526,13 +527,14 @@ export const reanchor = (link, now, stamp) => {
 	link.next = null;
 };
 // Where sound at `stamp` (s) lasting `length` starts on the playing clock, reading `now`, on
-// this watch's own lead: {at, speed}, or null to skip it.
-export const leadSlot = (link, now, stamp, length) => {
+// this watch's own lead: {at, speed}, or null to skip it. Sound that comes close to where the
+// last ends starts there, or `gap` seconds after it where sound was lost in between.
+export const leadSlot = (link, now, stamp, length, gap = 0) => {
 	const own = ownLead(link);
 	const ahead = own.ahead, budget = ownBudget(ahead), band = ownBand(ahead);
 	if (link.anchor === null) reanchor(link, now, stamp);
 	let at = link.anchor + stamp;
-	if (link.next !== null && Math.abs(at - link.next) < 0.03) at = link.next;
+	if (link.next !== null && Math.abs(at - link.next - gap) < 0.03) at = link.next + gap;
 	// What a stall held back is skipped, the anchor staying where it was, so the watch goes on
 	// from what arrives in time rather than from where it stopped.
 	if (now - at > SYNC_STALE) {
@@ -560,8 +562,35 @@ export const leadSlot = (link, now, stamp, length) => {
 	link.anchor += length / speed - length;
 	return {at, speed};
 };
-// `sent` is the chunk's own stamp (us), which the decoder's output may not keep.
-export const play = (link, data, sent) => {
+// Sound lost on the lane (lane.js) that its second copy did not bring leaves a gap from `from`
+// to `to` on the playing clock: the last sound played covers its start, backwards (so it starts
+// where that one ended) and fading out, and the sound after the gap fades in (`FADE_IN`), rather
+// than a click and a hole, or the sound spliced shut around it. WebRTC's NetEQ stretches the
+// last sound's pitch to cover a loss; this is the plain version of that. True where it covered
+// any of it.
+export const FADE_IN = 0.004;
+export const conceal = (link, ctx, from, to) => {
+	const last = link.lastSound;
+	const start = Math.max(from, ctx.currentTime + 0.005);
+	const span = Math.min(to - start, last ? last.duration : 0);
+	if (span < 0.002) return false;
+	const rate = last.sampleRate, frames = Math.round(span * rate);
+	const back = ctx.createBuffer(last.numberOfChannels, frames, rate);
+	for (let c = 0; c < last.numberOfChannels; c++) {
+		const plane = last.getChannelData(c), out = back.getChannelData(c), end = plane.length - 1;
+		for (let i = 0; i < frames; i++) out[i] = plane[end - i] * (1 - i / frames);
+	}
+	const source = ctx.createBufferSource();
+	source.buffer = back;
+	source.connect(link.gauge || link.gain);
+	source.start(start);
+	link.sounds.push({source, end: start + span});
+	link.concealed = (link.concealed || 0) + 1;
+	return true;
+};
+// `sent` is the chunk's own stamp (us), which the decoder's output may not keep; `lost`, how
+// many sounds the lane lost just before it.
+export const play = (link, data, sent, lost = 0) => {
 	const ctx = running();
 	if (links.get(link.id) !== link || !ctx || link.clock !== 'audio') return data.close();
 	const frames = data.numberOfFrames, channels = Math.min(2, data.numberOfChannels);
@@ -573,7 +602,7 @@ export const play = (link, data, sent) => {
 	const now = ctx.currentTime;
 	// In step with the room, the sharer's time for the chunk plus the shared delay sets its slot.
 	let slot = syncSlot(link, ctx, now, stamp, length);
-	if (slot === undefined) slot = leadSlot(link, now, stamp, length);
+	if (slot === undefined) slot = leadSlot(link, now, stamp, length, lost * length);
 	else if (slot) {
 		// A slot the room's lower delay moved before sound already scheduled is skipped until
 		// that has played, rather than heard twice; one just before it joins it, the anchor
@@ -594,6 +623,8 @@ export const play = (link, data, sent) => {
 			+ (link.lead + (ctx.outputLatency || 0)) * 1000 - (link.epoch + stamp * 1000);
 	}
 	if (!slot) return data.close();
+	const gapped = lost > 0 && link.next !== null && !!link.gain
+		&& conceal(link, ctx, link.next, slot.at);
 	const buffer = ctx.createBuffer(channels, frames, data.sampleRate);
 	try {
 		for (let c = 0; c < channels; c++) {
@@ -611,6 +642,13 @@ export const play = (link, data, sent) => {
 		}
 	}
 	data.close();
+	if (gapped) {
+		const fade = Math.min(frames, Math.round(FADE_IN * data.sampleRate));
+		for (let c = 0; c < channels; c++) {
+			const plane = buffer.getChannelData(c);
+			for (let i = 0; i < fade; i++) plane[i] *= i / fade;
+		}
+	}
 	if (!link.gain) {
 		link.gain = ctx.createGain();
 		link.gain.gain.value = link.level;
@@ -629,6 +667,7 @@ export const play = (link, data, sent) => {
 	source.connect(link.gauge || link.gain);
 	source.start(slot.at);
 	link.next = slot.at + length / speed;
+	link.lastSound = buffer;
 	while (link.sounds.length && link.sounds[0].end <= now) link.sounds.shift();
 	link.sounds.push({source, end: link.next});
 	link.audio++;
@@ -638,11 +677,11 @@ export const play = (link, data, sent) => {
 // by the gap. Each Opus packet decodes to one chunk, in order, so each chunk plays at the
 // stamp its packet was sent with.
 export const soundDecoder = (link, setup) => {
-	const stamps = [];
+	const stamps = [], gaps = [];
 	const decoder = new AudioDecoder({
 		output: (data) => {
-			const sent = stamps.shift();
-			return link.audioDecoder === decoder ? play(link, data, sent) : data.close();
+			const sent = stamps.shift(), lost = gaps.shift() || 0;
+			return link.audioDecoder === decoder ? play(link, data, sent, lost) : data.close();
 		},
 		error: () => {
 			if (link.audioDecoder !== decoder) return;
@@ -658,6 +697,7 @@ export const soundDecoder = (link, setup) => {
 	decoder.configure(setup);
 	link.audioDecoder = decoder;
 	link.audioStamps = stamps;
+	link.audioGaps = gaps;
 };
 // Whether a decoder of `link` that failed may be set up again (`BREAKS`), counting this one.
 export const mend = (link, now = performance.now()) => {
@@ -669,11 +709,12 @@ export const mend = (link, now = performance.now()) => {
 	link.breaks = breaks;
 	return breaks.length <= BREAKS;
 };
-export const soundIn = (link, stamp, data) => {
+export const soundIn = (link, stamp, data, lost = 0) => {
 	const decoder = link.audioDecoder;
 	if (!decoder || decoder.state !== 'configured') return;
 	decoder.decode(new EncodedAudioChunk({type: 'key', timestamp: stamp, data}));
 	link.audioStamps.push(stamp);
+	link.audioGaps.push(lost);
 };
 export const closeCoder = (coder) => {
 	if (coder && coder.state !== 'closed') {
@@ -839,12 +880,12 @@ export const pictureDecoder = (link, setup) => {
 	}
 };
 // An opened body: a configuration, or a sound packet or video chunk after its f64 LE stamp.
-export const handle = (link, kind, flags, plain) => {
+export const handle = (link, kind, flags, plain, lost = 0) => {
 	if (kind === CONFIG) return configure(link, plain, flags & FULL ? 1 : 0, flags);
 	if (plain.length <= 8) return;
 	const stamp = new DataView(plain.buffer, plain.byteOffset, 8).getFloat64(0, true);
 	const data = plain.subarray(8);
-	if (kind === AUDIO) return soundIn(link, stamp, data);
+	if (kind === AUDIO) return soundIn(link, stamp, data, lost);
 	const key = !!(flags & KEY), decoder = link.videoDecoder;
 	// A conversion decodes the full layer for itself (convert.js), whatever this page shows.
 	if (flags & FULL && link.layer && link.conv) convertChunk(link, key, stamp, data);
@@ -892,11 +933,28 @@ export const handle = (link, kind, flags, plain) => {
 		link.queue.shift().close();
 	}
 	link.needKey = false;
+	pictureHeard(link, stamp / 1e6);
 	decoder.decode(new EncodedVideoChunk({type: key ? 'key' : 'delta', timestamp: stamp, data}));
 };
+// A picture whole, stamped `stamp` (s), while the sound sets the watch's time and comes on its
+// lane (lane.js): its arrival counts toward the lead (or in step, the need) as a sound's does, as
+// WebRTC holds a call's sound back to play with its pictures. On the stream's channel the sound
+// waited behind the pictures and its lead covered them; on the lane it does not, and a large
+// picture (a keyframe on a narrow link) would come after its time. The sound's own steering
+// moves to the new lead (`leadSlot`, `syncSteer`), so a picture never cuts the sound itself;
+// one a stall held back past SYNC_STALE counts for nothing.
+export const pictureHeard = (link, stamp) => {
+	const ctx = running();
+	if (!ctx || !laneCarries(link) || link.clock !== 'audio' || link.anchor === null
+		|| !link.audio) return;
+	const now = ctx.currentTime;
+	if (syncArrived(link, ctx, now, stamp) || now - (link.anchor + stamp) > SYNC_STALE) return;
+	ownHeard(link, now, stamp);
+};
 // Opens a sealed body in arrival order. One under a key the link lacks is dropped and counted,
-// except a configuration, which waits in its layer's stash for the key.
-export const opened = (link, kind, flags, body) => {
+// except a configuration, which waits in its layer's stash for the key. `lost`: how many sounds
+// the lane lost before this one.
+export const opened = (link, kind, flags, body, lost = 0) => {
 	if (!link.kit.has(link.kit.idOf(body))) {
 		link.unopened++;
 		if (kind === CONFIG) link.stash[flags & FULL ? 1 : 0] = {body, flags};
@@ -911,7 +969,7 @@ export const opened = (link, kind, flags, body) => {
 		}
 		// The key the sharer seals the full layer with now, for what this watch converts.
 		if (plain && flags & FULL) link.sealWith = link.kit.idOf(body);
-		if (plain) return handle(link, kind, flags, plain);
+		if (plain) return handle(link, kind, flags, plain, lost);
 		link.unopened++;
 		if (kind === VIDEO) link.needKey = true;
 	}).catch(() => { /* the next body */ });
@@ -952,6 +1010,11 @@ export const receive = (link, bytes) => {
 		}
 	}
 	opened(link, kind, link.partFlags, body);
+};
+// A whole sound message that came on the lane (lane.js), after `lost` that never came: opened in
+// turn with what comes on the stream's channel, whose message in parts it leaves as it was.
+export const receiveWhole = (link, bytes, lost = 0) => {
+	opened(link, bytes[1], bytes[2] & (AAD_BITS | STRONG | DROPPABLE), bytes.subarray(3), lost);
 };
 export const watcher = (options) => {
 	const link = create('watch');

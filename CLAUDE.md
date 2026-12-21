@@ -113,9 +113,12 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   never from a page timer (a hidden page's are throttled). The hello must stay a message an
   older source takes for a request (`[WIRE, LAYER, 0, ASK_WORLD]`), or that source sends the
   viewer to the relay.
-- **Keyframe asks.** A direct viewer that lost its place asks its source for a keyframe
+- **Keyframe asks.** A viewer that lost its place asks its source for a keyframe
   (`askKey`, `KEY_ASK`), and only a source whose ACCEPTED offered `KEYS`: a source sends a
   viewer that says anything it does not know to the relay, so an older page is never asked.
+  The relay offers it too (`CAP_KEYS` in `media_relay.py`), passes an ask on to the sharer
+  as `KIND_KEY_ASK`, and asks by itself where a viewer would wait for a keyframe (`_ask_key`):
+  at most once a `KEY_ASK_MS` a layer there as well.
   Every hop asks at most once a `KEY_ASK_MS` a layer (`keyFor`), and the sharer's worker holds
   an ask within a second of the layer's last keyframe until the second is up (`askedKey`,
   `keyDue`), so a viewer that keeps failing cannot make every picture a keyframe. A still
@@ -136,6 +139,21 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   both in `watch.js` and the worker) before the watch or share fails. Play a change here
   through `interrupts.test.cjs` and `cut-asks.test.mjs`; real outages only through the kit in
   the project's files (`interrupts/`).
+- **Sound lane.** A direct viewer of a source that offered `APART` takes its sound on a channel
+  of its own (`lane.js`), unordered and never resent, as WebRTC sends sound. Pictures stay on
+  the stream's ordered, reliable channel: a forwarder passes on what it received whole, and
+  that channel's backlog is how a source sees a viewer behind. The source sends nothing on a
+  lane before the viewer speaks on it, then that viewer's sound only there. A forwarder never
+  puts a sound between two parts of a picture on a viewer's stream channel or in its cache
+  (`sound` holds it for `flushSounds`): the viewer's `receive` would lose the picture. Sound
+  from the lane is opened with `receiveWhole`, never `receive`, which would cut the stream
+  channel's message in parts short. A source numbers its own sound; `lost` travels with a
+  sound from the lane to `play`, which leaves the gap in place and covers it (`conceal`)
+  rather than splicing the next sound on. Sound on the lane no longer waits behind the pictures,
+  so each whole picture counts toward the lead or need (`pictureHeard`, `syncArrived`), raising
+  it only, never reanchoring the sound. ACCEPTED's caps byte is full with `APART`: a new
+  capability needs another byte that an older page ignores. Play a change through
+  `sound-lane.test.mjs` and `recovery.test.cjs`.
 - **Decoder queues.** A long `decodeQueueSize` is not a slow decoder while the page holds
   decoded pictures (`HELD_FREE` in `watch.js`): a GPU's decoder lends out a few pictures and
   stops until the page closes one, and the page keeps them for the room's delay. Every

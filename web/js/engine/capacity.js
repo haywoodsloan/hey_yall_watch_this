@@ -105,13 +105,13 @@ export const eased = (link, served) => {
 	link.easedAt = performance.now();
 };
 // The balance spec's Capacity, each TREE_MS for a link serving viewers: the window's rate is
-// what its channels drained (bytes handed to them less their backlogs' growth), and `inBits`
-// what its own source sent it. In a `limited` window the page's upload becomes what all its
-// links drained together, or what is still held of the most they ever did if that is more; a
-// later window draining more raises it, and limited windows count only once they have lasted
-// (`short`). Never limited, it stays 0 (unmeasured), so only an uplink that could not keep up
-// is ever weighed as weak. A window in which a viewer was let go
-// (`eased`) leaves the link's `out` as it was: it still holds the bytes of the viewer gone. A
+// what its channels drained (bytes handed to them, sound lanes too, less their backlogs'
+// growth), and `inBits` what its own source sent it. In a `limited` window the page's upload
+// becomes what all its links drained together, or what is still held of the most they ever did
+// if that is more; a later window draining more raises it, and limited windows count only once
+// they have lasted (`short`). Never limited, it stays 0 (unmeasured), so only an uplink that
+// could not keep up is ever weighed as weak. A window in which a viewer was let go (`eased`)
+// leaves the link's `out` as it was: it still holds the bytes of the viewer gone. A
 // limited window while the measure lifted is a tried copy that proved one too many
 // (`failedAt`, which `shed` acts on at once).
 export const meter = (link) => {
@@ -121,7 +121,8 @@ export const meter = (link) => {
 	const open = serving(link), got = link.bytes || 0, backlogs = new Map();
 	let grew = 0;
 	for (const peer of link.peers.values()) {
-		const backlog = peer.dc ? peer.dc.bufferedAmount : 0;
+		const backlog = (peer.dc ? peer.dc.bufferedAmount : 0)
+			+ (peer.lane ? peer.lane.bufferedAmount : 0);
 		backlogs.set(peer.id, backlog);
 		if (last) grew += backlog - (last.backlogs.get(peer.id) || 0);
 	}

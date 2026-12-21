@@ -16,10 +16,13 @@ import {
 } from './convert.js';
 import {planCover, strongOf} from './cover.js';
 import {route} from './joins.js';
+import {
+	attachLane, closeLane, laneCarries, laneTick, noApart, numbered, releaseLane, sent, toLane,
+} from './lane.js';
 import {worldBits} from './ladder.js';
 import {anyDirect, ensure, open, reachable, relayed, rtc, steadySince} from './peers.js';
 import {
-	ACCEPTED, ASK_FULL, ASK_IF, ASK_PLAIN, ASK_STEPPED, ASK_TAKES, ASK_WORLD, AUDIO, CONFIG,
+	ACCEPTED, APART, ASK_FULL, ASK_IF, ASK_PLAIN, ASK_STEPPED, ASK_TAKES, ASK_WORLD, AUDIO, CONFIG,
 	CONVERTS, FORMS, FULL, KEY, KEYS, KEY_ASK, KEY_ASK_MS, LAYER, LAYERS, START, STRONG, VIDEO, WIRE,
 	fail, links, supported,
 } from './state.js';
@@ -28,7 +31,7 @@ import {
 	bounce, noted, promoteMove, reliefMove, seatSurplus, swapMove, track, undoMove,
 } from './seats.js';
 import {heardAbove, heardBelow, lagging, syncCaps} from './timing.js';
-import {decoders, receive, steppedNeed, takesNow, watcher} from './watch.js';
+import {decoders, receive, receiveWhole, steppedNeed, takesNow, watcher} from './watch.js';
 
 // A test may lower MAX_DIRECT and FAN_OUT (and with them SHARER_FAN_OUT) before this loads, so
 // a third member is forwarded and a fourth forwarded again; nothing raises them.
@@ -145,6 +148,8 @@ export const STUCK = 4 << 20, SLOW_MS = 4000, HUSH_MS = 3000;
 // and then starts again at a keyframe: it picks the stream up where it is now, rather than
 // staying a second and a half back with the channel never emptying.
 export const BEHIND_S = 1.5, LIVE_PART = 8;
+// The most sounds a forwarder holds for a picture's last part (`sound`): seconds of them.
+export const HELD_SOUNDS = 128;
 export {rtc};
 export const behindBytes = (link, index) => {
 	const bits = link.role === 'share' ? layerBits(link)[index]
@@ -207,6 +212,7 @@ export const dropPeer = (link, id, delay) => {
 	if (peer.open) eased(link, serving(link).length);
 	link.peers.delete(id);
 	peer.open = false;
+	releaseLane(peer);
 	refresh(link);
 	if (delay) setTimeout(() => release(peer.dc), delay);
 	else release(peer.dc);
@@ -255,8 +261,8 @@ export const admit = (link, peer) => {
 	const world = link.layers[index];
 	peer.layer = peer.want = index;
 	let burst = 0;
-	const caps = (sharing || link.tree ? LAYERS | FORMS | BALANCE | CONVERTS | KEYS : 0)
-		| (sharing ? MOVES : 0) | syncCaps(link);
+	const caps = (sharing || link.tree ? LAYERS | FORMS | BALANCE | CONVERTS | KEYS
+		| (noApart() ? 0 : APART) : 0) | (sharing ? MOVES : 0) | syncCaps(link);
 	peer.caps = caps;
 	for (const bytes of [new Uint8Array([WIRE, ACCEPTED, 0, caps]), world.config,
 		...(world.keyed ? world.cache : [])]) {
@@ -303,17 +309,18 @@ export const switchPeer = (link, peer) => {
 	peer.burst = sent.reduce((total, bytes) => total + bytes.length, 0);
 };
 // A watch that lost its place in what its source sends (a picture it could not open or decode,
-// or a stretch its source skipped) waits for a keyframe, and asks for one while it does: over its
-// own channel, to a source that offers KEYS, at most once a KEY_ASK_MS. On the relay it waits for
-// the next one the sharer makes by itself.
+// or a stretch its source skipped) waits for a keyframe, and asks for one while it does, as a
+// WebRTC receiver sends a picture loss indication: over its own channel or relay socket, to a
+// source that offers KEYS (any page since Dec 21, the relay since Dec 21 too), at most once a
+// KEY_ASK_MS.
 export const askKey = (link) => {
 	const now = performance.now();
-	if (!link.direct || !link.dc || link.dc.readyState !== 'open' || !(link.caps & KEYS)
-		|| (link.ws && link.ws.readyState === 1)
-		|| now - (link.keyAskedAt ?? -Infinity) < KEY_ASK_MS) return;
+	const out = link.ws ? (link.ws.readyState === 1 ? link.ws : null)
+		: link.direct && link.dc && link.dc.readyState === 'open' ? link.dc : null;
+	if (!out || !(link.caps & KEYS) || now - (link.keyAskedAt ?? -Infinity) < KEY_ASK_MS) return;
 	link.keyAskedAt = now;
 	try {
-		link.dc.send(new Uint8Array([WIRE, KEY_ASK, 0, 0]));
+		out.send(new Uint8Array([WIRE, KEY_ASK, 0, 0]));
 	} catch (e) { /* closing: the link settles */ }
 };
 // A keyframe of a link's layer `index` for one of its viewers, at most once a KEY_ASK_MS a
@@ -329,10 +336,42 @@ export const keyFor = (link, index) => {
 		if (link.conv) link.conv.wantKey = true;
 	} else askKey(link);
 };
+// A sound message on the stream's channel of each of `peers` (ids), and into the cache a late
+// viewer starts from.
+const mainSound = (link, bytes, peers) => {
+	cacheIn(link.layers[link.upstream || 0], bytes);
+	for (const id of peers) {
+		const peer = link.peers.get(id);
+		if (peer && peer.open) deliver(link, peer, bytes);
+	}
+};
+// A sound message to every direct viewer: on its lane where it has one (lane.js), else on the
+// stream's channel. A forwarder whose source is partway through a picture sent in parts has
+// passed those parts on as they came, so a sound that came on the lane meanwhile waits for the
+// picture's last part before it goes on a stream's channel or into the cache (`flushSounds`):
+// between two parts it would cost the viewer the picture. `lost` sounds the forwarder never had
+// leave a gap in its count, so that its own lane viewers hide them too.
+export const sound = (link, bytes, lost = 0) => {
+	const number = numbered(link, lost), now = performance.now();
+	const peers = serving(link).filter((peer) => !toLane(link, peer, number, bytes, now))
+		.map((peer) => peer.id);
+	sent(link, number, bytes);
+	if (!link.parts) return mainSound(link, bytes, peers);
+	const held = link.heldSounds || (link.heldSounds = []);
+	if (held.length < HELD_SOUNDS) held.push([bytes, peers]);
+};
+// The sounds held for the end of a picture sent in parts, once it ended.
+export const flushSounds = (link) => {
+	const held = link.heldSounds;
+	if (link.parts || !held || !held.length) return;
+	link.heldSounds = [];
+	for (const [bytes, peers] of held) mainSound(link, bytes, peers);
+};
 // One relay-wire message from the worker or a watch's source, to every direct viewer that
 // should have it; with `slot`, one this watch made itself for that layer (convert.js's
-// CONVERTED), which changes nothing about the layer its source sends.
-export const fanout = (link, bytes, slot) => {
+// CONVERTED), which changes nothing about the layer its source sends; with `lost`, a sound that
+// came on the lane after that many were lost (`sound`).
+export const fanout = (link, bytes, slot, lost = 0) => {
 	if (bytes.length < 3 || bytes[0] !== WIRE) return;
 	const kind = bytes[1], flags = bytes[2], made = slot !== undefined;
 	const index = made ? slot : flags & FULL ? 1 : 0;
@@ -352,11 +391,7 @@ export const fanout = (link, bytes, slot) => {
 		}
 		return;
 	}
-	if (kind === AUDIO) {
-		cacheIn(link.layers[link.upstream || 0], bytes);
-		for (const peer of serving(link)) deliver(link, peer, bytes);
-		return;
-	}
+	if (kind === AUDIO) return sound(link, bytes, lost);
 	if (kind !== VIDEO) return;
 	const start = !!(flags & START), key = start && !!(flags & KEY), now = performance.now();
 	if (key) {
@@ -1023,6 +1058,12 @@ export const attach = (id, from, dc) => {
 	if (dc.readyState === 'open') dc.onopen();
 	return true;
 };
+// The sound lane a viewer of this link opened beside its stream's channel (lane.js); false for
+// anyone this link does not serve.
+export const attachSound = (id, from, dc) => {
+	const link = links.get(id), peer = link && link.peers ? link.peers.get(from) : null;
+	return !!peer && !!peer.dc && attachLane(link, peer, dc);
+};
 // Each tick: a viewer whose channel opened ADMIT_MS ago and said nothing (a page from before
 // the hello) is admitted, viewers whose channel never opened are let go (their own side gives up
 // sooner), held asks are routed again (`asked`), a returning viewer's only once no joiner's is
@@ -1066,6 +1107,7 @@ export const closeDirect = (link, ended) => {
 	release(link.dc);
 	link.dc = null;
 	link.attempt = 0;
+	if (link.role === 'watch') closeLane(link);
 };
 
 // Whether a watch takes no viewers of its own (`accepting`). One that becomes a leaf (the
@@ -1109,6 +1151,8 @@ export const orphan = (link, reason) => {
 	const dc = link.dc;
 	Object.assign(link, {orphan: reason, dc: null, attempt: 0, reached: false, parts: null});
 	release(dc);
+	closeLane(link);
+	flushSounds(link);
 	guard(link);
 };
 let attempts = 0;
@@ -1192,8 +1236,20 @@ export const arrived = (link, bytes) => {
 	if (bytes.length >= 3 && bytes[0] === WIRE && bytes[1] >= CONFIG && bytes[1] <= AUDIO) {
 		link.holdSince = 0;
 	}
+	// Sound sent on the stream's channel before the lane opened, coming after the lane's own.
+	if (bytes.length >= 3 && bytes[1] === AUDIO && laneCarries(link)) return;
 	receive(link, bytes);
 	fanout(link, bytes);
+	flushSounds(link);
+};
+// A sound that came on the lane (lane.js), after `lost` that never came: as one that came on
+// the stream's channel, opened in turn and passed on.
+export const laneArrived = (link, bytes, now, lost) => {
+	if (links.get(link.id) !== link) return;
+	link.heardAt = now;
+	link.holdSince = 0;
+	receiveWhole(link, bytes, lost);
+	fanout(link, bytes, undefined, lost);
 };
 // BEAT reaches the viewers this watch serves while its own stream is whole; HOLD makes them
 // wait with it; LEAVE moves a forwarded watch, or ends it with its source's stream. A forwarded
@@ -1235,6 +1291,7 @@ export const watchDirect = (link) => {
 		link.heldAt = now;
 		tell(link, HOLD_BYTES);
 	}
+	laneTick(link, !!(link.caps & APART), now, laneArrived);
 	convertTick(link, now);
 };
 // Moves a live direct watch to `peer`, the sharer or a forwarder, keeping its picture, sound and
@@ -1254,6 +1311,8 @@ export const reattach = (id, peer, forwarded) => {
 		strongIn: false, plainIn: false, plainAt: 0,
 		reported: '', reportedAt: -Infinity, heardAt: performance.now(), orphan: 'moving'});
 	release(dc);
+	closeLane(link);
+	flushSounds(link);
 	guard(link);
 	if (!request(link)) orphan(link, 'unreachable');
 	return true;

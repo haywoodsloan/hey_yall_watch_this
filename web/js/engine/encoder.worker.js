@@ -11,6 +11,9 @@ import {sealKit} from './seal.js';
 
 const kit = sealKit();
 const WIRE = 2, ACCEPTED = 0, CONFIG = 1, VIDEO = 2, AUDIO = 3, VIEWERS = 4;
+// The relay's ask for a keyframe for a viewer of its that lost its place, `[WIRE, KEY_ASK,
+// flags, 0]` with FULL for the full layer: taken as a direct viewer's (`askedKey`).
+const KEY_ASK = 15;
 // STRONG goes on a strong plan's full configuration and DROPPABLE on every message of a
 // full-layer picture no other refers to; the additional data sealed with a body is the KEY and
 // FULL bits alone, so a viewer that knows neither still opens it.
@@ -137,8 +140,8 @@ let trackReader = null, clockOffset = null;
 // something moved: the last frame is held, and encoded again every REFRESH_MS without a new one.
 let held = null, heldAt = 0;
 const REFRESH_MS = 500;
-// When each layer's last keyframe was chosen. A direct viewer that lost its place asks for one
-// (direct.js's `keyFor`, `askedKey` here): within KEY_GAP_MS of the layer's last the ask waits
+// When each layer's last keyframe was chosen. A viewer that lost its place asks for one
+// (direct.js's `keyFor`, the relay's KEY_ASK, `askedKey` here): within KEY_GAP_MS of the layer's last the ask waits
 // until that much has passed (`keyDue`), unless a keyframe comes meanwhile, so however many ask a
 // layer makes about one a second at most, and on a moving picture, with one every two seconds
 // anyway, few more. The keyframe is made at once from the held frame unless a frame came within
@@ -762,8 +765,8 @@ const refresh = () => {
 		&& making[1] < 2) make(held, fullSetup, 1, takeFull, stamp);
 	if (making[0] < 2) make(held, videoSetup, 0, takeVideo, stamp);
 };
-// A direct viewer's ask for a keyframe of the full layer or the world layer: a full layer that
-// repeats the world layer takes its keyframes from it.
+// A viewer's ask for a keyframe of the full layer or the world layer, from a direct viewer or
+// the relay: a full layer that repeats the world layer takes its keyframes from it.
 const askedKey = (full) => {
 	const now = performance.now(), layer = full && fullSetup && !fullSetup.alias ? 1 : 0;
 	if (now - keyAt[layer] < KEY_GAP_MS) {
@@ -926,6 +929,8 @@ const dial = (url, ticket) => {
 		} else if (bytes[1] === ACCEPTED && !accepted && state === 'connecting') {
 			accepted = true;
 			begin();
+		} else if (bytes[1] === KEY_ASK && bytes.length >= 4) {
+			askedKey(!!(bytes[2] & FULL));
 		} else if (bytes[1] === VIEWERS && bytes.length >= 5) {
 			// The viewers, then those asking for the full layer, in a plain codec, and stepped;
 			// a count the relay does not send is 0.

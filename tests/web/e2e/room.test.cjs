@@ -3,6 +3,7 @@
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
+const util = require('node:util');
 const {
 	asFirefox, create, fakeMic, fakeNoisyMic, fakeTabWithSound, join, launch, loudness, person,
 	pickQuality, pictured, room, sleep, startServer, watches, watching,
@@ -1203,6 +1204,19 @@ const connections = (page) => page.evaluate(async () => {
 	return {made: window.__hywtConnections, held: peers.held().map((pair) =>
 		({...pair, channels: pair.channels.sort()}))};
 });
+// Each stream's channel and its sound lane (lane.js), which a direct viewer opens beside it on
+// the same connection a moment after the stream's channel.
+const withLanes = (labels) => labels.flatMap((label) => [label, `${label}:sound`]).sort();
+// The connections once `want` (as `connections` gives them) or 5 seconds have passed.
+const connectionsSettle = async (page, want) => {
+	const until = Date.now() + 5000;
+	let now = await connections(page);
+	while (Date.now() < until && !util.isDeepStrictEqual(now, want)) {
+		await sleep(100);
+		now = await connections(page);
+	}
+	return now;
+};
 
 scene('everything two people share with each other rides one connection', async () => {
 	const ana = await visit({init: countConnections});
@@ -1213,8 +1227,9 @@ scene('everything two people share with each other rides one connection', async 
 		room(each.page, () => window.__hywtTest.room().me)));
 	await ana.page.click('#tool-screen');
 	await watches(ben.page, 'Ana', 'screen', 'direct');
-	assert.deepEqual(await connections(ben.page), {made: 1, held: [
-		{id: anaId, state: 'open', channels: [`${anaId}:screen`]}]});
+	const first = {made: 1, held: [
+		{id: anaId, state: 'open', channels: withLanes([`${anaId}:screen`])}]};
+	assert.deepEqual(await connectionsSettle(ben.page, first), first);
 	// Three more streams between the two, in both directions: no connection is added.
 	await ana.page.click('#tool-mic');
 	await ben.page.click('#tool-screen');
@@ -1222,11 +1237,11 @@ scene('everything two people share with each other rides one connection', async 
 	await watches(ben.page, 'Ana', 'mic', 'direct');
 	await watches(ana.page, 'Ben', 'screen', 'direct');
 	await watches(ana.page, 'Ben', 'mic', 'direct');
-	const all = [`${anaId}:mic`, `${anaId}:screen`, `${benId}:mic`, `${benId}:screen`];
-	assert.deepEqual(await connections(ana.page), {made: 1, held: [
-		{id: benId, state: 'open', channels: all}]});
-	assert.deepEqual(await connections(ben.page), {made: 1, held: [
-		{id: anaId, state: 'open', channels: all}]});
+	const all = withLanes([`${anaId}:mic`, `${anaId}:screen`, `${benId}:mic`, `${benId}:screen`]);
+	const fromAna = {made: 1, held: [{id: benId, state: 'open', channels: all}]};
+	const fromBen = {made: 1, held: [{id: anaId, state: 'open', channels: all}]};
+	assert.deepEqual(await connectionsSettle(ana.page, fromAna), fromAna);
+	assert.deepEqual(await connectionsSettle(ben.page, fromBen), fromBen);
 	// One stream ending leaves the others, and their connection, as they were.
 	await ben.page.click('#tool-screen');
 	await ana.page.waitForFunction(() => document.querySelectorAll('.tile').length === 1);
@@ -1234,8 +1249,9 @@ scene('everything two people share with each other rides one connection', async 
 	await sleep(1500);
 	const now = await watching(ben.page, 'Ana');
 	assert.ok(now.live && now.frames > then.frames, 'the other screen still arrives');
-	assert.deepEqual((await connections(ana.page)).held, [
-		{id: benId, state: 'open', channels: all.filter((label) => label !== `${benId}:screen`)}]);
+	const left = {made: 1, held: [{id: benId, state: 'open',
+		channels: all.filter((label) => !label.startsWith(`${benId}:screen`))}]};
+	assert.deepEqual((await connectionsSettle(ana.page, left)).held, left.held);
 });
 
 scene('a viewer that cannot connect to the sharer watches through another viewer', async () => {

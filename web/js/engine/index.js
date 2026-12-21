@@ -11,9 +11,10 @@
 import {loudness} from './audio.js';
 import {AV1, HEVC} from './codecs.js';
 import {
-	attach, balance, becomeLeaf, closeDirect, direct, inbound, namedBelow, reattach, report,
-	serving, signals, takenBelow, upkeep, wantsFull, watchDirect,
+	attach, attachSound, balance, becomeLeaf, closeDirect, direct, inbound, namedBelow, reattach,
+	report, serving, signals, takenBelow, upkeep, wantsFull, watchDirect,
 } from './direct.js';
+import {LABEL, laneStats, lanesOf} from './lane.js';
 import * as peers from './peers.js';
 import {DEFAULT, RUNGS, highOf, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
@@ -153,6 +154,8 @@ const stats = (link) => {
 		dialing: !!link.dialing,
 		sync: syncStatus(link),
 		quality: qualityStatus(link),
+		sound: sharing ? null : {...laneStats(link), concealed: link.concealed || 0},
+		lanes: lanesOf(serving(link), performance.now()),
 	};
 };
 
@@ -171,9 +174,12 @@ export const engine = {
 	inbound,
 	signals,
 	// The connections this page shares with other members, one each, and a channel one of them
-	// opened on theirs for the stream link `id` serves (false when the link did not expect it).
+	// opened on theirs for the stream link `id` serves (false when the link did not expect it):
+	// the stream's own, or its sound lane, labelled as the stream with `soundLabel` after it.
 	peers,
 	attach,
+	attachSound,
+	soundLabel: LABEL,
 	// Runs a link's upkeep and returns its stats, or null for a link that is gone. `level` is
 	// a watch's volume (0 to 5); `full` whether it wants the full layer (a screen watch on a page
 	// that is away asks as if it did not: watch.js's `away`); `videoOff` whether its picture is

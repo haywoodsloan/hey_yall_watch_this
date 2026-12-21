@@ -190,6 +190,16 @@ the next chunk, without its configuration, and joins one that turns plain at its
 keyframe. Neither flag is in a body's additional data, so a page that knows neither still
 opens every body ([Stronger compression](#stronger-compression)).
 
+A viewer may also ask for a keyframe (`KIND_KEY_ASK`, `[version, 15, 0, 0]`), as a WebRTC
+receiver sends a picture loss indication, once the relay says it takes one (`CAP_KEYS`): the
+relay asks the sharer for a keyframe of the layer that viewer is sent, and the worker makes one
+as for a direct viewer's ask. It asks by itself too where a viewer would otherwise wait for the
+sharer's next keyframe, half a minute away on a still desktop: one that joins or moves to a
+layer whose cache does not start at a keyframe, and one caught up after it skipped. It asks at
+most once a second a layer (`KEY_ASK_MS`), never a held sharer; a viewer's asks past its
+allowance for layer requests are let go, and a malformed one closes its socket. A sharer's page
+from before Dec 21 does not read the ask and goes on as it did.
+
 A sharer's socket that is lost rather than closed by its page (no close code, as when the
 server's pings go unanswered through a network cut, or one other than 1000 and 1001) leaves
 its channel held for `SHARE_HOLD_MS` (15 seconds, `MEDIA_HOLD_MS`): its viewers stay, waiting,
@@ -308,7 +318,8 @@ browser has not yet said that it stopped.
   within a second of the last keyframe makes the first picture after that second one
   (`askedKey`, `keyDue`). A one-picture loss on a 1440p desktop changing
   twice a second froze the viewer 14 to 23 seconds before (Dec 21), 0.6 after. A viewer on
-  the relay still waits for the next keyframe the sharer makes. The browser's own
+  the relay asks the relay, which asks the sharer ([The relay](#the-relay-media-binary)). The
+  browser's own
   H.264 encoder (OpenH264) has no High profile, and the GPU's ignores `bitrateMode:
   'constant'` and `latencyMode: 'quality'` to within 0.1 dB, so neither is asked. Sound is
   tapped by an AudioWorklet and encoded as Opus. Where the browser can hand a track's frames
@@ -463,6 +474,45 @@ browser has not yet said that it stopped.
   the stream answers such requests itself, with a stream of its own making for the viewers
   under it, and the sharer plans the tree around who takes which codec
   ([converters](#converters)).
+- **Sound on a lane of its own** (`lane.js`), as WebRTC sends a call's sound as a stream of its
+  own beside its video. On a stream's one ordered, reliable channel a sound waited behind every
+  picture queued before it, and for anything the network lost to be sent again, so a keyframe,
+  a viewer falling behind or a lossy stretch held the sound up with the pictures. A page source
+  offers `APART` (128) in its accepted message; a viewer that hears it opens a second channel on
+  the pair's connection, labelled as the stream with `:sound` after it, unordered and never
+  sending a message again (`maxRetransmits: 0`), and speaks first on it, once a second: whether
+  it lost sound in the last ten seconds (`LOSS_MS`). From the first word the source sends that
+  viewer's sound there and nowhere else, numbered: what arrives plays at once in its place, and
+  what is lost stays lost. To a viewer that says it lost some the source sends each packet with
+  the one before it for 15 seconds (`RED_MS`), as Chromium sends Opus with redundancy (RED) when
+  the other side reports loss, but only while the link has room (`RED_ROOM`: the lane holds under
+  4 KB unsent and the viewer is not behind), since loss from a link too narrow for the stream
+  only grows with more sent. What both copies lost the viewer covers (`conceal` in
+  `watch.js`): the last sound played backwards (so it starts where that one ended) and fading
+  out, and the next fading in, a plain stand-in for WebRTC's NetEQ; before, a lost stretch was
+  spliced shut, with a click, and the lead shrank by its length. A forwarder numbers what it
+  passes on afresh, leaving a number out for each sound it lost so its viewers cover it too; a
+  sound that comes on its lane while its source is partway through a picture in parts waits for
+  the last part before it goes on a viewer's stream channel or into the cache (`flushSounds` in
+  `direct.js`), where it would cost that picture. Sound that still comes on the stream's
+  channel after the lane carried some was sent before the lane opened, and is dropped. A lane
+  backed up past 16 KB skips sound rather than sending it stale. A viewer or source from before
+  the lane, the relay, and a lane that closes keep the sound on the stream's channel. Pictures
+  stay on the reliable channel on purpose: a forwarder passes on what it received whole, so a
+  loss is never repeated down the tree, and the channel's backlog is how a source sees a viewer
+  falling behind (`behindBytes`), which a channel that dropped what it could not send would
+  hide. A viewer that lost its place asks for a keyframe instead (above), as WebRTC's receivers
+  do. On the stream's channel a sound waited behind the pictures, so the lead its arrivals set
+  covered them too; on the lane it does not, so while the sound sets the watch's time each whole
+  picture's arrival counts toward the lead (`pictureHeard` in `watch.js`) or, in step, the need
+  (`syncArrived` in `timing.js`), as WebRTC holds a call's sound back to play with its pictures.
+  It only raises what the sound's own steering moves to: a picture never cuts the sound. The
+  cost, measured on a link policed to 100 KB/s for a stream that wants more (the outage kit's
+  `narrow`): sound played about twice as much of the time as on the stream's channel, but most
+  pictures came seconds late and were skipped as stale (about 2 a second against 9), where
+  before they showed as late as the sound; at 200 KB/s and up, and under 5% loss, both played
+  in full. A link too narrow for the stream needs it to send less, which nothing here does
+  yet.
 - **One upload per person** (`capacity.js`). Everything a page sends leaves by one uplink:
   its own screen and voice, and each stream it passes on. So the upload is measured once,
   for the page, as what all its links sent together in a second when the viewers of one of
@@ -616,7 +666,7 @@ browser has not yet said that it stopped.
 - **Live first.** Sloan's rule: a viewer that falls behind jumps to what is live, and
   nothing it missed is replayed. A source stops sending pictures to a viewer that is behind
   until its channel holds under an eighth of that mark, then starts again at a keyframe, which
-  it asks for (see Sharing; the server relay does the same, but waits for the next one). On
+  it asks for (see Sharing; the server relay does the same, and asks the sharer for it). On
   the watching page, a picture or sound arriving more
   than a quarter second after its time is what a stall held back: it is not shown or
   played and does not raise what the viewer asks the room to wait for, and a viewer left
@@ -674,8 +724,8 @@ browser has not yet said that it stopped.
   - *What is left.* A data channel sends its lost messages again after a wait that doubles
     from 0.4 s up to 3 s (Chromium's SCTP), so a link that kept its connection through a cut
     carries pictures again anywhere from at once to about 3 s after the network is back (3.1 s
-    after a 3 s cut, 1.4 s after an 8 s one), and nothing a page can set changes that. A
-    viewer on the relay still waits for the sharer's next keyframe.
+    after a 3 s cut, 1.4 s after an 8 s one), and nothing a page can set changes that: the
+    sound lane shares the connection, so it comes back with the pictures.
 - **Voices** are small, so a microphone skips the tree: its sharer sends it straight to
   every listener, with a shorter playback delay.
 - **Fallback.** A viewer that cannot get the stream from the sharer or a forwarder within
@@ -2142,6 +2192,17 @@ project, so not linked here). None of the game's UI came across.
   (direct within five seconds of the room coming back, never the relay). Real outages, with
   a person's traffic dropped in the network, are only played by the kit in the project's
   files (`interrupts/`), which needs root.
+  `sound-lane.test.mjs` plays the [sound lane](#the-engine-webjsengine): its messages, the
+  source sending a viewer's sound only on a lane it spoke on (with the one before it while
+  that viewer loses some, and none while the lane is backed up), the viewer taking each sound
+  once and in turn, a forwarder holding a sound for the end of a picture in parts, and the
+  covering of a gap; `key-ask.test.mjs` a watch on the relay asking it for a keyframe; and
+  `recovery.test.cjs`, with its own server, plays both in real pages: a screen's sound on its
+  lane, heard, directly and two hops on; a viewer and a sharer from before the lane keeping
+  it on the stream's channel; a fifth of a lane lost (`__hywtMediaLaneDrop`), most of it
+  brought by the second copies and the rest covered; and a viewer on the relay of a still
+  screen back within seconds of losing its place. The relay's asks are played in
+  `test_media_relay.py`.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual

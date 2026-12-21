@@ -27,9 +27,13 @@ export const LAYERS = 1, FORMS = 16;
 export const CONVERTS = 32;
 // KEYS: a source that takes a viewer's ask for a keyframe, `[WIRE, KEY_ASK, 0, 0]`, from one
 // that lost its place in the layer it is sent (direct.js's `askKey`), and passes it on up to
-// the sharer's worker, at most once a KEY_ASK_MS a layer. Only another page offers it, never the
-// relay: a source that did not offer it sends a viewer that asks to the relay.
+// the sharer's worker, at most once a KEY_ASK_MS a layer. Every page offers it, and the relay
+// since Dec 21 (media_relay.py's CAP_KEYS): a page source that did not offer it sends a viewer
+// that asks to the relay, and a relay that did not closes the socket.
 export const KEYS = 64, KEY_ASK = 15, KEY_ASK_MS = 1000;
+// APART: a source that sends a viewer's sound on a lane of its own once the viewer opens one
+// (lane.js). Only another page offers it, never the relay.
+export const APART = 128;
 // A viewer's LAYER requests: the world layer, the full layer as sent, the full layer only in a
 // codec every browser decodes, and that with pictures it may drop. To a forwarder, whose viewers
 // get whatever layer it receives, ASK_IF with ASK_PLAIN or ASK_STEPPED names the form a viewer

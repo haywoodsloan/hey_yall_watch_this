@@ -25,7 +25,7 @@ two.
 
 Video comes in two layers: the world layer every viewer starts on, and a full layer
 (FLAG_FULL on its KIND_CONFIG and KIND_VIDEO messages) a sharer sends while anyone wants it.
-A viewer's only message is KIND_LAYER, ``[2][5][0][u8 request]``: LAYER_WORLD, LAYER_FULL,
+A viewer sends KIND_LAYER, ``[2][5][0][u8 request]``: LAYER_WORLD, LAYER_FULL,
 LAYER_PLAIN (the full layer only in a codec every browser decodes) or LAYER_STEPPED (as plain,
 and with pictures it may drop). FLAG_STRONG on the full layer's KIND_CONFIG says its video is in
 a codec not every browser decodes (AV1); a viewer asking plain or stepped is not moved onto such
@@ -37,11 +37,21 @@ layer's configuration and cached video. Audio belongs to no layer and reaches ev
 Once no viewer wants the full layer its cache is dropped, so the next request waits for the
 sharer's next full keyframe instead of starting from stale pictures.
 
+A viewer that lost its place in its layer (a picture it could not open or decode) sends
+KIND_KEY_ASK, ``[2][15][0][0]``, once the relay offered CAP_KEYS: the relay asks the sharer for a
+keyframe of that layer, ``[2][15][flags][0]`` with FLAG_FULL for the full layer, at most once a
+KEY_ASK_MS a layer, as a page that forwards a stream does (the picture loss indication a WebRTC
+media server passes on). It asks by itself too wherever a viewer would otherwise wait for the
+sharer's next keyframe: a viewer that joins while its layer's cache holds none, one moving to a
+layer whose cache holds none, and one it skipped for falling behind once it has caught up. On a
+still desktop that next keyframe could be half a minute away. A sharer's page from before asks
+ignores them.
+
 A viewer joining late gets the configuration and every message since the last keyframe
-(CACHE_BYTES at most, else it waits for the next keyframe). A viewer more than
-VIEWER_DROP_BYTES behind skips video chunks until it is down to VIEWER_LIVE_PART of that and a
-keyframe comes, so it picks the stream up live rather than staying behind; audio is never
-skipped, and a viewer that cannot take it is closed.
+(CACHE_BYTES at most, else it waits for a keyframe, which the relay asks for). A viewer more
+than VIEWER_DROP_BYTES behind skips video chunks until it is down to VIEWER_LIVE_PART of that
+and a keyframe comes (asked for then), so it picks the stream up live rather than staying
+behind; audio is never skipped, and a viewer that cannot take it is closed.
 
 A sharer's socket that is lost, rather than closed by its page (with no close code, as when
 the server's pings go unanswered through a network cut, or with one that is not a goodbye),
@@ -73,9 +83,10 @@ KIND_VIDEO: int = 2
 KIND_AUDIO: int = 3
 KIND_VIEWERS: int = 4
 KIND_LAYER: int = 5
-# Kinds 6-13 (the media tree's reports, beats, leave and hold notices, and the sync timecodes)
-# travel only on direct viewer data channels; the relay refuses them like any other unknown
-# kind.
+# Kinds 6-14 and 16 (the media tree's reports, beats, leave and hold notices, the sync
+# timecodes, and the sound lane's messages) travel only on direct viewer data channels; the relay
+# refuses them like any other unknown kind.
+KIND_KEY_ASK: int = 15
 FLAG_KEY: int = 1
 FLAG_START: int = 2
 FLAG_END: int = 4
@@ -90,10 +101,13 @@ LAYER_WORLD: int = 0
 LAYER_FULL: int = 1
 LAYER_PLAIN: int = 2
 LAYER_STEPPED: int = 3
-# KIND_ACCEPTED's capabilities: this relay forwards the full layer, and takes the plain and
-# stepped requests.
+# KIND_ACCEPTED's capabilities: this relay forwards the full layer, takes the plain and
+# stepped requests, and takes a viewer's ask for a keyframe.
 CAP_LAYERS: int = 1
 CAP_FORMS: int = 16
+CAP_KEYS: int = 64
+# The relay asks a sharer for a layer's keyframe at most once in this long.
+KEY_ASK_MS: int = 1000
 HEADER_BYTES: int = 3
 MAX_MESSAGE_BYTES: int = 65536
 TICKET_TTL_MS: int = 10_000
@@ -136,7 +150,8 @@ CLOSE_STOPPING: int = 1001
 
 STATE_OPEN: int = 1
 
-_ACCEPTED = bytes((WIRE_VERSION, KIND_ACCEPTED, 0, CAP_LAYERS | CAP_FORMS))
+_ACCEPTED = bytes((WIRE_VERSION, KIND_ACCEPTED, 0, CAP_LAYERS | CAP_FORMS | CAP_KEYS))
+_KEY_ASK = bytes((WIRE_VERSION, KIND_KEY_ASK, 0, 0))
 
 # Called with (room, sharer member id, kind, sharing) when a stream starts or ends.
 Sharer = Callable[[str, int, str, bool], None]
@@ -212,6 +227,8 @@ class _Layer:
     cache_bytes: int = 0
     keyed: bool = False  # The cache starts at a keyframe.
     strong: bool = False  # Its last configuration carried FLAG_STRONG.
+    # When the relay last asked the sharer for this layer's keyframe.
+    key_asked_ms: int | None = None
 
 
 def _layers() -> list[_Layer]:
@@ -476,10 +493,13 @@ class MediaRelay:
                 if not self._send(client_id, packet):
                     return
                 burst += len(packet)
-        # With a keyed cache the viewer is caught up, even partway through a chunk.
+        # With a keyed cache the viewer is caught up, even partway through a chunk; without one
+        # it waits for a keyframe, which is asked for.
         client.waiting_key = client.skipping = not world.keyed
         client.join_burst = burst
         self._notify_viewers(channel)
+        if not world.keyed and world.config:
+            self._ask_key(channel, LAYER_WORLD)
 
     def _notify_viewers(self, channel: _Channel) -> None:
         wants = [
@@ -501,8 +521,11 @@ class MediaRelay:
         self._send(channel.sharer, message)
 
     def _view(self, client_id: int, packet: bytes) -> None:
-        """A viewer's KIND_LAYER request, its only message."""
+        """A viewer's KIND_LAYER request or KIND_KEY_ASK."""
         client = self._clients[client_id]
+        if packet == _KEY_ASK:
+            self._key_asked(client_id)
+            return
         if (
             len(packet) != HEADER_BYTES + 1
             or packet[:HEADER_BYTES] != bytes((WIRE_VERSION, KIND_LAYER, 0))
@@ -522,6 +545,32 @@ class MediaRelay:
         channel = self._channels.get(ticket.stream)
         if channel is not None:
             self._notify_viewers(channel)
+
+    def _key_asked(self, client_id: int) -> None:
+        """A viewer that lost its place asks for a keyframe of the layer it is on. Asks past the
+        viewer's message rate are let go rather than closing it: after a network cut they can
+        all come at once."""
+        client = self._clients[client_id]
+        ticket = client.ticket
+        assert ticket is not None
+        if not self._count_message(client, MAX_LAYER_REQUESTS_PER_SECOND):
+            return
+        channel = self._channels.get(ticket.stream)
+        if channel is not None and client_id in channel.viewers:
+            self._ask_key(channel, client.layer)
+
+    def _ask_key(self, channel: _Channel, index: int) -> None:
+        """Asks the sharer for a keyframe of layer `index`, at most once a KEY_ASK_MS a layer;
+        never a held sharer, whose next socket starts with one anyway."""
+        layer = channel.layers[index]
+        now_ms = self.clock()
+        if not channel.sharer or (
+            layer.key_asked_ms is not None and now_ms - layer.key_asked_ms < KEY_ASK_MS
+        ):
+            return
+        layer.key_asked_ms = now_ms
+        flags = FLAG_FULL if index == LAYER_FULL else 0
+        self._send(channel.sharer, bytes((WIRE_VERSION, KIND_KEY_ASK, flags, 0)))
 
     @staticmethod
     def _target(channel: _Channel, viewer: _Client) -> int:
@@ -546,7 +595,11 @@ class MediaRelay:
         if target == viewer.layer:
             return
         layer = channel.layers[target]
-        if not layer.config or not layer.keyed:
+        if not layer.config:
+            return
+        if not layer.keyed:
+            # It moves at the layer's next keyframe, which is asked for.
+            self._ask_key(channel, target)
             return
         # The world cache's audio already reached every viewer.
         packets = [layer.config] + [packet for packet in layer.cache if packet[1] == KIND_VIDEO]
@@ -639,6 +692,10 @@ class MediaRelay:
                     viewer.draining = False
                 viewer.skipping = viewer.draining or (viewer.waiting_key and not key)
                 viewer.waiting_key = viewer.skipping
+                # Caught up, or new: it waits for a keyframe, which a still screen may not make
+                # for many seconds, so the relay asks for one.
+                if viewer.skipping and not viewer.draining:
+                    self._ask_key(channel, index)
             if not viewer.skipping:
                 self._send(viewer_id, packet)
 

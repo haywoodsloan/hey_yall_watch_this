@@ -124,8 +124,17 @@ def test_the_page_and_the_relay_speak_the_same_media_wire() -> None:
         flags = {name: int(value) for name, value in re.findall(pattern, source)}
         assert flags == expected
     assert re.search(r"\bVIEWERS = (\d+)", worker).group(1) == str(media_relay.KIND_VIEWERS)
-    caps = dict(re.findall(r"\b(LAYERS|FORMS) = (\d+)", state))
-    assert caps == {"LAYERS": str(media_relay.CAP_LAYERS), "FORMS": str(media_relay.CAP_FORMS)}
+    caps = dict(re.findall(r"\b(LAYERS|FORMS|KEYS) = (\d+)", state))
+    assert caps == {
+        "LAYERS": str(media_relay.CAP_LAYERS),
+        "FORMS": str(media_relay.CAP_FORMS),
+        "KEYS": str(media_relay.CAP_KEYS),
+    }
+    # A viewer's ask for a keyframe, and the relay's to the sharer's worker.
+    for source in (state, worker):
+        ask = re.search(r"\bKEY_ASK = (\d+)", source).group(1)
+        assert ask == str(media_relay.KIND_KEY_ASK)
+    assert re.search(r"\bKEY_ASK_MS = (\d+)", state).group(1) == str(media_relay.KEY_ASK_MS)
     asks = {
         name: int(value)
         for name, value in re.findall(r"\bASK_(WORLD|FULL|PLAIN|STEPPED) = (\d+)", state)

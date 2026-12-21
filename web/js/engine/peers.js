@@ -215,14 +215,14 @@ export const reachable = (id) => {
 };
 // The connection to member `id`, started if there is none; null where none may be tried.
 export const ensure = (id) => (reachable(id) ? pairs.get(id) || make(id, true) : null);
-// A channel named `label` to member `id`, open once their connection is; null where none may
-// be tried.
-export const open = (id, label) => {
+// A channel named `label` to member `id`, open once their connection is, ordered and reliable
+// unless `options` say otherwise; null where none may be tried.
+export const open = (id, label, options = {ordered: true}) => {
 	const pair = ensure(id);
 	if (!pair) return null;
 	let dc;
 	try {
-		dc = pair.pc.createDataChannel(label, {ordered: true});
+		dc = pair.pc.createDataChannel(label, options);
 	} catch (e) {
 		return null;
 	}

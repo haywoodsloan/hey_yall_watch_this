@@ -55,7 +55,7 @@ afterEach(() => {
 	forget();
 });
 
-test('a source offers KEYS, and the relay is never asked', () => {
+test('a source offers KEYS, and one that did not is never asked', () => {
 	const share = link('share');
 	const peer = {id: 1, dc: channel(), open: false};
 	share.peers.set(1, peer);
@@ -63,13 +63,32 @@ test('a source offers KEYS, and the relay is never asked', () => {
 	const [accepted] = peer.dc.sent;
 	assert.equal(accepted[1], ACCEPTED);
 	assert.ok(accepted[3] & KEYS);
-	// A watch on the relay (or under a source that did not offer it) waits as before.
-	const relayed = watching({ws: {readyState: 1}});
-	direct.askKey(relayed);
-	assert.equal(relayed.dc.sent.length, 0);
+	// A watch under a source that did not offer it waits as before.
 	const older = watching({caps: LAYERS | FORMS});
 	direct.askKey(older);
 	assert.equal(older.dc.sent.length, 0);
+});
+
+test('a watch on the relay asks it for a keyframe once it offers KEYS, at most once a second', () => {
+	// The relay passes the ask on to the sharer, as a WebRTC media server passes on a picture
+	// loss indication (media_relay.py's KIND_KEY_ASK).
+	const socket = () => ({...channel(), readyState: 1});
+	const relay = socket();
+	const watch = link('watch', {ws: relay, caps: LAYERS | FORMS | KEYS});
+	direct.askKey(watch);
+	assert.deepEqual(relay.sent, [ASK]);
+	direct.askKey(watch);
+	assert.equal(relay.sent.length, 1);
+	clock += KEY_ASK_MS;
+	direct.askKey(watch);
+	assert.equal(relay.sent.length, 2);
+	// A relay from before, or a socket that is not open, is never asked.
+	const older = link('watch', {ws: socket(), caps: LAYERS | FORMS});
+	direct.askKey(older);
+	assert.equal(older.ws.sent.length, 0);
+	const closing = link('watch', {ws: {...socket(), readyState: 2}, caps: LAYERS | FORMS | KEYS});
+	direct.askKey(closing);
+	assert.equal(closing.ws.sent.length, 0);
 });
 
 test('a drained viewer waiting for a keyframe has its source ask for one, once a second', () => {

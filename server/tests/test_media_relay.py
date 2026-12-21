@@ -46,7 +46,8 @@ from hywt.media_relay import (
 from .support import Clock, FakeSocket
 
 ROOM = "ABCDE"
-ACCEPTED = bytes((WIRE_VERSION, KIND_ACCEPTED, 0, media_relay.CAP_LAYERS | media_relay.CAP_FORMS))
+CAPS = media_relay.CAP_LAYERS | media_relay.CAP_FORMS | media_relay.CAP_KEYS
+ACCEPTED = bytes((WIRE_VERSION, KIND_ACCEPTED, 0, CAPS))
 
 
 def message(kind: int, flags: int, body: bytes = b"") -> bytes:
@@ -96,6 +97,16 @@ def strong_config(tag: bytes = b"sc") -> bytes:
 
 def layer(value: int) -> bytes:
     return message(KIND_LAYER, 0, bytes((value,)))
+
+
+# A viewer's ask for a keyframe, and the relay's to the sharer for the world or the full layer.
+KEY_ASK = message(media_relay.KIND_KEY_ASK, 0, b"\x00")
+WORLD_ASK = KEY_ASK
+FULL_ASK = message(media_relay.KIND_KEY_ASK, FLAG_FULL, b"\x00")
+
+
+def asks(sock: FakeSocket) -> list[bytes]:
+    return [packet for packet in sock.sent if packet[1] == media_relay.KIND_KEY_ASK]
 
 
 class RelayCase(unittest.TestCase):
@@ -578,6 +589,101 @@ class FormTest(RelayCase):
         dropped = video(FLAG_WHOLE | FLAG_FULL | FLAG_DROPPABLE, b"fd")
         self.share(config(), key(), full_config(), full_key(), dropped, sock=sharer)
         self.assertEqual(viewer.sent[-1], dropped)
+
+
+class KeyAskTest(RelayCase):
+    """A viewer that lost its place gets a keyframe soon, as the picture loss indication a
+    WebRTC media server passes on, rather than waiting for the sharer's next one, which on a
+    still desktop can be half a minute away."""
+
+    def test_a_viewers_ask_reaches_the_sharer_at_most_once_a_second_a_layer(self) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        other = self.open(3, "watch")
+        self.share(config(), key(), full_config(), full_key(), sock=sharer)
+        self.share(layer(1), sock=other)
+        self.share(full_delta(), sock=sharer)
+        self.assertEqual(asks(sharer), [])
+        self.share(KEY_ASK, sock=viewer)
+        self.assertEqual(asks(sharer), [WORLD_ASK])
+        self.share(KEY_ASK, sock=viewer)
+        self.share(KEY_ASK, sock=self.open(4, "watch"))
+        self.assertEqual(asks(sharer), [WORLD_ASK])
+        # The full layer is asked for on its own.
+        self.share(KEY_ASK, sock=other)
+        self.assertEqual(asks(sharer), [WORLD_ASK, FULL_ASK])
+        self.clock.now_ms += media_relay.KEY_ASK_MS
+        self.share(KEY_ASK, sock=viewer)
+        self.assertEqual(asks(sharer), [WORLD_ASK, FULL_ASK, WORLD_ASK])
+        self.assertIsNone(viewer.sent_close_code)
+
+    def test_asks_past_the_viewers_rate_are_let_go(self) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        self.share(config(), key(), sock=sharer)
+        # After a network cut a viewer's asks can all come at once.
+        self.share(*[KEY_ASK] * (MAX_LAYER_REQUESTS_PER_SECOND + 4), sock=viewer)
+        self.assertIsNone(viewer.sent_close_code)
+        self.assertEqual(asks(sharer), [WORLD_ASK])
+
+    def test_a_malformed_ask_closes_the_viewer(self) -> None:
+        self.open(1, "share")
+        viewer = self.open(2, "watch")
+        self.share(message(media_relay.KIND_KEY_ASK, 0, b"\x01"), sock=viewer)
+        self.assertEqual(viewer.sent_close_code, CLOSE_INVALID)
+
+    def test_a_viewer_joining_without_a_cached_keyframe_asks_for_one(self) -> None:
+        sharer = self.open(1, "share")
+        self.share(config(), delta(), sock=sharer)
+        self.open(2, "watch")
+        self.assertEqual(sharer.sent[-2:], [viewers(1), WORLD_ASK])
+        # One that joins with a cached keyframe is caught up and asks nothing.
+        self.share(key(), sock=sharer)
+        self.clock.now_ms += media_relay.KEY_ASK_MS
+        self.open(3, "watch")
+        self.assertEqual(asks(sharer), [WORLD_ASK])
+
+    def test_a_viewer_caught_up_after_falling_behind_asks_for_a_keyframe(self) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        self.share(config(), key(), sock=sharer)
+        viewer.pending = VIEWER_DROP_BYTES + 1
+        self.share(delta(b"d1"), sock=sharer)
+        # Skipped while it drains: nothing is asked yet.
+        self.assertEqual(asks(sharer), [])
+        viewer.pending = 0
+        self.share(delta(b"d2"), sock=sharer)
+        self.assertEqual(asks(sharer), [WORLD_ASK])
+        self.share(key(b"k2"), delta(b"d3"), sock=sharer)
+        self.assertEqual(viewer.sent[-2:], [key(b"k2"), delta(b"d3")])
+
+    def test_a_viewer_moving_to_a_layer_without_a_cached_keyframe_asks_for_one(self) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        self.share(layer(1), sock=viewer)
+        self.share(config(), key(), full_config(), full_key(), sock=sharer)
+        # Then nobody wants the full layer for a while, so its cache is dropped.
+        self.share(layer(0), sock=viewer)
+        self.share(delta(), sock=sharer)
+        self.assertEqual(asks(sharer), [])
+        self.share(layer(1), sock=viewer)
+        self.share(delta(), sock=sharer)
+        self.assertEqual(asks(sharer), [FULL_ASK])
+        self.share(full_key(b"fk2"), sock=sharer)
+        self.assertEqual(viewer.sent[-2:], [full_config(), full_key(b"fk2")])
+
+    def test_a_held_sharer_is_not_asked(self) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        self.share(config(), key(), sock=sharer)
+        sharer.client_close_code = None
+        sharer.state = 3
+        self.relay.process()
+        self.share(KEY_ASK, sock=viewer)
+        self.open(3, "watch")
+        again = self.open(1, "share")
+        self.assertEqual(asks(again), [])
+        self.assertEqual(asks(sharer), [])
 
 
 class LifecycleTest(RelayCase):
