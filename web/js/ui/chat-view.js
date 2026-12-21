@@ -25,9 +25,10 @@
 
 import {MAX_CHAT_LENGTH, chatLength} from '../chat.js';
 import {ERROR_TEXT} from '../net/protocol.js';
-import {$, el, set} from './dom.js';
+import {$, el, iconButton, relabel, set} from './dom.js';
 import {linkTitle, openFence, parseMarkdown, plainText} from './markdown.js';
 import {PlainBox} from './plain-box.js';
+import {Speaker, canSpeak, utterances} from './speech.js';
 
 // Messages from one sender this close together share a name line.
 export const GROUP_MS = 5 * 60 * 1000;
@@ -170,7 +171,39 @@ export class ChatView {
 		this.ready = false;
 		this.long = false;
 		this.boxMost = 0;
+		// One message is read aloud at a time, and only when its speaker button is pressed:
+		// `reading` is the button of the one being read.
+		this.speaker = new Speaker();
+		this.reading = null;
 		this.bind();
+	}
+
+	// Reads `message` aloud from its markdown tree, or stops it if it is the one being read.
+	read(message, button) {
+		if (this.reading === button) {
+			this.speaker.stop();
+			return;
+		}
+		const list = utterances(parseMarkdown(message.text));
+		// Starting another message ends the one before it first, which puts its button back.
+		this.speaker.stop();
+		this.reading = button;
+		this.shown(button, true);
+		this.speaker.speak(list, () => {
+			if (this.reading === button) this.reading = null;
+			this.shown(button, false);
+		});
+	}
+
+	shown(button, on) {
+		relabel(button, on ? 'close' : 'sound', on ? 'Stop reading' : 'Read aloud', false);
+	}
+
+	// A button for a message: pressed, it reads that message aloud; pressed again, it stops.
+	speak(message) {
+		const button = iconButton('sound', 'Read aloud', () => this.read(message, button));
+		button.classList.add('chat-speak');
+		return button;
 	}
 
 	bind() {
@@ -205,6 +238,7 @@ export class ChatView {
 		});
 		document.addEventListener('selectionchange', () => this.toCaret());
 		this.bindThumb();
+		window.addEventListener('pagehide', () => this.speaker.stop());
 		// A box of another width (the panel in full screen, a narrow window) breaks its lines
 		// elsewhere.
 		new ResizeObserver(() => {
@@ -233,6 +267,7 @@ export class ChatView {
 	}
 
 	open(room) {
+		this.speaker.stop();
 		this.room = room;
 		this.items = [];
 		this.groups = [];
@@ -253,6 +288,7 @@ export class ChatView {
 	}
 
 	close() {
+		this.speaker.stop();
 		if (this.room) {
 			const chat = this.room.chat;
 			chat.onMessage = () => {};
@@ -325,7 +361,11 @@ export class ChatView {
 				el('span', {text: 'Messages sent while you were away are not shown.'})));
 			return;
 		}
-		const text = el('div', {className: 'chat-text'}, ...messageNodes(message.text));
+		const body = el('div', {className: 'chat-text'}, ...messageNodes(message.text));
+		// The speaker button sits beside the message's text, not in it: the text holds only
+		// what the message's markdown makes.
+		const text = el('div', {className: 'chat-line'}, body);
+		if (canSpeak()) text.append(this.speak(message));
 		if (start) {
 			const name = el('span', {className: 'chat-name'});
 			const time = el('time', {className: 'chat-time', text: timeWords(message.at, now)});

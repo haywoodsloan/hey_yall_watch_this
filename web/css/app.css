@@ -681,10 +681,16 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .chat-text :is(p, li, pre) { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Messages under one name line sit a little apart, so a list or a code block that ends one
    does not run into the next. */
-.chat-text + .chat-text { margin-top: 4px; }
+.chat-line + .chat-line { margin-top: 4px; }
 .chat-text :is(p, ul, ol, blockquote, pre) { margin: 6px 0; }
 .chat-text :is(p, ul, ol, blockquote, pre, hr):first-child { margin-top: 0; }
 .chat-text :is(p, ul, ol, blockquote, pre, hr):last-child { margin-bottom: 0; }
+/* A message's speaker button (chat-view.js): small, in the message's top right corner, faint
+   until the pointer or the keyboard is on the message, and plain while it reads. */
+.chat-line { position: relative; padding-right: 24px; }
+.chat-speak { position: absolute; top: -2px; right: 0; width: 22px; height: 22px; opacity: 0; }
+.chat-line:hover .chat-speak, .chat-speak:focus-visible, .chat-speak[title="Stop reading"] { opacity: 1; }
+@media (hover: none) { .chat-speak { opacity: .6; } }
 .chat-text a { color: var(--accent); }
 .chat-text a:hover { color: var(--accent-strong); }
 .chat-text s { color: var(--muted); }
