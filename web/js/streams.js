@@ -897,16 +897,18 @@ export class Streams {
 
 	// A channel member `from` opened on the connection it shares with this page, named for the
 	// stream it carries: this page's share of it, or its watch, which passes it on. A label with
-	// the engine's `soundLabel` after it is that stream's sound lane. False when neither expects
-	// it.
+	// the engine's `soundLabel` after it is that stream's sound lane, and one with
+	// `picturesLabel` after it its picture lane. False when neither expects it.
 	attach(from, label, channel) {
-		const name = String(label), lane = name.endsWith(engine.soundLabel);
-		const key = lane ? name.slice(0, -engine.soundLabel.length) : name;
+		const name = String(label);
+		const lane = [[engine.soundLabel, engine.attachSound],
+			[engine.picturesLabel, engine.attachPictures]].find(([end]) => name.endsWith(end));
+		const key = lane ? name.slice(0, -lane[0].length) : name;
 		const [sharer, kind] = key.split(':');
 		const mine = Number(sharer) === this.env.me;
 		const held = mine ? this.shares.get(kind) : this.watchers.get(key);
 		return !!held && !!held.link && (mine || held.direct)
-			&& (lane ? engine.attachSound : engine.attach)(held.link, from, channel);
+			&& (lane ? lane[1] : engine.attach)(held.link, from, channel);
 	}
 
 	announce(sharer, kind, on) {

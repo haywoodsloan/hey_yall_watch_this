@@ -2,7 +2,7 @@
 // another rung is share.js's `requalify`, beside the capture it holds.
 // Ported from Untitled Friends Game (scripts/media/web_media_quality.gd).
 
-import {fanout, serving} from './direct.js';
+import {fanout, queuedBelow, serving} from './direct.js';
 import {FULL, START, VIDEO, WIRE} from './state.js';
 import {lowered, smallHeight} from './watch.js';
 
@@ -50,14 +50,17 @@ export const qualityStatus = (link) => {
 			viewers: conv.viewers, made: conv.made, slow: conv.slow} : null});
 };
 // Hands a worker's relay-wire message to the direct viewers (direct.js's `fanout`), then
-// counts a share's full-layer picture that every direct full-screen viewer fell behind for: the
-// sharer's upload had no room for it.
+// counts a share's full-layer picture that every direct full-screen viewer fell behind for,
+// was still catching up on (`draining`: it skips pictures until then), or said reaches it later
+// than usual (`queuedBelow`: a queue building on the way): the sharer's upload had no room for
+// it, or will not, and a step down now keeps the queue from filling.
 export const fanned = (link, bytes) => {
 	fanout(link, bytes);
 	if (link.role !== 'share' || bytes.length < 3 || bytes[0] !== WIRE || bytes[1] !== VIDEO
 		|| (bytes[2] & (FULL | START)) !== (FULL | START)) return;
-	const full = serving(link).filter((peer) => peer.layer === 1);
-	if (full.length && full.every((peer) => peer.slow)) {
+	const full = serving(link).filter((peer) => peer.layer === 1), now = performance.now();
+	if (full.length && full.every((peer) => peer.slow || peer.draining
+		|| queuedBelow(link, peer, now))) {
 		link.directLost = (link.directLost || 0) + 1;
 	}
 };

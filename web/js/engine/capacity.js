@@ -3,8 +3,8 @@
 
 import {
 	DIRECT_MOVE, FAN_OUT, LEAVE, LEAVE_MS, MAX_DEPTH, MOVABLE, MOVE_GAP_MS, SETTLE_MS, TAKES,
-	TREE_MS, WORLD_BITS, branchNeeds, control, deliver, dropPeer, layerBits, pendingAt, sendsEach,
-	serving, sharerFanOut, subtree,
+	TREE_MS, WORLD_BITS, branchNeeds, control, deliver, dropPeer, layerBits, pendingAt,
+	queuedBelow, sendsEach, serving, sharerFanOut, subtree,
 } from './direct.js';
 import {links} from './state.js';
 
@@ -59,14 +59,18 @@ const sending = () => {
 	return sum;
 };
 // Whether the window since `since` was limited by this page's uplink: every viewer `link`
-// serves fell behind in it. One viewer alone says as much only where nobody else the page
-// sends pictures to kept up: beside viewers who did, the trouble is that viewer's own.
+// serves fell behind in it, or says the stream reaches it later than usual (`queuedBelow`: a
+// queue building on the way, which comes before any backlog here). One viewer alone says as
+// much only where nobody else the page sends pictures to kept up: beside viewers who did, the
+// trouble is that viewer's own.
+const pressed = (link, peer, since, now) => peer.behindAt > since || queuedBelow(link, peer, now);
 const limited = (link, open, since) => {
-	if (!open.every((peer) => peer.behindAt > since)) return false;
+	const now = performance.now();
+	if (!open.every((peer) => pressed(link, peer, since, now))) return false;
 	if (open.length > 1) return true;
 	for (const other of links.values()) {
 		if (other === link || !other.peers || other.voice) continue;
-		if (serving(other).some((peer) => !(peer.behindAt > since))) return false;
+		if (serving(other).some((peer) => !pressed(other, peer, since, now))) return false;
 	}
 	return true;
 };
@@ -122,7 +126,7 @@ export const meter = (link) => {
 	let grew = 0;
 	for (const peer of link.peers.values()) {
 		const backlog = (peer.dc ? peer.dc.bufferedAmount : 0)
-			+ (peer.lane ? peer.lane.bufferedAmount : 0);
+			+ (peer.lane ? peer.lane.bufferedAmount : 0) + (peer.pics ? peer.pics.bufferedAmount : 0);
 		backlogs.set(peer.id, backlog);
 		if (last) grew += backlog - (last.backlogs.get(peer.id) || 0);
 	}

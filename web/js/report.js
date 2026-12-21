@@ -14,6 +14,13 @@ export const RATE_MS = 5000;
 // had: a watch moves to a new link each time its route changes.
 const COUNTS = ['keysAsked', 'remade', 'late', 'unplayed'];
 const SOUND_COUNTS = ['sounds', 'lost', 'saved', 'concealed'];
+// A watch's picture lane (engine/pictures.js): pieces of pictures that came on it, and that its
+// source gave up.
+const PICTURE_COUNTS = ['messages', 'lost'];
+
+// A watch's stream coming QUEUE_MS later than usual or more is said to (engine/rise.js's
+// CLEAR_MS, under which it stops counting).
+const QUEUE_MS = 75;
 
 // The route a watch takes, as the report names it.
 const ROUTES = {direct: 'direct', forwarded: 'through another viewer', relay: 'server relay',
@@ -82,6 +89,8 @@ export class Journal {
 		const counts = {};
 		for (const name of COUNTS) counts[name] = stats[name] || 0;
 		for (const name of SOUND_COUNTS) counts[`sound.${name}`] = (stats.sound && stats.sound[name]) || 0;
+		const pictures = stats.pictures && typeof stats.pictures === 'object' ? stats.pictures : {};
+		for (const name of PICTURE_COUNTS) counts[`pictures.${name}`] = pictures[name] || 0;
 		const quality = stats.quality || {};
 		counts.skipped = quality.skipped || 0;
 		counts.lost = quality.lost || 0;
@@ -191,6 +200,8 @@ export const watchLines = (journal, {name, kind, via = '', now}) => {
 		const rate = journal.rate();
 		if (rate !== null) parts.push(megabits(rate));
 		if (stats.latency > 0) parts.push(`${count(Math.round(stats.latency))} ms behind the sharer`);
+		// How much later than usual it comes (engine/rise.js), once that counts as a queue.
+		if (stats.queue >= QUEUE_MS) parts.push(`${count(stats.queue)} ms later than usual`);
 		lines.push(`  Now: ${parts.join(', ')}`);
 	} else {
 		lines.push(`  Now: ${stats ? stats.state : 'not connected'}`);
@@ -209,12 +220,21 @@ export const watchLines = (journal, {name, kind, via = '', now}) => {
 		lines.push(`  Pictures too late to show: ${count(journal.count('late'))}; `
 			+ `keyframes asked for: ${count(journal.count('keysAsked'))}; `
 			+ `decoder set up again: ${count(journal.count('remade'))}`);
+		const pieces = journal.count('pictures.messages');
+		lines.push(pieces ? `  Pictures on their own lane: ${count(pieces)} pieces came, `
+			+ `${count(journal.count('pictures.lost'))} given up on the way`
+			: '  Pictures on their own lane: none');
 		if (journal.lowered) {
 			lines.push(`  Picture lowered ${plural(journal.lowered, 'time')}`
 				+ (journal.cause ? ` (last because ${CAUSES[journal.cause] || journal.cause})` : ''));
 		}
 	}
 	const lane = journal.count('sound.sounds');
+	// A voice on call audio is played by the browser itself, which counts nothing here.
+	if (stats && stats.call && !lane) {
+		lines.push('  Sound: on the browser\'s call audio');
+		return lines;
+	}
 	const sound = [lane ? `${count(lane)} came on their own lane` : 'none on their own lane'];
 	if (lane) {
 		sound.push(`${count(journal.count('sound.lost'))} lost`,
@@ -237,6 +257,8 @@ export const shareLines = (journal, {kind, now}) => {
 			parts.push(`${quality.height}p at ${quality.rate} fps in ${codecName(quality.codec)}`);
 		}
 		parts.push(`${plural(stats.direct, 'viewer')} direct, ${count(stats.viewers)} in all`);
+		// Direct viewers whose stream comes later than usual (engine/rise.js), as they say.
+		if (stats.queued > 0) parts.push(`${count(stats.queued)} of them getting it later than usual`);
 		const rate = journal.rate();
 		if (rate !== null) parts.push(`sending ${megabits(rate)}`);
 		lines.push(`  Now: ${parts.join(', ')}`);

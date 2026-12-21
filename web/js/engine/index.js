@@ -13,13 +13,15 @@ import {page as uplink} from './capacity.js';
 import {SAY, callKeys, heardFrom} from './call.js';
 import {AV1, HEVC} from './codecs.js';
 import {
-	attach, attachSound, balance, becomeLeaf, closeDirect, direct, inbound, namedBelow, reattach,
-	report, serving, signals, takenBelow, upkeep, wantsFull, watchDirect,
+	attach, attachPictures, attachSound, balance, becomeLeaf, closeDirect, direct, inbound, namedBelow,
+	queuedBelow, reattach, report, serving, signals, takenBelow, upkeep, wantsFull, watchDirect,
 } from './direct.js';
 import {LABEL, laneStats, lanesOf} from './lane.js';
+import {LABEL as PICTURES_LABEL, picsStats} from './pictures.js';
 import * as peers from './peers.js';
 import {DEFAULT, RUNGS, highOf, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
+import {riseOf} from './rise.js';
 import {clock, mute, regrab, relink, requalify, share, stopShare, strengthen} from './share.js';
 import {CONFIG, drop, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
@@ -167,6 +169,15 @@ const stats = (link) => {
 		remade: link.remade || 0,
 		late: link.late || 0,
 		unplayed: link.unplayed || 0,
+		// How much later than usual the stream reaches a watch (ms, rise.js), and for a share
+		// how many of its direct viewers say so (direct.js's `queuedBelow`).
+		queue: sharing ? 0 : link.rise ? riseOf(link.rise, performance.now()).queue : 0,
+		queued: sharing ? serving(link).filter((peer) => queuedBelow(link, peer,
+			performance.now())).length : !!link.rise && link.rise.queued,
+		// A watch's picture lane (pictures.js): open, messages, and messages its source gave up;
+		// for a share, how many direct viewers take their pictures on one.
+		pictures: sharing ? serving(link).filter((peer) => peer.picsLive).length
+			: {...picsStats(link), carries: !!link.picsVideo && !!link.pics},
 	};
 };
 
@@ -189,11 +200,14 @@ export const engine = {
 	signals,
 	// The connections this page shares with other members, one each, and a channel one of them
 	// opened on theirs for the stream link `id` serves (false when the link did not expect it):
-	// the stream's own, or its sound lane, labelled as the stream with `soundLabel` after it.
+	// the stream's own, its sound lane, labelled as the stream with `soundLabel` after it, or its
+	// picture lane, with `picturesLabel` after it.
 	peers,
 	attach,
 	attachSound,
 	soundLabel: LABEL,
+	attachPictures,
+	picturesLabel: PICTURES_LABEL,
 	// Runs a link's upkeep and returns its stats, or null for a link that is gone. `level` is
 	// a watch's volume (0 to 5); `full` whether it wants the full layer (a screen watch on a page
 	// that is away asks as if it did not: watch.js's `away`); `videoOff` whether its picture is

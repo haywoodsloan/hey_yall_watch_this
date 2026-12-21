@@ -21,6 +21,10 @@ import {
 	attachLane, closeLane, laneCarries, laneTick, noApart, numbered, releaseLane, sent, toLane,
 } from './lane.js';
 import {worldBits} from './ladder.js';
+import {
+	CAUGHT_MS, LANE_WAIT_MS, PICS, PICTURES, attachPics, closePics, freshConfig, midPicture, noOffer,
+	picsBacklog, picsCarry, picsTick, picsWait, picsWay, releasePics, staleConfig, toPics, unwrap,
+} from './pictures.js';
 import {anyDirect, ensure, open, reachable, relayed, rtc, steadySince, voiceWith} from './peers.js';
 import {
 	ACCEPTED, APART, ASK_FULL, ASK_IF, ASK_PLAIN, ASK_STEPPED, ASK_TAKES, ASK_WORLD, AUDIO, CONFIG,
@@ -28,6 +32,7 @@ import {
 	fail, links, supported,
 } from './state.js';
 import {rescueMove} from './rescue.js';
+import {riseOf} from './rise.js';
 import {
 	bounce, noted, promoteMove, reliefMove, seatSurplus, swapMove, track, undoMove,
 } from './seats.js';
@@ -69,7 +74,9 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // codec said it takes; BUSY, it converts now (convert.js); STEPPED, it takes the layer only
 // with pictures it may skip (watch.js's `steppedNeed`); ELSE, its page converts another
 // stream that a conversion of this one comes second to (convert.js's `elsewhere`); TURNED, this
-// watch's source reaches it through a relay (peers.js's `relayed`: `heard`). `codecs`:
+// watch's source reaches it through a relay (peers.js's `relayed`: `heard`); QUEUED, the
+// stream reaches it later than usual, a queue building on its way (rise.js: `queuedBelow`).
+// Older pages read none of these past what they know (MORE_BITS). `codecs`:
 // in its low two bits the strong
 // codecs it takes the full layer in now (codecs.js's family bits, watch.js's `takesNow`: with
 // neither it takes the layer only in H.264), and in the next two those its GPU decodes for
@@ -79,7 +86,8 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // unmeasured. A stored entry is [id, parent, children, flags, more, codecs, plain, hevc, av1,
 // rate], the last six 0 from a TREE report.
 export const TREE_WIDE = 14, WIDE_ENTRY = 16, TOLD = 1, BUSY = 2, STEPPED = 4, SAID = 8;
-export const ELSE = 16, TURNED = 32, MORE_BITS = TOLD | BUSY | STEPPED | SAID | ELSE | TURNED;
+export const ELSE = 16, TURNED = 32, QUEUED = 64;
+export const MORE_BITS = TOLD | BUSY | STEPPED | SAID | ELSE | TURNED | QUEUED;
 // A stored entry's converter capabilities, as codecs.js's `pickTarget` reads them, or null.
 export const entryCaps = (entry) => {
 	const dec = ((entry[5] || 0) >> 2) & STRONG_CODECS;
@@ -89,6 +97,24 @@ export const entryCaps = (entry) => {
 // A viewer stays weak in its source's eyes for WEAK_MS after its channel last fell behind.
 export const WEAK_MS = 5000;
 export const weak = (peer, now) => !!peer.slow || now - (peer.behindAt || -Infinity) < WEAK_MS;
+// Whether the stream reaches this watch later than usual: a queue building on its way (rise.js),
+// which its report says (QUEUED) to its source.
+export const rising = (link) => !!link.rise && riseOf(link.rise, performance.now()).queued;
+// Whether the stream reaches this watch too late to pass on (timing.js's `lagging`) for a cause
+// of its own. One the sharer sends straight to that is late as the stream queues on its way
+// is late for the sharer's upload, which a viewer moved under it would relieve: everyone the
+// sharer sends to is then as late, and the move that puts one under another is the cure, so
+// it still takes viewers and is no weak link (Dec 21: a sharer with a 3 Mbit/s upload and two
+// friends left both seconds behind, with nobody to move under).
+export const late = (link) => lagging(link) && (link.forwarded || !rising(link));
+// A viewer's word, in a report of the last FRESH_MS, that the stream reaches it later than usual:
+// what this link sends it queues on the way, so it sends more than that way carries. A forwarder
+// whose own stream comes late takes none of it for its own: the queue is then on the way in,
+// and its viewers' follows from that.
+export const FRESH_MS = 3000;
+export const queuedBelow = (link, peer, now) => !!peer.tree
+	&& !!((peer.tree[0][4] || 0) & QUEUED) && now - (peer.treeAt || -Infinity) < FRESH_MS
+	&& !(link.role === 'watch' && rising(link));
 // Planned moves: a layer change counts once it has held SETTLE_MS, a viewer is weighed for the
 // peak once reported that long, the room moves at most one viewer every MOVE_GAP_MS, and a
 // moved viewer stays STAY_MS (capacity.js's OVER_MS and steps say when a move is due).
@@ -148,7 +174,7 @@ export const STUCK = 4 << 20, SLOW_MS = 4000, HUSH_MS = 3000;
 // Once behind, it is sent no more pictures until its channel is down to a LIVE_PART of that,
 // and then starts again at a keyframe: it picks the stream up where it is now, rather than
 // staying a second and a half back with the channel never emptying.
-export const BEHIND_S = 1.5, LIVE_PART = 8;
+export const BEHIND_S = 1.5, LIVE_PART = 8, STALL_MS = 2000, STALL_BYTES = 16384;
 // The most sounds a forwarder holds for a picture's last part (`sound`): seconds of them.
 export const HELD_SOUNDS = 128;
 export {rtc};
@@ -214,6 +240,7 @@ export const dropPeer = (link, id, delay) => {
 	link.peers.delete(id);
 	peer.open = false;
 	releaseLane(peer);
+	releasePics(peer);
 	if (peer.call) quiet(peer.call, link.callTrack);
 	refresh(link);
 	if (delay) setTimeout(() => release(peer.dc), delay);
@@ -242,8 +269,25 @@ export const demote = (link, peer) => {
 	refresh(link);
 	setTimeout(() => { if (link.peers.get(peer.id) === peer) dropPeer(link, peer.id); }, LINGER_MS);
 };
+// A message to a viewer: a picture's on its picture lane once that carries them, a
+// configuration there and on the stream's channel, numbered the same on both (pictures.js's
+// `picsWay`), the rest on the stream's channel. A viewer with more than STUCK unsent goes to the
+// relay.
 export const deliver = (link, peer, bytes) => {
 	if (!peer.open) return false;
+	const way = picsWay(peer, bytes);
+	if (way !== 'channel') {
+		if (picsBacklog(peer) > STUCK) {
+			demote(link, peer);
+			return false;
+		}
+		const sent = toPics(peer, bytes);
+		if (sent) {
+			link.directBytes += sent.length;
+			if (way === 'lane') return true;
+			bytes = sent;
+		}
+	}
 	if (peer.dc.bufferedAmount > STUCK) {
 		demote(link, peer);
 		return false;
@@ -287,7 +331,10 @@ export const admit = (link, peer) => {
 	const caps = (sharing || link.tree ? LAYERS | FORMS | BALANCE | CONVERTS | KEYS
 		| (noApart() ? 0 : APART) : 0) | (sharing ? MOVES : 0) | syncCaps(link);
 	peer.caps = caps;
-	for (const bytes of [new Uint8Array([WIRE, ACCEPTED, 0, caps]), callOn(link, peer),
+	// ACCEPTED's second byte: the picture lane (pictures.js), which an older page never reads,
+	// for a stream with pictures (a voice has none, and a voice's watch never forwards).
+	const caps2 = ((sharing && !link.voice) || link.tree) && !noOffer() ? PICTURES : 0;
+	for (const bytes of [new Uint8Array([WIRE, ACCEPTED, 0, caps, caps2]), callOn(link, peer),
 		world.config, ...(world.keyed ? world.cache : [])]) {
 		if (!bytes) continue;
 		if (!deliver(link, peer, bytes)) return;
@@ -381,14 +428,14 @@ export const sound = (link, bytes, lost = 0) => {
 	const peers = serving(link).filter((peer) => !peer.call
 		&& !toLane(link, peer, number, bytes, now)).map((peer) => peer.id);
 	sent(link, number, bytes);
-	if (!link.parts) return mainSound(link, bytes, peers);
+	if (!midPicture(link)) return mainSound(link, bytes, peers);
 	const held = link.heldSounds || (link.heldSounds = []);
 	if (held.length < HELD_SOUNDS) held.push([bytes, peers]);
 };
 // The sounds held for the end of a picture sent in parts, once it ended.
 export const flushSounds = (link) => {
 	const held = link.heldSounds;
-	if (link.parts || !held || !held.length) return;
+	if (midPicture(link) || !held || !held.length) return;
 	link.heldSounds = [];
 	for (const [bytes, peers] of held) mainSound(link, bytes, peers);
 };
@@ -431,7 +478,11 @@ export const fanout = (link, bytes, slot, lost = 0) => {
 	}
 	if (start) for (const peer of serving(link)) switchPeer(link, peer);
 	cacheIn(layer, bytes);
-	const most = start ? behindBytes(link, index) : 0;
+	const most = start ? behindBytes(link, index) : 0, open = start ? serving(link) : [];
+	// Every direct viewer weak at once is this page's own upload short: the relay would carry the
+	// same bytes over the same upload, later, so none is sent there for falling behind (a narrow
+	// upload sent both friends there for good, 6 to 10 s behind, Dec 21).
+	const short = open.length > 1 && open.every((peer) => weak(peer, now));
 	for (const peer of serving(link)) {
 		if (peer.layer !== index) continue;
 		if (index && (refuses(link, peer) || (index === 1 && holdsBack(link, peer)))) {
@@ -440,19 +491,30 @@ export const fanout = (link, bytes, slot, lost = 0) => {
 			continue;
 		}
 		if (start) {
-			const backlog = peer.dc.bufferedAmount;
+			const backlog = picsBacklog(peer), wait = picsWait(peer, now);
 			if (backlog <= most) peer.burst = 0;
-			const behind = backlog > most + peer.burst;
+			// A channel that stops draining (its connection's resends stalled after a link
+			// overflowed) is behind too, however little it holds: STALL_MS with its backlog
+			// never STALL_BYTES lower and still over the LIVE_PART it drains to, or the viewer
+			// waits for it with no picture for minutes. A picture lane is behind once what
+			// waits on it has waited LANE_WAIT_MS (pictures.js), before its connection gives any up.
+			if (!peer.draining || backlog < peer.drainLow - STALL_BYTES) {
+				peer.drainLow = backlog;
+				peer.drainAt = now;
+			}
+			const stalled = peer.draining && backlog > most / LIVE_PART
+				&& now - peer.drainAt > STALL_MS;
+			const behind = backlog > most + peer.burst || stalled || wait > LANE_WAIT_MS;
 			if (behind) peer.behindAt = now;
 			peer.slow = behind ? peer.slow || now : 0;
 			const hushed = peer.synced && now - peer.heardAt > HUSH_MS;
-			if (peer.slow && !hushed
+			if (peer.slow && !hushed && !short
 				&& now - Math.max(peer.slow, steadySince(peer.id), peer.backAt) > SLOW_MS) {
 				demote(link, peer);
 				continue;
 			}
 			if (behind) peer.draining = true;
-			else if (backlog <= most / LIVE_PART) peer.draining = false;
+			else if (backlog <= most / LIVE_PART && wait <= CAUGHT_MS) peer.draining = false;
 			peer.skip = peer.draining || (peer.waitingKey && !key);
 			peer.waitingKey = peer.skip;
 			// Drained, or new: it waits for a keyframe, which a still screen may not make for
@@ -528,14 +590,16 @@ export const heard = (link, peer, tree) => {
 // A forwarder takes another viewer while it is live, below FAN_OUT, hearing its own source,
 // keeping up with those it has and, once its page's upload is measured, holding one more of
 // what its source sends it (`inBits`) within SAFE of what that leaves this stream (`uploadFor`),
-// so a weak uplink, or one busy with other streams, forwards to fewer; one falling behind
-// takes none until they catch up, one moving or held none until its stream returns, one the
-// stream reaches late (`lagging`) none, and the leaf (a watch that takes no viewers) none.
+// so a weak uplink, or one busy with other streams, forwards to fewer; one falling behind, or
+// whose viewers' stream queues on the way (`queuedBelow`), takes none until they catch up, one
+// moving or held none until its stream returns, one the stream reaches late (`lagging`) none,
+// and the leaf (a watch that takes no viewers) none.
 export const accepting = (link) => !link.leaf && link.reached && link.state === 'live'
-	&& link.peers.size < FAN_OUT && !link.holdSince && !lagging(link)
+	&& link.peers.size < FAN_OUT && !link.holdSince && !late(link)
 	&& !(link.beats && performance.now() - link.heardAt > QUIET_MS)
 	&& !serving(link).some((peer) => peer.slow
-		|| peer.dc.bufferedAmount > behindBytes(link, peer.layer || 0))
+		|| picsBacklog(peer) > behindBytes(link, peer.layer || 0)
+		|| queuedBelow(link, peer, performance.now()))
 	&& holds(uploadFor(link), (link.peers.size + 1) * sendsEach(link));
 // The most a watch sends any one viewer, in bits a second: what its source sends it, or what
 // it converts that to where that is more.
@@ -549,11 +613,12 @@ export const treeBytes = (link) => {
 	const full = link.fullScreen && link.form > 0 && !link.fullRefused;
 	const now = performance.now(), wide = !!(link.caps & CONVERTS);
 	const own = (accepting(link) ? TAKES : 0) | (full ? OWN_FULL : 0) | MOVABLE
-		| DIRECT_MOVE | bucket(uploadFor(link)) << UPLOAD | (lagging(link) ? WEAK : 0);
+		| DIRECT_MOVE | bucket(uploadFor(link)) << UPLOAD | (late(link) ? WEAK : 0);
 	const bits = (link.caps & BALANCE ? BALANCE_BITS : TAKES)
 		| (link.caps & MOVES ? DIRECT_MOVE : 0);
 	const more = SAID | (link.conv ? BUSY : 0) | (steppedNeed(link) ? STEPPED : 0)
-		| (elsewhere(link) ? ELSE : 0) | (relayed(link.sharer) === true ? TURNED : 0);
+		| (elsewhere(link) ? ELSE : 0) | (relayed(link.sharer) === true ? TURNED : 0)
+		| (rising(link) ? QUEUED : 0);
 	const caps = offers(link, now), enc = caps ? caps.enc : {};
 	const entries = [[0, 0, link.peers.size, own, more,
 		takesNow(link) | (caps ? caps.dec << 2 : 0), enc[H264] || 0, enc[HEVC] || 0,
@@ -654,6 +719,7 @@ export const fromViewer = (link, peer, data) => {
 		const tree = readTree(peer, bytes);
 		if (!tree) return demote(link, peer);
 		peer.tree = heard(link, peer, tree);
+		peer.treeAt = now;
 		// When each reported viewer last took more, for `soon`: a costly one never does.
 		if (link.role !== 'share') return;
 		const took = link.took || (link.took = new Map());
@@ -853,9 +919,14 @@ export const balance = (link) => {
 // decode (`link.cannot`, by id). `caps` is what its GPU would convert (`entryCaps`), or null.
 export const survey = (link, now) => {
 	const nodes = new Map(), branches = [], cannot = link.cannot;
+	// Every direct viewer weak at once is the sharer's own upload short (as capacity.js's
+	// `limited` reads it): then that says nothing of any one of them, and moving one under
+	// another is what helps.
+	const open = serving(link), all = open.length > 1 && open.every((peer) => weak(peer, now));
 	let deepest = 0;
-	for (const peer of serving(link)) {
-		const branch = {want: peer.want ? 1 : 0, size: 0, full: 0, slow: weak(peer, now), peer};
+	for (const peer of open) {
+		const branch = {want: peer.want ? 1 : 0, size: 0, full: 0, slow: weak(peer, now) && !all,
+			peer};
 		branches.push(branch);
 		for (const entry of peer.tree || [[peer.id, 0, 0, 0]]) {
 			const [id, parent, children, flags] = entry, more = entry[4] || 0;
@@ -1094,6 +1165,12 @@ export const attachSound = (id, from, dc) => {
 	const link = links.get(id), peer = link && link.peers ? link.peers.get(from) : null;
 	return !!peer && !!peer.dc && attachLane(link, peer, dc);
 };
+// The picture lane a viewer of this link opened beside its stream's channel (pictures.js); false
+// for anyone this link does not serve.
+export const attachPictures = (id, from, dc) => {
+	const link = links.get(id), peer = link && link.peers ? link.peers.get(from) : null;
+	return !!peer && !!peer.dc && attachPics(link, peer, dc);
+};
 // Each tick: a viewer whose channel opened ADMIT_MS ago and said nothing (a page from before
 // the hello) is admitted, viewers whose channel never opened are let go (their own side gives up
 // sooner), held asks are routed again (`asked`), a returning viewer's only once no joiner's is
@@ -1139,6 +1216,7 @@ export const closeDirect = (link, ended) => {
 	link.attempt = 0;
 	if (link.role === 'watch') {
 		closeLane(link);
+		closePics(link);
 		hangUp(link);
 	}
 };
@@ -1185,6 +1263,7 @@ export const orphan = (link, reason) => {
 	Object.assign(link, {orphan: reason, dc: null, attempt: 0, reached: false, parts: null});
 	release(dc);
 	closeLane(link);
+	closePics(link);
 	hangUp(link);
 	flushSounds(link);
 	guard(link);
@@ -1272,9 +1351,43 @@ export const arrived = (link, bytes) => {
 		link.holdSince = 0;
 	}
 	// Sound sent on the stream's channel before the lane opened, coming after the lane's own, or
-	// before the voice came on call audio.
+	// before the voice came on call audio; pictures sent on it before the picture lane carried
+	// them; a configuration sent on it before one numbered for both channels (pictures.js), and
+	// one of those that came on the picture lane first.
 	if (bytes.length >= 3 && bytes[1] === AUDIO && (laneCarries(link) || link.call)) return;
+	if (bytes.length >= 3 && bytes[1] === VIDEO && picsCarry(link)) return;
+	if (bytes.length >= 3 && bytes[1] === CONFIG && staleConfig(link)) return;
+	if (bytes.length >= 3 && bytes[1] === PICS) {
+		const entry = unwrap(bytes);
+		if (!entry || entry[1][1] !== CONFIG || !freshConfig(link, entry[0])) return;
+		bytes = entry[1];
+	}
 	receive(link, bytes);
+	fanout(link, bytes);
+	flushSounds(link);
+};
+// A message that came on the picture lane (pictures.js), after `lost` the source gave up: as one
+// that came on the stream's channel, put together apart from it. A message given up leaves this
+// watch's picture broken: it drops what it has of it and waits for a keyframe, asking for one,
+// and a forwarder's own viewers of that layer wait for the keyframe too, rather than decoding
+// pictures that refer to the one lost.
+export const picsArrived = (link, bytes, now, lost, number) => {
+	if (links.get(link.id) !== link) return;
+	link.heardAt = now;
+	link.holdSince = 0;
+	if (lost > 0) {
+		link.picsHold.parts = null;
+		link.needKey = true;
+		link.picsLost = (link.picsLost || 0) + lost;
+		const layer = link.layers && link.layers[link.upstream || 0];
+		if (layer) clearLayer(layer);
+		for (const peer of serving(link)) {
+			if (peer.layer === (link.upstream || 0)) peer.waitingKey = peer.skip = true;
+		}
+		askKey(link);
+	}
+	if (bytes[1] === CONFIG && !freshConfig(link, number)) return;
+	receive(link, bytes, link.picsHold);
 	fanout(link, bytes);
 	flushSounds(link);
 };
@@ -1344,6 +1457,7 @@ export const watchDirect = (link) => {
 		tell(link, HOLD_BYTES);
 	}
 	laneTick(link, !!(link.caps & APART), now, laneArrived);
+	picsTick(link, !!(link.caps2 & PICTURES), now, picsArrived);
 	if (callTick(link, now)) refuseCall(link);
 	convertTick(link, now);
 };
@@ -1365,6 +1479,7 @@ export const reattach = (id, peer, forwarded) => {
 		reported: '', reportedAt: -Infinity, heardAt: performance.now(), orphan: 'moving'});
 	release(dc);
 	closeLane(link);
+	closePics(link);
 	flushSounds(link);
 	guard(link);
 	if (!request(link)) orphan(link, 'unreachable');

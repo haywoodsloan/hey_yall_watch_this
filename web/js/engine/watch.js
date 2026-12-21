@@ -7,6 +7,7 @@ import {convertChunk, convertFrame, convertOwn, gpuDecodes} from './convert.js';
 import {askKey, replayed} from './direct.js';
 import {laneCarries} from './lane.js';
 import {STRONG_FAMILIES, familyOf} from './ladder.js';
+import {riseHeard, riseState} from './rise.js';
 import {sealKit} from './seal.js';
 import {
 	AAD_BITS, ACCEPTED, ASK_FULL, ASK_IF, ASK_MS, ASK_PLAIN, ASK_STEPPED, ASK_TAKES, AUDIO, BAND,
@@ -889,11 +890,19 @@ export const pictureDecoder = (link, setup) => {
 	}
 };
 // An opened body: a configuration, or a sound packet or video chunk after its f64 LE stamp.
-export const handle = (link, kind, flags, plain, lost = 0) => {
+// Counts a message that arrived at `at` (ms, this page's clock), stamped `ms` on the sharer's
+// clock, toward how much later than usual the stream reaches this watch (rise.js). A test adds
+// `__hywtMediaRise` ms to each, as a queue on the way would.
+const risen = (link, at, ms) => {
+	if (!link.rise) link.rise = riseState();
+	riseHeard(link.rise, at, at - ms + (Number(globalThis.__hywtMediaRise) || 0));
+};
+export const handle = (link, kind, flags, plain, lost = 0, at = performance.now()) => {
 	if (kind === CONFIG) return configure(link, plain, flags & FULL ? 1 : 0, flags);
 	if (plain.length <= 8) return;
 	const stamp = new DataView(plain.buffer, plain.byteOffset, 8).getFloat64(0, true);
 	const data = plain.subarray(8);
+	risen(link, at, stamp / 1000);
 	if (kind === AUDIO) return soundIn(link, stamp, data, lost);
 	const key = !!(flags & KEY), decoder = link.videoDecoder;
 	// A conversion decodes the full layer for itself (convert.js), whatever this page shows.
@@ -964,6 +973,7 @@ export const pictureHeard = (link, stamp) => {
 // except a configuration, which waits in its layer's stash for the key. `lost`: how many sounds
 // the lane lost before this one.
 export const opened = (link, kind, flags, body, lost = 0) => {
+	const at = performance.now();
 	if (!link.kit.has(link.kit.idOf(body))) {
 		link.unopened++;
 		if (kind === CONFIG) link.stash[flags & FULL ? 1 : 0] = {body, flags};
@@ -978,37 +988,42 @@ export const opened = (link, kind, flags, body, lost = 0) => {
 		}
 		// The key the sharer seals the full layer with now, for what this watch converts.
 		if (plain && flags & FULL) link.sealWith = link.kit.idOf(body);
-		if (plain) return handle(link, kind, flags, plain, lost);
+		if (plain) return handle(link, kind, flags, plain, lost, at);
 		link.unopened++;
 		if (kind === VIDEO) link.needKey = true;
 	}).catch(() => { /* the next body */ });
 };
-export const receive = (link, bytes) => {
+// A message from the watch's source. One in parts is put together in `held`: the link's own for
+// the stream's channel and the relay, the picture lane's for that lane (pictures.js), so parts
+// that come on the two at once never mix. ACCEPTED's second byte of capabilities (`caps2`) is
+// one an older source does not send.
+export const receive = (link, bytes, held = link) => {
 	link.bytes += bytes.length;
 	if (bytes.length < 3 || bytes[0] !== WIRE) return;
 	const kind = bytes[1], flags = bytes[2];
 	if (kind === ACCEPTED) {
 		link.accepted = true;
 		link.caps = bytes.length > 3 ? bytes[3] : 0;
+		link.caps2 = bytes.length > 4 ? bytes[4] : 0;
 		return;
 	}
 	if (kind !== CONFIG && kind !== VIDEO && kind !== AUDIO) return;
 	if (flags & START) {
-		link.parts = [bytes.subarray(3)];
-		link.partBytes = bytes.length - 3;
-		link.partKind = kind;
-		link.partFlags = flags & (AAD_BITS | STRONG | DROPPABLE);
-	} else if (link.parts && kind === link.partKind
-		&& link.partBytes + bytes.length - 3 <= MAX_BODY) {
-		link.parts.push(bytes.subarray(3));
-		link.partBytes += bytes.length - 3;
+		held.parts = [bytes.subarray(3)];
+		held.partBytes = bytes.length - 3;
+		held.partKind = kind;
+		held.partFlags = flags & (AAD_BITS | STRONG | DROPPABLE);
+	} else if (held.parts && kind === held.partKind
+		&& held.partBytes + bytes.length - 3 <= MAX_BODY) {
+		held.parts.push(bytes.subarray(3));
+		held.partBytes += bytes.length - 3;
 	} else {
-		link.parts = null;
+		held.parts = null;
 		return;
 	}
 	if (!(flags & END)) return;
-	const parts = link.parts;
-	link.parts = null;
+	const parts = held.parts;
+	held.parts = null;
 	let body = parts[0];
 	if (parts.length > 1) {
 		body = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
@@ -1018,7 +1033,7 @@ export const receive = (link, bytes) => {
 			at += part.length;
 		}
 	}
-	opened(link, kind, link.partFlags, body);
+	opened(link, kind, held.partFlags, body);
 };
 // A whole sound message that came on the lane (lane.js), after `lost` that never came: opened in
 // turn with what comes on the stream's channel, whose message in parts it leaves as it was.

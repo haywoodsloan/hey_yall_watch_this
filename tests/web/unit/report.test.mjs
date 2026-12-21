@@ -79,6 +79,9 @@ test('a share counts its steps down and its relay socket lost', () => {
 	assert.match(lines[1], /1080p at 60 fps in AV1, 2 viewers direct, 3 in all/);
 	assert.match(lines[2], /Stepped down 1 time; pictures the upload had no room for: 4/);
 	assert.match(lines[3], /Relay connection lost 1 time/);
+	journal.note(250, 250, {link: 5, stats: {...share(1, false), queued: 1}});
+	assert.match(shareLines(journal, {kind: 'screen', now: 60000})[1],
+		/2 viewers direct, 3 in all, 1 of them getting it later than usual/);
 });
 
 test('a watch is written up in plain words', () => {
@@ -91,6 +94,18 @@ test('a watch is written up in plain words', () => {
 	assert.match(lines[2], /^ {2}Routes: direct 6 s; changed 0 times; first live after 0 s$/);
 	assert.match(lines[3], /Freezes over 1 s: none/);
 	assert.match(lines.at(-1), /Sound: 300 came on their own lane, 3 lost, 2 saved by a second copy, 1 gap covered, 4 too late to play/);
+	assert.ok(lines.includes('  Pictures on their own lane: none'));
+	// A stream that comes later than usual and on a picture lane says so.
+	const lane = new Journal();
+	play(lane, {from: 0, to: 2000, extra: {queue: 240, pictures: {messages: 900, lost: 12, open: true}}});
+	const laneLines = watchLines(lane, {name: 'Ana', kind: 'screen', now: 2000});
+	assert.match(laneLines[1], /180 ms behind the sharer, 240 ms later than usual$/);
+	assert.ok(laneLines.includes('  Pictures on their own lane: 900 pieces came, 12 given up on the way'));
+	// A voice on call audio has no lane counts to give.
+	const call = new Journal();
+	play(call, {from: 0, to: 1000, extra: {call: true}});
+	assert.equal(watchLines(call, {name: 'Ben', kind: 'mic', now: 1000}).at(-1),
+		'  Sound: on the browser\'s call audio');
 	const forwarded = new Journal();
 	play(forwarded, {from: 0, to: 1000, route: 'forwarded'});
 	assert.match(watchLines(forwarded, {name: 'Ana', kind: 'screen', via: 'Ben', now: 1000})[1],

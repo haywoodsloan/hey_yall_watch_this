@@ -506,11 +506,7 @@ browser has not yet said that it stopped.
   backed up past 16 KB skips sound rather than sending it stale. A viewer or source from before
   the lane, the relay, and a lane that closes keep the sound on the stream's channel. A voice
   between two current pages takes neither: it rides call audio (below). Pictures
-  stay on the reliable channel on purpose: a forwarder passes on what it received whole, so a
-  loss is never repeated down the tree, and the channel's backlog is how a source sees a viewer
-  falling behind (`behindBytes`), which a channel that dropped what it could not send would
-  hide. A viewer that lost its place asks for a keyframe instead (above), as WebRTC's receivers
-  do. On the stream's channel a sound waited behind the pictures, so the lead its arrivals set
+  take a lane of their own too (next). On the stream's channel a sound waited behind the pictures, so the lead its arrivals set
   covered them too; on the lane it does not, so while the sound sets the watch's time each whole
   picture's arrival counts toward the lead (`pictureHeard` in `watch.js`) or, in step, the need
   (`syncArrived` in `timing.js`), as WebRTC holds a call's sound back to play with its pictures.
@@ -519,8 +515,57 @@ browser has not yet said that it stopped.
   `narrow`): sound played about twice as much of the time as on the stream's channel, but most
   pictures came seconds late and were skipped as stale (about 2 a second against 9), where
   before they showed as late as the sound; at 200 KB/s and up, and under 5% loss, both played
-  in full. A link too narrow for the stream needs it to send less, which nothing here does
-  yet.
+  in full. A link too narrow for the stream needs it to send less: the next two.
+- **Pictures on a lane of their own** (`pictures.js`), as WebRTC resends a lost video packet
+  only while it can still be shown. On the stream's one reliable channel a lost message was sent
+  again until it arrived and everything after it waited; when one upload carrying two friends'
+  connections overflowed, one connection's resends were lost again and again and it starved,
+  sound and all, for up to a minute (measured Dec 21 on a link with a real queue). A page source
+  offers `PICTURES` in a second capabilities byte of its accepted message (an older page reads
+  one byte); a viewer that hears it opens a third channel on the pair's connection, labelled
+  as the stream with `:pictures` after it, unordered and given up `LIFE_MS` (1.5 s) after it was
+  sent (`maxPacketLifeTime`), and speaks on it first, once a second. From the next keyframe on
+  the source sends that viewer's pictures there and nowhere else, each message numbered, and each
+  configuration both there and on the stream's channel with the same number, so a configuration
+  given up still arrives and one sent alone on the channel cannot come after its keyframe; the
+  viewer takes a configuration numbered past the last it took, from whichever channel brings it
+  first. The viewer puts what comes back in turn by its number, as WebRTC's packet buffer does
+  (an ordered lane made everything behind one resent message wait for it, and held a friend's
+  pictures 20 s on a narrow link); a gap that later messages waited `HOLE_MS` (500 ms) for is
+  given up: the viewer drops that picture, waits for a keyframe and asks for one, and a
+  forwarder's own viewers of that layer wait for it too. A source judges a lane behind once its
+  oldest message still waiting to leave has waited `LANE_WAIT_MS` (800 ms, `picsWait`, from what
+  it sent less what still waits), and then skips whole pictures as for a channel behind (above),
+  rather than let the connection give up parts of every picture; a keyframe's own time on a
+  narrow link fits under it. A lane that closes sends the pictures back to the stream's channel
+  from the next keyframe. A viewer or source from before the lane keeps the pictures on the
+  stream's channel, and so does the relay. A forwarder still passes on whole what it received,
+  so a loss is never repeated down the tree.
+- **Sending less as soon as delay rises** (`rise.js`), as WebRTC's delay-based estimate does:
+  a link that carries less than it is sent queues first, and loses or falls behind only once its
+  queue is full, by which time friends are seconds behind. A watch counts each sound and whole
+  picture's arrival less the sharer's stamp for it; the least of each second over 30 s is the
+  base (the path with nothing queued), and the least of the last 500 ms less the base is the
+  queue, so one late keyframe is no queue, only a time when everything waits. Past 150 ms (and
+  until under 75 ms) its report says `QUEUED` (64 in the report's last flags byte, `MORE_BITS`)
+  to its source, which then counts that viewer's full-layer pictures as lost for the quality
+  steps (`fanned` in `quality.js`), as pressed for the upload measure (`limited` in
+  `capacity.js`), and takes no viewer while one says it (`accepting`), each from a report of the
+  last `FRESH_MS` (3 s, `queuedBelow`). A forwarder whose own stream queues takes none of its
+  viewers' word for its own: its queue is on the way in. A queue that stands for 30 s becomes the
+  base: whatever acts on it has acted by then. Two more rules go with it: every direct viewer
+  of a page weak at once is the page's own upload short, so none of them is sent to the relay
+  for falling behind (the relay carries the same bytes over the same upload, later: a narrow
+  upload had sent both friends there for good, 6 to 10 s behind) and none counts as a weak branch
+  for the planner, which then moves one under another; and a direct viewer late only because its
+  stream queues (`late` in `direct.js`) still takes viewers and is no weak link, since the move
+  that puts one under it is the cure. Measured with the queue kit (a sharer's upload held to
+  3 Mbit/s with a 400 ms queue, two friends, a stream that wants more): before, both friends
+  ended on the relay about 6 s behind with about 7 pictures and 21 to 25 sounds a second;
+  after, both stay direct, one moves under the other within seconds, about 18 pictures and 48
+  sounds a second, about 1 s behind. At 5 Mbit/s: 14 pictures a second 3 s behind on the relay
+  before, 27 a second half a second behind after. The first seconds of a share on such a link are
+  still rough (a few pictures a second until the step down and the move), as before.
 - **One upload per person** (`capacity.js`). Everything a page sends leaves by one uplink:
   its own screen and voice, and each stream it passes on. So the upload is measured once,
   for the page, as what all its links sent together in a second when the viewers of one of
@@ -558,7 +603,11 @@ browser has not yet said that it stopped.
   10 Mbit/s, what an unmeasured one counts as (`rated`): a measured uplink never ranks above
   one that was never measured.
 - **Slow and late connections** (`direct.js`, `rescue.js`). A viewer counts as behind once
-  a second and a half of its layer is waiting to be sent to it. Nobody should watch
+  a second and a half of its layer is waiting to be sent to it, once its picture lane's oldest
+  waiting message has waited 800 ms, or once its channel, behind, has not drained 16 KB in two
+  seconds while over the mark it drains to (`STALL_MS`, `STALL_BYTES`): a connection whose
+  resends stalled after a link overflowed holds little and sends nothing, and its viewer saw no
+  picture for a minute. Nobody should watch
   through a viewer the stream reaches in fits and starts, or more than 300 ms late, so
   such a viewer is marked weak in the tree: by its source, which sees its channel back up,
   or by itself, from the lag it already measures to stay in step. A weak viewer keeps
@@ -1445,20 +1494,24 @@ Then a block per stream this page shares or has watched:
 
 - **A watch**: whose stream it is; now, its route (direct, through which viewer, direct through
   the TURN server, or the server relay), codec, size, frame rate, full or small picture, the
-  rate it arrives at over the last 5 seconds (`RATE_MS`), and how far behind the sharer it
-  shows; the time live on each route, how many times the route changed, and how long it took to
+  rate it arrives at over the last 5 seconds (`RATE_MS`), how far behind the sharer it
+  shows, and how much later than usual it comes once that is 75 ms or more (`queue`, the
+  [delay measure](#the-engine-webjsengine)); the time live on each route, how many times the route changed, and how long it took to
   go live; freezes (`FREEZE_MS`, a picture more than a second after the last, with the page
   showing and the picture on: a move between routes counts, a hidden page does not); pictures
-  too late to show (live first), keyframes asked for, decoders set up again; how many times
+  too late to show (live first), keyframes asked for, decoders set up again; pieces of pictures
+  that came on their own lane and that the sharer gave up on the way; how many times
   the picture came lower than the page could take, and why; and its sound: how much came on
-  its lane, was lost, saved by a second copy, or covered, and how much came too late to play.
-- **A share**: its quality and codec now, viewers direct and in all, the rate it sends at, how
+  its lane, was lost, saved by a second copy, or covered, and how much came too late to play,
+  or for a voice on call audio, only that (the browser plays it).
+- **A share**: its quality and codec now, viewers direct and in all and how many of those say
+  their stream comes later than usual, the rate it sends at, how
   many times it stepped down, the pictures its upload had no room for or its encoder was too
   slow for, and how many times its relay socket was lost.
 
 Each watch and share keeps a `Journal` (`report.js`), which `streams.js` gives every upkeep's
 stats (`engine.tick`): a watch moves to a new link each time its route changes, so the
-journal sums what each link counted (`keysAsked`, `remade`, `late`, `unplayed` and the lane's
+journal sums what each link counted (`keysAsked`, `remade`, `late`, `unplayed` and the lanes'
 counts in the stats). It lives in memory only and is gone when the page leaves the room. The
 report names people as the page shows them and holds no room code, password, address, or chat.
 
@@ -2273,6 +2326,17 @@ project, so not linked here). None of the game's UI came across.
   brought by the second copies and the rest covered; and a viewer on the relay of a still
   screen back within seconds of losing its place. The relay's asks are played in
   `test_media_relay.py`.
+  `pictures.test.mjs` plays the [picture lane](#the-engine-webjsengine): its messages, the
+  source switching a viewer to it at a keyframe and back to the channel at the next one, a
+  configuration numbered on both channels and taken once, the viewer putting messages back in
+  turn and giving a gap up after `HOLE_MS`, and a message given up holding the viewer and those
+  under it for a keyframe it asks for; `pictures.test.cjs` plays it in real pages: directly, two
+  hops on, a viewer and a sharer from before it, and a fiftieth of a lane lost
+  (`__hywtMediaPicsDrop`) costing keyframe asks, not the route. `rise.test.mjs` plays the delay
+  measure (a base after two seconds, one late message no queue, the word's hysteresis, a standing
+  queue becoming the base) and a source's reading of a viewer's word; `delay.test.cjs` a viewer
+  whose stream comes 400 ms later than usual (`__hywtMediaRise`) making the sharer step down
+  within seconds, and the word ending with the delay.
   `report.test.mjs` plays the [connection report](#the-connection-report)'s journal (a freeze
   across a move, none for a still desktop or a hidden page, counts summed over links, a share's
   steps down) and its words; `report.test.cjs` reads the report of a direct viewer, a relay
@@ -2297,10 +2361,12 @@ project, so not linked here). None of the game's UI came across.
   through another viewer, a viewer on the relay coming back to the direct route at its first
   try, a viewer whose page never says its hello still being let in (`opening.test.cjs`, with
   its own server: `room.test.cjs` makes all the rooms one visitor's allowance covers in the
-  time it takes, so a new scene that needs a room of its own goes in another file), silence
+  time it takes and loads pages near its request allowance, so a new scene goes in another
+  file), silence
   costing next to nothing, passwords
   (typed and generated, in fields a browser does not offer to save), sound on and off,
   volume, a microphone's icons filling with how loud it is for its owner and a listener,
+  in `noise.test.cjs` (its own server, since Dec 21)
   noise cancelling taking a microphone's hiss out and switching while it is shared (and the
   browser's own standing in where RNNoise does not load), its menu of levels, Advanced
   downloading once when chosen and coming from the browser's store on the next visit,
@@ -2308,9 +2374,9 @@ project, so not linked here). None of the game's UI came across.
   open, a page reloading to a newly deployed version between rooms, the
   grid, hiding, self view, the quality changed up and down during a share, the
   share's sound and preview set before a share and remembered, key changes when someone leaves, an owner leaving, a
-  dropped connection resuming, full screen with its floating panels (by pointer, touch and
-  keyboard), and a page that gives Firefox's name being kept from sharing a screen while it
-  still watches and talks. That page is still Chromium underneath, so the tests show what
+  dropped connection resuming, and in `full-screen.test.cjs` (its own server, since Dec 21)
+  full screen with its floating panels (by pointer, touch and keyboard), and a page that gives
+  Firefox's name being kept from sharing a screen while it still watches and talks. That page is still Chromium underneath, so the tests show what
   the site decides, not that Firefox itself can decode a stream or send a microphone.
   `sounds.test.cjs`, with its own server, covers [Sounds](#sounds): the join sound heard by
   those already in, at its level after the limiter, and not by the one joining; the screen

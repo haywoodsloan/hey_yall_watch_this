@@ -140,9 +140,7 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   through `interrupts.test.cjs` and `cut-asks.test.mjs`; real outages only through the kit in
   the project's files (`interrupts/`).
 - **Sound lane.** A direct viewer of a source that offered `APART` takes its sound on a channel
-  of its own (`lane.js`), unordered and never resent, as WebRTC sends sound. Pictures stay on
-  the stream's ordered, reliable channel: a forwarder passes on what it received whole, and
-  that channel's backlog is how a source sees a viewer behind. The source sends nothing on a
+  of its own (`lane.js`), unordered and never resent, as WebRTC sends sound. The source sends nothing on a
   lane before the viewer speaks on it, then that viewer's sound only there. A forwarder never
   puts a sound between two parts of a picture on a viewer's stream channel or in its cache
   (`sound` holds it for `flushSounds`): the viewer's `receive` would lose the picture. Sound
@@ -152,8 +150,32 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   rather than splicing the next sound on. Sound on the lane no longer waits behind the pictures,
   so each whole picture counts toward the lead or need (`pictureHeard`, `syncArrived`), raising
   it only, never reanchoring the sound. ACCEPTED's caps byte is full with `APART`: a new
-  capability needs another byte that an older page ignores. Play a change through
-  `sound-lane.test.mjs` and `recovery.test.cjs`.
+  capability goes in its second byte (`caps2`), which an older page ignores. Play a change
+  through `sound-lane.test.mjs` and `recovery.test.cjs`.
+- **Picture lane.** A direct viewer of a source that offered `PICTURES` (ACCEPTED's second
+  byte) takes its pictures on a channel of their own (`pictures.js`), unordered and given up
+  after `LIFE_MS`, from the source's next keyframe on; it puts them back in turn by their numbers
+  and gives a gap up after `HOLE_MS` (an ordered lane held a friend's pictures 20 s behind one
+  resend, Dec 21). Keep it unordered. A configuration goes on both channels with the same number
+  (`picsWay` 'both', `freshConfig`): never on the lane alone (it may be given up) nor on the
+  channel alone (it may come after its keyframe). Once the lane carries pictures, pictures on the
+  stream's channel are old and dropped, and the channel's half-built picture with them. A message
+  given up costs the picture: `picsArrived` clears the layer, holds the viewers under it for a
+  keyframe and asks for one. A lane that closes sends the pictures back to the channel only from
+  the next keyframe (`letGo`). A source judges a lane behind by how long its oldest message
+  waited (`picsWait`, `LANE_WAIT_MS`), never by its backlog alone, and skips whole pictures
+  then: past `LIFE_MS` the connection gives up parts of every picture. A forwarder still passes
+  on whole what it received. `__hywtMediaNoPics` and `__hywtMediaNoPicsOffer` make a page as one
+  from before it. Play a change through `pictures.test.mjs` and `pictures.test.cjs`, and a
+  narrow link through the queue kit in the project's files (`delay/`).
+- **Delay.** A watch's report says `QUEUED` while its stream comes 150 ms later than its
+  30-second best (`rise.js`); its source counts that viewer's full-layer pictures as lost and the
+  upload as pressed (`queuedBelow`), so the sharer steps down before anything is lost. A
+  forwarder whose own stream queues takes none of its viewers' word (the queue is on its way
+  in). Every direct viewer weak at once is the page's own upload short: none is sent to the
+  relay for it (`short` in `fanout`) nor counts as a weak branch (`survey`); the relay would
+  carry the same bytes over the same upload. `__hywtMediaRise` adds to a watch's delay for the
+  tests (`delay.test.cjs`, `rise.test.mjs`).
 - **Call audio.** Between two current pages a voice rides the pair connection's RTP audio
   (`call.js`), not a channel: the offerer's first offer carries one sendrecv audio transceiver
   (`offerVoice` in `make`) and the answerer takes it up between applying the offer and

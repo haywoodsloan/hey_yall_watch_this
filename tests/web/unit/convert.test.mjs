@@ -332,11 +332,11 @@ test('a watch\'s own entry says ELSE when its page converts another stream first
 	assert.equal(own[4], SAID | ELSE, 'kept as read');
 	assert.equal(kid[4], SAID, 'only its own entry');
 	// A bit nobody knows yet is lost on the way, written or read.
-	said.tree[0][4] = SAID | 64;
+	said.tree[0][4] = SAID | 128;
 	const bytes = direct.treeBytes(link);
 	assert.equal(bytes[4 + WIDE_ENTRY + 10], SAID, 'not passed on');
-	bytes[4 + WIDE_ENTRY + 10] |= 64;
-	bytes[4 + 10] |= 64;
+	bytes[4 + WIDE_ENTRY + 10] |= 128;
+	bytes[4 + 10] |= 128;
 	const [mine, theirs] = direct.readTree(source, bytes);
 	assert.equal(mine[4], SAID | ELSE);
 	assert.equal(theirs[4], SAID, 'not read');
