@@ -754,15 +754,15 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 .chat-scroll::-webkit-scrollbar { display: none; }
 /* The text, with its padding inside it, so a press anywhere in the box lands in it. A space
-   that does not fit at a line's end goes to the next line, as a letter would, rather than
-   hanging past the edge, where its caret would run into Send. */
+   at a line's end stays on that line, past its edge if need be, as in a textarea, so typing
+   the space after a word never moves that word down. */
 .chat-input {
 	min-height: 36px;
 	padding: 8px 12px;
 	font-size: 14px;
 	line-height: 20px;
 	tab-size: 4;
-	white-space: break-spaces;
+	white-space: pre-wrap;
 	overflow-wrap: break-word;
 	color: var(--text);
 	cursor: text;
@@ -813,10 +813,9 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .chat-box.scrolls.more-below .chat-scroll { --below: 8px; }
 .chat-thumb:hover, .chat-thumb.held { background: var(--muted); }
 /* Send, beside the last line: its icon level with that line and 6px from the box's right
-   edge, with the text wrapping around it (a 3px gap). The box never grows for it. While the
-   text is scrolled up from its end, Send shrinks into the box's corner, inside the margin no
-   text reaches (`tucked`, from `place` in chat-view.js), so no line scrolling past runs under
-   it; under the pointer or with the focus it is full size again, to show it is the one there. */
+   edge, with the text wrapping around it (a 3px gap; `fit` in chat-view.js). The box never
+   grows for it. While the text is scrolled up from its end, lines scrolling past run under it,
+   and it is faint (`faint`, from `place`) until the pointer or the focus is on it (Sloan). */
 .people .icon-button.chat-send {
 	position: absolute;
 	right: 3px;
@@ -825,13 +824,9 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	height: 24px;
 	border-radius: 6px;
 	color: var(--accent);
-	transform-origin: 100% 100%;
-	transition: transform .14s ease, background-color .14s ease;
+	transition: opacity .14s ease, background-color .14s ease;
 }
-.people .chat-box.tucked .icon-button.chat-send { transform: translate(2px, 2px) scale(.5); }
-.people .chat-box.tucked .icon-button.chat-send:not(:disabled):is(:hover, :focus-visible) {
-	transform: none;
-}
+.people .chat-box.faint .icon-button.chat-send:not(:hover, :focus-visible) { opacity: .15; }
 /* A press a little outside the button still lands on it, out to the box's corner. */
 .chat-send::after {
 	content: '';

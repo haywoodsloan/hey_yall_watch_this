@@ -242,11 +242,11 @@ scene('scrolled up to read, the list stays put and offers a way down to what is 
 	});
 });
 
-scene('the text wraps around Send, which is small in the corner only while scrolled up', async () => {
+scene('the text wraps around Send, which is faint only while scrolled up', async () => {
 	const ana = await visit();
 	await create(ana.page, 'Ana');
 	const {page} = ana;
-	// Send's shrink is a short transition: without it, what is measured is where it ends.
+	// Send's fade is a short transition: without it, what is measured is where it ends.
 	await page.emulateMedia({reducedMotion: 'reduce'});
 	await ready(page);
 	// The box and Send's icon as they are laid out, in CSS pixels. `under` is a letter of the
@@ -277,19 +277,18 @@ scene('the text wraps around Send, which is small in the corner only while scrol
 			}
 		}
 		const bottom = shown.bottom - parseFloat(style.paddingBottom);
-		return {tucked: frame.classList.contains('tucked'), frame: frame.offsetHeight,
+		const send = document.getElementById('chat-send');
+		return {faint: Number(getComputedStyle(send).opacity) < 0.3, frame: frame.offsetHeight,
 			box: scroller.offsetHeight, wide: scroller.clientWidth === frame.clientWidth,
 			scrolls: scroller.scrollHeight > scroller.clientHeight, under, rows: rows.size,
 			inside: icon.left > edges.left && icon.right < edges.right && icon.top > edges.top
 				&& icon.bottom < edges.bottom,
-			// In the box's right margin, where no text reaches.
-			margin: icon.left >= shown.right - parseFloat(style.paddingRight),
 			// Level with the last line the box shows (it is 20px tall), and with no other.
 			level: icon.top >= bottom - 20 && icon.bottom <= bottom + 1,
 			size: Math.round(icon.width)};
 	});
 	const empty = await look();
-	assert.ok(empty.inside && empty.wide && empty.level && !empty.tucked,
+	assert.ok(empty.inside && empty.wide && empty.level && !empty.faint,
 		'Send is beside the line, in the box, which is the frame\'s width');
 	assert.equal(empty.frame, empty.box + 2, 'one line, and the frame\'s border');
 	const full = empty.size;
@@ -305,7 +304,7 @@ scene('the text wraps around Send, which is small in the corner only while scrol
 		const now = await look();
 		if (now.scrolls) break;
 		assert.equal(now.under, null, `no letter under Send (${letter})`);
-		assert.ok(!now.tucked && now.level && now.size === full, 'Send full size beside the last line');
+		assert.ok(!now.faint && now.level && now.size === full, 'Send full size beside the last line');
 		assert.ok(now.frame >= tallest, `the box never gets shorter while typing (${letter})`);
 		assert.equal(now.frame, now.box + 2);
 		if (letter !== ' ') assert.equal(now.box, now.rows * 20 + 16, 'no line for Send alone');
@@ -313,20 +312,22 @@ scene('the text wraps around Send, which is small in the corner only while scrol
 		tallest = now.frame;
 	}
 	assert.ok(wrapped, 'the text ran to more lines');
-	// Spaces typed at a line's end go to the next line, as letters would, never under Send.
+	// Spaces typed at a line's end stay on that line, past its edge if need be, as in a
+	// textarea: typing the space after a word never moves that word down a line.
 	await page.fill('#chat-input', '');
 	await page.keyboard.type('hi');
 	for (let space = 0; space < 60; space++) {
 		await page.keyboard.type(' ');
-		const caret = await page.evaluate(() => {
-			const at = window.getSelection().getRangeAt(0).getBoundingClientRect();
-			const icon = document.querySelector('#chat-send svg').getBoundingClientRect();
-			return at.right <= icon.left || at.top >= icon.bottom || at.bottom <= icon.top;
-		});
-		assert.ok(caret, `the caret is never under Send (${space + 1} spaces)`);
+		assert.equal((await look()).frame, empty.frame, `one line (${space + 1} spaces)`);
 	}
-	// Past five lines the box scrolls. At the end, Send stands full size beside the last line;
-	// scrolled up from it, Send is small in the corner, so no line scrolling past runs under it.
+	await page.fill('#chat-input', '');
+	const near = 'It looks smooth here, no lag at all on my';
+	for (const letter of near) await page.keyboard.type(letter);
+	const before = await look();
+	await page.keyboard.type(' ');
+	assert.equal((await look()).rows, before.rows, 'the space after a word leaves it where it is');
+	// Past five lines the box scrolls. At the end, Send stands beside the last line; scrolled up
+	// from it, lines scrolling past run under Send, which is faint.
 	// The box's own scroll bar is hidden; a slim thumb above Send shows where the text is.
 	// A scroll's event comes with the next frame, so the thumb is read after it.
 	const thumb = () => page.evaluate(async () => {
@@ -350,20 +351,22 @@ scene('the text wraps around Send, which is small in the corner only while scrol
 		const long = await look();
 		assert.ok(long.scrolls && long.inside);
 		assert.equal(long.frame, long.box + 2, 'no line for Send alone');
-		assert.equal(long.under, null, 'no letter under Send');
-		if (top > 30) assert.ok(!long.tucked && long.level, 'at the end, Send is beside the last line');
-		else assert.ok(long.tucked && long.margin && long.size < full, 'scrolled up, Send is small in the margin');
+		if (top > 30) {
+			assert.ok(!long.faint && long.level, 'at the end, Send is beside the last line');
+			assert.equal(long.under, null, 'no letter under Send');
+		}
+		else assert.ok(long.faint && long.size === full, 'scrolled up, Send is faint');
 		assert.ok(bar.shown && bar.above && bar.inside, 'the thumb is in the box, above Send');
 		assert.equal(bar.bar, 0, 'no scroll bar of the box\'s own');
 		places.push(bar.top);
 	}
 	assert.ok(places[1] < places[2] && places[2] < places[0], 'the thumb follows the scroll');
-	// Under the pointer, the small Send is full size again; away from it, small.
+	// Under the pointer, the faint Send shows again; away from it, faint.
 	const send = await page.locator('#chat-send').boundingBox();
-	await page.mouse.move(send.x + send.width - 4, send.y + send.height - 4);
-	assert.equal((await look()).size, full, 'under the pointer, Send is full size');
+	await page.mouse.move(send.x + send.width / 2, send.y + send.height / 2);
+	assert.equal((await look()).faint, false, 'under the pointer, Send shows');
 	await page.mouse.move(send.x - 100, send.y - 40);
-	assert.ok((await look()).size < full);
+	assert.ok((await look()).faint);
 	// Dragging the thumb scrolls the text and leaves the focus in the box.
 	await page.click('#chat-input');
 	await page.evaluate(() => { document.getElementById('chat-scroll').scrollTop = 0; });
@@ -381,7 +384,7 @@ scene('the text wraps around Send, which is small in the corner only while scrol
 	await page.keyboard.type('!');
 	await thumb();
 	const typed = await look();
-	assert.ok(!typed.tucked && typed.level, 'typing at the end brings Send back beside the last line');
+	assert.ok(!typed.faint && typed.level, 'typing at the end brings Send back beside the last line');
 	assert.equal(await page.$eval('#chat-input', (box) => box.value),
 		['one', 'two', 'three', 'four', 'five', 'six', 'seven!'].join('\n'));
 	// Tab goes from the box to Send.
@@ -390,7 +393,7 @@ scene('the text wraps around Send, which is small in the corner only while scrol
 	// Emptied, the box is one line again with Send beside it.
 	await page.fill('#chat-input', '');
 	const again = await look();
-	assert.ok(again.inside && !again.tucked && again.level);
+	assert.ok(again.inside && !again.faint && again.level);
 	assert.deepEqual([again.box, again.frame], [empty.box, empty.frame]);
 });
 

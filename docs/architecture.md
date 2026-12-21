@@ -1506,12 +1506,14 @@ covers the stage as before, and in full screen the floating panel holds both
   the icon stands beside it. Only those last lines are narrower, so a word that runs into the
   icon goes to the next line, and comes back up to the end of its line once the next word
   makes that line no longer the last: the price of full-width lines above a last line that
-  wraps. While the text scrolls and is scrolled up from its end, Send shrinks to half size into
-  the box's bottom right corner, inside the 12px margin no text reaches (`tucked`, from `place`;
-  Sloan's idea, so lines scrolling past need not wrap around it), and is full size again under
-  the pointer or with the keyboard's focus (Sloan). Spaces take room like letters
-  (`white-space: break-spaces`), so a run of them goes on to the next line rather than hanging
-  past the edge with the caret under Send. What the box holds is read back as plain text the
+  wraps (Sloan, 2026-12-21, chose it over Send stepping down to a line of its own, which moves
+  nothing twice but leaves that line empty for a letter or two). A space at a line's end stays
+  on that line, past its edge if need be, as in a textarea, so typing the space after a word
+  never moves the word (a run of spaces can take the caret under Send until the next letter).
+  While the text scrolls and is scrolled up from its end, lines scrolling past run under Send,
+  which is faint (opacity .15, `faint`, from `place`), and shows again under the pointer or
+  with the keyboard's focus (Sloan, 2026-12-21: "really transparent" rather than "really
+  small"). What the box holds is read back as plain text the
   way it shows (`plainOf`): browsers keep a line break as a line feed, a `<br>`, or a line of
   its own, and the element has a `value` as a textarea has. A paste goes in as plain text.
   While the caret is at the end of text

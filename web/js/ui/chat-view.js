@@ -16,9 +16,8 @@
 // Send is inside the box, at its bottom right, and never over a word. Every line runs the
 // box's full width, except the last, which wraps around Send's icon as text wraps around a
 // picture: the box is an editable element (plain-box.js), not a textarea, with a float beside
-// its last lines (`fit`). While the text is scrolled up from its end, Send shrinks into the
-// box's corner, in the margin no text reaches, so lines scrolling past need not wrap around it
-// (Sloan, 2026-12-20), and grows back under the pointer. The box is never taller for Send.
+// its last lines (`fit`). While the text is scrolled up from its end, Send is faint, as lines
+// scrolling past run under it, and shows again under the pointer (Sloan, 2026-12-20 and 21).
 //
 // The room's view redraws several times a second, so `render` does nothing while the list's
 // version, whether a message can be sent, and whether the chat is on screen are as they were,
@@ -440,9 +439,9 @@ export class ChatView {
 	// found, and from its top to the text's end a float as wide as the icon (and SEND_GAP)
 	// stands beside it (the other float, with no width, only pushes it down there). The text
 	// is laid out again: only those last lines are narrower, so a word that runs into the icon
-	// goes to the next line, and comes back up to its line's end once the next line is full
-	// enough to be the last. While the caret is at the end, the end shows, padding and all,
-	// with Send beside it.
+	// goes to the next line, and comes back up to its line's end once the next word no longer
+	// fits there at full width (Sloan chose this over Send stepping down a line, 2026-12-21).
+	// While the caret is at the end, the end shows, padding and all, with Send beside it.
 	fit() {
 		const box = this.input, scroller = this.scroller, frame = this.frame;
 		frame.classList.toggle('blank', !box.value);
@@ -450,7 +449,7 @@ export class ChatView {
 		if (!box.offsetParent) {
 			scroller.style.height = '';
 			scroller.style.overflowY = '';
-			frame.classList.remove('scrolls', 'more-above', 'more-below', 'tucked');
+			frame.classList.remove('scrolls', 'more-above', 'more-below', 'faint');
 			return;
 		}
 		if (!this.boxMost) {
@@ -496,16 +495,15 @@ export class ChatView {
 		return {top, length: this.send.offsetTop - THUMB_EDGE - top};
 	}
 
-	// Whether Send stands full size beside the last line or shrinks into the corner: it shrinks
-	// while the text is scrolled up from its end, so no line scrolling past ever runs under it.
-	// While the text scrolls, also the thumb's length and place, and which edges have more of
-	// the text past them: more than the box's padding, which is all that is left below when the
-	// caret on the last line scrolled it into view.
+	// Whether Send is faint: while the text is scrolled up from its end, lines scrolling past
+	// run under it. While the text scrolls, also the thumb's length and place, and which edges
+	// have more of the text past them: more than the box's padding, which is all that is left
+	// below when the caret on the last line scrolled it into view.
 	place() {
 		const box = this.scroller, frame = this.frame;
 		const scrolls = frame.classList.contains('scrolls');
 		const most = box.scrollHeight - box.clientHeight;
-		frame.classList.toggle('tucked', scrolls && most - box.scrollTop > 1);
+		frame.classList.toggle('faint', scrolls && most - box.scrollTop > 1);
 		if (!scrolls) return;
 		const {top, length} = this.track();
 		const [padTop, padBottom] = this.boxPad;
