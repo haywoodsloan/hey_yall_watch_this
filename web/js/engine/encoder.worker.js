@@ -109,6 +109,12 @@ let trackReader = null, clockOffset = null;
 // something moved: the last frame is held, and encoded again every REFRESH_MS without a new one.
 let held = null, heldAt = 0;
 const REFRESH_MS = 500;
+// When each layer's last keyframe was chosen. A direct viewer that lost its place asks for one
+// (direct.js's `keyFor`, `askedKey` here): within KEY_GAP_MS of the layer's last the ask is let
+// go, so however many ask a layer makes about one a second at most (a viewer that missed it asks
+// again), and on a moving picture, with one every two seconds anyway, few more. The keyframe is
+// made at once from the held frame unless a frame came within KEY_SOON_MS: the next is near.
+const keyAt = [-Infinity, -Infinity], KEY_GAP_MS = 1000, KEY_SOON_MS = 100;
 const making = [0, 0], nextAt = [-Infinity, -Infinity];
 // The full layer's plan as the page reads it: the rung, the size sent, the frame rate now,
 // and whether it repeats the world layer.
@@ -630,6 +636,7 @@ const takeVideo = (bitmap, timestamp) => {
 	if (key) {
 		sinceKey = 0;
 		wantKey = false;
+		keyAt[0] = performance.now();
 	}
 	encode(video, bitmap, timestamp, key);
 };
@@ -654,6 +661,7 @@ const takeFull = (bitmap, timestamp) => {
 	if (key) {
 		fullSinceKey = 0;
 		fullWantKey = false;
+		keyAt[1] = performance.now();
 	}
 	encode(fullEncoder, bitmap, timestamp, key);
 };
@@ -694,6 +702,17 @@ const refresh = () => {
 	if (fullSetup && !fullSetup.alias && fullState === 'ready' && fullViewers > 0
 		&& making[1] < 2) make(held, fullSetup, 1, takeFull, stamp);
 	if (making[0] < 2) make(held, videoSetup, 0, takeVideo, stamp);
+};
+// A direct viewer's ask for a keyframe of the full layer or the world layer: a full layer that
+// repeats the world layer takes its keyframes from it.
+const askedKey = (full) => {
+	const now = performance.now(), layer = full && fullSetup && !fullSetup.alias ? 1 : 0;
+	if (now - keyAt[layer] < KEY_GAP_MS) return;
+	if (layer) fullWantKey = true;
+	else wantKey = true;
+	if (now - heldAt < KEY_SOON_MS) return;
+	heldAt = -Infinity;
+	refresh();
 };
 // Reads the flat share of a frame (content.js): drawn once at its own size, then a 4 by 3 grid
 // of TILE-pixel tiles spread over it, or all of it when it is smaller than a tile.
@@ -890,6 +909,8 @@ onmessage = async (event) => {
 		};
 	} else if (message.type === 'keys') {
 		rekey(message.list, message.current);
+	} else if (message.type === 'key') {
+		askedKey(!!message.full);
 	} else if (message.type === 'direct') {
 		audience(viewers, relayCounts, message.viewers | 0, {full: message.full | 0,
 			plain: message.plain | 0, stepped: message.stepped | 0});

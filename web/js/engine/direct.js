@@ -20,7 +20,8 @@ import {worldBits} from './ladder.js';
 import {anyDirect, ensure, open, reachable, relayed, rtc} from './peers.js';
 import {
 	ACCEPTED, ASK_FULL, ASK_IF, ASK_PLAIN, ASK_STEPPED, ASK_TAKES, ASK_WORLD, AUDIO, CONFIG,
-	CONVERTS, FORMS, FULL, KEY, LAYER, LAYERS, START, STRONG, VIDEO, WIRE, fail, links, supported,
+	CONVERTS, FORMS, FULL, KEY, KEYS, KEY_ASK, KEY_ASK_MS, LAYER, LAYERS, START, STRONG, VIDEO, WIRE,
+	fail, links, supported,
 } from './state.js';
 import {rescueMove} from './rescue.js';
 import {
@@ -241,7 +242,7 @@ export const admit = (link, peer) => {
 	const world = link.layers[index];
 	peer.layer = peer.want = index;
 	let burst = 0;
-	const caps = (sharing || link.tree ? LAYERS | FORMS | BALANCE | CONVERTS : 0)
+	const caps = (sharing || link.tree ? LAYERS | FORMS | BALANCE | CONVERTS | KEYS : 0)
 		| (sharing ? MOVES : 0) | syncCaps(link);
 	peer.caps = caps;
 	for (const bytes of [new Uint8Array([WIRE, ACCEPTED, 0, caps]), world.config,
@@ -274,17 +275,46 @@ export const holdsBack = (link, peer) => link.role === 'watch' && link.layers[1]
 export const targetLayer = (link, peer) => (link.role !== 'share' && converted(link, peer)
 	? CONVERTED : refuses(link, peer) ? 0 : peer.want ? 1 : 0);
 // Moves a viewer to the layer its request puts it on, between chunks, once that layer's cache
-// starts at a keyframe. The world cache's sound already reached it.
+// starts at a keyframe: one whose cache outgrew CACHE asks for a new keyframe (`keyFor`). The
+// world cache's sound already reached it.
 export const switchPeer = (link, peer) => {
 	const index = targetLayer(link, peer);
 	if (index === peer.layer) return;
 	const layer = link.layers[index];
-	if (!layer.config || !layer.keyed) return;
+	if (!layer.config) return;
+	if (!layer.keyed) return keyFor(link, index);
 	const sent = [layer.config, ...layer.cache.filter((bytes) => bytes[1] === VIDEO)];
 	for (const bytes of sent) if (!deliver(link, peer, bytes)) return;
 	peer.layer = index;
 	peer.waitingKey = peer.skip = false;
 	peer.burst = sent.reduce((total, bytes) => total + bytes.length, 0);
+};
+// A watch that lost its place in what its source sends (a picture it could not open or decode,
+// or a stretch its source skipped) waits for a keyframe, and asks for one while it does: over its
+// own channel, to a source that offers KEYS, at most once a KEY_ASK_MS. On the relay it waits for
+// the next one the sharer makes by itself.
+export const askKey = (link) => {
+	const now = performance.now();
+	if (!link.direct || !link.dc || link.dc.readyState !== 'open' || !(link.caps & KEYS)
+		|| (link.ws && link.ws.readyState === 1)
+		|| now - (link.keyAskedAt ?? -Infinity) < KEY_ASK_MS) return;
+	link.keyAskedAt = now;
+	try {
+		link.dc.send(new Uint8Array([WIRE, KEY_ASK, 0, 0]));
+	} catch (e) { /* closing: the link settles */ }
+};
+// A keyframe of a link's layer `index` for one of its viewers, at most once a KEY_ASK_MS a
+// layer: the sharer's worker makes the layer's next picture one (and makes it now, from the
+// picture it holds), a converter its converted layer's, and a forwarder asks its own source.
+export const keyFor = (link, index) => {
+	const now = performance.now(), asked = link.keysAt || (link.keysAt = []);
+	if (now - (asked[index] ?? -Infinity) < KEY_ASK_MS) return;
+	asked[index] = now;
+	if (link.role === 'share') {
+		if (link.worker) link.worker.postMessage({type: 'key', full: index === 1});
+	} else if (index === CONVERTED) {
+		if (link.conv) link.conv.wantKey = true;
+	} else askKey(link);
 };
 // One relay-wire message from the worker or a watch's source, to every direct viewer that
 // should have it; with `slot`, one this watch made itself for that layer (convert.js's
@@ -350,6 +380,9 @@ export const fanout = (link, bytes, slot) => {
 			else if (backlog <= most / LIVE_PART) peer.draining = false;
 			peer.skip = peer.draining || (peer.waitingKey && !key);
 			peer.waitingKey = peer.skip;
+			// Drained, or new: it waits for a keyframe, which a still screen may not make for
+			// many seconds, so the source asks for one.
+			if (peer.skip && !peer.draining) keyFor(link, index);
 		}
 		if (!peer.skip) deliver(link, peer, bytes);
 	}
@@ -521,8 +554,9 @@ export const takenBelow = (link) => (!link.tree || absorbs(link) ? STRONG_CODECS
 	: serving(link).reduce((set, peer) => set & (peer.takes || 0), STRONG_CODECS));
 // A viewer's messages: `[WIRE, LAYER, 0, request]` (state.js's ASK_*; with ASK_IF it names a
 // form and asks for nothing; from a viewer this link offered CONVERTS, with the strong codecs it
-// takes, ASK_AV1 and ASK_HEVC, kept as `peer.takes`) at most LAYER_RATE a second and its
-// subtree report at most TREE_RATE a second. Anything else sends it to the relay.
+// takes, ASK_AV1 and ASK_HEVC, kept as `peer.takes`) and, from one this link offered KEYS, its
+// ask for a keyframe of the layer it is sent (`askKey`), together at most LAYER_RATE a second,
+// and its subtree report at most TREE_RATE a second. Anything else sends it to the relay.
 const REQUESTS = [0, 1, ASK_PLAIN, ASK_STEPPED, ASK_IF | ASK_PLAIN, ASK_IF | ASK_STEPPED];
 export const fromViewer = (link, peer, data) => {
 	if (!peer.open) return;
@@ -543,6 +577,10 @@ export const fromViewer = (link, peer, data) => {
 		const took = link.took || (link.took = new Map());
 		for (const [id, , , flags] of peer.tree) if (flags & TAKES) took.set(id, now);
 		return;
+	}
+	if (bytes && bytes.length === 4 && bytes[0] === WIRE && bytes[1] === KEY_ASK
+		&& peer.caps & KEYS && !bytes[2] && !bytes[3] && ++peer.asks <= LAYER_RATE) {
+		return keyFor(link, peer.layer);
 	}
 	if (!bytes || bytes.length !== 4 || bytes[0] !== WIRE || bytes[1] !== LAYER || bytes[2] !== 0
 		|| ++peer.asks > LAYER_RATE) return demote(link, peer);

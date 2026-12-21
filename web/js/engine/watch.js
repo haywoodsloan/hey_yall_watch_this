@@ -4,7 +4,7 @@
 import {gauge, output} from './audio.js';
 import {AV1, HEVC, STRONG_CODECS, codecBit, familyOfBit} from './codecs.js';
 import {convertChunk, convertFrame, convertOwn, gpuDecodes} from './convert.js';
-import {replayed} from './direct.js';
+import {askKey, replayed} from './direct.js';
 import {STRONG_FAMILIES, familyOf} from './ladder.js';
 import {sealKit} from './seal.js';
 import {
@@ -824,7 +824,9 @@ export const handle = (link, kind, flags, plain) => {
 		link.needKey = true;
 		return;
 	}
-	if (!decoder || decoder.state !== 'configured' || (link.needKey && !key)) return;
+	if (!decoder || decoder.state !== 'configured') return;
+	// A watch that lost its place waits for a keyframe, and asks its source for one.
+	if (link.needKey && !key) return askKey(link);
 	// At form 3 (and at form 0, for a forwarded watch sent the full layer all the same) a
 	// picture nothing refers to is skipped before it costs the decoder anything.
 	if (flags & DROPPABLE && link.layer && (link.form === ASK_STEPPED || !link.form)) {
@@ -837,6 +839,7 @@ export const handle = (link, kind, flags, plain) => {
 	const queued = decoder.decodeQueueSize + feigned;
 	if (queued > 8 && (feigned || link.queue.length < HELD_FREE)) {
 		link.needKey = true;
+		askKey(link);
 		// Only while the page is visible: a hidden page is not judged. Nor is a strong layer a
 		// watch already asked to be spared (`awaits`).
 		const now = performance.now();

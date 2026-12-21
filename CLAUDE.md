@@ -113,6 +113,13 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   never from a page timer (a hidden page's are throttled). The hello must stay a message an
   older source takes for a request (`[WIRE, LAYER, 0, ASK_WORLD]`), or that source sends the
   viewer to the relay.
+- **Keyframe asks.** A direct viewer that lost its place asks its source for a keyframe
+  (`askKey`, `KEY_ASK`), and only a source whose ACCEPTED offered `KEYS`: a source sends a
+  viewer that says anything it does not know to the relay, so an older page is never asked.
+  Every hop asks at most once a `KEY_ASK_MS` a layer (`keyFor`), and the sharer's worker lets
+  an ask go within a second of the layer's last keyframe (`askedKey`), so a viewer that keeps
+  failing cannot make every picture a keyframe. A still desktop makes a picture only on a
+  change, so without the ask a viewer waited up to half a minute (Dec 21).
 - **Decoder queues.** A long `decodeQueueSize` is not a slow decoder while the page holds
   decoded pictures (`HELD_FREE` in `watch.js`): a GPU's decoder lends out a few pictures and
   stops until the page closes one, and the page keeps them for the room's delay. Every

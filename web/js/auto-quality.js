@@ -15,6 +15,10 @@
 // back; a drop before a climb has stayed calm that long doubles the wait, up to
 // CALM_MOST_SECONDS. A look with fewer pictures (a still screen, nobody watching large) says
 // nothing, and a full layer already at its floor never drops.
+// A step goes to the next rung down no faster than the choice (`lower`), and a climb back to the
+// next one up (`higher`): a 30 frames a second choice steps 1440p30, 1080p30, 720p30, never to
+// a 60 rung, which plans more bits than the rung above it (1080p60 6 Mbit/s to 1440p30's 5.5)
+// and, with the screen still captured at 30, keyframes half as often.
 // Ported from Untitled Friends Game (scripts/media/media_auto_quality.gd).
 
 import {LAST, RUNGS, WORLD_TOP} from './engine/ladder.js';
@@ -34,6 +38,19 @@ export const atFloor = (rung, stats) => {
 	if (!(quality.width > 0)) return false;
 	return quality.width <= world.width && quality.height <= world.height
 		&& quality.rate <= world.framerate;
+};
+
+// The rungs a share at `choice` steps through: none faster than the choice.
+const steps = (at, choice) => !RUNGS[choice] || RUNGS[at].framerate <= RUNGS[choice].framerate;
+// The next rung below `rung` for a share at `choice`, or `rung` where there is none.
+export const lower = (rung, choice) => {
+	for (let at = rung + 1; at < RUNGS.length; at++) if (steps(at, choice)) return at;
+	return rung;
+};
+// The next rung above `cap` toward `choice`, or -1 once that is the choice itself.
+export const higher = (cap, choice) => {
+	for (let at = cap - 1; at > choice; at--) if (steps(at, choice)) return at;
+	return -1;
 };
 
 export class AutoQuality {
@@ -108,7 +125,7 @@ export class AutoQuality {
 		}
 		this.quiet = 0;
 		this.climbed = true;
-		this.cap = this.cap - 1 > this.choice ? this.cap - 1 : -1;
+		this.cap = higher(this.cap, this.choice);
 		this.settle = SETTLE_SECONDS;
 		return Math.max(this.choice, this.cap);
 	}
@@ -124,8 +141,9 @@ export class AutoQuality {
 			this.climbed = false;
 			this.calm = Math.min(this.calm * 2, CALM_MOST_SECONDS);
 		}
-		if (atFloor(rung, stats)) return rung;
-		this.cap = rung + 1;
+		const next = lower(rung, this.choice);
+		if (next === rung || atFloor(rung, stats)) return rung;
+		this.cap = next;
 		this.settle = SETTLE_SECONDS;
 		this.onLowered(this.cap, cause);
 		return this.cap;

@@ -19,9 +19,11 @@ export const rated = (upload) => (upload ? Math.min(upload, NOMINAL) : NOMINAL);
 // its upload is measured once, for the page (the game measured each link by itself, having
 // one stream): `upload` in bits a second, 0 until measured; `held`, the most the page was
 // seen to send. A measure nothing has confirmed for `calm` ms lifts (`lift`); `failedAt`, when
-// a limited window last came while it lifted (`shed`).
+// a limited window last came while it lifted (`shed`). `runAt` and `seenAt`: when the run of
+// limited windows the page weighs began, and when the last came (`short`).
 export const page = {upload: 0, held: 0, limitedAt: -Infinity, fadedAt: -Infinity, liftedAt: 0,
-	lifting: false, calm: 0, shedAt: -Infinity, failedAt: -Infinity};
+	lifting: false, calm: 0, shedAt: -Infinity, failedAt: -Infinity, runAt: -Infinity,
+	seenAt: -Infinity};
 // A limited window fades what was held before by FADE, so an uplink that got worse is believed
 // within seconds. A link's need, as the page's other links see it, is its highest rate
 // lately, fading OUT_FADE a window; a viewer let go takes its copy out of that at once
@@ -33,10 +35,23 @@ export const page = {upload: 0, held: 0, limitedAt: -Infinity, fadedAt: -Infinit
 export const FADE = 0.9, OUT_FADE = 0.9, LIFT = 0.03, TOP = 64000000;
 export const CALM_MS = 30000, MAX_CALM_MS = 480000;
 page.calm = CALM_MS;
+// A limited window counts only once the shortage has lasted: limited windows that keep coming,
+// none more than APART_MS after the last, for CONFIRM_MS since the first. One hiccup of the
+// uplink (a few seconds when every viewer falls behind) is not its measure: what a page was
+// seen to send is far less than its uplink carries when its screen is a still desktop, and such
+// a measure moved one viewer under another for good (Dec 21). A measure that lifts is tried at
+// once: a limited window then says the copy tried was one too many.
+export const CONFIRM_MS = 10000, APART_MS = 15000;
 // Starts the page's measure over, as a new page would.
 export const forget = () => Object.assign(page, {upload: 0, held: 0, limitedAt: -Infinity,
 	fadedAt: -Infinity, liftedAt: 0, lifting: false, calm: CALM_MS, shedAt: -Infinity,
-	failedAt: -Infinity});
+	failedAt: -Infinity, runAt: -Infinity, seenAt: -Infinity});
+// Whether a limited window at `now` is one of a shortage that has lasted CONFIRM_MS.
+const short = (now) => {
+	if (now - page.seenAt > APART_MS) page.runAt = now;
+	page.seenAt = now;
+	return page.lifting || now - page.runAt >= CONFIRM_MS;
+};
 // What the page's links drained in their last windows, together.
 const sending = () => {
 	let sum = 0;
@@ -93,8 +108,9 @@ export const eased = (link, served) => {
 // what its channels drained (bytes handed to them less their backlogs' growth), and `inBits`
 // what its own source sent it. In a `limited` window the page's upload becomes what all its
 // links drained together, or what is still held of the most they ever did if that is more; a
-// later window draining more raises it. Never limited, it stays 0 (unmeasured), so only an
-// uplink that could not keep up is ever weighed as weak. A window in which a viewer was let go
+// later window draining more raises it, and limited windows count only once they have lasted
+// (`short`). Never limited, it stays 0 (unmeasured), so only an uplink that could not keep up
+// is ever weighed as weak. A window in which a viewer was let go
 // (`eased`) leaves the link's `out` as it was: it still holds the bytes of the viewer gone. A
 // limited window while the measure lifted is a tried copy that proved one too many
 // (`failedAt`, which `shed` acts on at once).
@@ -120,7 +136,7 @@ export const meter = (link) => {
 	lift(now);
 	if (!open.length) return;
 	const total = sending();
-	if (limited(link, open, last.at)) {
+	if (limited(link, open, last.at) && short(now)) {
 		if (now - page.fadedAt >= TREE_MS) {
 			page.held *= FADE;
 			page.fadedAt = now;

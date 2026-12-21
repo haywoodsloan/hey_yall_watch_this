@@ -25,6 +25,11 @@ export const LAYERS = 1, FORMS = 16;
 // codecs each viewer takes the full layer in and who can convert it (convert.js), and the
 // ASK_AV1 and ASK_HEVC bits of a request. Only another page offers it, never the relay.
 export const CONVERTS = 32;
+// KEYS: a source that takes a viewer's ask for a keyframe, `[WIRE, KEY_ASK, 0, 0]`, from one
+// that lost its place in the layer it is sent (direct.js's `askKey`), and passes it on up to
+// the sharer's worker, at most once a KEY_ASK_MS a layer. Only another page offers it, never the
+// relay: a source that did not offer it sends a viewer that asks to the relay.
+export const KEYS = 64, KEY_ASK = 15, KEY_ASK_MS = 1000;
 // A viewer's LAYER requests: the world layer, the full layer as sent, the full layer only in a
 // codec every browser decodes, and that with pictures it may drop. To a forwarder, whose viewers
 // get whatever layer it receives, ASK_IF with ASK_PLAIN or ASK_STEPPED names the form a viewer

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-	AutoQuality, CALM_SECONDS, LOOK_SECONDS, SETTLE_SECONDS, STRAIN_LOOKS, atFloor,
+	AutoQuality, CALM_SECONDS, LOOK_SECONDS, SETTLE_SECONDS, STRAIN_LOOKS, atFloor, higher, lower,
 } from '../../../web/js/auto-quality.js';
 import {LAST, RUNGS} from '../../../web/js/engine/ladder.js';
 
@@ -102,6 +102,31 @@ test('a share steps down to the full layer that repeats the world layer, and no 
 	}
 	assert.equal(rung, 5);
 	assert.deepEqual(lowered, [3, 4, 5]);
+});
+
+test('a 30 frames a second choice steps through 30 rungs only, down and back up', () => {
+	const ids = (list) => list.map((at) => RUNGS[at].id);
+	const path = (choice, step, from) => {
+		const went = [];
+		for (let at = from, next = step(at, choice); next !== at && next >= 0;
+			at = next, next = step(at, choice)) went.push(next);
+		return ids(went);
+	};
+	// 1440p30 never goes to 1080p60, which plans more bits and keyframes half as often.
+	assert.deepEqual(path(1, lower, 1), ['1080p30', '720p30', '540p30']);
+	assert.deepEqual(path(1, higher, 7), ['720p30', '1080p30']);
+	assert.equal(higher(3, 1), -1, 'the next up is the choice');
+	assert.deepEqual(path(3, lower, 3), ['720p30', '540p30']);
+	// A 60 choice steps through every rung, as before.
+	assert.deepEqual(path(0, lower, 0), RUNGS.slice(1).map((rung) => rung.id));
+	assert.deepEqual(path(2, higher, 5), ['720p60', '1080p30']);
+	// Under strain a 1440p30 choice says it went to 1080p30, and climbs back to the choice.
+	const auto = new AutoQuality(), feed = share(2560, 1440, 30), lowered = [];
+	auto.onLowered = (rung) => lowered.push(RUNGS[rung].id);
+	run(auto, feed, 1, SETTLE_SECONDS, 30, 0);
+	assert.equal(run(auto, feed, 1, STRAIN_LOOKS, 20, 10), 3);
+	assert.deepEqual(lowered, ['1080p30']);
+	assert.equal(run(auto, feed, 1, SETTLE_SECONDS + CALM_SECONDS + 1, 30, 0), 1);
 });
 
 test('choosing another quality starts over from that choice', () => {

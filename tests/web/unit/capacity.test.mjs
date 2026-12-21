@@ -1,6 +1,6 @@
 // One upload measure for the whole page: what a page's links send is counted together, each
 // link is left what the others do not need, and a measure is neither made on one slow viewer's
-// word nor kept for ever.
+// word, nor on one hiccup, nor kept for ever.
 
 import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
@@ -9,8 +9,8 @@ let clock = 1000;
 performance.now = () => clock;
 
 const {
-	CALM_MS, FADE, MAX_CALM_MS, NOMINAL, OVER_MS, SAFE, TOP, TRIAL_MS, fine, forget, holds, meter,
-	page, rated, shed, sureFor, uploadFor, uploadOf,
+	APART_MS, CALM_MS, CONFIRM_MS, FADE, MAX_CALM_MS, NOMINAL, OVER_MS, SAFE, TOP, TRIAL_MS, fine,
+	forget, holds, meter, page, rated, shed, sureFor, uploadFor, uploadOf,
 } = await import('../../../web/js/engine/capacity.js');
 const {
 	LEAVE, SAID, TAKES, TREE_MS, WORLD_BITS, accepting, demote, dropPeer, treeBytes,
@@ -45,6 +45,10 @@ const second = (...windows) => {
 	}
 	for (const [made] of windows) meter(made);
 };
+// The shortage lasts: CONFIRM_MS of such seconds, after which the next limited one counts.
+const lasting = (...windows) => {
+	for (let at = 0; at < CONFIRM_MS; at += TREE_MS) second(...windows);
+};
 
 afterEach(() => {
 	links.clear();
@@ -58,6 +62,8 @@ test('everything a page sends is measured as one upload', () => {
 	assert.equal(page.upload, 0, 'unmeasured while everyone keeps up');
 	assert.equal(uploadFor(share), 0);
 	// The share's viewers all fall behind: the uplink carried what both links sent together.
+	lasting([share, 3 * MBIT, true], [pass, MBIT]);
+	assert.equal(page.upload, 0, 'not while it may be a hiccup');
 	second([share, 3 * MBIT, true], [pass, MBIT]);
 	assert.equal(page.upload, 4 * MBIT);
 	// The page's own share comes first, and the stream it passes on gets what is left within
@@ -78,6 +84,7 @@ test('everything a page sends is measured as one upload', () => {
 test('a forwarder tells its source what the page has left for that stream', () => {
 	const share = link('share', 2), pass = link('watch', 1);
 	second([share, 0], [pass, 0]);
+	lasting([share, 5 * MBIT, true], [pass, 3 * MBIT]);
 	second([share, 5 * MBIT, true], [pass, 3 * MBIT]);
 	assert.equal(page.upload, 8 * MBIT);
 	// 8 Mbit/s measured, 5 of them the page's own share's: the report says 1 (1.75, what is
@@ -95,23 +102,47 @@ test('one slow viewer among others keeping up does not make the page weak', () =
 	assert.equal(page.upload, 0);
 	// Alone on the page, the same viewer is all there is to go by.
 	links.delete(share.id);
+	lasting([pass, MBIT, true]);
 	second([pass, MBIT, true]);
 	assert.equal(page.upload, 4 * MBIT * FADE, 'most of what the page sent before still counts');
 });
 
-test('an uplink that got worse is believed within seconds', () => {
+test('an uplink that got worse for good is believed within seconds of that', () => {
 	const share = link('share', 3);
 	second([share, 0]);
 	second([share, 12 * MBIT]);
+	lasting([share, 6 * MBIT, true]);
 	second([share, 6 * MBIT, true]);
 	assert.equal(page.upload, 12 * MBIT * FADE, 'not at once: it carried 12 a moment ago');
 	for (let i = 0; i < 8; i++) second([share, 6 * MBIT, true]);
 	assert.equal(page.upload, 6 * MBIT);
 });
 
+test('a hiccup is not a measure, however often it comes, but a shortage that lasts is', () => {
+	// A still desktop to two viewers: 2.75 Mbit/s planned each, 1.5 sent in all. Every few
+	// minutes the uplink stalls for a few seconds and both fall behind (Dec 21).
+	const share = link('share', 2);
+	second([share, 0]);
+	for (let hiccup = 0; hiccup < 5; hiccup++) {
+		for (let i = 0; i < 4; i++) second([share, 0.2 * MBIT, true]);
+		for (let at = 0; at < 3 * APART_MS; at += TREE_MS) second([share, 1.5 * MBIT]);
+		assert.equal(page.upload, 0, `hiccup ${hiccup}: unmeasured`);
+	}
+	assert.equal(page.held, 1.5 * MBIT, 'what was sent still counts');
+	// Hiccups closer together are one shortage, and once it has lasted the uplink is weak.
+	for (let i = 0; i < 2; i++) {
+		for (let j = 0; j < 3; j++) second([share, MBIT, true]);
+		for (let j = 0; j < 3; j++) second([share, MBIT]);
+	}
+	assert.equal(page.upload, 0, 'not before it has lasted');
+	second([share, MBIT, true]);
+	assert.equal(page.upload, 1.5 * MBIT * FADE);
+});
+
 test('a measure nothing confirms lifts, and waits longer once it proved right', () => {
 	const share = link('share', 2);
 	second([share, 0]);
+	lasting([share, 4 * MBIT, true]);
 	second([share, 4 * MBIT, true]);
 	assert.equal(page.upload, 4 * MBIT);
 	// Calm: the viewers keep up at a lower rate, and the measure stays for CALM_MS.
@@ -139,6 +170,7 @@ test('a measure nothing confirms lifts, and waits longer once it proved right', 
 test('an overloaded page lets go of one passed-on viewer at a time, never its own', () => {
 	const share = link('share', 2), one = link('watch', 2), two = link('watch', 2);
 	second([share, 0], [one, 0], [two, 0]);
+	lasting([share, 4 * MBIT, true], [one, 2 * MBIT], [two, 2 * MBIT]);
 	second([share, 4 * MBIT, true], [one, 2 * MBIT], [two, 2 * MBIT]);
 	assert.equal(page.upload, 8 * MBIT);
 	const left = () => [share, one, two].map((made) => made.peers.size);
@@ -172,6 +204,7 @@ const trial = (ago, lifted = true, count = 1) => {
 	const made = Array.from({length: count}, () => link('watch', 2));
 	const all = (bits, behind) => made.map((one) => [one, bits, behind]);
 	second(...all(0));
+	lasting(...all(4 * MBIT / count, true));
 	second(...all(4 * MBIT / count, true));
 	assert.equal(page.lifting, false);
 	if (lifted) {
@@ -277,6 +310,7 @@ test('a demoted viewer leaves the count once, not again when its channel closes'
 test('a lift stops one copy past what the uplink has proven, and never lowers a measure', () => {
 	const pass = link('watch', 1);
 	second([pass, 0]);
+	lasting([pass, 5 * MBIT, true]);
 	second([pass, 5 * MBIT, true]);
 	assert.equal(page.upload, 5 * MBIT);
 	assert.equal(page.held, 5 * MBIT);

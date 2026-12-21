@@ -260,11 +260,19 @@ browser has not yet said that it stopped.
   sharper on the same bits (27.8 dB to 24.6 at 1080p60, 26.5 to 23.5 for the 720p world layer),
   while a software encoder is asked for exactly what it was before. A High encoder that fails
   gives way to the ladder's own codecs for the rest of the share (`highBroken`). Both layers
-  have a keyframe every two seconds on every plan: at one a second, the H.264 full layer was
-  about 0.7 dB softer on a game (27.8 dB to 28.5 on the GPU) and spent a third more on a code
-  editor (2.1 Mbit/s to 1.5 on the GPU, 1.5 to 1.0 on the CPU), since an encoder holding its
-  bitrate takes a keyframe's bits back from the pictures after it. A viewer that falls behind
-  starts again at the next keyframe, so it waits up to two seconds for one. The browser's own
+  have a keyframe every two seconds' worth of pictures on every plan: at one a second, the H.264
+  full layer was about 0.7 dB softer on a game (27.8 dB to 28.5 on the GPU) and spent a third
+  more on a code editor (2.1 Mbit/s to 1.5 on the GPU, 1.5 to 1.0 on the CPU), since an encoder
+  holding its bitrate takes a keyframe's bits back from the pictures after it. A desktop's
+  capture makes a picture only when something changes (and the worker sends a still screen
+  twice a second), so there keyframes can be 10 to 30 seconds apart. A direct viewer that loses
+  its place (its source drained it, or it could not open or decode a picture) therefore asks
+  for one (`askKey`, `keyFor` in `direct.js`, to a source offering `KEYS`): a forwarder passes
+  the ask up, a converter makes one itself, and the sharer's worker makes the layer's next
+  picture one at once from the frame it holds, at most about once a second a layer and never
+  within a second of the last (`askedKey`). A one-picture loss on a 1440p desktop changing
+  twice a second froze the viewer 14 to 23 seconds before (Dec 21), 0.6 after. A viewer on
+  the relay still waits for the next keyframe the sharer makes. The browser's own
   H.264 encoder (OpenH264) has no High profile, and the GPU's ignores `bitrateMode:
   'constant'` and `latencyMode: 'quality'` to within 0.1 dB, so neither is asked. Sound is
   tapped by an AudioWorklet and encoded as Opus. Where the browser can hand a track's frames
@@ -291,7 +299,10 @@ browser has not yet said that it stopped.
   (`quality.slow`), else the connection. It steps no lower than a full layer that repeats the
   world layer, or one no larger than 1280x720 at 30 frames a second (`atFloor`): at a 1080p
   choice it stops at 720p30, since 540p60 below it would be a second encode again, and at a
-  540p60 choice it may go on to 540p30. The worker reports each plan's bits a second, and
+  540p60 choice it may go on to 540p30. A step goes to the next rung no faster than the choice
+  (`lower`, `higher`): a 30 frames a second choice steps 1440p30, 1080p30, 720p30, never to a
+  60 rung, which plans more bits than the rung above it (1080p60's 6 Mbit/s to 1440p30's 5.5)
+  and keyframes half as often on a screen captured at 30. The worker reports each plan's bits a second, and
   the upload planning (`layerBits` in `direct.js`) counts those, so a strong plan counts as
   half its rung.
 
@@ -419,7 +430,11 @@ browser has not yet said that it stopped.
   its own screen and voice, and each stream it passes on. So the upload is measured once,
   for the page, as what all its links sent together in a second when the viewers of one of
   them all fell behind (one slow viewer beside others keeping up is that viewer's own
-  trouble, and measures nothing). Each stream is then allowed what the page's other streams
+  trouble, and measures nothing). Such a second counts only once the shortage has lasted ten
+  seconds, with no gap of more than fifteen (`short`, `CONFIRM_MS`, `APART_MS`): one hiccup of
+  the uplink is not its measure, and what a still desktop's sharer was seen to send is far less
+  than its uplink carries, so such a measure had moved one viewer under another for good
+  (Dec 21). Each stream is then allowed what the page's other streams
   do not need, the page's own shares first: a forwarder tells each sharer only what it has
   left for that stream, takes no viewer it cannot carry, and when the page is over lets go
   of one passed-on viewer at a time, never one of its own. A measured uplink is only ever
@@ -563,8 +578,9 @@ browser has not yet said that it stopped.
   seen to show one.
 - **Live first.** Sloan's rule: a viewer that falls behind jumps to what is live, and
   nothing it missed is replayed. A source stops sending pictures to a viewer that is behind
-  until its channel holds under an eighth of that mark, then starts again at a keyframe
-  (the server relay does the same). On the watching page, a picture or sound arriving more
+  until its channel holds under an eighth of that mark, then starts again at a keyframe, which
+  it asks for (see Sharing; the server relay does the same, but waits for the next one). On
+  the watching page, a picture or sound arriving more
   than a quarter second after its time is what a stall held back: it is not shown or
   played and does not raise what the viewer asks the room to wait for, and a viewer left
   playing later than it needs moves up after a second, dropping the sound it had

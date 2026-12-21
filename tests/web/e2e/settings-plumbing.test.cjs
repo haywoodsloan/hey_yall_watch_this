@@ -502,7 +502,15 @@ scene('turning the bandwidth saver on mid-stream moves the viewers it had at onc
 	const cy = await visit({hash: code, init: saver(false)});
 	await join(cy.page, 'Cy');
 	assert.equal((await watches(cy.page, 'Ana', 'screen', 'forwarded')).peer, benId);
-	assert.deepEqual(await serving(ben.page, 'Ana'), [await me(cy.page)]);
+	const cyId = await me(cy.page);
+	assert.deepEqual(await serving(ben.page, 'Ana'), [cyId]);
+	// Ana has heard of Cy through Ben's report, as in a room watching a while: one she has not
+	// heard of yet she holds up to three seconds for a forwarder that may soon take it.
+	await ana.page.evaluate(async () => {
+		window.__hywtLinks = (await import('/js/engine/state.js')).links;
+	});
+	await ana.page.waitForFunction((id) => [...window.__hywtLinks.values()].some((link) =>
+		link.role === 'share' && link.known && link.known.has(id)), cyId);
 	const started = Date.now();
 	await room(ben.page, () => window.__hywtTest.room().setBandwidthSaver(true));
 	// Cy is let go and moves on, without waiting for Ana to rebalance her tree.
