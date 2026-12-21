@@ -17,7 +17,7 @@ import {
 import {planCover, strongOf} from './cover.js';
 import {route} from './joins.js';
 import {worldBits} from './ladder.js';
-import {anyDirect, ensure, open, reachable, relayed, rtc} from './peers.js';
+import {anyDirect, ensure, open, reachable, relayed, rtc, steadySince} from './peers.js';
 import {
 	ACCEPTED, ASK_FULL, ASK_IF, ASK_PLAIN, ASK_STEPPED, ASK_TAKES, ASK_WORLD, AUDIO, CONFIG,
 	CONVERTS, FORMS, FULL, KEY, KEYS, KEY_ASK, KEY_ASK_MS, LAYER, LAYERS, START, STRONG, VIDEO, WIRE,
@@ -123,6 +123,11 @@ export const SIGNALS = 64, CONNECT_MS = 10000, LINGER_MS = 3000;
 export const ADMIT_MS = 250;
 // the relay's CACHE_BYTES, VIEWER_DROP_BYTES and MAX_LAYER_REQUESTS_PER_SECOND.
 export const CACHE = 1 << 20, DROP = 1 << 19, LAYER_RATE = 8;
+// A direct viewer whose channel holds more than STUCK unsent, or that has been behind (below) for
+// SLOW_MS, is sent to the relay (`demote`). Time behind counts only while the pair's connection
+// has its route (peers.js's `steadySince`): through a network cut at either end nothing gets
+// through to anyone, the relay included, and once the route is back the backlog drains within a
+// few seconds, so a cut long enough for the browser to notice never sends anyone to the relay.
 export const STUCK = 4 << 20, SLOW_MS = 4000;
 // A direct viewer is behind once its channel holds more than BEHIND_S seconds of its layer
 // unsent (`behindBytes`), between DROP / 2 and 4 x DROP: the relay's flat DROP is two to three
@@ -372,7 +377,7 @@ export const fanout = (link, bytes, slot) => {
 			const behind = backlog > most + peer.burst;
 			if (behind) peer.behindAt = now;
 			peer.slow = behind ? peer.slow || now : 0;
-			if (peer.slow && now - peer.slow > SLOW_MS) {
+			if (peer.slow && now - Math.max(peer.slow, steadySince(peer.id)) > SLOW_MS) {
 				demote(link, peer);
 				continue;
 			}
@@ -555,8 +560,11 @@ export const takenBelow = (link) => (!link.tree || absorbs(link) ? STRONG_CODECS
 // A viewer's messages: `[WIRE, LAYER, 0, request]` (state.js's ASK_*; with ASK_IF it names a
 // form and asks for nothing; from a viewer this link offered CONVERTS, with the strong codecs it
 // takes, ASK_AV1 and ASK_HEVC, kept as `peer.takes`) and, from one this link offered KEYS, its
-// ask for a keyframe of the layer it is sent (`askKey`), together at most LAYER_RATE a second,
-// and its subtree report at most TREE_RATE a second. Anything else sends it to the relay.
+// ask for a keyframe of the layer it is sent (`askKey`), each at most LAYER_RATE a second,
+// and its subtree report at most TREE_RATE a second. Anything else sends it to the relay, and so
+// do layer requests past their rate. Reports and keyframe asks past theirs are let go: a viewer
+// sends a report every second, and after a network cut everything its channel held back arrives
+// at once (eight seconds' reports sent a viewer to the relay the moment its route came back).
 const REQUESTS = [0, 1, ASK_PLAIN, ASK_STEPPED, ASK_IF | ASK_PLAIN, ASK_IF | ASK_STEPPED];
 export const fromViewer = (link, peer, data) => {
 	if (!peer.open) return;
@@ -564,12 +572,13 @@ export const fromViewer = (link, peer, data) => {
 	const now = performance.now();
 	if (now - peer.window >= 1000) {
 		peer.window = now;
-		peer.asks = peer.reports = 0;
+		peer.asks = peer.keyAsks = peer.reports = 0;
 	}
 	if (bytes && heardBelow(link, peer, bytes)) return;
 	if (bytes && bytes.length >= 4 && bytes[0] === WIRE
 		&& (bytes[1] === TREE || bytes[1] === TREE_WIDE)) {
-		const tree = ++peer.reports <= TREE_RATE ? readTree(peer, bytes) : null;
+		if (++peer.reports > TREE_RATE) return;
+		const tree = readTree(peer, bytes);
 		if (!tree) return demote(link, peer);
 		peer.tree = heard(link, peer, tree);
 		// When each reported viewer last took more, for `soon`: a costly one never does.
@@ -579,8 +588,9 @@ export const fromViewer = (link, peer, data) => {
 		return;
 	}
 	if (bytes && bytes.length === 4 && bytes[0] === WIRE && bytes[1] === KEY_ASK
-		&& peer.caps & KEYS && !bytes[2] && !bytes[3] && ++peer.asks <= LAYER_RATE) {
-		return keyFor(link, peer.layer);
+		&& peer.caps & KEYS && !bytes[2] && !bytes[3]) {
+		if (++peer.keyAsks <= LAYER_RATE) keyFor(link, peer.layer);
+		return;
 	}
 	if (!bytes || bytes.length !== 4 || bytes[0] !== WIRE || bytes[1] !== LAYER || bytes[2] !== 0
 		|| ++peer.asks > LAYER_RATE) return demote(link, peer);
@@ -971,7 +981,7 @@ export const asked = (link, from, blind, held) => {
 		return outgoing(link, from, 'relay', {});
 	}
 	link.peers.set(from, {id: from, dc: null, open: false, demoted: false, want: 0, layer: 0,
-		waitingKey: true, skip: true, draining: false, burst: 0, slow: 0, window: 0, asks: 0, reports: 0,
+		waitingKey: true, skip: true, draining: false, burst: 0, slow: 0, window: 0, asks: 0, keyAsks: 0, reports: 0,
 		asked: 0, named: 0, tree: null, since: performance.now(), ready: 0});
 	ensure(from);
 	outgoing(link, from, 'accept', {});

@@ -29,7 +29,19 @@ const QUIET_BYTES = 3, QUIET_KEEP = 2, QUIET_EVERY = 20;
 const SWITCH_MS = 1500;
 const WORLD_RATE = 30;
 const ENDING_CODES = [1000, 1001, 4106, 4107];
-let ws = null, state = 'connecting', error = '', code = 0, viewers = 0, live = false;
+// A relay socket lost while the share runs (closed with no code the relay sends itself, 4101 to
+// 4109, nor one that ends the share: the relay stopped hearing it through a network cut) leaves
+// the share running for its direct viewers. The relay holds its channel (media_relay.py's
+// SHARE_HOLD_MS), and the page brings a new ticket for a new socket (`relink`), which takes the
+// relay's viewers over. Until then `lostAt` says since when; one that does not come within
+// RELINK_WAIT_MS fails the share as a lost socket did before. The page also relinks a share
+// whose socket may have died unseen, after its room connection was cut: a socket that sends
+// nothing (no relay viewers) never hears that the relay closed it. A new socket carries nothing
+// until the relay accepts it (`dialing`).
+const RELINK_WAIT_MS = 20000;
+const RELAY_CODES = [4101, 4109];
+let ws = null, state = 'connecting', error = '', code = 0, viewers = 0, live = false, lostAt = 0;
+let dialing = false;
 // `viewers` watch through the relay, `peers` over the page's direct channels; the relay gets
 // a body only while it has viewers, the page only while it has peers, and both every
 // configuration. `relayCounts` and `peerCounts` are each path's requests: {full, plain,
@@ -98,6 +110,19 @@ let fullLost = 0, fullSlow = 0;
 let strong = false, strongBroken = false, looking = true, lookedAt = -Infinity, lens = null;
 const sense = new ContentSense();
 const LOOK_MS = 1000, TILE = 256;
+// An encoder that fails mid-share (a GPU's that was reset) is set up again with the same plan,
+// up to BREAKS times within BREAK_MS for each of the world layer, the full layer and the sound
+// (`mendable`). More than that is an encoder that cannot do the plan: the world layer and the
+// sound then fail the share, and the full layer gives way (`giveWay`), as on a first failure
+// before.
+const BREAKS = 3, BREAK_MS = 10000;
+const breaks = [[], [], []];
+const mendable = (index) => {
+	const now = performance.now();
+	breaks[index] = breaks[index].filter((at) => now - at < BREAK_MS);
+	breaks[index].push(now);
+	return breaks[index].length <= BREAKS && state !== 'ended' && state !== 'failed';
+};
 // The ladder, the rung the page asked for (-1 before it names one), the box the capture is
 // held to, and the newest `choose` running. `source` is the size the pictures come at: a
 // track's own frames say it (null from a new track until its first), else the page does.
@@ -110,11 +135,13 @@ let trackReader = null, clockOffset = null;
 let held = null, heldAt = 0;
 const REFRESH_MS = 500;
 // When each layer's last keyframe was chosen. A direct viewer that lost its place asks for one
-// (direct.js's `keyFor`, `askedKey` here): within KEY_GAP_MS of the layer's last the ask is let
-// go, so however many ask a layer makes about one a second at most (a viewer that missed it asks
-// again), and on a moving picture, with one every two seconds anyway, few more. The keyframe is
-// made at once from the held frame unless a frame came within KEY_SOON_MS: the next is near.
-const keyAt = [-Infinity, -Infinity], KEY_GAP_MS = 1000, KEY_SOON_MS = 100;
+// (direct.js's `keyFor`, `askedKey` here): within KEY_GAP_MS of the layer's last the ask waits
+// until that much has passed (`keyDue`), unless a keyframe comes meanwhile, so however many ask a
+// layer makes about one a second at most, and on a moving picture, with one every two seconds
+// anyway, few more. The keyframe is made at once from the held frame unless a frame came within
+// KEY_SOON_MS: the next is near. (An ask let go within the gap left a viewer that came back from
+// a network cut waiting for the next ask, a second later, or the next keyframe: two seconds.)
+const keyAt = [-Infinity, -Infinity], keyDue = [0, 0], KEY_GAP_MS = 1000, KEY_SOON_MS = 100;
 const making = [0, 0], nextAt = [-Infinity, -Infinity];
 // The full layer's plan as the page reads it: the rung, the size sent, the frame rate now,
 // and whether it repeats the world layer.
@@ -131,6 +158,7 @@ const plan = () => (fullSetup && fullState !== 'broken' ? {rung: fullSetup.rung,
 	layers: fullSetup.layers || 1} : null);
 // `world` is the world layer's picture size, which the page grabs pictures at.
 const report = () => postMessage({type: 'status', state, error, code, viewers, frames,
+	lost: lostAt > 0,
 	audio: packets, bytes: sent, codec, full: fullState === 'ready' && fullViewers > 0,
 	fullFrames, fullLost, fullSlow, strongBroken, plan: plan(),
 	world: videoSetup ? {width: videoSetup.width, height: videoSetup.height} : null});
@@ -156,7 +184,8 @@ const finish = (last, reason) => {
 	}
 	report();
 };
-const backlog = () => ws.bufferedAmount + sealing;
+// What waits to go out: a lost socket holds nothing that will.
+const backlog = () => (lostAt || dialing ? 0 : ws.bufferedAmount) + sealing;
 // Seals `plain` under the current key and sends it as one chunk: every message carries the
 // FULL bit of `flags`, the first START and KEY, the last END. A configuration or a sound
 // packet is always one message. Sound and video nobody watches are not sealed at all.
@@ -178,7 +207,7 @@ const post = (kind, flags, plain) => {
 				| (offset + length >= body.length ? END : 0);
 			out.set(body.subarray(offset, offset + length), 3);
 			if (kind === CONFIG && !(flags & FULL)) worldConfig = out;
-			if (relay) {
+			if (relay && ws.readyState === 1 && !dialing && !lostAt) {
 				ws.send(out);
 				sent += out.byteLength;
 			}
@@ -199,7 +228,8 @@ const audience = (relay, relayAsks, direct, directAsks) => {
 	}
 	// The relay keeps its world cache while nobody there watches: the configuration again
 	// clears it, so its next viewer waits for a keyframe instead of old pictures.
-	if (viewers > 0 && relay === 0 && live && worldConfig && ws.readyState === 1) {
+	if (viewers > 0 && relay === 0 && live && worldConfig && ws.readyState === 1 && !dialing
+		&& !lostAt) {
 		ws.send(worldConfig);
 		sent += worldConfig.byteLength;
 	}
@@ -331,11 +361,13 @@ const worldEncoder = async (width, height) => {
 			chunk(VIDEO, key, encoded.timestamp, encoded, FULL);
 		}, () => {
 			if (gen !== worldGen) return;
-			// A High encoder that fails gives way to the ladder's own codecs at the same size.
+			// A High encoder that fails gives way to the ladder's own codecs at the same size;
+			// another is set up again while `mendable`.
 			if (made === codecs[0] && codecs[0] !== WORLD_CODECS[0] && !highBroken) {
 				highBroken = true;
 				renew();
-			} else finish('failed', 'codec');
+			} else if (mendable(0)) renew();
+			else finish('failed', 'codec');
 		});
 	made = name;
 	if (gen === worldGen && state !== 'ended' && state !== 'failed') return [encoder, name];
@@ -354,7 +386,7 @@ const setupVideo = async (width, height) => {
 	if (encoder) useWorld(encoder, name);
 	return !!encoder;
 };
-// Sets the world layer up again at its size once its High encoder failed (`highBroken`): a new
+// Sets the world layer up again at its size once its encoder failed (`highBroken`, `mendable`): a new
 // encoder whose configuration goes out before anything it encodes, and a keyframe, as `refit`
 // does for a new size. Then plans the full layer again, which may repeat this one.
 const renew = async () => {
@@ -544,6 +576,13 @@ const choose = async (from) => {
 // A rung whose encoder cannot start, or fails, gives way to the next one down. A strong plan's
 // gives way to the same rung in H.264, and stronger compression stays off for this share.
 const fallBack = () => (fullSetup ? choose(fullSetup.rung + 1) : breakFull());
+// The full layer's encoder failed while it ran: the same plan again while `mendable`, else the
+// plan gives way.
+const broke = (setup) => {
+	if (!mendable(1) || setup !== fullSetup) return giveWay(setup);
+	fullSetup = null;
+	requality(setup);
+};
 const giveWay = (setup) => {
 	// A High plan's encoder gives way to the same rung in the ladder's own codecs.
 	if (!setup.strong && !highBroken && highOf(setup.codecs[1] || '') === setup.codecs[0]) {
@@ -599,7 +638,7 @@ const setupFull = async () => {
 			const droppable = setup.layers === 2 && !key && !!svc && svc.temporalLayerId > 0;
 			chunk(VIDEO, key, encoded.timestamp, encoded, FULL | (droppable ? DROPPABLE : 0));
 		}, () => {
-			if (gen === fullGen) giveWay(setup);
+			if (gen === fullGen) broke(setup);
 		});
 	if (!live || gen !== fullGen) {
 		if (encoder) encoder.close();
@@ -637,6 +676,7 @@ const takeVideo = (bitmap, timestamp) => {
 		sinceKey = 0;
 		wantKey = false;
 		keyAt[0] = performance.now();
+		keyDue[0] = 0;
 	}
 	encode(video, bitmap, timestamp, key);
 };
@@ -662,6 +702,7 @@ const takeFull = (bitmap, timestamp) => {
 		fullSinceKey = 0;
 		fullWantKey = false;
 		keyAt[1] = performance.now();
+		keyDue[1] = 0;
 	}
 	encode(fullEncoder, bitmap, timestamp, key);
 };
@@ -695,6 +736,13 @@ const keep = (frame) => {
 // Each layer's picture again from the held frame, stamped now, while someone watches.
 const refresh = () => {
 	const now = performance.now();
+	for (const layer of [0, 1]) {
+		if (!keyDue[layer] || now < keyDue[layer]) continue;
+		keyDue[layer] = 0;
+		if (layer) fullWantKey = true;
+		else wantKey = true;
+		if (now - heldAt >= KEY_SOON_MS) heldAt = -Infinity;
+	}
 	if (!held || !live || !videoSetup || clockOffset === null || unwatched()
 		|| now - heldAt < REFRESH_MS) return;
 	heldAt = now;
@@ -707,7 +755,10 @@ const refresh = () => {
 // repeats the world layer takes its keyframes from it.
 const askedKey = (full) => {
 	const now = performance.now(), layer = full && fullSetup && !fullSetup.alias ? 1 : 0;
-	if (now - keyAt[layer] < KEY_GAP_MS) return;
+	if (now - keyAt[layer] < KEY_GAP_MS) {
+		keyDue[layer] = keyAt[layer] + KEY_GAP_MS;
+		return;
+	}
 	if (layer) fullWantKey = true;
 	else wantKey = true;
 	if (now - heldAt < KEY_SOON_MS) return;
@@ -800,38 +851,57 @@ const setupAudio = async (sampleRate) => {
 		bitrate: audioSetup.bitrate || 160000};
 	try {
 		if (!(await AudioEncoder.isConfigSupported(config)).supported) return false;
-		audio = new AudioEncoder({
+		const made = new AudioEncoder({
 			output: (encoded) => {
 				if (encoded.byteLength > QUIET_BYTES) quiet = 0;
 				else if (++quiet > QUIET_KEEP && (quiet - QUIET_KEEP) % QUIET_EVERY) return;
 				packets++;
 				chunk(AUDIO, false, encoded.timestamp, encoded, 0);
 			},
-			error: () => finish('failed', 'codec'),
+			// The sound's encoder set up again while `mendable`; its packets need no keyframe.
+			error: () => {
+				if (audio !== made) return;
+				audio = null;
+				if (!mendable(2)) return finish('failed', 'codec');
+				setupAudio(sampleRate).then((ok) => { if (!ok) finish('failed', 'codec'); });
+			},
 		});
-		audio.configure(config);
+		audio = made;
+		made.configure(config);
 		return true;
 	} catch (e) {
 		return false;
 	}
 };
 const connect = (url, ticket) => {
-	ws = new WebSocket(url);
-	ws.binaryType = 'arraybuffer';
-	ws.onopen = () => ws.send(ticket);
 	// The counters move with every chunk; the page reads them a few times a second.
 	timer = setInterval(() => {
 		refresh();
 		lookAt();
+		if (lostAt && performance.now() - lostAt > RELINK_WAIT_MS) finish('failed', 'closed');
 		report();
 	}, 250);
-	ws.onmessage = (event) => {
-		if (!(event.data instanceof ArrayBuffer)) return;
+	dial(url, ticket);
+};
+// Opens the relay socket with `ticket`: the share's first, or a new one for a lost socket.
+const dial = (url, ticket) => {
+	const socket = new WebSocket(url);
+	ws = socket;
+	socket.binaryType = 'arraybuffer';
+	socket.onopen = () => socket.send(ticket);
+	socket.onmessage = (event) => {
+		if (ws !== socket || !(event.data instanceof ArrayBuffer)) return;
 		const bytes = new Uint8Array(event.data);
 		if (bytes.length < 3 || bytes[0] !== WIRE) return;
 		if (bytes[1] === ACCEPTED && !accepted && state === 'connecting') {
 			accepted = true;
 			begin();
+		} else if (bytes[1] === ACCEPTED && dialing && live) {
+			// The relay's viewers wait for each layer's configuration and a keyframe.
+			lostAt = 0;
+			dialing = false;
+			resend();
+			wantKey = fullWantKey = true;
 		} else if (bytes[1] === VIEWERS && bytes.length >= 5) {
 			// The viewers, then those asking for the full layer, in a plain codec, and stepped;
 			// a count the relay does not send is 0.
@@ -841,9 +911,22 @@ const connect = (url, ticket) => {
 		}
 		report();
 	};
-	ws.onclose = (event) => {
+	socket.onclose = (event) => {
+		if (ws !== socket) return;
 		code = event.code;
-		if (accepted) finish(ENDING_CODES.includes(event.code) ? 'ended' : 'failed', 'closed');
+		// A new socket that did not take: the page asks for another ticket while it may.
+		if (dialing || lostAt) {
+			dialing = false;
+			lostAt = lostAt || performance.now();
+			return report();
+		}
+		const relays = code >= RELAY_CODES[0] && code <= RELAY_CODES[1];
+		if (accepted && live && !ENDING_CODES.includes(code) && !relays) {
+			lostAt = performance.now();
+			audience(0, {full: 0, plain: 0, stepped: 0}, peers, peerCounts);
+			return report();
+		}
+		if (accepted) finish(ENDING_CODES.includes(code) ? 'ended' : 'failed', 'closed');
 		else finish('failed', 'rejected');
 	};
 };
@@ -896,7 +979,7 @@ onmessage = async (event) => {
 	} else if (message.type === 'port') {
 		port = message.port;
 		port.onmessage = (block) => {
-			if (!live || !audioSetup || audio.state !== 'configured') return;
+			if (!live || !audioSetup || !audio || audio.state !== 'configured') return;
 			const left = block.data.left, right = block.data.right, rate = audioSetup.sampleRate;
 			const planes = new Float32Array(left.length * 2);
 			planes.set(left, 0);
@@ -911,6 +994,11 @@ onmessage = async (event) => {
 		rekey(message.list, message.current);
 	} else if (message.type === 'key') {
 		askedKey(!!message.full);
+	} else if (message.type === 'relink') {
+		// The socket it replaces, if it still lives, is closed by the relay (`_replace_older`).
+		if (!live || typeof message.ticket !== 'string') return;
+		dialing = true;
+		dial(message.url, message.ticket);
 	} else if (message.type === 'direct') {
 		audience(viewers, relayCounts, message.viewers | 0, {full: message.full | 0,
 			plain: message.plain | 0, stepped: message.stepped | 0});

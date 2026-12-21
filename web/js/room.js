@@ -154,6 +154,13 @@ export class Room {
 			// in the room (engine/cover.js's SPARE_MS). `away` is the server's word for a member
 			// whose connection it holds open for a while, not a hidden page.
 			here: () => this.others().filter((member) => !member.away).map((member) => member.id),
+			// Whether the room's connection is up: what the streams send meanwhile goes nowhere.
+			// Nor does what is sent to a member the server holds away (its connection dropped).
+			online: () => this.net.connected,
+			away: (id) => {
+				const member = this.members.get(id);
+				return !!member && !!member.away;
+			},
 			requestTicket: (sharer, kind, role) =>
 				this.net.send({type: 'media_ticket', sharer, kind, role}),
 			signal: (sharer, kind, to, signal, payload) =>

@@ -190,6 +190,14 @@ the next chunk, without its configuration, and joins one that turns plain at its
 keyframe. Neither flag is in a body's additional data, so a page that knows neither still
 opens every body ([Stronger compression](#stronger-compression)).
 
+A sharer's socket that is lost rather than closed by its page (no close code, as when the
+server's pings go unanswered through a network cut, or one other than 1000 and 1001) leaves
+its channel held for `SHARE_HOLD_MS` (15 seconds, `MEDIA_HOLD_MS`): its viewers stay, waiting,
+and the stream stays shared, so its direct viewers lose nothing either. The sharer's page
+opens a new socket with a new ticket, which takes the audience over as a newer socket always
+does; with none in time, or when the member or room goes, the stream ends as a close would
+have ([Cuts and breaks](#the-engine-webjsengine)).
+
 ## The page (`web/js`)
 
 Plain ES modules, loaded as they are. A strict CSP (`script-src 'self' 'wasm-unsafe-eval'`,
@@ -293,8 +301,9 @@ browser has not yet said that it stopped.
   its place (its source drained it, or it could not open or decode a picture) therefore asks
   for one (`askKey`, `keyFor` in `direct.js`, to a source offering `KEYS`): a forwarder passes
   the ask up, a converter makes one itself, and the sharer's worker makes the layer's next
-  picture one at once from the frame it holds, at most about once a second a layer and never
-  within a second of the last (`askedKey`). A one-picture loss on a 1440p desktop changing
+  picture one at once from the frame it holds, at most about once a second a layer: an ask
+  within a second of the last keyframe makes the first picture after that second one
+  (`askedKey`, `keyDue`). A one-picture loss on a 1440p desktop changing
   twice a second froze the viewer 14 to 23 seconds before (Dec 21), 0.6 after. A viewer on
   the relay still waits for the next keyframe the sharer makes. The browser's own
   H.264 encoder (OpenH264) has no High profile, and the GPU's ignores `bitrateMode:
@@ -415,8 +424,9 @@ browser has not yet said that it stopped.
   it to. A pair whose connection does not form in seven seconds is not tried again for 15
   seconds, doubling up to a minute, so every stream between them goes another way at
   once instead of each finding out for itself. A connection nothing has used for 30
-  seconds is closed, and one that loses its route has three seconds to find it again before
-  it is closed and made anew: left alone, a browser takes half a minute to call it failed.
+  seconds is closed, and one that loses its route has three seconds (`LOST_MS`) to find it
+  again before it is closed and made anew: left alone, a browser takes half a minute to call
+  it failed.
   Every ten seconds a connection reads its own statistics for whether it runs through a
   TURN server (`relayed`).
 - **Direct links** (`direct.js`, `joins.js`, `capacity.js`). A viewer asks the sharer for
@@ -610,6 +620,45 @@ browser has not yet said that it stopped.
   playing later than it needs moves up after a second, dropping the sound it had
   scheduled (`sync.js`, `watch.js`). Only when everything keeps arriving that late (a
   second of sound, three of pictures) is it a slower path, which the viewer then plays.
+- **Cuts and breaks.** A short network cut or a broken coder costs a picture's pause, not the
+  route (measured with each person's traffic dropped for 3 to 15 seconds, Dec 21; the kit is
+  in the project's files, `interrupts/`). What each side does:
+  - *A decoder or encoder that fails* is made again in place, up to `BREAKS` (3) times within
+    `BREAK_MS` (ten seconds): a watch's decoder (`mend` and `pictureDecoder` in `watch.js`)
+    asks its source for a keyframe and keeps its link, and the share's encoders (`mendable` in
+    `encoder.worker.js`) start again, the full layer through a new plan (`broke`). Past that
+    the watch or share fails as before (to the relay, or `FAILED_RETRY`). Before, one decoder
+    error sent a direct viewer to the relay for ten seconds.
+  - *A keyframe ask that comes within a second of the layer's last keyframe* is kept until the
+    second is up (`keyDue` in `encoder.worker.js`) rather than let go, so a viewer back from a
+    cut that lost its place again just after one does not wait for the next natural keyframe.
+  - *A cut on a direct link.* The pair waits for its route (`LOST_MS`, above), and the source
+    keeps the viewer: behind is not slow while the pair has no route, and counts towards
+    `SLOW_MS` only from when it has one again (`steadySince` in `peers.js`). What a viewer
+    sent during the cut arrives at once when it ends: reports, keyframe asks and pings past
+    their rate are let go (`fromViewer` in `direct.js`, `heardBelow` in `timing.js`), where
+    before the burst counted as misbehaving and sent the viewer to the relay; a malformed one,
+    or a layer ask past its rate, still does.
+  - *The room connection lost.* Nothing new starts while the page is offline (`online` in
+    `streams.js`). A watch asked for while the room or its source was down whose ask was never
+    answered (`answered` in the link's stats) is asked again as soon as both are back
+    (`downAt`, `reaches`), not after the eight seconds of the fallback: the room server never
+    passed the ask on. A sharer's relay socket goes down with its room connection, since the
+    server's pings go unanswered: the relay holds its channel for `SHARE_HOLD_MS` (15 s,
+    above), the worker stops sending to it and says so (`lost`), and once the room is back the
+    page asks for a share ticket (at most every `RELINK_MS`, two seconds) and hands it to the
+    worker (`relink` in `share.js`), whose new socket takes the audience over and sends both
+    layers' configurations and keyframes. It does so after any cut of the room connection
+    (`cut`), since a socket the server closed meanwhile can still look open to the page. A
+    worker whose relay stays lost for 20 seconds (`RELINK_WAIT_MS` in `encoder.worker.js`)
+    ends the share as before. A sharer offline 15 seconds was back for both its viewers 1.8 seconds
+    after its network returned, with the same links; before, 8.1 seconds, through a share
+    started again.
+  - *What is left.* A data channel sends its lost messages again after a wait that doubles
+    from 0.4 s up to 3 s (Chromium's SCTP), so a link that kept its connection through a cut
+    carries pictures again anywhere from at once to about 3 s after the network is back (3.1 s
+    after a 3 s cut, 1.4 s after an 8 s one), and nothing a page can set changes that. A
+    viewer on the relay still waits for the sharer's next keyframe.
 - **Voices** are small, so a microphone skips the tree: its sharer sends it straight to
   every listener, with a shorter playback delay.
 - **Fallback.** A viewer that cannot get the stream from the sharer or a forwarder within
@@ -1966,7 +2015,7 @@ project, so not linked here). None of the game's UI came across.
 ## Testing
 
 - `server/tests` drive rooms, chat and cards (passed on, held for a resume, and counted),
-  the relay, the limits and the real listener (227 tests with `infra/tests`), and
+  the relay, the limits and the real listener (246 tests with `infra/tests`), and
   `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's, or the two would not take the
   same names (`tests/names.json`, which the page's unit tests read too). `test_privacy.py`
@@ -2061,6 +2110,17 @@ project, so not linked here). None of the game's UI came across.
   when the page is shown, and given back on leaving, with the clock stopped until the next
   room. Whether a system then really stays awake, and sleeps again afterwards, is only ever
   seen on a real computer.
+  `interrupts.test.mjs` plays [cuts and breaks](#the-engine-webjsengine) at the source and
+  the watch: a cut's burst of reports, keyframe asks and pings let go (a malformed report
+  still not), a viewer behind through a cut kept until `SLOW_MS` after its route is back, a
+  decoder made again in place with a keyframe ask and given up past `BREAKS`; and
+  `interrupts.test.cjs`, with its own server, plays them in real pages: a decoder failing
+  (the same direct watch), an encoder failing twice (the same share, still watched), a
+  sharer's relay socket lost (the share, its direct viewer and its relay viewer all kept,
+  the new socket taking the relay viewer over), and a watch asked for while the room is down
+  (direct within five seconds of the room coming back, never the relay). Real outages, with
+  a person's traffic dropped in the network, are only played by the kit in the project's
+  files (`interrupts/`), which needs root.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual

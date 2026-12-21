@@ -43,6 +43,13 @@ VIEWER_DROP_BYTES behind skips video chunks until it is down to VIEWER_LIVE_PART
 keyframe comes, so it picks the stream up live rather than staying behind; audio is never
 skipped, and a viewer that cannot take it is closed.
 
+A sharer's socket that is lost, rather than closed by its page (with no close code, as when
+the server's pings go unanswered through a network cut, or with one that is not a goodbye),
+leaves its channel held for SHARE_HOLD_MS: its viewers stay, waiting, and the stream stays
+shared, so the members watching it directly lose nothing either. The sharer's page opens a new
+socket with a new ticket, which takes the audience over as a newer socket always does; one
+that does not come in time ends the stream as a close would have.
+
 Relayed bytes are the one cost of hosting that grows with use, so every byte sent to a viewer
 is counted against the relay allowance of the visitor its socket came from (``limits.py``). A
 viewer whose allowance is used up is closed with CLOSE_CAPACITY and gets no ticket until some
@@ -97,6 +104,12 @@ VIEWER_DROP_BYTES: int = 512 << 10
 VIEWER_LIVE_PART: int = 8
 # A relay socket's unsent bytes and messages; a send past either closes it.
 SOCKET_BUFFER_BYTES: int = 2 << 20
+# How long a lost sharer's channel waits for its next socket: as long as the rooms hold a
+# dropped member's relayed media.
+SHARE_HOLD_MS: int = protocol.MEDIA_HOLD_MS
+# Close codes a page closes its share with when it means to stop: anything else, or no code at
+# all, is a socket lost.
+GOODBYES: tuple[int, ...] = (1000, 1001)
 MAX_QUEUED_FRAMES: int = 4096
 MAX_PACKETS_PER_SOCKET_PER_STEP: int = 64
 # A 1440p60 share (MediaQuality's top rung) uploads about 11.5 Mbit/s: its full layer's 9.4,
@@ -147,6 +160,10 @@ class RelaySocket(Protocol):
         ...
 
     def close(self, code: int = 1000) -> None: ...
+
+    def close_code(self) -> int | None:
+        """The code the client closed with; None while open or where it sent none."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -203,8 +220,11 @@ def _layers() -> list[_Layer]:
 
 @dataclass
 class _Channel:
+    # The sharer's client, or 0 while its lost socket is held for (`held`, since `lost_ms`).
     sharer: int
     viewers: list[int] = field(default_factory=list)
+    held: Ticket | None = None
+    lost_ms: int = 0
     # By layer; only the world layer's cache holds audio.
     layers: list[_Layer] = field(default_factory=_layers)
     in_chunk: bool = False  # Between a video chunk's first and last message.
@@ -317,6 +337,9 @@ class MediaRelay:
         for client_id, client in list(self._clients.items()):
             if client.ticket is not None and matches(client.ticket):
                 self._close(client_id, CLOSE_GONE)
+        for key, channel in list(self._channels.items()):
+            if channel.held is not None and matches(channel.held):
+                self._end(key, channel)
 
     def _expire_tickets(self) -> None:
         now_ms = self.clock()
@@ -344,13 +367,17 @@ class MediaRelay:
     def process(self) -> None:
         self._expire_tickets()
         now_ms = self.clock()
+        for key, channel in list(self._channels.items()):
+            if channel.held is not None and now_ms - channel.lost_ms >= SHARE_HOLD_MS:
+                self._end(key, channel)
         for client_id in list(self._clients):
             client = self._clients.get(client_id)
             if client is None:
                 continue
             client.socket.poll()
             if client.socket.ready_state() != STATE_OPEN:
-                self._close(client_id, CLOSE_STOPPING)
+                if not self._hold(client_id):
+                    self._close(client_id, CLOSE_STOPPING)
                 continue
             if client.ticket is None and now_ms - client.started_ms >= REDEEM_TIMEOUT_MS:
                 self._close(client_id, CLOSE_TICKET)
@@ -415,6 +442,7 @@ class MediaRelay:
 
     def _restart(self, channel: _Channel, sharer_id: int) -> None:
         channel.sharer = sharer_id
+        channel.held = None
         channel.layers = _layers()
         channel.in_chunk = False
         for viewer_id in channel.viewers:
@@ -671,6 +699,31 @@ class MediaRelay:
             return False
         return True
 
+    def _hold(self, client_id: int) -> bool:
+        """Holds the channel of a sharer whose socket was lost rather than closed by its page,
+        for its next socket (SHARE_HOLD_MS); False for any other socket that closed."""
+        client = self._clients[client_id]
+        ticket = client.ticket
+        if ticket is None or ticket.role != "share" or client.socket.close_code() in GOODBYES:
+            return False
+        channel = self._channels.get(ticket.stream)
+        if channel is None or channel.sharer != client_id:
+            return False
+        del self._clients[client_id]
+        # Its viewers wait for the next socket's configuration and keyframe, and a viewer that
+        # comes meanwhile is not caught up with pictures from before the cut.
+        self._restart(channel, 0)
+        channel.held = ticket
+        channel.lost_ms = self.clock()
+        return True
+
+    def _end(self, key: tuple[str, int, str], channel: _Channel) -> None:
+        """Ends a stream: its viewers are closed and the rooms told."""
+        del self._channels[key]
+        for viewer_id in list(channel.viewers):
+            self._close(viewer_id, CLOSE_ENDED)
+        self.on_sharer(key[0], key[1], key[2], False)
+
     def _close(self, client_id: int, code: int) -> None:
         client = self._clients.pop(client_id, None)
         if client is None:
@@ -684,10 +737,7 @@ class MediaRelay:
         if channel is None:
             return
         if channel.sharer == client_id:
-            del self._channels[key]
-            for viewer_id in list(channel.viewers):
-                self._close(viewer_id, CLOSE_ENDED)
-            self.on_sharer(ticket.room, ticket.sharer, ticket.kind, False)
+            self._end(key, channel)
         elif client_id in channel.viewers:
             channel.viewers.remove(client_id)
             self._notify_viewers(channel)

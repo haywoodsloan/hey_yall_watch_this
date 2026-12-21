@@ -23,6 +23,11 @@ import {syncPicture, syncSlot} from './timing.js';
 // that stays that late for SYNC_GIVE_UP seconds, or pictures for STALE_MS, are a slower path
 // instead, and play.
 export const STALE_MS = 3000;
+// A decoder that fails mid-stream (a GPU's that was reset, one fed a damaged picture) is set up
+// again in place, starting at the next keyframe, which the watch asks for: up to BREAKS times
+// within BREAK_MS. More than that is a decoder that cannot do the stream, and the watch fails
+// as before, so that its route is tried again.
+export const BREAKS = 3, BREAK_MS = 10000;
 // A watch takes the full layer in one of four forms, the best its computer manages: 1, as sent
 // (AV1 or HEVC on a strong plan); 2, in H.264 (ASK_PLAIN); 3, in H.264 skipping every DROPPABLE
 // picture, half the frame rate (ASK_STEPPED); 0, not at all, the world layer for a rest.
@@ -639,11 +644,30 @@ export const soundDecoder = (link, setup) => {
 			const sent = stamps.shift();
 			return link.audioDecoder === decoder ? play(link, data, sent) : data.close();
 		},
-		error: () => fail(link, 'codec'),
+		error: () => {
+			if (link.audioDecoder !== decoder) return;
+			link.audioDecoder = null;
+			if (!mend(link)) return fail(link, 'codec');
+			try {
+				soundDecoder(link, setup);
+			} catch (e) {
+				fail(link, 'codec');
+			}
+		},
 	});
 	decoder.configure(setup);
 	link.audioDecoder = decoder;
 	link.audioStamps = stamps;
+};
+// Whether a decoder of `link` that failed may be set up again (`BREAKS`), counting this one.
+export const mend = (link, now = performance.now()) => {
+	if (links.get(link.id) !== link || (link.state !== 'live' && link.state !== 'connecting')) {
+		return false;
+	}
+	const breaks = (link.breaks || []).filter((at) => now - at < BREAK_MS);
+	breaks.push(now);
+	link.breaks = breaks;
+	return breaks.length <= BREAKS;
 };
 export const soundIn = (link, stamp, data) => {
 	const decoder = link.audioDecoder;
@@ -772,25 +796,7 @@ export const reconfigure = (link, config, layer, setup) => {
 	link.fullSetup = setup && layer === 1 ? setup : null;
 	if (setup) {
 		link.codec = setup.codec.split('.')[0];
-		const decoder = new VideoDecoder({
-			output: (frame) => {
-				if (links.get(link.id) !== link || link.videoDecoder !== decoder) return frame.close();
-				// A conversion takes the picture too until its own decoder has begun (convert.js).
-				if (link.layer === 1 && link.conv && !convertOwn(link)) convertFrame(link, frame);
-				if (link.videoOff) return frame.close();
-				link.queue.push(frame);
-				while (link.queue.length > (link.layer ? FULL_QUEUE : QUEUE)) {
-					link.queue.shift().close();
-				}
-			},
-			error: () => fail(link, 'codec'),
-		});
-		try {
-			decoder.configure(setup);
-			link.videoDecoder = decoder;
-		} catch (e) {
-			link.error = 'codec';
-		}
+		pictureDecoder(link, setup);
 	}
 	if (!link.audioDecoder && config.audio && config.audio.codec === 'opus') {
 		try {
@@ -799,6 +805,37 @@ export const reconfigure = (link, config, layer, setup) => {
 		} catch (e) {
 			link.error = 'codec';
 		}
+	}
+};
+// The layer's picture decoder, configured with `setup`. One that fails is set up again with
+// the same configuration while `mend` allows: it starts at a keyframe, which the watch asks its
+// source for (direct.js's `askKey`), and the pictures it held are dropped.
+export const pictureDecoder = (link, setup) => {
+	const decoder = new VideoDecoder({
+		output: (frame) => {
+			if (links.get(link.id) !== link || link.videoDecoder !== decoder) return frame.close();
+			// A conversion takes the picture too until its own decoder has begun (convert.js).
+			if (link.layer === 1 && link.conv && !convertOwn(link)) convertFrame(link, frame);
+			if (link.videoOff) return frame.close();
+			link.queue.push(frame);
+			while (link.queue.length > (link.layer ? FULL_QUEUE : QUEUE)) {
+				link.queue.shift().close();
+			}
+		},
+		error: () => {
+			if (link.videoDecoder !== decoder) return;
+			closeVideo(link);
+			if (!mend(link)) return fail(link, 'codec');
+			pictureDecoder(link, setup);
+			if (link.videoDecoder) askKey(link);
+			else fail(link, 'codec');
+		},
+	});
+	try {
+		decoder.configure(setup);
+		link.videoDecoder = decoder;
+	} catch (e) {
+		link.error = 'codec';
 	}
 };
 // An opened body: a configuration, or a sound packet or video chunk after its f64 LE stamp.

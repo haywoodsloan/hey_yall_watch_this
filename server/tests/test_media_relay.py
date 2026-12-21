@@ -602,6 +602,76 @@ class LifecycleTest(RelayCase):
         self.share(delta(), config(b"c2"), key(b"k2"), sock=again)
         self.assertEqual(viewer.sent[-2:], [config(b"c2"), key(b"k2")])
 
+    def test_a_lost_sharer_socket_holds_its_channel_for_the_next_one(self) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        self.share(config(), key(), audio(), sock=sharer)
+        # The server's pings went unanswered: the socket closed with no code from the page.
+        sharer.client_close_code = None
+        sharer.state = 3
+        self.relay.process()
+        self.assertIsNone(viewer.sent_close_code)
+        self.assertEqual(self.relay.streams(ROOM), [(1, "screen")])
+        self.assertEqual(self.changes, [(ROOM, 1, "screen", True)])
+        # A viewer that comes meanwhile gets nothing from before the cut.
+        late = self.open(3, "watch")
+        self.assertEqual(late.sent, [ACCEPTED])
+        self.clock.now_ms += media_relay.SHARE_HOLD_MS - 1
+        self.relay.process()
+        again = self.open(1, "share")
+        self.assertEqual(again.sent, [ACCEPTED, viewers(2)])
+        self.share(config(b"c2"), key(b"k2"), sock=again)
+        self.assertEqual(viewer.sent[-2:], [config(b"c2"), key(b"k2")])
+        self.assertEqual(late.sent[-2:], [config(b"c2"), key(b"k2")])
+        self.assertEqual(self.changes, [(ROOM, 1, "screen", True)])
+
+    def test_a_held_channel_ends_when_no_socket_comes_in_time(self) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        sharer.client_close_code = 4000
+        sharer.state = 3
+        self.relay.process()
+        self.clock.now_ms += media_relay.SHARE_HOLD_MS
+        self.relay.process()
+        self.assertEqual(viewer.sent_close_code, CLOSE_ENDED)
+        self.assertEqual(self.changes[-1], (ROOM, 1, "screen", False))
+        self.assertEqual(self.relay.streams(ROOM), [])
+        # Too late: a new socket starts a new stream.
+        self.open(1, "share")
+        self.assertEqual(self.changes[-1], (ROOM, 1, "screen", True))
+
+    def test_a_held_channel_ends_with_its_member_or_room(self) -> None:
+        # Leaving ends the stream for its viewers; a room closing closes everyone in it.
+        cases = [
+            (lambda: self.relay.drop_member(ROOM, 1), CLOSE_ENDED),
+            (lambda: self.relay.close_room(ROOM), CLOSE_GONE),
+        ]
+        for drop, code in cases:
+            self.changes.clear()
+            sharer = self.open(1, "share")
+            viewer = self.open(2, "watch")
+            sharer.client_close_code = None
+            sharer.state = 3
+            self.relay.process()
+            drop()
+            self.assertEqual(viewer.sent_close_code, code)
+            self.assertEqual(self.changes[-1], (ROOM, 1, "screen", False))
+            self.assertEqual(self.relay.streams(ROOM), [])
+
+    def test_a_viewer_of_a_held_channel_comes_and_goes_quietly(self) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        sharer.client_close_code = None
+        sharer.state = 3
+        self.relay.process()
+        viewer.inbox.append(layer(LAYER_FULL))
+        self.relay.process()
+        viewer.state = 3
+        self.relay.process()
+        self.assertEqual(self.relay.streams(ROOM), [(1, "screen")])
+        again = self.open(1, "share")
+        self.assertEqual(again.sent, [ACCEPTED, viewers(0)])
+
     def test_a_member_watches_many_streams_with_one_socket_each(self) -> None:
         self.open(1, "share")
         self.open(3, "share")

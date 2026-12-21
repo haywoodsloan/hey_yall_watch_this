@@ -17,7 +17,7 @@ import {
 import * as peers from './peers.js';
 import {DEFAULT, RUNGS, highOf, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
-import {clock, mute, regrab, requalify, share, stopShare, strengthen} from './share.js';
+import {clock, mute, regrab, relink, requalify, share, stopShare, strengthen} from './share.js';
 import {CONFIG, drop, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
 import {
@@ -119,7 +119,9 @@ const placesCheck = async () => {
 // `error` says why), `frames` the pictures sent or shown, `audio` the sound packets sent or
 // played, `viewers` everyone a share reaches, `direct` those it serves itself, `orphan`
 // why a direct watch lost its source, `sync` the shared delay or clock error in ms (-1 on its
-// own lead), `quality` the full layer's plan.
+// own lead), `quality` the full layer's plan, `answered` whether a direct watch's source answered
+// its ask, and `lost` whether a share's relay socket was lost and waits for a new ticket
+// (`relink`).
 // Everyone a share reaches peer to peer: its direct viewers, and the viewers each one reports
 // forwarding to (a report lists the viewer itself first).
 const reach = (link) => serving(link).reduce(
@@ -145,6 +147,8 @@ const stats = (link) => {
 		fullFrames: link.fullFrames,
 		unopened: link.unopened,
 		orphan: link.orphan || '',
+		answered: !!link.answered,
+		lost: !!link.lost,
 		sync: syncStatus(link),
 		quality: qualityStatus(link),
 	};
@@ -154,6 +158,11 @@ export const engine = {
 	supported,
 	rtc,
 	share,
+	// A new ticket for a share whose relay socket was lost.
+	relink(id, url, ticket) {
+		const link = links.get(id);
+		if (link && link.role === 'share') relink(link, url, ticket);
+	},
 	watch,
 	direct,
 	reattach,

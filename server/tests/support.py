@@ -30,6 +30,8 @@ class FakeSocket:
         # The close code this side closed with, and bytes sent but not yet on the network.
         self.sent_close_code: int | None = None
         self.pending = 0
+        # The code the client closes with once `state` says closed: None for a socket lost.
+        self.client_close_code: int | None = 1000
 
     def poll(self) -> None:
         pass
@@ -59,6 +61,9 @@ class FakeSocket:
 
     def pending_bytes(self) -> int:
         return self.pending
+
+    def close_code(self) -> int | None:
+        return self.client_close_code if self.state != STATE_OPEN else None
 
     def messages(self) -> list[dict[str, Any]]:
         return [protocol.decode(data) for data in self.sent]

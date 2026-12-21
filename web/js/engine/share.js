@@ -121,6 +121,13 @@ export const regrab = (link) => {
 	}
 };
 
+// Gives a share a new ticket for a new relay socket: its own was lost (its stats' `lost`), or
+// may have died unseen in a network cut.
+export const relink = (link, url, ticket) => {
+	if (link.worker && link.state === 'live') {
+		link.worker.postMessage({type: 'relink', url, ticket});
+	}
+};
 // Shares `item` ({kind, el, source, stream, box} from capture.js): a screen's picture and
 // sound, or with `options.voice` a microphone. `options.ladder` is the full layer's ladder, and
 // `options.strong` whether it starts with stronger compression.
@@ -154,7 +161,7 @@ export const share = (item, url, ticket, options) => {
 		if (data.type !== 'status') return;
 		const settled = link.state === 'failed' || link.state === 'ended';
 		for (const name of ['state', 'error', 'code', 'viewers', 'frames', 'audio', 'bytes',
-			'codec', 'fullFrames', 'fullLost', 'fullSlow', 'strongBroken']) {
+			'codec', 'fullFrames', 'fullLost', 'fullSlow', 'strongBroken', 'lost']) {
 			if (!settled || (name !== 'state' && name !== 'error')) link[name] = data[name];
 		}
 		link.layer = data.full ? 1 : 0;

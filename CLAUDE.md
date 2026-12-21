@@ -116,10 +116,21 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
 - **Keyframe asks.** A direct viewer that lost its place asks its source for a keyframe
   (`askKey`, `KEY_ASK`), and only a source whose ACCEPTED offered `KEYS`: a source sends a
   viewer that says anything it does not know to the relay, so an older page is never asked.
-  Every hop asks at most once a `KEY_ASK_MS` a layer (`keyFor`), and the sharer's worker lets
-  an ask go within a second of the layer's last keyframe (`askedKey`), so a viewer that keeps
-  failing cannot make every picture a keyframe. A still desktop makes a picture only on a
-  change, so without the ask a viewer waited up to half a minute (Dec 21).
+  Every hop asks at most once a `KEY_ASK_MS` a layer (`keyFor`), and the sharer's worker holds
+  an ask within a second of the layer's last keyframe until the second is up (`askedKey`,
+  `keyDue`), so a viewer that keeps failing cannot make every picture a keyframe. A still
+  desktop makes a picture only on a change, so without the ask a viewer waited up to half a
+  minute (Dec 21).
+- **Cuts.** A network cut ends in a burst: everything a viewer sent meanwhile arrives at once.
+  So a source lets reports, keyframe asks and pings past their rate go rather than sending the
+  viewer to the relay (`fromViewer`, `heardBelow`), and behind counts towards `SLOW_MS` only
+  from when the pair has its route again (`steadySince` in `peers.js`). A sharer's relay socket
+  lost without a goodbye (1000 or 1001) is held by the relay for `SHARE_HOLD_MS` for the page's
+  next ticket (`relink`): a page that stops a share on purpose must close with one of those, or
+  its viewers wait 15 seconds for nothing. A decoder or encoder error makes it again in place
+  (`BREAKS` within `BREAK_MS`, both in `watch.js` and the worker) before the watch or share
+  fails. Play a change here through `interrupts.test.cjs`; real outages only through the kit
+  in the project's files (`interrupts/`).
 - **Decoder queues.** A long `decodeQueueSize` is not a slow decoder while the page holds
   decoded pictures (`HELD_FREE` in `watch.js`): a GPU's decoder lends out a few pictures and
   stops until the page closes one, and the page keeps them for the room's delay. Every

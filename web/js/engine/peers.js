@@ -175,6 +175,7 @@ const make = (id, call) => {
 		if (pc.connectionState === 'connected') {
 			pair.state = 'open';
 			pair.lostAt = 0;
+			pair.foundAt = performance.now();
 			blocked.delete(id);
 			look(pair);
 		} else if (pc.connectionState === 'disconnected') {
@@ -196,6 +197,14 @@ const make = (id, call) => {
 		})
 		.catch(() => { if (live()) close(pair, true); });
 	return pair;
+};
+// Since when the connection to member `id` has had its route: Infinity while the route is lost
+// (the browser's `disconnected`), so nothing measured then counts against the member, and
+// -Infinity where there is no connection to say.
+export const steadySince = (id) => {
+	const pair = pairs.get(id);
+	if (!pair) return -Infinity;
+	return pair.lostAt ? Infinity : pair.foundAt || -Infinity;
 };
 // Whether a connection to member `id` may be tried: not while the pair is blocked.
 export const reachable = (id) => {

@@ -122,11 +122,18 @@ test('an ask from a viewer that was not offered KEYS, or a malformed one, goes t
 	direct.fromViewer(share, odd, new Uint8Array([WIRE, KEY_ASK, 0, 1]).buffer);
 	assert.equal(odd.demoted, true);
 	assert.equal(keys(share).length, 0);
-	// Asks count with layer requests: past LAYER_RATE a second it goes too.
+	// Past LAYER_RATE a second, asks are let go: after a network cut a viewer's channel lets
+	// everything it held back through at once. Its layer requests still count on their own.
 	const busy = viewer(share, 3);
-	for (let i = 0; i <= direct.LAYER_RATE; i++) {
-		direct.fromViewer(share, busy, new Uint8Array(i % 2 ? ASK : [WIRE, LAYER, 0, 0]).buffer);
+	for (let i = 0; i < 3 * direct.LAYER_RATE; i++) {
+		direct.fromViewer(share, busy, new Uint8Array(ASK).buffer);
 	}
+	assert.equal(busy.demoted, undefined);
+	for (let i = 0; i < direct.LAYER_RATE; i++) {
+		direct.fromViewer(share, busy, new Uint8Array([WIRE, LAYER, 0, i % 2]).buffer);
+	}
+	assert.equal(busy.demoted, undefined);
+	direct.fromViewer(share, busy, new Uint8Array([WIRE, LAYER, 0, 0]).buffer);
 	assert.equal(busy.demoted, true);
 });
 

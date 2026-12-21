@@ -39,7 +39,11 @@
 // Tickets come from the server over signaling and are redeemed at once. A watch that ends or
 // fails retries while its sharer shares, and so does one that shows no picture or sound within
 // its start wait (START_MS), however late the viewer joined. A share the relay drops is
-// started again while its capture lasts.
+// started again while its capture lasts; one whose relay socket was lost (`lost`: a network
+// cut) keeps running for its direct viewers while it asks for a new ticket (RELINK_MS apart)
+// for a socket that takes the relay's viewers back. Neither a share nor a watch asks the server
+// for anything while the room's connection is down (`env.online`): what it sent then went
+// nowhere, so a direct watch that asked then asks again once the connection is back.
 // Ported from Untitled Friends Game (scripts/media/media_relay_links.gd), which kept one share
 // and one watch for a player standing at a venue.
 
@@ -54,6 +58,8 @@ const NONE = 0, REQUESTED = 1, LINKED = 2, REFUSED = 3;
 export const TICKET_TIMEOUT_MS = 5000;
 // Waits before asking again after a link ended, or after a failure or a refused ticket.
 export const RETRY_MS = 2000, FAILED_RETRY_MS = 5000;
+// How often a share whose relay socket was lost asks for a ticket for a new one.
+export const RELINK_MS = 2000;
 // How long a direct watch may stay connecting before the relay serves it instead, and a
 // forwarded one before the next forwarder does.
 export const DIRECT_TIMEOUT_MS = 8000, FORWARD_TIMEOUT_MS = 4000;
@@ -84,6 +90,8 @@ const ORPHANED = ['left', 'stall', 'hold', 'relay', 'unreachable'];
 // Share failures that end the share for good; anything else starts it again.
 const FATAL = ['unsupported', 'codec'];
 const open = (stats) => !!stats && (stats.state === 'connecting' || stats.state === 'live');
+// Whether the room's connection is up, so that what a stream sends the server arrives.
+const online = (env) => !env.online || env.online();
 
 export const streamKey = (sharer, kind) => `${sharer}:${kind}`;
 
@@ -113,6 +121,8 @@ export class Watcher {
 		this.phase = NONE;
 		this.since = 0;
 		this.retryAt = 0;
+		// When what this watch sends its source last went nowhere (`reaches`).
+		this.downAt = -Infinity;
 		// Whether this share is watched through the relay only, after its direct route failed;
 		// the member a direct watch connects to, its sharer or a forwarder; whether it is a
 		// forwarder; and the forwarders the sharer named still to try.
@@ -215,8 +225,9 @@ export class Watcher {
 			if (this.phase !== NONE || this.link) this.forget();
 			return;
 		}
+		if (!this.reaches()) this.downAt = now;
 		if (this.phase === NONE) {
-			if (now >= this.retryAt && this.keyed(now) && !this.watchDirect(now)
+			if (now >= this.retryAt && online(this.env) && this.keyed(now) && !this.watchDirect(now)
 				&& this.env.requestTicket(this.sharer, this.kind, 'watch')) {
 				this.phase = REQUESTED;
 				this.since = now;
@@ -321,6 +332,13 @@ export class Watcher {
 			this.progressAt = now;
 			this.env.repairKeys(now);
 		}
+	}
+
+	// Whether what this watch sends its source now arrives: the room's connection is up, and the
+	// source's (the sharer, or the forwarder a direct watch asked) is not held away.
+	reaches() {
+		const source = this.direct && this.peer ? this.peer : this.sharer;
+		return online(this.env) && !(this.env.away && this.env.away(source));
 	}
 
 	// Starts a direct watch of the sharer, unless this share is watched through the relay.
@@ -429,6 +447,12 @@ export class Watcher {
 			if (stats.state === 'connecting' && now - this.since > limit) {
 				this.endWatch();
 				this.afterDirect(forwarded, now);
+			} else if (stats.state === 'connecting' && !stats.answered && this.downAt >= this.since
+				&& this.reaches()) {
+				// Its ask went out while the room's connection was down, or its source's was: ask
+				// again now both are up.
+				this.endWatch();
+				this.retryAt = now;
 			}
 			return;
 		}
@@ -655,6 +679,12 @@ export class Share {
 		this.trouble = '';
 		// Viewer id -> when it last said its computer holds this screen to H.264 (`behind`).
 		this.behind = new Map();
+		// When a share whose relay socket was lost, or may have been (`cut`: the room's
+		// connection was down while it ran), last asked for a ticket for a new one, and whether
+		// that ask is out (`relinking`).
+		this.relinkAt = -Infinity;
+		this.relinking = false;
+		this.cut = false;
 	}
 
 	get live() {
@@ -703,7 +733,7 @@ export class Share {
 		if (this.phase === NONE) {
 			if (now < this.retryAt) return;
 			if (!engine.supported) return this.refuse('unsupported');
-			if (this.env.requestTicket(this.env.me, this.kind, 'share')) {
+			if (online(this.env) && this.env.requestTicket(this.env.me, this.kind, 'share')) {
 				this.phase = REQUESTED;
 				this.since = now;
 			}
@@ -718,6 +748,12 @@ export class Share {
 				this.again(now, '', RETRY_MS);
 			} else if (this.stats.state === 'live') {
 				this.trouble = '';
+				if (!online(this.env)) this.cut = true;
+				else if ((this.stats.lost || this.cut) && now - this.relinkAt >= RELINK_MS
+					&& this.env.requestTicket(this.env.me, this.kind, 'share')) {
+					this.relinkAt = now;
+					this.relinking = true;
+				}
 			}
 		}
 		if (!this.link) return;
@@ -735,6 +771,7 @@ export class Share {
 	}
 
 	again(now, trouble, wait) {
+		this.relinking = this.cut = false;
 		this.drop();
 		this.trouble = trouble;
 		this.phase = NONE;
@@ -742,6 +779,16 @@ export class Share {
 	}
 
 	onTicket(ticket, reason) {
+		// A ticket for a new relay socket (`relink`); one refused is asked for again while the
+		// socket stays lost.
+		if (this.phase === LINKED && this.relinking) {
+			this.relinking = false;
+			if (ticket && this.link) {
+				engine.relink(this.link, this.env.mediaUrl, ticket);
+				this.cut = false;
+			}
+			return;
+		}
 		if (this.phase !== REQUESTED) return;
 		if (!ticket) return this.again(performance.now(), reason || 'capacity', FAILED_RETRY_MS);
 		this.link = engine.share(this.item, this.env.mediaUrl, ticket,

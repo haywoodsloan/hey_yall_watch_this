@@ -166,11 +166,13 @@ export const heardBelow = (link, peer, bytes) => {
 		peer.pings = peer.needs = 0;
 	}
 	if (!(peer.caps & SYNC) || bytes[2] !== 0 || (ping ? bytes.length !== PING_BYTES
-		|| bytes[3] !== 0 || ++peer.pings > PING_RATE
-		: bytes.length !== NEED_BYTES || ++peer.needs > NEED_RATE)) {
+		|| bytes[3] !== 0 : bytes.length !== NEED_BYTES)) {
 		demote(link, peer);
 		return true;
 	}
+	// Past its rate a message is let go: after a network cut everything the viewer's channel held
+	// back arrives at once.
+	if (ping ? ++peer.pings > PING_RATE : ++peer.needs > NEED_RATE) return true;
 	if (ping) {
 		const t2 = wallNow();
 		peer.synced = true;
