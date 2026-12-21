@@ -142,6 +142,13 @@ export class SettingsDialog {
 			get: () => settings.get('roomSounds'),
 			set: (on) => settings.set('roomSounds', on),
 		});
+		addSwitch($('settings-section-sound'), {
+			id: 'settings-chat-sound',
+			label: 'Chat message sound',
+			note: 'A soft sound when someone else sends a message.',
+			get: () => settings.get('chatSound'),
+			set: (on) => settings.set('chatSound', on),
+		});
 		addSwitch($('settings-section-streaming'), {
 			id: 'settings-saver',
 			label: 'Bandwidth saver',

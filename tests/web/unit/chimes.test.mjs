@@ -47,6 +47,23 @@ test('the two sounds differ in notes and wave, and are soft', () => {
 	}
 });
 
+test('the chat sound is one short, quiet note, unlike the other two', () => {
+	const chat = SOUNDS.chat;
+	assert.equal(chat.notes.length, 1);
+	for (const other of [SOUNDS.join, SOUNDS.screen]) {
+		assert.ok(!other.notes.some(([, f]) => f === chat.notes[0][1]));
+		assert.ok(chat.peak < other.peak && chat.ring < other.ring);
+	}
+	assert.ok(chat.peak <= 10 ** (-15 / 20));
+});
+
+test('a burst of messages makes one chat sound, and it waits like the others', () => {
+	const chimes = new Chimes();
+	assert.equal(chimes.due('chat', '', 0), true);
+	assert.equal(chimes.due('chat', '', GAP_MS / 2), false);
+	assert.equal(chimes.due('chat', '', GAP_MS + 1), true);
+});
+
 test('each note fades in from silence and rings down to it, so nothing clicks', () => {
 	for (const sound of Object.keys(SOUNDS)) {
 		const ctx = recorder();

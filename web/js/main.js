@@ -42,7 +42,8 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	const next = new Room();
 	next.onNotice = (text, shown) => toast(text, false, shown);
 	next.onChime = (sound) => {
-		if (settings.get('roomSounds')) chime(sound);
+		// The chat sound has a switch of its own (`chatSound`), which `Room` has looked at.
+		if (sound === 'chat' || settings.get('roomSounds')) chime(sound);
 	};
 	next.onNamed = (named) => {
 		lobby.rename(named);

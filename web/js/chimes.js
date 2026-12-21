@@ -1,6 +1,7 @@
-// The two short sounds a room makes: someone joining it, and someone starting to share a screen
-// in it: Sloan asked (2026-12-20) for "a noise for when someone joins and for when someone
-// starts a stream", the two different from each other and not annoying to hear.
+// The short sounds a room makes: someone joining it, someone starting to share a screen in it,
+// and (only if asked for in Settings) a message from someone else. Sloan asked (2026-12-20) for
+// "a noise for when someone joins and for when someone starts a stream", the two different from
+// each other and not annoying to hear; the chat sound is Claude's addition to them.
 //
 // Each is a few soft notes made on the page's sound clock, faded in so nothing clicks and rung
 // out to silence, played through the limiter every stream plays through: they come out of the
@@ -18,6 +19,9 @@ export const SOUNDS = {
 	// lower and a little rounder, so it is not taken for a join.
 	screen: {notes: [[0, 392], [0.08, 493.88], [0.16, 587.33]], wave: 'triangle', peak: 0.12,
 		ring: 0.4},
+	// A message from someone else (when the person asked for it in Settings): one soft, short
+	// note, G5, the quietest and the briefest, so a conversation does not wear on the ear.
+	chat: {notes: [[0, 783.99]], wave: 'sine', peak: 0.08, ring: 0.25},
 };
 // A note fades in over this long (s), and stops once it has rung down to SILENT.
 const RISE = 0.01, SILENT = 0.0001;

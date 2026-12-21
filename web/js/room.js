@@ -38,6 +38,9 @@ import {Streams, streamKey} from './streams.js';
 
 // A returning owner waits this long for whoever stood in to hand the secrets back.
 const HANDOVER_MS = 1000;
+// After a resume's welcome, messages that come this soon are the server's replay of the room's
+// last ones, which make no sound.
+const REPLAY_MS = 1000;
 // How many ticks pass between looks at what this person changed on a watch (twice a second).
 const PREFS_TICKS = 10;
 const SHARE_TROUBLE = {
@@ -122,8 +125,11 @@ export class Room {
 		});
 		this.onChange = () => {};
 		this.onNotice = () => {};
-		// Someone else joined ('join') or started sharing a screen ('screen'): a sound to play.
+		// Someone else joined ('join'), started sharing a screen ('screen') or wrote ('chat'):
+		// a sound to play.
 		this.onChime = () => {};
+		// Until when (performance.now) messages arriving are the server's replay after a resume.
+		this.replayUntil = 0;
 		this.onClosed = () => {};
 		// Whether the sharer's H.264 badge has a place on this person's screen now (the view's
 		// to say): it says all the toast would.
@@ -201,6 +207,9 @@ export class Room {
 			members: () => [...this.members.values()],
 			personOf: (id) => this.cards.personOf(id)});
 		this.keys.onChange = () => this.chat.keysChanged();
+		this.chat.onHeard = () => {
+			if (settings.get('chatSound')) this.chimeFor('chat', '', true);
+		};
 		this.net.onMessage = (message) => this.receive(message);
 		this.net.onState = (state, why) => this.netState(state, why);
 		this.connection = 'joining';
@@ -368,6 +377,8 @@ export class Room {
 			}
 			this.streams.reset(welcome.streams || []);
 			this.joinedPending.push(...this.others().filter((member) => !before.has(member.id)));
+			// The server sends the room's last messages again right behind this welcome.
+			this.replayUntil = performance.now() + REPLAY_MS;
 			if (gone.length) this.leftPending = true;
 			// Whoever stood in as owner hands the secrets back first.
 			this.rosterAt = performance.now() + HANDOVER_MS;
@@ -486,7 +497,7 @@ export class Room {
 		} else if (type === 'key') {
 			this.keys.received(this.members.get(message.from), message.box, this.others());
 		} else if (type === 'chat') {
-			this.chat.received(message.from, message.box);
+			this.chat.received(message.from, message.box, performance.now() < this.replayUntil);
 		} else if (type === 'card') {
 			this.cards.received(this.members.get(message.from), message.box);
 		} else if (type === 'key_request') {

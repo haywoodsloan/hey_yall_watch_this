@@ -36,6 +36,8 @@ const DEFAULTS = {
 	// Whether the lobby says what would let this browser use the stronger codecs (browser.js's
 	// `codecFix`); off once the person asks not to be shown it again.
 	codecHelp: true,
+	// Whether a message from someone else makes a sound (chimes.js); off until asked for.
+	chatSound: false,
 };
 
 // A remembered string is kept only while it is a string of at most 256 characters, and a
@@ -73,6 +75,7 @@ export const settings = (() => {
 		strongChoice: ['on', 'off'].includes(stored.strongChoice) ? stored.strongChoice
 			: DEFAULTS.strongChoice,
 		codecHelp: flag(stored.codecHelp, DEFAULTS.codecHelp),
+		chatSound: flag(stored.chatSound, DEFAULTS.chatSound),
 	};
 	return {
 		get: (name) => values[name],
