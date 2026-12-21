@@ -123,12 +123,20 @@ export const SIGNALS = 64, CONNECT_MS = 10000, LINGER_MS = 3000;
 export const ADMIT_MS = 250;
 // the relay's CACHE_BYTES, VIEWER_DROP_BYTES and MAX_LAYER_REQUESTS_PER_SECOND.
 export const CACHE = 1 << 20, DROP = 1 << 19, LAYER_RATE = 8;
+// Reports, keyframe asks, and timing messages past their rates are let go, as after a network cut
+// they all come at once; a viewer that sends more than FLOOD messages of any kind in a second is
+// sent to the relay all the same. (Every rate together, eight times over, is under 600.)
+export const FLOOD = 600;
 // A direct viewer whose channel holds more than STUCK unsent, or that has been behind (below) for
 // SLOW_MS, is sent to the relay (`demote`). Time behind counts only while the pair's connection
 // has its route (peers.js's `steadySince`): through a network cut at either end nothing gets
 // through to anyone, the relay included, and once the route is back the backlog drains within a
 // few seconds, so a cut long enough for the browser to notice never sends anyone to the relay.
-export const STUCK = 4 << 20, SLOW_MS = 4000;
+// The browser notices a cut five to seven seconds in, so until then a viewer that pings (`synced`,
+// at least every two seconds) and has said nothing for HUSH_MS is taken to be cut off rather than
+// slow, and its time behind counts again only from when it is heard again (`backAt`): a slow
+// viewer's own messages still come up, a cut one's do not.
+export const STUCK = 4 << 20, SLOW_MS = 4000, HUSH_MS = 3000;
 // A direct viewer is behind once its channel holds more than BEHIND_S seconds of its layer
 // unsent (`behindBytes`), between DROP / 2 and 4 x DROP: the relay's flat DROP is two to three
 // seconds of the world layer, long after a viewer has fallen out of step, and under half a
@@ -377,7 +385,9 @@ export const fanout = (link, bytes, slot) => {
 			const behind = backlog > most + peer.burst;
 			if (behind) peer.behindAt = now;
 			peer.slow = behind ? peer.slow || now : 0;
-			if (peer.slow && now - Math.max(peer.slow, steadySince(peer.id)) > SLOW_MS) {
+			const hushed = peer.synced && now - peer.heardAt > HUSH_MS;
+			if (peer.slow && !hushed
+				&& now - Math.max(peer.slow, steadySince(peer.id), peer.backAt) > SLOW_MS) {
 				demote(link, peer);
 				continue;
 			}
@@ -570,10 +580,13 @@ export const fromViewer = (link, peer, data) => {
 	if (!peer.open) return;
 	const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : null;
 	const now = performance.now();
+	if (now - peer.heardAt > HUSH_MS) peer.backAt = now;
+	peer.heardAt = now;
 	if (now - peer.window >= 1000) {
 		peer.window = now;
-		peer.asks = peer.keyAsks = peer.reports = 0;
+		peer.asks = peer.keyAsks = peer.reports = peer.said = 0;
 	}
+	if (++peer.said > FLOOD) return demote(link, peer);
 	if (bytes && heardBelow(link, peer, bytes)) return;
 	if (bytes && bytes.length >= 4 && bytes[0] === WIRE
 		&& (bytes[1] === TREE || bytes[1] === TREE_WIDE)) {
@@ -981,8 +994,9 @@ export const asked = (link, from, blind, held) => {
 		return outgoing(link, from, 'relay', {});
 	}
 	link.peers.set(from, {id: from, dc: null, open: false, demoted: false, want: 0, layer: 0,
-		waitingKey: true, skip: true, draining: false, burst: 0, slow: 0, window: 0, asks: 0, keyAsks: 0, reports: 0,
-		asked: 0, named: 0, tree: null, since: performance.now(), ready: 0});
+		waitingKey: true, skip: true, draining: false, burst: 0, slow: 0, window: 0, asks: 0,
+		keyAsks: 0, reports: 0, said: 0, heardAt: -Infinity, backAt: -Infinity, asked: 0, named: 0,
+		tree: null, since: performance.now(), ready: 0});
 	ensure(from);
 	outgoing(link, from, 'accept', {});
 };

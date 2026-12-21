@@ -120,8 +120,9 @@ const placesCheck = async () => {
 // played, `viewers` everyone a share reaches, `direct` those it serves itself, `orphan`
 // why a direct watch lost its source, `sync` the shared delay or clock error in ms (-1 on its
 // own lead), `quality` the full layer's plan, `answered` whether a direct watch's source answered
-// its ask, and `lost` whether a share's relay socket was lost and waits for a new ticket
-// (`relink`).
+// its ask, `lost` whether a share's relay socket was lost (or a new one failed while the old
+// may have died unseen) and waits for a new ticket (`relink`), and `dialing` whether a new
+// socket is on its way.
 // Everyone a share reaches peer to peer: its direct viewers, and the viewers each one reports
 // forwarding to (a report lists the viewer itself first).
 const reach = (link) => serving(link).reduce(
@@ -149,6 +150,7 @@ const stats = (link) => {
 		orphan: link.orphan || '',
 		answered: !!link.answered,
 		lost: !!link.lost,
+		dialing: !!link.dialing,
 		sync: syncStatus(link),
 		quality: qualityStatus(link),
 	};

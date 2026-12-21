@@ -193,10 +193,13 @@ opens every body ([Stronger compression](#stronger-compression)).
 A sharer's socket that is lost rather than closed by its page (no close code, as when the
 server's pings go unanswered through a network cut, or one other than 1000 and 1001) leaves
 its channel held for `SHARE_HOLD_MS` (15 seconds, `MEDIA_HOLD_MS`): its viewers stay, waiting,
-and the stream stays shared, so its direct viewers lose nothing either. The sharer's page
-opens a new socket with a new ticket, which takes the audience over as a newer socket always
-does; with none in time, or when the member or room goes, the stream ends as a close would
-have ([Cuts and breaks](#the-engine-webjsengine)).
+and the stream stays shared, so its direct viewers lose nothing either. That goes for a socket
+found lost by a send (telling the sharer its viewer count) as well as by the step that reads
+every socket. The sharer's page opens a new socket with a new ticket, which takes the audience
+over as a newer socket always does; with none in time, or when the member or room goes, the
+stream ends as a close would have ([Cuts and breaks](#the-engine-webjsengine)). A share its
+page stops while its socket is lost has no socket to say goodbye on, so its viewers wait out
+the hold before it ends.
 
 ## The page (`web/js`)
 
@@ -638,20 +641,34 @@ browser has not yet said that it stopped.
     sent during the cut arrives at once when it ends: reports, keyframe asks and pings past
     their rate are let go (`fromViewer` in `direct.js`, `heardBelow` in `timing.js`), where
     before the burst counted as misbehaving and sent the viewer to the relay; a malformed one,
-    or a layer ask past its rate, still does.
+    a layer ask past its rate, or more than `FLOOD` (600) messages of any kind in a second
+    still does. The browser says a route is lost only five to seven seconds into a cut, so
+    until then a viewer that pings (`synced`, every two seconds at most) and has said nothing
+    for `HUSH_MS` (3 s) is taken to be cut off, not slow, and its time behind counts again only
+    from when it is heard again (`backAt`): a slow viewer's own messages still come up.
   - *The room connection lost.* Nothing new starts while the page is offline (`online` in
-    `streams.js`). A watch asked for while the room or its source was down whose ask was never
-    answered (`answered` in the link's stats) is asked again as soon as both are back
-    (`downAt`, `reaches`), not after the eight seconds of the fallback: the room server never
-    passed the ask on. A sharer's relay socket goes down with its room connection, since the
-    server's pings go unanswered: the relay holds its channel for `SHARE_HOLD_MS` (15 s,
-    above), the worker stops sending to it and says so (`lost`), and once the room is back the
-    page asks for a share ticket (at most every `RELINK_MS`, two seconds) and hands it to the
-    worker (`relink` in `share.js`), whose new socket takes the audience over and sends both
-    layers' configurations and keyframes. It does so after any cut of the room connection
-    (`cut`), since a socket the server closed meanwhile can still look open to the page. A
-    worker whose relay stays lost for 20 seconds (`RELINK_WAIT_MS` in `encoder.worker.js`)
-    ends the share as before. A sharer offline 15 seconds was back for both its viewers 1.8 seconds
+    `streams.js`), and a direct watch's connect wait (`DIRECT_TIMEOUT_MS`, the forwarded one's
+    too) counts only while it is online (`offAt`): no route can form meanwhile, and the wait
+    running out sent the watch to the relay. A watch asked for while the room or its source
+    was down whose ask was never answered (`answered` in the link's stats) is asked again as
+    soon as both are back (`downAt`, `reaches`), not after the eight seconds of the fallback:
+    the room server never passed the ask on. A sharer's relay socket goes down with its room
+    connection, since the server's pings go unanswered: the relay holds its channel for
+    `SHARE_HOLD_MS` (15 s, above), the worker stops sending to it and says so (`lost`), and
+    once the room is back the page asks for a share ticket and hands it to the worker
+    (`relink` in `share.js`). The worker's new socket (`next`) takes the audience over once
+    the relay accepts it, and sends both layers' configurations to the relay alone (the
+    direct viewers hold them already, and a configuration again would make their decoders
+    anew) and a keyframe of each. The page does so after any cut of the room connection
+    (`cut`), since a socket the server closed meanwhile can still look open to the page, so
+    the old socket carries on until the new one is accepted, and one that fails leaves the
+    old one as it was, only doubted (`doubtAt`, reported as `lost`: the page asks again). One
+    ask is out at a time: the page asks again `RELINK_MS` (two seconds) after a new socket
+    failed, and `TICKET_TIMEOUT_MS` (five) after an ask or a socket that has not answered
+    (`dialing`), and a newer ticket replaces a socket still on its way with a close that is
+    not a goodbye, so a relay that took it meanwhile holds the share for the newer one. A
+    worker whose relay stays lost or doubted for 20 seconds (`RELINK_WAIT_MS` in
+    `encoder.worker.js`) ends the share as before. A sharer offline 15 seconds was back for both its viewers 1.8 seconds
     after its network returned, with the same links; before, 8.1 seconds, through a share
     started again.
   - *What is left.* A data channel sends its lost messages again after a wait that doubles
@@ -2015,7 +2032,7 @@ project, so not linked here). None of the game's UI came across.
 ## Testing
 
 - `server/tests` drive rooms, chat and cards (passed on, held for a resume, and counted),
-  the relay, the limits and the real listener (246 tests with `infra/tests`), and
+  the relay, the limits and the real listener (247 tests with `infra/tests`), and
   `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's, or the two would not take the
   same names (`tests/names.json`, which the page's unit tests read too). `test_privacy.py`
@@ -2112,12 +2129,16 @@ project, so not linked here). None of the game's UI came across.
   seen on a real computer.
   `interrupts.test.mjs` plays [cuts and breaks](#the-engine-webjsengine) at the source and
   the watch: a cut's burst of reports, keyframe asks and pings let go (a malformed report
-  still not), a viewer behind through a cut kept until `SLOW_MS` after its route is back, a
-  decoder made again in place with a keyframe ask and given up past `BREAKS`; and
+  or a flood still not), a viewer behind through a cut kept until `SLOW_MS` after its route
+  is back, or after it is heard again when it went quiet before the browser noticed, a
+  decoder made again in place with a keyframe ask and given up past `BREAKS`;
+  `cut-asks.test.mjs` plays what a share and a watch ask around a cut: one relink ticket at a
+  time, and a connect wait that stands still while the room is down; and
   `interrupts.test.cjs`, with its own server, plays them in real pages: a decoder failing
   (the same direct watch), an encoder failing twice (the same share, still watched), a
-  sharer's relay socket lost (the share, its direct viewer and its relay viewer all kept,
-  the new socket taking the relay viewer over), and a watch asked for while the room is down
+  sharer's relay socket lost (the share, its direct viewer and its decoder, and its relay
+  viewer all kept, the new socket taking the relay viewer over), a relink whose ticket the
+  relay refuses (the old socket carries on), and a watch asked for while the room is down
   (direct within five seconds of the room coming back, never the relay). Real outages, with
   a person's traffic dropped in the network, are only played by the kit in the project's
   files (`interrupts/`), which needs root.

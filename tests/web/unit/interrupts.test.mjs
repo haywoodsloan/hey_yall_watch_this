@@ -42,7 +42,8 @@ const timing = await import('../../../web/js/engine/timing.js');
 const watch = await import('../../../web/js/engine/watch.js');
 const {forget} = await import('../../../web/js/engine/capacity.js');
 const {FORMS, KEYS, KEY_ASK, LAYERS, links} = await import('../../../web/js/engine/state.js');
-const {BALANCE, CONVERTS: CONVERT_CAP, DROP, MOVES, SLOW_MS, TREE, TREE_ENTRY, TREE_RATE} = direct;
+const {BALANCE, CONVERTS: CONVERT_CAP, DROP, FLOOD, HUSH_MS, MOVES, SLOW_MS, TREE, TREE_ENTRY,
+	TREE_RATE} = direct;
 
 const WIRE = 2, VIDEO = 2, START = 2, KEY = 1;
 let ids = 900;
@@ -51,7 +52,8 @@ const channel = (backlog = 0) => ({bufferedAmount: backlog, readyState: 'open', 
 const viewer = (link, id, more = {}) => {
 	const peer = {id, open: true, dc: channel(), layer: 0, want: 0, burst: 0, slow: 0,
 		skip: false, waitingKey: false, behindAt: -Infinity, since: clock, tree: null, window: 0,
-		asks: 0, keyAsks: 0, reports: 0, pings: 0, needs: 0, syncAt: -Infinity,
+		asks: 0, keyAsks: 0, reports: 0, said: 0, pings: 0, needs: 0, syncAt: -Infinity,
+		heardAt: -Infinity, backAt: -Infinity,
 		caps: LAYERS | FORMS | BALANCE | CONVERT_CAP | KEYS | MOVES | timing.SYNC, ...more};
 	link.peers.set(id, peer);
 	return peer;
@@ -106,6 +108,15 @@ test('reports and asks a network cut held back arrive at once without sending th
 		assert.equal(peer.demoted, true);
 	});
 
+test('a viewer that floods its source is sent to the relay all the same', () => {
+	const link = share(), peer = viewer(link, 1);
+	const ask = new Uint8Array([WIRE, KEY_ASK, 0, 0]).buffer;
+	for (let i = 0; i < FLOOD; i++) direct.fromViewer(link, peer, ask);
+	assert.equal(peer.demoted, undefined, 'FLOOD messages in a second are a burst');
+	direct.fromViewer(link, peer, ask);
+	assert.equal(peer.demoted, true);
+});
+
 test('a connection says since when it has its route: never while the route is lost', () => {
 	peers.configure({me: 1, ice: [], send: () => {}, incoming: () => false});
 	assert.equal(peers.steadySince(2), -Infinity, 'no connection, nothing to say');
@@ -159,6 +170,49 @@ test('a viewer behind with its route all along is sent to the relay after SLOW_M
 		direct.fanout(link, picture(START));
 		assert.equal(peer.demoted, true);
 	});
+
+test('a viewer that pings and goes quiet is cut off, not slow, until it is heard again', () => {
+	const link = share(), peer = viewer(link, 4, {synced: true});
+	const ping = new Uint8Array(timing.PING_BYTES);
+	ping.set([WIRE, timing.PING, 0, 0]);
+	direct.fromViewer(link, peer, ping.buffer);
+	// The cut: nothing comes up and the channel stops emptying, before the browser can tell.
+	peer.dc.bufferedAmount = 4 * DROP;
+	direct.fanout(link, picture(START | KEY));
+	clock += SLOW_MS + 1500;
+	direct.fanout(link, picture(START));
+	assert.equal(peer.demoted, undefined, 'quiet for over HUSH_MS: cut off, not slow');
+	assert.ok(clock - peer.heardAt > HUSH_MS);
+	// Back: what it sent meanwhile arrives, and the backlog has SLOW_MS from then to go.
+	clock += 1000;
+	direct.fromViewer(link, peer, ping.buffer);
+	const back = clock;
+	for (const at of [2000, SLOW_MS - 1]) {
+		clock = back + at;
+		direct.fromViewer(link, peer, ping.buffer);
+	}
+	direct.fanout(link, picture(START));
+	assert.equal(peer.demoted, undefined);
+	clock = back + SLOW_MS + 1;
+	direct.fanout(link, picture(START));
+	assert.equal(peer.demoted, true, 'still behind SLOW_MS after it was heard again: slow');
+});
+
+test('a viewer that pings all along while behind is slow, and goes after SLOW_MS', () => {
+	const link = share(), peer = viewer(link, 5, {synced: true});
+	const ping = new Uint8Array(timing.PING_BYTES);
+	ping.set([WIRE, timing.PING, 0, 0]);
+	direct.fromViewer(link, peer, ping.buffer);
+	peer.dc.bufferedAmount = 4 * DROP;
+	direct.fanout(link, picture(START | KEY));
+	for (let i = 0; i < 2; i++) {
+		clock += 2000;
+		direct.fromViewer(link, peer, ping.buffer);
+	}
+	clock += 1;
+	direct.fanout(link, picture(START));
+	assert.equal(peer.demoted, true);
+});
 
 // A direct watch with a picture decoder, as `reconfigure` makes it.
 const decoders = [];

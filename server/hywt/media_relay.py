@@ -684,11 +684,16 @@ class MediaRelay:
     # Plumbing ---------------------------------------------------------------------------------
 
     def _send(self, client_id: int, data: bytes) -> bool:
-        """Sends to a client, closing it when its socket cannot take the message."""
+        """Sends to a client, closing it when its socket cannot take the message. A sharer's
+        socket found lost here is held like one found lost by `process`."""
         client = self._clients.get(client_id)
         if client is None:
             return False
-        if client.socket.ready_state() != STATE_OPEN or not client.socket.put_packet(data):
+        if client.socket.ready_state() != STATE_OPEN:
+            if not self._hold(client_id):
+                self._close(client_id, CLOSE_OVERFLOW)
+            return False
+        if not client.socket.put_packet(data):
             self._close(client_id, CLOSE_OVERFLOW)
             return False
         self._bytes_sent += len(data)

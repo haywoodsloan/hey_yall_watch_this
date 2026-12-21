@@ -121,8 +121,10 @@ export class Watcher {
 		this.phase = NONE;
 		this.since = 0;
 		this.retryAt = 0;
-		// When what this watch sends its source last went nowhere (`reaches`).
+		// When what this watch sends its source last went nowhere (`reaches`), and when this
+		// page's own room connection was last down (`offAt`).
 		this.downAt = -Infinity;
+		this.offAt = -Infinity;
 		// Whether this share is watched through the relay only, after its direct route failed;
 		// the member a direct watch connects to, its sharer or a forwarder; whether it is a
 		// forwarder; and the forwarders the sharer named still to try.
@@ -226,6 +228,7 @@ export class Watcher {
 			return;
 		}
 		if (!this.reaches()) this.downAt = now;
+		if (!online(this.env)) this.offAt = now;
 		if (this.phase === NONE) {
 			if (now >= this.retryAt && online(this.env) && this.keyed(now) && !this.watchDirect(now)
 				&& this.env.requestTicket(this.sharer, this.kind, 'watch')) {
@@ -429,8 +432,9 @@ export class Watcher {
 	// A source that closed the channel ended its stream: connect to the sharer again shortly.
 	// A forwarded route that fails, or is slower than FORWARD_TIMEOUT_MS to form, goes to the
 	// next forwarder; any other failure, or a route slower than DIRECT_TIMEOUT_MS, to the relay
-	// now. A live watch that lost its source moves (`reparent`), as does one whose new source
-	// stays silent past REATTACH_TIMEOUT_MS; its source's first message ends the move.
+	// now. Those waits count only while this page's room connection is up: a route can form
+	// only then. A live watch that lost its source moves (`reparent`), as does one whose new
+	// source stays silent past REATTACH_TIMEOUT_MS; its source's first message ends the move.
 	checkDirect(now) {
 		const forwarded = this.forwarded, stats = this.stats;
 		if (open(stats)) {
@@ -444,15 +448,16 @@ export class Watcher {
 				this.moves++;
 			}
 			const limit = forwarded ? FORWARD_TIMEOUT_MS : DIRECT_TIMEOUT_MS;
-			if (stats.state === 'connecting' && now - this.since > limit) {
-				this.endWatch();
-				this.afterDirect(forwarded, now);
-			} else if (stats.state === 'connecting' && !stats.answered && this.downAt >= this.since
+			if (stats.state === 'connecting' && !stats.answered && this.downAt >= this.since
 				&& this.reaches()) {
 				// Its ask went out while the room's connection was down, or its source's was: ask
 				// again now both are up.
 				this.endWatch();
 				this.retryAt = now;
+			} else if (stats.state === 'connecting' && online(this.env)
+				&& now - Math.max(this.since, this.offAt) > limit) {
+				this.endWatch();
+				this.afterDirect(forwarded, now);
 			}
 			return;
 		}
@@ -680,8 +685,10 @@ export class Share {
 		// Viewer id -> when it last said its computer holds this screen to H.264 (`behind`).
 		this.behind = new Map();
 		// When a share whose relay socket was lost, or may have been (`cut`: the room's
-		// connection was down while it ran), last asked for a ticket for a new one, and whether
-		// that ask is out (`relinking`).
+		// connection was down while it ran), last asked for a ticket for a new one or handed
+		// one over, and whether that ask is out (`relinking`). It asks again RELINK_MS after a
+		// new socket failed, but TICKET_TIMEOUT_MS after an ask, or a socket, that has not
+		// answered yet: a newer ticket would only replace it.
 		this.relinkAt = -Infinity;
 		this.relinking = false;
 		this.cut = false;
@@ -748,8 +755,9 @@ export class Share {
 				this.again(now, '', RETRY_MS);
 			} else if (this.stats.state === 'live') {
 				this.trouble = '';
+				const wait = this.relinking || this.stats.dialing ? TICKET_TIMEOUT_MS : RELINK_MS;
 				if (!online(this.env)) this.cut = true;
-				else if ((this.stats.lost || this.cut) && now - this.relinkAt >= RELINK_MS
+				else if ((this.stats.lost || this.cut) && now - this.relinkAt >= wait
 					&& this.env.requestTicket(this.env.me, this.kind, 'share')) {
 					this.relinkAt = now;
 					this.relinking = true;
@@ -783,6 +791,7 @@ export class Share {
 		// socket stays lost.
 		if (this.phase === LINKED && this.relinking) {
 			this.relinking = false;
+			this.relinkAt = performance.now();
 			if (ticket && this.link) {
 				engine.relink(this.link, this.env.mediaUrl, ticket);
 				this.cut = false;

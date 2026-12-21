@@ -625,6 +625,21 @@ class LifecycleTest(RelayCase):
         self.assertEqual(late.sent[-2:], [config(b"c2"), key(b"k2")])
         self.assertEqual(self.changes, [(ROOM, 1, "screen", True)])
 
+    def test_a_sharer_socket_found_lost_by_a_send_is_held_too(self) -> None:
+        sharer = self.open(1, "share")
+        viewer = self.open(2, "watch")
+        other = self.open(3, "watch")
+        sharer.client_close_code = None
+        sharer.state = 3
+        # A viewer leaving tells the sharer its count before the next step looks at sockets.
+        self.relay.drop_member(ROOM, 3)
+        self.assertEqual(other.sent_close_code, CLOSE_GONE)
+        self.assertIsNone(viewer.sent_close_code)
+        self.assertEqual(self.relay.streams(ROOM), [(1, "screen")])
+        again = self.open(1, "share")
+        self.assertEqual(again.sent, [ACCEPTED, viewers(1)])
+        self.assertEqual(self.changes, [(ROOM, 1, "screen", True)])
+
     def test_a_held_channel_ends_when_no_socket_comes_in_time(self) -> None:
         sharer = self.open(1, "share")
         viewer = self.open(2, "watch")

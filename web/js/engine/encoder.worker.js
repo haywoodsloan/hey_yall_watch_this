@@ -30,18 +30,21 @@ const SWITCH_MS = 1500;
 const WORLD_RATE = 30;
 const ENDING_CODES = [1000, 1001, 4106, 4107];
 // A relay socket lost while the share runs (closed with no code the relay sends itself, 4101 to
-// 4109, nor one that ends the share: the relay stopped hearing it through a network cut) leaves
-// the share running for its direct viewers. The relay holds its channel (media_relay.py's
-// SHARE_HOLD_MS), and the page brings a new ticket for a new socket (`relink`), which takes the
-// relay's viewers over. Until then `lostAt` says since when; one that does not come within
-// RELINK_WAIT_MS fails the share as a lost socket did before. The page also relinks a share
-// whose socket may have died unseen, after its room connection was cut: a socket that sends
-// nothing (no relay viewers) never hears that the relay closed it. A new socket carries nothing
-// until the relay accepts it (`dialing`).
+// 4109, nor one that ends the share: the relay stopped hearing it through a network cut; or
+// replaced, 4105, by the page's own newer socket) leaves the share running for its direct
+// viewers. The relay holds its channel (media_relay.py's SHARE_HOLD_MS), and the page brings a
+// new ticket for a new socket (`relink`), which takes the relay's viewers over. Until then
+// `lostAt` says since when; one that does not come within RELINK_WAIT_MS fails the share as a
+// lost socket did before. The page also relinks a share whose socket may have died unseen, after
+// its room connection was cut: a socket that sends nothing (no relay viewers) never hears that
+// the relay closed it. The new socket (`next`) carries nothing until the relay accepts it, and
+// the old one carries on until then: a relink that fails leaves a socket that still works as it
+// was, only doubted (`doubtAt`: the page asks again, and the share fails as a lost one would
+// once RELINK_WAIT_MS passes with no new one).
 const RELINK_WAIT_MS = 20000;
-const RELAY_CODES = [4101, 4109];
+const RELAY_CODES = [4101, 4109], REPLACED = 4105;
 let ws = null, state = 'connecting', error = '', code = 0, viewers = 0, live = false, lostAt = 0;
-let dialing = false;
+let next = null, doubtAt = 0;
 // `viewers` watch through the relay, `peers` over the page's direct channels; the relay gets
 // a body only while it has viewers, the page only while it has peers, and both every
 // configuration. `relayCounts` and `peerCounts` are each path's requests: {full, plain,
@@ -143,6 +146,9 @@ const REFRESH_MS = 500;
 // a network cut waiting for the next ask, a second later, or the next keyframe: two seconds.)
 const keyAt = [-Infinity, -Infinity], keyDue = [0, 0], KEY_GAP_MS = 1000, KEY_SOON_MS = 100;
 const making = [0, 0], nextAt = [-Infinity, -Infinity];
+// Whether a held ask makes this layer's next picture a keyframe: one coming after the gap ends
+// need not wait for `refresh` to see it.
+const due = (layer) => keyDue[layer] > 0 && performance.now() >= keyDue[layer];
 // The full layer's plan as the page reads it: the rung, the size sent, the frame rate now,
 // and whether it repeats the world layer.
 // Also its bits a second and codec (the world layer's when it repeats that layer), whether
@@ -158,7 +164,7 @@ const plan = () => (fullSetup && fullState !== 'broken' ? {rung: fullSetup.rung,
 	layers: fullSetup.layers || 1} : null);
 // `world` is the world layer's picture size, which the page grabs pictures at.
 const report = () => postMessage({type: 'status', state, error, code, viewers, frames,
-	lost: lostAt > 0,
+	lost: lostAt > 0 || doubtAt > 0, dialing: !!next,
 	audio: packets, bytes: sent, codec, full: fullState === 'ready' && fullViewers > 0,
 	fullFrames, fullLost, fullSlow, strongBroken, plan: plan(),
 	world: videoSetup ? {width: videoSetup.width, height: videoSetup.height} : null});
@@ -179,24 +185,29 @@ const finish = (last, reason) => {
 		}
 	}
 	if (port) port.close();
-	if (ws && ws.readyState < 2) {
-		try { ws.close(1000); } catch (e) { /* already closing */ }
+	for (const socket of [ws, next]) {
+		if (socket && socket.readyState < 2) {
+			try { socket.close(1000); } catch (e) { /* already closing */ }
+		}
 	}
 	report();
 };
 // What waits to go out: a lost socket holds nothing that will.
-const backlog = () => (lostAt || dialing ? 0 : ws.bufferedAmount) + sealing;
+const backlog = () => (lostAt ? 0 : ws.bufferedAmount) + sealing;
 // Seals `plain` under the current key and sends it as one chunk: every message carries the
 // FULL bit of `flags`, the first START and KEY, the last END. A configuration or a sound
-// packet is always one message. Sound and video nobody watches are not sealed at all.
-const post = (kind, flags, plain) => {
+// packet is always one message. Sound and video nobody watches are not sealed at all. `only`
+// sends it to the relay alone: a new socket's configurations, which the page's direct viewers
+// already hold (each one again would make their decoders anew).
+const post = (kind, flags, plain, only = false) => {
 	if (kind !== CONFIG && viewers === 0 && peers === 0) return;
 	const id = using, aad = new Uint8Array([WIRE, kind, flags & (KEY | FULL)]);
 	sealing += plain.length;
 	chain = chain.then(() => kit.seal(id, aad, plain)).then((body) => {
 		sealing -= plain.length;
 		if (!live || !body || (kind !== VIDEO && body.length > MAX - 3)) return;
-		const relay = kind === CONFIG || viewers > 0, page = kind === CONFIG || peers > 0;
+		const relay = kind === CONFIG || viewers > 0;
+		const page = !only && (kind === CONFIG || peers > 0);
 		let offset = 0;
 		do {
 			const length = Math.min(MAX - 3, body.length - offset);
@@ -207,7 +218,7 @@ const post = (kind, flags, plain) => {
 				| (offset + length >= body.length ? END : 0);
 			out.set(body.subarray(offset, offset + length), 3);
 			if (kind === CONFIG && !(flags & FULL)) worldConfig = out;
-			if (relay && ws.readyState === 1 && !dialing && !lostAt) {
+			if (relay && ws.readyState === 1 && !lostAt) {
 				ws.send(out);
 				sent += out.byteLength;
 			}
@@ -228,8 +239,7 @@ const audience = (relay, relayAsks, direct, directAsks) => {
 	}
 	// The relay keeps its world cache while nobody there watches: the configuration again
 	// clears it, so its next viewer waits for a keyframe instead of old pictures.
-	if (viewers > 0 && relay === 0 && live && worldConfig && ws.readyState === 1 && !dialing
-		&& !lostAt) {
+	if (viewers > 0 && relay === 0 && live && worldConfig && ws.readyState === 1 && !lostAt) {
 		ws.send(worldConfig);
 		sent += worldConfig.byteLength;
 	}
@@ -386,9 +396,9 @@ const setupVideo = async (width, height) => {
 	if (encoder) useWorld(encoder, name);
 	return !!encoder;
 };
-// Sets the world layer up again at its size once its encoder failed (`highBroken`, `mendable`): a new
-// encoder whose configuration goes out before anything it encodes, and a keyframe, as `refit`
-// does for a new size. Then plans the full layer again, which may repeat this one.
+// Sets the world layer up again at its size once its encoder failed (`highBroken`, `mendable`):
+// a new encoder whose configuration goes out before anything it encodes, and a keyframe, as
+// `refit` does for a new size. Then plans the full layer again, which may repeat this one.
 const renew = async () => {
 	if (!videoSetup || state === 'ended' || state === 'failed') return;
 	const {width, height} = videoSetup;
@@ -448,7 +458,7 @@ const refit = async () => {
 // share, and the wall clock at timestamp 0. A strong plan's carries STRONG. `plain` is only ever
 // set while a viewer asks for request 2 or 3 with stronger compression on, so with the setting
 // off, or nobody asking, the bytes stay exactly as without it.
-const sendConfig = (name, size, layer) => {
+const sendConfig = (name, size, layer, only = false) => {
 	const full = layer === FULL && !!size;
 	const framerate = full && !size.alias ? size.framerate : WORLD_RATE;
 	const video = size && {codec: name, width: size.width, height: size.height, framerate};
@@ -464,15 +474,16 @@ const sendConfig = (name, size, layer) => {
 		audio: audioSetup && {codec: 'opus', sampleRate: audioSetup.sampleRate,
 			numberOfChannels: 2},
 		epoch,
-	})));
+	})), only);
 };
-// Every layer's configuration again, and a keyframe on each, as after a key switch.
-const resend = () => {
+// Every layer's configuration again, and a keyframe on each: to everyone after a key switch,
+// to the relay alone (`only`) for a new socket.
+const resend = (only = false) => {
 	wantKey = fullWantKey = true;
 	// A world layer being set up again sends its own once it is ready (`refit`).
-	if (video || !videoSetup) sendConfig(videoName, videoSetup, 0);
-	if (fullState === 'ready') sendConfig(fullName, fullSetup, FULL);
-	else if (fullState === 'broken') sendConfig('', null, FULL);
+	if (video || !videoSetup) sendConfig(videoName, videoSetup, 0, only);
+	if (fullState === 'ready') sendConfig(fullName, fullSetup, FULL, only);
+	else if (fullState === 'broken') sendConfig('', null, FULL, only);
 };
 // The share goes live once the relay admitted it and it holds a key to seal with.
 const begin = () => {
@@ -671,7 +682,7 @@ const takeVideo = (bitmap, timestamp) => {
 		wantKey = true;
 		fullWantKey = false;
 	}
-	const key = wantKey || ++sinceKey >= keyEvery();
+	const key = wantKey || due(0) || ++sinceKey >= keyEvery();
 	if (key) {
 		sinceKey = 0;
 		wantKey = false;
@@ -697,7 +708,7 @@ const takeFull = (bitmap, timestamp) => {
 		if (!slow || backed || !fullSetup.strong) fullWantKey = true;
 		return;
 	}
-	const key = fullWantKey || ++fullSinceKey >= fullKeyEvery();
+	const key = fullWantKey || due(1) || ++fullSinceKey >= fullKeyEvery();
 	if (key) {
 		fullSinceKey = 0;
 		fullWantKey = false;
@@ -878,30 +889,43 @@ const connect = (url, ticket) => {
 	timer = setInterval(() => {
 		refresh();
 		lookAt();
-		if (lostAt && performance.now() - lostAt > RELINK_WAIT_MS) finish('failed', 'closed');
+		const since = lostAt || doubtAt;
+		if (since && performance.now() - since > RELINK_WAIT_MS) finish('failed', 'closed');
 		report();
 	}, 250);
-	dial(url, ticket);
+	ws = dial(url, ticket);
 };
-// Opens the relay socket with `ticket`: the share's first, or a new one for a lost socket.
+// Whether a socket that closed with `closed` was lost rather than let go: no code the relay
+// sends itself, nor one that ends the share. A sharer's socket the relay replaced made way for
+// one of its own page's newer sockets, which takes over or is asked for again.
+const lostWith = (closed) => !ENDING_CODES.includes(closed) && (closed === REPLACED
+	|| closed < RELAY_CODES[0] || closed > RELAY_CODES[1]);
+// Opens a relay socket with `ticket`: the share's first, or a new one for a lost socket.
 const dial = (url, ticket) => {
 	const socket = new WebSocket(url);
-	ws = socket;
 	socket.binaryType = 'arraybuffer';
 	socket.onopen = () => socket.send(ticket);
 	socket.onmessage = (event) => {
-		if (ws !== socket || !(event.data instanceof ArrayBuffer)) return;
+		if ((ws !== socket && next !== socket) || !(event.data instanceof ArrayBuffer)) return;
 		const bytes = new Uint8Array(event.data);
 		if (bytes.length < 3 || bytes[0] !== WIRE) return;
-		if (bytes[1] === ACCEPTED && !accepted && state === 'connecting') {
+		if (socket === next) {
+			if (bytes[1] !== ACCEPTED || !live) return;
+			// The relay closed the old socket as it took this one (`_replace_older`); its
+			// viewers wait for each layer's configuration and a keyframe.
+			const old = ws;
+			ws = next;
+			next = null;
+			lostAt = doubtAt = 0;
+			code = 0;
+			old.onclose = old.onmessage = null;
+			if (old.readyState < 2) {
+				try { old.close(1000); } catch (e) { /* already closing */ }
+			}
+			resend(true);
+		} else if (bytes[1] === ACCEPTED && !accepted && state === 'connecting') {
 			accepted = true;
 			begin();
-		} else if (bytes[1] === ACCEPTED && dialing && live) {
-			// The relay's viewers wait for each layer's configuration and a keyframe.
-			lostAt = 0;
-			dialing = false;
-			resend();
-			wantKey = fullWantKey = true;
 		} else if (bytes[1] === VIEWERS && bytes.length >= 5) {
 			// The viewers, then those asking for the full layer, in a plain codec, and stepped;
 			// a count the relay does not send is 0.
@@ -912,23 +936,28 @@ const dial = (url, ticket) => {
 		report();
 	};
 	socket.onclose = (event) => {
-		if (ws !== socket) return;
-		code = event.code;
-		// A new socket that did not take: the page asks for another ticket while it may.
-		if (dialing || lostAt) {
-			dialing = false;
-			lostAt = lostAt || performance.now();
+		if (socket === next) {
+			// A new socket that did not take: the old one, if it still works, carries on, and
+			// the page asks for another ticket while it may.
+			next = null;
+			code = event.code;
+			if (!lostAt) doubtAt = doubtAt || performance.now();
 			return report();
 		}
-		const relays = code >= RELAY_CODES[0] && code <= RELAY_CODES[1];
-		if (accepted && live && !ENDING_CODES.includes(code) && !relays) {
-			lostAt = performance.now();
+		if (ws !== socket) return;
+		code = event.code;
+		// Lost on the way, or replaced by a new socket whose word has not come yet: the share
+		// runs on for its direct viewers.
+		if (accepted && live && lostWith(code)) {
+			lostAt = lostAt || performance.now();
+			doubtAt = 0;
 			audience(0, {full: 0, plain: 0, stepped: 0}, peers, peerCounts);
 			return report();
 		}
 		if (accepted) finish(ENDING_CODES.includes(code) ? 'ended' : 'failed', 'closed');
 		else finish('failed', 'rejected');
 	};
+	return socket;
 };
 onmessage = async (event) => {
 	const message = event.data;
@@ -995,10 +1024,15 @@ onmessage = async (event) => {
 	} else if (message.type === 'key') {
 		askedKey(!!message.full);
 	} else if (message.type === 'relink') {
-		// The socket it replaces, if it still lives, is closed by the relay (`_replace_older`).
+		// A newer ticket replaces a socket still on its way, closed with no goodbye: had the
+		// relay taken it meanwhile, it holds the share for the newer one.
 		if (!live || typeof message.ticket !== 'string') return;
-		dialing = true;
-		dial(message.url, message.ticket);
+		if (next) {
+			next.onclose = next.onmessage = null;
+			try { next.close(4000); } catch (e) { /* already closing */ }
+		}
+		next = dial(message.url, message.ticket);
+		report();
 	} else if (message.type === 'direct') {
 		audience(viewers, relayCounts, message.viewers | 0, {full: message.full | 0,
 			plain: message.plain | 0, stepped: message.stepped | 0});

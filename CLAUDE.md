@@ -123,14 +123,19 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   minute (Dec 21).
 - **Cuts.** A network cut ends in a burst: everything a viewer sent meanwhile arrives at once.
   So a source lets reports, keyframe asks and pings past their rate go rather than sending the
-  viewer to the relay (`fromViewer`, `heardBelow`), and behind counts towards `SLOW_MS` only
-  from when the pair has its route again (`steadySince` in `peers.js`). A sharer's relay socket
-  lost without a goodbye (1000 or 1001) is held by the relay for `SHARE_HOLD_MS` for the page's
-  next ticket (`relink`): a page that stops a share on purpose must close with one of those, or
-  its viewers wait 15 seconds for nothing. A decoder or encoder error makes it again in place
-  (`BREAKS` within `BREAK_MS`, both in `watch.js` and the worker) before the watch or share
-  fails. Play a change here through `interrupts.test.cjs`; real outages only through the kit
-  in the project's files (`interrupts/`).
+  viewer to the relay (`fromViewer`, `heardBelow`; only `FLOOD` a second still does), and
+  behind counts towards `SLOW_MS` only from when the pair has its route again (`steadySince`
+  in `peers.js`) and, for a viewer that pings, from when it is heard again after `HUSH_MS` of
+  silence (`backAt`). A sharer's relay socket lost without a goodbye (1000 or 1001) is held by
+  the relay for `SHARE_HOLD_MS` for the page's next ticket (`relink`): a page that stops a share
+  on purpose must close with one of those, or its viewers wait 15 seconds for nothing, and one
+  that drops a socket it may have handed the relay closes it without one (4000). A relink's
+  new socket (`next`) sends configurations to the relay alone (`resend(true)`): one sent to the
+  direct viewers too makes every decoder anew. The old socket carries on until the new one is
+  accepted. A decoder or encoder error makes it again in place (`BREAKS` within `BREAK_MS`,
+  both in `watch.js` and the worker) before the watch or share fails. Play a change here
+  through `interrupts.test.cjs` and `cut-asks.test.mjs`; real outages only through the kit in
+  the project's files (`interrupts/`).
 - **Decoder queues.** A long `decodeQueueSize` is not a slow decoder while the page holds
   decoded pictures (`HELD_FREE` in `watch.js`): a GPU's decoder lends out a few pictures and
   stops until the page closes one, and the page keeps them for the room's delay. Every
