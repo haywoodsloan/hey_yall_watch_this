@@ -102,3 +102,22 @@ test('pitch, rate and volume stay inside what speechSynthesis takes', () => {
 		assert.ok(item.volume >= 0 && item.volume <= 1);
 	}
 });
+
+test('the Speaker uses the voice the person chose while the browser lists it', async () => {
+	const voices = [
+		{voiceURI: 'a', name: 'Alpha', lang: 'en-US', default: true},
+		{voiceURI: 'b', name: 'Sam', lang: 'en-US', default: false},
+	];
+	globalThis.window = {speechSynthesis: {getVoices: () => voices}};
+	globalThis.document = {documentElement: {lang: 'en-US'}};
+	try {
+		const {Speaker} = await import('../../../web/js/ui/speech.js');
+		const speaker = new Speaker();
+		assert.equal(speaker.pick('b').name, 'Sam');
+		assert.equal(speaker.pick('gone').name, 'Alpha', 'a voice no longer listed falls back');
+		assert.equal(speaker.pick('').name, 'Alpha');
+	} finally {
+		delete globalThis.window;
+		delete globalThis.document;
+	}
+});

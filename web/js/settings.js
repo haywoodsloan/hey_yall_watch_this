@@ -38,6 +38,9 @@ const DEFAULTS = {
 	codecHelp: true,
 	// Whether a message from someone else makes a sound (chimes.js); off until asked for.
 	chatSound: false,
+	// The voice a chat message is read aloud in (a speech voice's URI, ui/speech.js); '' for the
+	// browser's own choice.
+	voiceId: '',
 };
 
 // A remembered string is kept only while it is a string of at most 256 characters, and a
@@ -76,6 +79,7 @@ export const settings = (() => {
 			: DEFAULTS.strongChoice,
 		codecHelp: flag(stored.codecHelp, DEFAULTS.codecHelp),
 		chatSound: flag(stored.chatSound, DEFAULTS.chatSound),
+		voiceId: text(stored.voiceId, DEFAULTS.voiceId),
 	};
 	return {
 		get: (name) => values[name],

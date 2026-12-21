@@ -25,6 +25,7 @@
 
 import {MAX_CHAT_LENGTH, chatLength} from '../chat.js';
 import {ERROR_TEXT} from '../net/protocol.js';
+import {settings} from '../settings.js';
 import {$, el, iconButton, relabel, set} from './dom.js';
 import {linkTitle, openFence, parseMarkdown, plainText} from './markdown.js';
 import {PlainBox} from './plain-box.js';
@@ -192,7 +193,7 @@ export class ChatView {
 		this.speaker.speak(list, () => {
 			if (this.reading === button) this.reading = null;
 			this.shown(button, false);
-		});
+		}, settings.get('voiceId'));
 	}
 
 	shown(button, on) {

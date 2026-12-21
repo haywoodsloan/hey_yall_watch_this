@@ -121,6 +121,11 @@ export const utterances = (blocks, {readCode = false} = {}) => {
 	}));
 };
 
+// The voices this browser lists, as {uri, label}, by name: what a person may choose from.
+export const voiceChoices = () => (canSpeak() ? window.speechSynthesis.getVoices() : [])
+	.map((voice) => ({uri: voice.voiceURI, label: `${voice.name} (${voice.lang})`}))
+	.sort((a, b) => a.label.localeCompare(b.label));
+
 // Whether this browser can speak.
 export const canSpeak = () => typeof window !== 'undefined' && 'speechSynthesis' in window
 	&& 'SpeechSynthesisUtterance' in window;
@@ -144,11 +149,13 @@ export class Speaker {
 		return !!this.done;
 	}
 
-	// The voice for the page's language, once the browser lists any; until then the browser's
-	// own default speaks.
-	pick() {
-		if (this.voice) return this.voice;
+	// The voice the person chose (`uri`) while the browser lists it; else the one for the page's
+	// language, once the browser lists any; until then the browser's own default speaks.
+	pick(uri = '') {
 		const voices = window.speechSynthesis.getVoices();
+		const chosen = uri && voices.find((voice) => voice.voiceURI === uri);
+		if (chosen) return chosen;
+		if (this.voice) return this.voice;
 		if (!voices.length) return null;
 		const lang = (document.documentElement.lang || navigator.language || '').toLowerCase();
 		const base = lang.split('-')[0];
@@ -158,7 +165,7 @@ export class Speaker {
 		return this.voice;
 	}
 
-	speak(list, done) {
+	speak(list, done, uri = '') {
 		this.stop();
 		if (!canSpeak() || !list.length) {
 			done();
@@ -172,7 +179,7 @@ export class Speaker {
 			this.done = null;
 			if (run) run();
 		};
-		const voice = this.pick();
+		const voice = this.pick(uri);
 		list.forEach((item, index) => {
 			const utterance = new window.SpeechSynthesisUtterance(item.text);
 			utterance.pitch = item.pitch;
