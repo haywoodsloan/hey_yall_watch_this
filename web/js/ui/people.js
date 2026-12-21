@@ -10,6 +10,8 @@ import {loweredBadge} from './lowered-badge.js';
 import {micMeter} from './mic-meter.js';
 import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
+import {statusBadge} from './status-badge.js';
+import {STATUSES} from '../status.js';
 import {volumeControl} from './volume.js';
 
 class Person {
@@ -19,7 +21,10 @@ class Person {
 		this.changed = changed;
 		this.avatar = el('div', {className: 'avatar'});
 		this.name = el('span', {className: 'person-name'});
+		this.status = statusBadge('person-status');
 		this.tags = el('div', {className: 'person-tags'});
+		// This person's own row has the picker: their status is theirs to say, by hand.
+		this.picker = null;
 		this.note = el('p', {className: 'person-note'});
 		// Warnings, each a compact icon whose note says what it means: Relayed while any of this
 		// member's streams reaches the person here through the relay (a relayed microphone has
@@ -42,7 +47,7 @@ class Person {
 		// And whether to kick them from the room.
 		this.kick = this.ownerButton('kick', 'person-kick', kick);
 		this.root = el('li', {className: 'person'},
-			el('div', {className: 'person-head'}, this.avatar, this.name,
+			el('div', {className: 'person-head'}, this.avatar, this.name, this.status.node,
 				el('div', {className: 'person-end'}, this.warnings, this.tags, this.hand,
 					this.kick)),
 			this.note);
@@ -110,12 +115,35 @@ class Person {
 		}
 	}
 
+	// The select on this person's own row: Here and the signs others see by their name.
+	pick(status) {
+		if (!this.picker) {
+			this.picker = el('select', {id: 'person-status', className: 'person-status-pick', title: 'Your status'});
+			this.picker.setAttribute('aria-label', 'Your status');
+			for (const each of STATUSES) {
+				this.picker.append(el('option', {value: each.code,
+					text: each.sign ? `${each.sign} ${each.label}` : each.label}));
+			}
+			this.picker.addEventListener('change', () => {
+				this.room.setStatus(this.picker.value);
+				this.changed();
+			});
+			this.root.insertBefore(el('div', {className: 'person-status-row'},
+				el('span', {className: 'person-row-label', text: 'Status'}), this.picker),
+				this.note);
+		}
+		set(this.picker, 'value', status);
+	}
+
 	update(member) {
 		const room = this.room, me = this.id === room.me;
 		const screen = room.sharing(this.id, 'screen'), mic = room.sharing(this.id, 'mic');
 		set(this.avatar, 'textContent', [...member.name][0] || '?');
 		set(this.name, 'textContent', me ? `${member.name} (you)` : member.name);
 		this.root.classList.toggle('away', !!member.away);
+		const status = room.statusOf(this.id);
+		this.status.show(status, me ? '' : member.name);
+		if (me) this.pick(status);
 		const owner = this.id === room.owner;
 		const tagged = `${owner}|${screen}|${mic}`;
 		if (tagged !== this.tagged) {

@@ -24,6 +24,7 @@ import {canDenoise} from './engine/denoise.js';
 import {engine} from './engine/index.js';
 import {RUNGS, codecName} from './engine/ladder.js';
 import {micWasOn, rememberMic} from './mic-memory.js';
+import {HERE, cleanStatus, recallStatus, rememberStatus} from './status.js';
 import {MutedTalk} from './muted-talk.js';
 import {
 	CHAT_ERRORS, ERROR_TEXT, KICKED, KICK_ERRORS, OWNER_ERRORS, RENAME_ERRORS, cleanName,
@@ -199,6 +200,7 @@ export class Room {
 			get kex() { return self.keys.kex; },
 			send: (message) => this.net.send(message)});
 		this.cards.onChange = (id, person) => this.personKnown(id, person);
+		this.cards.onStatus = () => this.onChange();
 		this.chat = new Chat({person: this.person, keys: this.keys, store: this.store, queue,
 			get me() { return self.me; },
 			get connected() { return self.net.connected; },
@@ -300,6 +302,21 @@ export class Room {
 		return member ? member.name : 'Someone';
 	}
 
+	// Member `id`'s status (status.js), Here while none is known: this person's own, or what the
+	// member's card says.
+	statusOf(id) {
+		if (!this.cards) return HERE;
+		return id === this.me ? this.cards.status : this.cards.statusOf(id);
+	}
+
+	// This person sets their status by hand: the room's cards say it, and a reload keeps it.
+	setStatus(status) {
+		status = cleanStatus(status);
+		this.cards.setStatus(status);
+		rememberStatus(this.code, status);
+		this.onChange();
+	}
+
 	// Whether member `id` shares `kind` now: what this page captures, or what the server says
 	// of the others.
 	sharing(id, kind) {
@@ -362,6 +379,8 @@ export class Room {
 			this.streams.stop();
 			this.keys.begin(this.code, this.me, this.owner, kex || (before.size ? this.keys.kex : null));
 			this.cards.begin(this.code, this.me);
+			// A reload into this room keeps what this person said they were doing.
+			this.cards.status = recallStatus(this.code);
 			this.chat.begin(this.code, this.creating);
 			this.creating = false;
 			this.streams.reset(welcome.streams || []);
@@ -980,7 +999,10 @@ export class Room {
 	// microphone was here; a tab closing or reloading keeps it, and its place, for a reload into
 	// the room (seat-memory.js), where the server takes a join naming that place.
 	leave(chosen = false) {
-		if (chosen) rememberMic('');
+		if (chosen) {
+			rememberMic('');
+			rememberStatus('', HERE);
+		}
 		const welcome = this.net.welcome;
 		if (!chosen && welcome && welcome.replaces === true) keepSeat(welcome.room, welcome.resume);
 		this.net.leave();

@@ -9,6 +9,11 @@
 // `want` is answered with a card that never says it, at most once every ANSWER_MS for one
 // member, so two pages never ask each other back and forth.
 //
+// A card also carries its person's status (status.js), once it is not Here: a member who joins,
+// or is back from away, learns it with the card. A change sends a fresh card to everyone present,
+// at most once every STATUS_GAP_MS (a quicker change waits for the next tick), and a card with
+// no status says Here.
+//
 // Sealing, sending, and opening all go through one queue, shared with the chat (chat.js): a card
 // leaves before a message typed after it, and one that arrives is read before the messages
 // behind it.
@@ -16,8 +21,9 @@
 import {MAX_CARD_BOX_LENGTH} from './net/protocol.js';
 import {openCard, sealCard} from './crypto/keys.js';
 import {makeCard, readCard} from './crypto/person.js';
+import {HERE, cleanStatus} from './status.js';
 
-export const ASK_MS = 3000, ASK_TRIES = 3, ANSWER_MS = 2000;
+export const ASK_MS = 3000, ASK_TRIES = 3, ANSWER_MS = 2000, STATUS_GAP_MS = 500;
 
 // One queue of steps run in order; a step that fails does not stop the ones after it.
 export const serial = () => {
@@ -41,10 +47,16 @@ export class Cards {
 		this.clock = env.clock || (() => performance.now());
 		this.room = '';
 		this.me = 0;
-		// id -> {id, pub, away, person, since, tries, answeredAt}
+		// This page's person's status, a code from status.js; it outlasts a membership.
+		this.status = HERE;
+		this.statusSentAt = -Infinity;
+		this.statusDue = false;
+		// id -> {id, pub, away, person, status, since, tries, answeredAt}
 		this.members = new Map();
 		// A member's person ID became known, or changed: (id, person).
 		this.onChange = () => {};
+		// A member's status became known, or changed: (id, status).
+		this.onStatus = () => {};
 	}
 
 	// A new membership: nothing known about anyone yet.
@@ -75,7 +87,7 @@ export class Cards {
 
 	add(member, now) {
 		this.members.set(member.id, {id: member.id, pub: member.pub, away: !!member.away,
-			person: '', since: now, tries: 0, answeredAt: -Infinity});
+			person: '', status: HERE, since: now, tries: 0, answeredAt: -Infinity});
 	}
 
 	// A member joined: it gets this page's card (and sends its own to everyone).
@@ -107,6 +119,28 @@ export class Cards {
 		return member ? member.person : '';
 	}
 
+	// Member `id`'s status, Here while none is known.
+	statusOf(id) {
+		const member = this.members.get(id);
+		return member ? member.status : HERE;
+	}
+
+	// This page's person set their status: everyone present is sent the card again.
+	setStatus(status) {
+		status = cleanStatus(status);
+		if (status === this.status) return;
+		this.status = status;
+		this.statusDue = true;
+		this.sendStatus(this.clock());
+	}
+
+	sendStatus(now) {
+		if (!this.statusDue || now - this.statusSentAt < STATUS_GAP_MS) return;
+		this.statusDue = false;
+		this.statusSentAt = now;
+		for (const member of this.members.values()) if (!member.away) this.give(member.id, false);
+	}
+
 	// Seals this page's card for member `id` and sends it, in the queue's order. A box past
 	// what the server takes is never sent.
 	give(id, want) {
@@ -115,6 +149,7 @@ export class Cards {
 			const member = this.members.get(id);
 			if (!member || room !== this.room || me !== this.me) return;
 			const card = await makeCard(this.env.person, room, me, this.env.identity.pub, want);
+			if (this.status !== HERE) card.status = this.status;
 			const box = await sealCard(this.env.identity, member.pub, room, me, id, this.env.kex,
 				card);
 			if (box.length <= MAX_CARD_BOX_LENGTH) this.env.send({type: 'card', to: id, box});
@@ -137,6 +172,11 @@ export class Cards {
 				member.person = person;
 				this.onChange(sender.id, person);
 			}
+			const status = cleanStatus(card.status);
+			if (status !== member.status && this.members.get(sender.id) === member) {
+				member.status = status;
+				this.onStatus(sender.id, status);
+			}
 			if (card.want !== true) return;
 			const now = this.clock();
 			if (now - member.answeredAt < ANSWER_MS) return;
@@ -147,6 +187,7 @@ export class Cards {
 
 	// Each tick while connected: a present member whose card is still missing is asked again.
 	tick(now) {
+		this.sendStatus(now);
 		for (const member of this.members.values()) {
 			if (member.person || member.away || member.tries >= ASK_TRIES) continue;
 			if (now - member.since < ASK_MS * (member.tries + 1)) continue;

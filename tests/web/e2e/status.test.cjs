@@ -1,0 +1,73 @@
+// A person's status (status.js): picked by hand on their own row, shown by their name to
+// everyone, learned by a member who joins later, kept over a reload and forgotten on leaving.
+// Its own file, and so its own server: room.test.cjs has no room creation to spare. Run with
+// `npm run test:e2e`.
+
+const assert = require('node:assert/strict');
+const {after, before, test} = require('node:test');
+const {create, join, launch, person, startServer} = require('./helpers.cjs');
+
+let server, browser;
+const open = [];
+const visit = async (options = {}) => {
+	const visitor = await person(browser, (options.hash ? `${server.url}#${options.hash}`
+		: server.url), options);
+	open.push(visitor);
+	return visitor;
+};
+
+before(async () => {
+	server = await startServer();
+	browser = await launch();
+});
+after(async () => {
+	if (browser) await browser.close();
+	if (server) await server.stop();
+});
+
+// The status sign beside `who`'s name in the people panel, by its label; '' when there is none.
+const signOf = (page, who) => page.evaluate((name) => {
+	const row = [...document.querySelectorAll('.person')].find((each) =>
+		each.querySelector('.person-name').textContent.startsWith(name));
+	const sign = row && row.querySelector('.person-status');
+	return sign && !sign.hidden ? sign.getAttribute('aria-label') : '';
+}, who);
+const sees = (page, who, label) => page.waitForFunction(([name, wanted]) => {
+	const row = [...document.querySelectorAll('.person')].find((each) =>
+		each.querySelector('.person-name').textContent.startsWith(name));
+	const sign = row && row.querySelector('.person-status');
+	return (sign && !sign.hidden ? sign.getAttribute('aria-label') : '') === wanted;
+}, [who, label]);
+const pick = (page, code) => page.selectOption('.person-status-pick', code);
+
+test('a status is picked by hand, seen by all, learned by a newcomer, and kept over a reload',
+	async () => {
+		try {
+			const ana = await visit();
+			const code = await create(ana.page, 'Ana');
+			const ben = await visit({hash: code});
+			assert.equal(await join(ben.page, 'Ben'), '');
+			await sees(ana.page, 'Ben', '');
+			assert.equal(await ana.page.locator('.person-status-pick').count(), 1,
+				'only this person\'s own row has the picker');
+			await pick(ben.page, 'bath');
+			await sees(ana.page, 'Ben', 'Ben: Bathroom');
+			assert.equal(await signOf(ben.page, 'Ben'), 'Bathroom');
+			const cy = await visit({hash: code});
+			assert.equal(await join(cy.page, 'Cy'), '');
+			await sees(cy.page, 'Ben', 'Ben: Bathroom');
+			// A reload into the same room keeps it.
+			await ben.page.reload();
+			await ben.page.waitForSelector('#room:not([hidden])');
+			await sees(ana.page, 'Ben', 'Ben: Bathroom');
+			assert.equal(await ben.page.inputValue('.person-status-pick'), 'bath');
+			// Back to Here: no sign.
+			await pick(ben.page, 'here');
+			await sees(ana.page, 'Ben', '');
+			await sees(cy.page, 'Ben', '');
+		} finally {
+			const errors = open.flatMap((visitor) => visitor.errors);
+			await Promise.all(open.splice(0).map((visitor) => visitor.close()));
+			assert.deepEqual(errors, [], 'no page threw');
+		}
+	});

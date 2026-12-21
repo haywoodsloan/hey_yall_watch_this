@@ -620,13 +620,20 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .person-tags .owner { color: var(--accent); }
 .person-tags .owner .icon { fill: currentColor; }
 .person-tags .live { color: var(--on); }
+/* A status sign (status.js) is an emoji: beside a name it keeps its own size. */
+.status-sign { flex: none; font-size: 14px; line-height: 1; }
+.status-sign[hidden] { display: none; }
+.person-status-pick {
+	flex: 1; min-width: 0; padding: 3px 24px 3px 6px; font-size: 12px;
+	background-position: right 6px center; background-size: 14px;
+}
 /* The owner's ways to make this member the owner and to kick them: muted beside the owner's own
    star, and no taller than the avatar, so a row is as high with them as without. */
 .person-end .person-hand, .person-end .person-kick { width: 28px; height: 28px; margin-right: -6px; }
 .person-hand .icon, .person-kick .icon { width: 15px; height: 15px; }
 .person-end .person-kick:hover { color: var(--danger); }
 .person-note { margin: 2px 0 0 40px; color: var(--muted); font-size: 12px; }
-.person-row {
+.person-row, .person-status-row {
 	display: flex;
 	align-items: center;
 	gap: 4px;

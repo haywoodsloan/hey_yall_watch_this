@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {ASK_MS, ASK_TRIES, Cards} from '../../../web/js/cards.js';
+import {ASK_MS, ASK_TRIES, Cards, STATUS_GAP_MS} from '../../../web/js/cards.js';
+import {MAX_CARD_BOX_LENGTH} from '../../../web/js/net/protocol.js';
 import {OPEN_KEX, newIdentity} from '../../../web/js/crypto/keys.js';
 import {loadPerson} from '../../../web/js/crypto/person.js';
 import {FakeStorage} from './fake-storage.mjs';
@@ -170,4 +171,59 @@ test('asking stops after a few tries, and answers to asking are spaced out', asy
 	cy.cards.give(1, true);
 	await room.settle();
 	assert.equal(answers(), was + 2);
+});
+
+test('a status rides the card: a change reaches everyone, a newcomer and a returner learn it', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	assert.equal(ben.cards.statusOf(1), 'here');
+	ana.cards.setStatus('eat');
+	await room.settle();
+	assert.equal(ben.cards.statusOf(1), 'eat');
+	// A member who joins later learns it with Ana's card.
+	const cy = await room.join(3);
+	assert.equal(cy.cards.statusOf(1), 'eat');
+	// One away while it changes learns it on coming back.
+	await room.away(2);
+	room.clock.now += STATUS_GAP_MS;
+	ana.cards.setStatus('busy');
+	await room.settle();
+	assert.equal(ben.cards.statusOf(1), 'eat');
+	await room.back(2);
+	assert.equal(ben.cards.statusOf(1), 'busy');
+	// Back to Here: the card says nothing, which is Here.
+	room.clock.now += STATUS_GAP_MS;
+	ana.cards.setStatus('here');
+	await room.settle();
+	assert.equal(cy.cards.statusOf(1), 'here');
+	assert.equal(cy.cards.statusOf(9), 'here');
+});
+
+test('a status that is not on the list is Here, and quick changes wait for the tick', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const seen = [];
+	ben.cards.onStatus = (id, status) => seen.push([id, status]);
+	ana.cards.setStatus('nonsense');
+	assert.equal(ana.cards.status, 'here');
+	room.clock.now += STATUS_GAP_MS;
+	ana.cards.setStatus('away');
+	await room.settle();
+	ana.cards.setStatus('noisy');
+	await room.settle();
+	// The second change came too soon after the first: it goes at the next tick, as one card.
+	assert.deepEqual(seen, [[1, 'away']]);
+	await room.tick(STATUS_GAP_MS);
+	assert.deepEqual(seen, [[1, 'away'], [1, 'noisy']]);
+	assert.equal(cards(room).filter((message) => message.from === 1 && message.to === 2).length, 3);
+});
+
+test('a card with the longest status stays well inside what the server passes', async () => {
+	const room = hub();
+	const ana = await room.join(1);
+	await room.join(2);
+	ana.cards.setStatus('noisy');
+	await room.settle();
+	const longest = Math.max(...cards(room).map((message) => message.box.length));
+	assert.ok(longest < MAX_CARD_BOX_LENGTH / 2, `${longest} characters`);
 });
