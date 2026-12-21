@@ -71,7 +71,7 @@ Python on the `websockets` library, one process, one port.
 | From the page | Meaning |
 | --- | --- |
 | `create {v, name, pub, no_av1?, no_hevc?}` | Start a room. `pub` is the member's ECDH public key; `no_av1: true` says this browser cannot decode AV1 and `no_hevc: true` that it cannot decode HEVC, and the member's roster entry carries each. |
-| `join {v, room, name, pub, auth?, resume?, no_av1?, no_hevc?}` | Join one; `auth` proves the password, `resume` takes a held place back (keeping the entry's `no_av1` and `no_hevc`), `no_av1` and `no_hevc` as for `create`. |
+| `join {v, room, name, pub, auth?, resume?, replaces?, no_av1?, no_hevc?}` | Join one; `auth` proves the password, `resume` takes a held place back (keeping the entry's `no_av1` and `no_hevc`), `replaces` names the place the page before this one held ([a reload](#a-reload-back-into-the-room)), never beside `resume`, `no_av1` and `no_hevc` as for `create`. |
 | `set_password {auth \| null}` | Owner only: set, change or remove the password. |
 | `rename {name}` | Take another display name; the same name again does nothing. One that cannot be a name, or one name too many in a short while, is answered `error` with `invalid_name` or `too_many_renames`, and nothing changes. |
 | `key {to, box}` / `key_request` | A sealed key box for one member; a member asking the owner for one. |
@@ -83,7 +83,9 @@ Python on the `websockets` library, one process, one port.
 | `ping`, `leave` | Keep-alive; leave for good. |
 
 The server answers with `welcome` (the roster, the streams being shared, STUN servers, a
-day's pass to the TURN server where there is one (`turn.py`), a resume token), and broadcasts `member_joined`, `member_left`, `member_away`, `member_renamed` (to the sender too), `room` (owner
+day's pass to the TURN server where there is one (`turn.py`), a resume token, and `replaces:
+true`, that it takes a join's `replaces`), and broadcasts `member_joined` (with `back: true`
+for someone back, below), `member_left`, `member_away`, `member_renamed` (to the sender too), `room` (owner
 and whether it is locked), `stream` (someone started or stopped sharing) and `chat` (to
 everyone present, the sender too, so every page shows the same order). It passes `key`,
 `key_request` and `card` to one member, with who sent it. A malformed `chat` or `card` is
@@ -118,6 +120,27 @@ own: Chrome runs a repeating timer of a page hidden for a minute only once a min
 the page plays sound or holds a live track or an open data channel, and a minimised member
 watching nothing directly was marked away and joined again every 24 seconds (measured,
 2026-12-20).
+
+#### A reload back into the room
+
+Sloan (2026-12-21): a page reloaded back into its room needs no second join sound, and the
+place the page before held can go at once, since it is the same person back. A reload is a new
+page with new keys, so it joins as a new member; what makes it the same person is the place it
+names. The page leaving (`pagehide`, `room.leave()` without `chosen`) keeps in
+`sessionStorage` the room's code and its place's resume token, where the server said it takes
+them (`seat-memory.js`, `hywt.seat`); the next page in the tab takes them out as it loads, and
+its first join of that room names the place (`replaces`), also after a password asked for
+first. Kept only from leaving to loading, a tab duplicated while in a room never starts with it
+and so never takes the first tab's place, and one kept over a minute ago is let go.
+
+The server (`_replace` in `rooms.py`), once the join may enter (a wrong password leaves the old
+place be): a place still there goes at once, held or on a socket it has not yet seen die (that
+socket is closed `CLOSE_REPLACED`), with `member_left` as if it had left, and the join is
+announced with `back: true`, and so is one naming a place that went within a minute
+(`RETURN_MS`: a goodbye that arrived, then a password typed again). Each place counts back
+once, and a room remembers at most 32 that went (`RETURNS_KEPT`). A token naming nothing is a
+plain join. Someone `back` makes no [join sound](#sounds); the toasts say they left and joined,
+as before.
 
 A room outlives its last member by 30 seconds (`EMPTY_ROOM_MS`), password and all, so a
 reload or everyone stepping out at once does not lose it; whoever comes back first owns it.
@@ -193,6 +216,7 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `muted-talk.js` | When to tell this person they are talking with their microphone off ([below](#mic-off)). |
 | `chimes.js` | The sounds for someone joining and someone starting to share a screen ([below](#sounds)). |
 | `mic-memory.js` | Whether this tab's microphone was on in its room, for a reload into it ([below](#mic-off)). |
+| `seat-memory.js` | The place this tab held in its room, from the page leaving to the next loading, for a reload back into it ([above](#a-reload-back-into-the-room)). |
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen, and talk. |
 | `settings.js` | What is remembered in `localStorage` (besides the person, the kept messages, and the choices for others, [below](#privacy)): name, whether the people panel is out, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
 | `devices.js` | The microphones and speakers for Settings, and the speakers the page's sound plays on ([below](#devices-and-the-bandwidth-saver)). |
@@ -1478,7 +1502,8 @@ different from each other, and not annoying to hear.
   screen shared with its sound never carries them (`restrictOwnAudio`). Notes, waves and
   levels are Claude's calls.
 - **When** (`room.chimeFor`, `Chimes`). Only what the server says as it happens: someone
-  else's `member_joined`, and a `stream` turned on of someone else's screen. Whoever and
+  else's `member_joined` that is not someone `back` ([a reload](#a-reload-back-into-the-room)),
+  and a `stream` turned on of someone else's screen. Whoever and
   whatever is already here when this page joins makes none, nor does this person's own join
   or screen, nor a microphone (people turn those on and off all the time). Someone back under
   the same name within 10 s of leaving (a reload, a lost place) and a screen shared again
@@ -1841,7 +1866,9 @@ The server is built to know as little as it can and to write down less.
   and what this person set for others (`hywt.people.v1`: at most 200 people, only what differs
   from the defaults). In `sessionStorage`, for one tab: the code of the room its microphone is
   on in (`hywt.mic`, one), until it is turned off or the room is left
-  ([Mic off](#mic-off)). The kept messages are plain text in the browser's own storage, as any web
+  ([Mic off](#mic-off)); and, from a page leaving a room to the next one loading, that room's
+  code and the token of the place it held (`hywt.seat`, one, a minute at most,
+  [a reload](#a-reload-back-into-the-room)). The kept messages are plain text in the browser's own storage, as any web
   chat's cache is: readable by someone using that browser profile, and gone with the site's
   data.
 - **Azure.** `infra/azure-vm` makes no log workspace, flow log or diagnostic setting, so
@@ -2061,7 +2088,11 @@ project, so not linked here). None of the game's UI came across.
   `sounds.test.cjs`, with its own server, covers [Sounds](#sounds): the join sound heard by
   those already in, at its level after the limiter, and not by the one joining; the screen
   sound for the others, not the sharer, nor for a microphone or a screen shared again at
-  once; and no sound for someone back at once under the same name. `chimes.test.mjs` holds
+  once; no sound for someone back at once under the same name, nor for a page reloaded back
+  into its room (never two places of it in the roster), also after a password typed again
+  later than the page's own rule allows; and a tab duplicated while in a room joining as
+  someone new and leaving the first tab in. `seat-memory.test.mjs` holds the kept place to
+  one load and a minute. `chimes.test.mjs` holds
   the two sounds apart and to their fades, and plays the timing rules.
   `mic.test.cjs`, with its own server, covers [Mic off](#mic-off): the note and the red
   button on joining, the microphone held open and sending nothing while off, the toast when

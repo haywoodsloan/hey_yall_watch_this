@@ -35,9 +35,11 @@ export class Signaling {
 		this.refused = '';
 	}
 
-	// Creates a room, or joins `hello.room`: `hello` is {name, pub, room?, auth?, noAv1?,
-	// noHevc?}, `noAv1` true where this browser cannot decode AV1 (every hello then says
-	// `no_av1`) and `noHevc` where it cannot decode HEVC (`no_hevc`).
+	// Creates a room, or joins `hello.room`: `hello` is {name, pub, room?, auth?, replaces?,
+	// noAv1?, noHevc?}, `noAv1` true where this browser cannot decode AV1 (every hello then says
+	// `no_av1`) and `noHevc` where it cannot decode HEVC (`no_hevc`). `replaces` names the place
+	// the page before this one held in the room (seat-memory.js), and goes only with the first
+	// join, never a resume or a join after the place was lost.
 	open(hello) {
 		this.hello = {...hello};
 		this.state = 'connecting';
@@ -85,6 +87,9 @@ export class Signaling {
 		if (message.type === 'join') message.room = this.welcome ? this.welcome.room : room;
 		if (this.welcome && this.resuming) message.resume = this.welcome.resume;
 		else if (auth) message.auth = auth;
+		if (message.type === 'join' && !this.welcome && this.hello.replaces) {
+			message.replaces = this.hello.replaces;
+		}
 		if (this.hello.noAv1) message.no_av1 = true;
 		if (this.hello.noHevc) message.no_hevc = true;
 		return message;

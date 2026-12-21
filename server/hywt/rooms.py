@@ -28,6 +28,13 @@ A member whose socket drops without a goodbye is held for RESUME_GRACE_MS: it st
 roster, marked away, and a join naming its resume token takes its place back with the same id.
 Its relayed media plays on for MEDIA_HOLD_MS of that, so a short network cut costs nothing.
 
+A page reloaded into its room is a new member, but the same person back: its join names the
+place the page before it left (``replaces``, that place's resume token, which only the page
+leaving keeps for the next one in its tab). A place still there, held or with a socket the
+server has not yet seen die, goes at once, as if it had left, rather than lingering for the
+grace; and the join, or one within RETURN_MS of that place going, is announced as ``back``, so
+the others make no join sound for it.
+
 Each connection belongs to a visitor (``visitors.py``), and what it does is counted against
 that visitor's allowances (``limits.py``): a message costs its own bytes plus every byte the
 server sends on because of it, so nobody can use the room's broadcasts to multiply what they
@@ -67,6 +74,10 @@ _GOODBYES = (protocol.LEAVE_CLOSE_CODE, 1001)
 JOIN_TIMEOUT_MS: int = 10_000
 # Signaling sockets held beyond one per place in every room: people joining and resuming.
 SPARE_SOCKETS: int = 64
+# A join naming a place that went this long ago or less is the same person back (a reload into
+# a room with a password, typed again); a room remembers at most RETURNS_KEPT places that went.
+RETURN_MS: int = 60_000
+RETURNS_KEPT: int = 32
 
 
 class SignalSocket(Protocol):
@@ -142,6 +153,25 @@ class Room:
     # Its last sealed chat messages, oldest first, for a member whose socket dropped.
     chat: deque[HeldChat] = field(default_factory=deque)
     chat_bytes: int = 0
+    # The resume tokens of places that went lately, oldest first, with when (ms): a join naming
+    # one within RETURN_MS is someone back.
+    gone: dict[str, int] = field(default_factory=dict)
+
+    def went(self, token: str, now_ms: int) -> None:
+        """Notes a place that went, and lets go of those that went too long ago."""
+        self.gone[token] = now_ms
+        for old, when in list(self.gone.items()):
+            if now_ms - when < RETURN_MS and len(self.gone) <= RETURNS_KEPT:
+                break
+            del self.gone[old]
+
+    def returned(self, token: str, now_ms: int) -> bool:
+        """Whether `token` names a place that went within RETURN_MS; each counts once."""
+        for old, when in list(self.gone.items()):
+            if hmac.compare_digest(old, token):
+                del self.gone[old]
+                return now_ms - when < RETURN_MS
+        return False
 
     def hold_chat(self, now_ms: int, message: Message, size: int) -> None:
         """Keeps a message just passed on, and lets go of the oldest past the limits."""
@@ -392,17 +422,20 @@ class Rooms:
         code = message.get("room")
         auth = message.get("auth")
         resume = message.get("resume")
+        replaces = message.get("replaces")
         if (
-            not self._valid_hello(message, ["room"], ["auth", "resume"])
+            not self._valid_hello(message, ["room"], ["auth", "resume", "replaces"])
             or not isinstance(code, str)
             or not protocol.valid_room(protocol.normalize_room(code))
             or ("auth" in message and not _valid_auth(auth))
-            or (
-                "resume" in message
+            or any(
+                name in message
                 and not protocol.safe_token(
-                    resume, protocol.RESUME_TOKEN_LENGTH, protocol.RESUME_TOKEN_LENGTH
+                    message[name], protocol.RESUME_TOKEN_LENGTH, protocol.RESUME_TOKEN_LENGTH
                 )
+                for name in ("resume", "replaces")
             )
+            or ("resume" in message and "replaces" in message)
         ):
             self._refuse(connection_id, "invalid_join")
             return
@@ -426,10 +459,28 @@ class Rooms:
                 self.limits.use(FAILED_JOINS, visitor, 1)
             self._refuse(connection_id, refusal)
             return
+        back = bool(replaces) and self._replace(room, str(replaces))
         if len(room.members) >= self.max_members:
             self._refuse(connection_id, "room_full")
             return
-        self._admit(connection_id, room, message)
+        self._admit(connection_id, room, message, back)
+
+    def _replace(self, room: Room, token: str) -> bool:
+        """A join from the page after the one that held the place `token` names: that place
+        goes now, whether held or on a socket not yet seen to die. True when the join is the
+        same person back: that place was still here, or went within RETURN_MS."""
+        old = next(
+            (held for held in room.members.values() if hmac.compare_digest(held.resume, token)),
+            None,
+        )
+        if old is None:
+            return room.returned(token, self.clock())
+        connection = self._connections.pop(old.connection_id, None)
+        if connection is not None:
+            connection.socket.close(CLOSE_REPLACED)
+        self._remove(room, old)
+        room.returned(old.resume, self.clock())
+        return True
 
     def _check_password(self, room: Room, auth: object) -> str:
         """Why a join with `auth` may not enter `room`, or "" when it may."""
@@ -448,7 +499,7 @@ class Rooms:
             return "wrong_password"
         return ""
 
-    def _admit(self, connection_id: int, room: Room, message: Message) -> None:
+    def _admit(self, connection_id: int, room: Room, message: Message, back: bool = False) -> None:
         connection = self._connections[connection_id]
         owner_before = room.owner()
         member = Member(
@@ -465,7 +516,10 @@ class Rooms:
         room.empty_since_ms = -1
         connection.room = room.code
         connection.member_id = member.id
-        self._broadcast(room, {"type": "member_joined", "member": member.public()}, member.id)
+        joined: Message = {"type": "member_joined", "member": member.public()}
+        if back:
+            joined["back"] = True
+        self._broadcast(room, joined, member.id)
         self._welcome(room, member)
         self._announce_room(room, owner_before, member.id)
 
@@ -529,6 +583,8 @@ class Rooms:
                 ],
                 "ice": self._ice(),
                 "max_members": self.max_members,
+                # This server takes a join's `replaces`: the page keeps its token for a reload.
+                "replaces": True,
             },
         )
 
@@ -701,6 +757,7 @@ class Rooms:
     def _remove(self, room: Room, member: Member) -> None:
         owner_before = room.owner()
         room.members.pop(member.id, None)
+        room.went(member.resume, self.clock())
         self._drop_media(room, member.id)
         if not room.members:
             # Kept for a while for its people to come back to; nothing in it to relay.

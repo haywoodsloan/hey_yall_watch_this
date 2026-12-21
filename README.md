@@ -42,7 +42,9 @@ talk, and share a screen of their own.
   new message shows briefly at the bottom and is counted on the People button.
 - **Sounds.** A short, soft sound plays when someone joins the room, and a different one when
   someone starts sharing a screen, also while the page is in the background. Your own join and
-  screen, a microphone, and someone coming straight back (a reload) make none.
+  screen, a microphone, and someone coming straight back make none. Someone who reloads the
+  page goes straight back into the room as the same person: no join sound, and their old
+  connection leaves the list at once.
 - **Rooms wait for you.** A room stays open for 30 seconds after the last person leaves,
   password and all, so a reload or everyone stepping out at once does not lose it.
 - **See your own screen, or don't.** A sharer chooses whether their own screen shows as a

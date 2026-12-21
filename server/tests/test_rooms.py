@@ -502,6 +502,112 @@ class RosterTest(RoomsTestCase):
         bo.drop()
         self.assertFalse(self.rooms.room("HYWT22").members[2].away)
 
+    def test_a_reload_takes_its_old_place_out_at_once_and_is_back(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        token = bo.last("welcome")["resume"]
+        self.assertIs(bo.last("welcome")["replaces"], True)
+        ann.clear()
+        # The page before it left no goodbye the server heard: its socket looks open still.
+        again = self.join(key=pub("C"), replaces=token)
+        self.assertEqual(bo.socket.sent_close_code, rooms.CLOSE_REPLACED)
+        self.assertEqual(
+            [protocol.decode(raw)["type"] for raw in ann.socket.sent],
+            ["member_left", "member_joined"],
+        )
+        self.assertEqual(ann.last("member_left")["id"], 2)
+        joined = ann.last("member_joined")
+        self.assertEqual((joined["member"]["id"], joined["back"]), (3, True))
+        self.assertEqual(again.last("welcome")["id"], 3)
+        self.assertEqual(sorted(self.rooms.room("HYWT22").members), [1, 3])
+        # The old socket's end, when the transport sees it, changes nothing.
+        bo.drop()
+        self.assertEqual(sorted(self.rooms.room("HYWT22").members), [1, 3])
+
+    def test_a_reload_after_a_drop_takes_the_held_place_out(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        token = bo.last("welcome")["resume"]
+        bo.drop()
+        self.assertTrue(self.rooms.room("HYWT22").members[2].away)
+        self.join(key=pub("C"), replaces=token)
+        self.assertEqual(ann.last("member_left")["id"], 2)
+        self.assertIs(ann.last("member_joined")["back"], True)
+        self.assertEqual(sorted(self.rooms.room("HYWT22").members), [1, 3])
+
+    def test_a_reload_after_its_goodbye_is_back_within_return_ms_once(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        token = bo.last("welcome")["resume"]
+        bo.send({"type": "leave"})
+        self.assertEqual(ann.last("member_left")["id"], 2)
+        # A password typed again takes a while.
+        self.clock.now_ms += rooms.RETURN_MS - 1
+        again = self.join(key=pub("C"), replaces=token)
+        self.assertIs(ann.last("member_joined")["back"], True)
+        again.send({"type": "leave"})
+        self.join(key=pub("D"), replaces=token)
+        self.assertNotIn("back", ann.last("member_joined"))
+        later = self.join(key=pub("E"))
+        token = later.last("welcome")["resume"]
+        later.send({"type": "leave"})
+        self.clock.now_ms += rooms.RETURN_MS
+        self.join(key=pub("F"), replaces=token)
+        self.assertNotIn("back", ann.last("member_joined"))
+
+    def test_a_token_naming_no_place_is_a_plain_join(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"), replaces="x" * protocol.RESUME_TOKEN_LENGTH)
+        self.assertEqual(bo.last("welcome")["id"], 2)
+        self.assertNotIn("back", ann.last("member_joined"))
+
+    def test_a_reload_that_may_not_enter_leaves_the_old_place(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        token = bo.last("welcome")["resume"]
+        ann.send({"type": "set_password", "auth": AUTH})
+        refused = self.join(key=pub("C"), replaces=token, auth=WRONG)
+        self.assertEqual(refused.last("error")["reason"], "wrong_password")
+        self.assertIsNone(bo.socket.sent_close_code)
+        self.assertEqual(sorted(self.rooms.room("HYWT22").members), [1, 2])
+        self.assertEqual(ann.count("member_left"), 0)
+        self.join(key=pub("C"), replaces=token, auth=AUTH)
+        self.assertEqual(ann.last("member_left")["id"], 2)
+
+    def test_a_reload_into_a_full_room_takes_its_own_place(self) -> None:
+        self.create()
+        self.join(key=pub("B"))
+        self.join(key=pub("C"))
+        dee = self.join(key=pub("D"))
+        self.assertEqual(self.join(key=pub("E")).last("error")["reason"], "room_full")
+        again = self.join(key=pub("F"), replaces=dee.last("welcome")["resume"])
+        self.assertEqual(again.last("welcome")["id"], 5)
+        self.assertEqual(sorted(self.rooms.room("HYWT22").members), [1, 2, 3, 5])
+
+    def test_a_reload_of_the_only_member_keeps_the_room(self) -> None:
+        ann = self.create()
+        token = ann.last("welcome")["resume"]
+        ann.drop()
+        again = self.join(name="Ann", key=pub("B"), replaces=token)
+        self.assertEqual(again.last("welcome")["owner"], again.id)
+        self.assertEqual(sorted(self.rooms.room("HYWT22").members), [again.id])
+
+    def test_replaces_is_a_token_and_never_beside_a_resume(self) -> None:
+        self.create()
+        token = "x" * protocol.RESUME_TOKEN_LENGTH
+        for extra in ({"replaces": "short"}, {"replaces": 5}, {"replaces": token, "resume": token}):
+            self.assertEqual(self.join(**extra).last("error")["reason"], "invalid_join")
+
+    def test_a_room_remembers_only_so_many_places_that_went(self) -> None:
+        self.create()
+        room = self.rooms.room("HYWT22")
+        for i in range(rooms.RETURNS_KEPT + 10):
+            room.went(f"{i:022d}", self.clock())
+        self.assertEqual(len(room.gone), rooms.RETURNS_KEPT)
+        self.clock.now_ms += rooms.RETURN_MS
+        room.went("y" * protocol.RESUME_TOKEN_LENGTH, self.clock())
+        self.assertEqual(list(room.gone), ["y" * protocol.RESUME_TOKEN_LENGTH])
+
     def test_a_held_member_is_removed_after_the_grace(self) -> None:
         ann = self.create()
         bo = self.join()

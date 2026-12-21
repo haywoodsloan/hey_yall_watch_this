@@ -1,11 +1,12 @@
 // The sounds a room makes when someone joins and when someone starts sharing a screen
 // (chimes.js): heard by the others, never for this person's own join or screen, not for a
-// microphone, and not again for a return. Its own file, and so its own server: room.test.cjs has
+// microphone, and not again for a return, which a page reloaded back into its room always is
+// (seat-memory.js), its old place gone at once. Its own file, and so its own server: room.test.cjs has
 // no room creation to spare. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
-const {create, join, launch, person, sleep, startServer, watches} = require('./helpers.cjs');
+const {create, join, launch, person, room, sleep, startServer, watches} = require('./helpers.cjs');
 
 // The notes of each sound, as whole hertz (chimes.js's SOUNDS).
 const JOIN = [587, 880], SCREEN = [392, 494, 587];
@@ -144,3 +145,98 @@ scene('someone back at once under the same name makes no sound; someone new does
 	assert.deepEqual(await tones(ana.page), JOIN);
 	assert.deepEqual(await tones(ben.page), JOIN);
 });
+
+// Counts, from now on, the most places named `name` the page's roster held at once, held ones
+// too, in `__hywtMost`.
+const countPlaces = (page, name) => page.evaluate((who) => {
+	window.__hywtMost = 0;
+	setInterval(() => {
+		const room = window.__hywtTest.room();
+		const here = room ? [...room.members.values()].filter((each) => each.name === who) : [];
+		window.__hywtMost = Math.max(window.__hywtMost, here.length);
+	}, 20);
+}, name);
+const mostPlaces = (page) => page.evaluate(() => window.__hywtMost);
+
+scene('a page reloaded back into the room makes no sound, and its old place goes at once',
+	async () => {
+		const ana = await visit();
+		const code = await create(ana.page, 'Ana');
+		const ben = await visit({hash: code});
+		await join(ben.page, 'Ben');
+		await toned(ana.page, JOIN.length);
+		await sleep(PAST_GAP_MS);
+		await tones(ana.page);
+		await countPlaces(ana.page, 'Ben');
+		// The reloaded page joins straight from the link under the name it had.
+		await ben.page.reload();
+		await ben.page.waitForSelector('#room:not([hidden])');
+		await ana.page.waitForFunction(() => window.__hywtTest.room().members.size === 2);
+		await sleep(PAST_GAP_MS);
+		assert.deepEqual(await tones(ana.page), [], 'no sound for Ben reloading');
+		assert.equal(await mostPlaces(ana.page), 1, 'never two of Ben');
+		// The place it came back to is spent: the tab keeps nothing for later.
+		assert.equal(await ben.page.evaluate(() => sessionStorage.getItem('hywt.seat')), null);
+	});
+
+scene('a reload into a room with a password, typed again after a while, is still someone back',
+	async () => {
+		const ana = await visit();
+		const code = await create(ana.page, 'Ana');
+		await ana.page.click('#room-lock');
+		await ana.page.fill('#password-input', 'correct horse');
+		await ana.page.click('#password-save');
+		await ana.page.waitForFunction(() =>
+			document.getElementById('room-lock-text').textContent === 'Password on');
+		const ben = await visit({hash: code});
+		assert.equal(await join(ben.page, 'Ben'), 'password');
+		assert.equal(await join(ben.page, 'Ben', {password: 'correct horse'}), '');
+		await toned(ana.page, JOIN.length);
+		await sleep(PAST_GAP_MS);
+		await tones(ana.page);
+		await ben.page.reload();
+		await ben.page.waitForSelector('#lobby-password-field:not([hidden])');
+		await ana.page.waitForFunction(() => window.__hywtTest.room().members.size === 1);
+		// Longer than the page's own rule for a name back soon (chimes.js's BACK_MS): only the
+		// server knows this is Ben back.
+		await sleep(11000);
+		assert.equal(await join(ben.page, 'Ben', {password: 'correct horse'}), '');
+		await ana.page.waitForFunction(() => window.__hywtTest.room().members.size === 2);
+		await sleep(PAST_GAP_MS);
+		assert.deepEqual(await tones(ana.page), [], 'no sound for Ben back');
+		// Someone new still makes one.
+		const cy = await visit({hash: code});
+		assert.equal(await join(cy.page, 'Cy'), 'password');
+		assert.equal(await join(cy.page, 'Cy', {password: 'correct horse'}), '');
+		await toned(ana.page, JOIN.length);
+		assert.deepEqual(await tones(ana.page), JOIN);
+	});
+
+scene('a tab duplicated while in a room joins as someone new and leaves the first one be',
+	async () => {
+		const ana = await visit();
+		const code = await create(ana.page, 'Ana');
+		const ben = await visit({hash: code});
+		await join(ben.page, 'Ben');
+		await toned(ana.page, JOIN.length);
+		await sleep(PAST_GAP_MS);
+		await tones(ana.page);
+		// A duplicate starts with a copy of the tab's sessionStorage: copied here by hand.
+		const kept = await ben.page.evaluate(() => JSON.stringify(sessionStorage));
+		const twin = await ben.context.newPage();
+		twin.on('pageerror', (error) => ben.errors.push(String(error && error.stack || error)));
+		await twin.addInitScript((copy) => {
+			if (window.top === window && !sessionStorage.length) {
+				for (const [key, value] of Object.entries(JSON.parse(copy))) {
+					sessionStorage.setItem(key, value);
+				}
+			}
+		}, kept);
+		await twin.addInitScript(() => { window.__hywtTest = {}; });
+		await twin.goto(`${server.url}#${code}`);
+		await twin.waitForSelector('#room:not([hidden])');
+		await ana.page.waitForFunction(() => window.__hywtTest.room().members.size === 3);
+		await sleep(1000);
+		assert.equal(await ben.page.isVisible('#room'), true, 'the first tab stays in');
+		assert.equal(await room(ben.page, () => window.__hywtTest.room().connection), 'open');
+	});

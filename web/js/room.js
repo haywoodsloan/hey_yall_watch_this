@@ -29,6 +29,7 @@ import {CHAT_ERRORS, ERROR_TEXT, RENAME_ERRORS, cleanName} from './net/protocol.
 import {Signaling} from './net/signaling.js';
 import {PersonPrefs} from './person-prefs.js';
 import {RoomKeys} from './room-keys.js';
+import {keepSeat, seatIn, seatTaken} from './seat-memory.js';
 import {settings, strongOn} from './settings.js';
 import {Streams, streamKey} from './streams.js';
 
@@ -126,6 +127,10 @@ export class Room {
 		const hello = {name, pub: this.identity.pub};
 		if (room) hello.room = room;
 		if (secret) hello.auth = secret.auth;
+		// A reload back into this room names the place the page before held, which goes at once
+		// (seat-memory.js).
+		const replaces = room ? seatIn(room) : '';
+		if (replaces) hello.replaces = replaces;
 		// The roster tells a sharer who cannot play AV1, or HEVC (`plainFor`,
 		// ui/plain-badge.js).
 		if (!await engine.decodesStrong()) hello.noAv1 = true;
@@ -185,6 +190,7 @@ export class Room {
 			if (room && e.message === 'room_not_found') this.store.forget(room);
 			throw e;
 		}
+		seatTaken();
 		this.welcomed(welcome, secret ? secret.kex : null);
 		if (!room && password) await this.setPassword(password);
 		return welcome;
@@ -375,7 +381,8 @@ export class Room {
 			this.syncKeys([message.member], false);
 			this.cards.joined(message.member);
 			this.onNotice(`${message.member.name} joined.`);
-			this.chimeFor('join', message.member.name, true);
+			// Someone whose page reloaded back into the room (`back`) makes no sound.
+			if (!message.back) this.chimeFor('join', message.member.name, true);
 			this.onChange();
 		} else if (type === 'member_left') {
 			const member = this.members.get(message.id);
@@ -870,9 +877,12 @@ export class Room {
 	}
 
 	// Leaves the room for good. The person choosing to (`chosen`) also forgets how their
-	// microphone was here; a tab closing or reloading keeps it, for a reload into the room.
+	// microphone was here; a tab closing or reloading keeps it, and its place, for a reload into
+	// the room (seat-memory.js), where the server takes a join naming that place.
 	leave(chosen = false) {
 		if (chosen) rememberMic('');
+		const welcome = this.net.welcome;
+		if (!chosen && welcome && welcome.replaces === true) keepSeat(welcome.room, welcome.resume);
 		this.net.leave();
 	}
 
