@@ -9,6 +9,7 @@
 // Ported from Untitled Friends Game (scripts/media/web_media_link.gd).
 
 import {loudness} from './audio.js';
+import {page as uplink} from './capacity.js';
 import {AV1, HEVC} from './codecs.js';
 import {
 	attach, attachSound, balance, becomeLeaf, closeDirect, direct, inbound, namedBelow, reattach,
@@ -156,6 +157,13 @@ const stats = (link) => {
 		quality: qualityStatus(link),
 		sound: sharing ? null : {...laneStats(link), concealed: link.concealed || 0},
 		lanes: lanesOf(serving(link), performance.now()),
+		// For the connection report (report.js), counted over the link's life: keyframes this
+		// watch asked its source for, coders set up again after an error, pictures not shown
+		// for coming too late (live first), and sounds not played for the same.
+		keysAsked: link.keysAsked || 0,
+		remade: link.remade || 0,
+		late: link.late || 0,
+		unplayed: link.unplayed || 0,
 	};
 };
 
@@ -171,6 +179,9 @@ export const engine = {
 	watch,
 	direct,
 	reattach,
+	// This page's upload as measured (capacity.js), in bits a second: `upload` 0 until a
+	// shortage measured it, and `held`, the most it was seen to send.
+	uplink: () => ({upload: uplink.upload, held: uplink.held}),
 	inbound,
 	signals,
 	// The connections this page shares with other members, one each, and a channel one of them

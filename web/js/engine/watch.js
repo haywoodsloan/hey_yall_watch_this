@@ -622,7 +622,10 @@ export const play = (link, data, sent, lost = 0) => {
 		link.latency = performance.timeOrigin + performance.now()
 			+ (link.lead + (ctx.outputLatency || 0)) * 1000 - (link.epoch + stamp * 1000);
 	}
-	if (!slot) return data.close();
+	if (!slot) {
+		link.unplayed = (link.unplayed || 0) + 1;
+		return data.close();
+	}
 	const gapped = lost > 0 && link.next !== null && !!link.gain
 		&& conceal(link, ctx, link.next, slot.at);
 	const buffer = ctx.createBuffer(channels, frames, data.sampleRate);
@@ -707,7 +710,9 @@ export const mend = (link, now = performance.now()) => {
 	const breaks = (link.breaks || []).filter((at) => now - at < BREAK_MS);
 	breaks.push(now);
 	link.breaks = breaks;
-	return breaks.length <= BREAKS;
+	const mended = breaks.length <= BREAKS;
+	if (mended) link.remade = (link.remade || 0) + 1;
+	return mended;
 };
 export const soundIn = (link, stamp, data, lost = 0) => {
 	const decoder = link.audioDecoder;
@@ -1167,7 +1172,10 @@ export const present = (link) => {
 	const late = now - (link.anchor + stamp);
 	if (late > SYNC_STALE && link.uploaded) {
 		if (link.staleAt === null) link.staleAt = wall;
-		if (wall - link.staleAt < STALE_MS) return chosen.close();
+		if (wall - link.staleAt < STALE_MS) {
+			link.late = (link.late || 0) + 1;
+			return chosen.close();
+		}
 	} else {
 		link.staleAt = null;
 	}

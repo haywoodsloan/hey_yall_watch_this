@@ -29,6 +29,7 @@ import {CHAT_ERRORS, ERROR_TEXT, RENAME_ERRORS, cleanName} from './net/protocol.
 import {Signaling} from './net/signaling.js';
 import {PersonPrefs} from './person-prefs.js';
 import {RoomKeys} from './room-keys.js';
+import {browserName, reportText, shareLines, watchLines} from './report.js';
 import {keepSeat, seatIn, seatTaken} from './seat-memory.js';
 import {settings, strongOn} from './settings.js';
 import {Streams, streamKey} from './streams.js';
@@ -74,6 +75,11 @@ export class Room {
 		// id -> {id, name, pub, away, no_av1, no_hevc}
 		this.members = new Map();
 		this.connection = 'idle';
+		// For the connection report: when this page was first in the room (performance.now()),
+		// and how many times its room connection went down since.
+		this.since = null;
+		this.drops = 0;
+		this.wasConnected = false;
 		// kind -> the capture being shared.
 		this.captures = new Map();
 		// The microphone while it is off: still open, sending nothing, so the page hears when
@@ -753,11 +759,28 @@ export class Room {
 		this.onChange();
 	}
 
+	// The connection report (report.js): how each stream this page shares or has watched went,
+	// naming people as the page shows them.
+	report(now = performance.now()) {
+		const name = (id) => (this.members.get(id) || {}).name || 'someone who left';
+		const shares = [...this.streams.shares].filter(([, share]) => share.journal.since !== null)
+			.map(([kind, share]) => shareLines(share.journal, {kind, now}));
+		const watches = [...this.streams.watchers.values()]
+			.filter((watcher) => watcher.journal.routes.size)
+			.map((watcher) => watchLines(watcher.journal, {name: name(watcher.sharer),
+				kind: watcher.kind, via: watcher.forwarded ? name(watcher.peer) : '', now}));
+		return reportText({wall: Date.now(), browser: browserName(), since: this.since ?? now, now,
+			drops: this.drops, upload: engine.uplink().upload}, shares, watches);
+	}
+
 	// Each tick: the signaling socket's keep-alive, the keys ask for what is missing, every link
 	// runs its upkeep, and a share in trouble says so once.
 	tick(now) {
 		this.net.tick(now);
 		if (this.connection !== 'open' && this.connection !== 'reconnecting') return;
+		if (this.since === null) this.since = now;
+		if (this.wasConnected && !this.net.connected) this.drops++;
+		this.wasConnected = this.net.connected;
 		if (this.rosterAt && now >= this.rosterAt && this.net.connected) {
 			this.rosterAt = 0;
 			this.syncKeys([], false);

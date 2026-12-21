@@ -241,6 +241,7 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen, and talk. |
 | `settings.js` | What is remembered in `localStorage` (besides the person, the kept messages, and the choices for others, [below](#privacy)): name, whether the people panel is out, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
 | `devices.js` | The microphones and speakers for Settings, and the speakers the page's sound plays on ([below](#devices-and-the-bandwidth-saver)). |
+| `report.js` | The connection report Settings copies: each stream's story, kept in memory while in the room ([below](#the-connection-report)). |
 | `version.js` | Whether the site was deployed again since the page loaded (below). |
 | `awake.js` | Keeping the computer and its screen awake from joining a room to leaving it (below). |
 | `engine/` | The streaming engine (below). |
@@ -1395,6 +1396,34 @@ A switch is one call: `addSwitch(section, {id, label, note, get, set})` adds a r
 of a section (`settings-section-you`, `-sound`, `-streaming`); `set(on, room)` is given the
 room or null. The file's header has an example.
 
+#### The connection report
+
+In a room, Settings has **Copy connection report** beside Done: plain text, for the person to
+paste to whoever looks into a problem, as WebRTC's own statistics let a call's makers see what
+happened. Where the browser will not copy it, it is saved as `connection-report.txt`. It opens
+with the time (UTC), the browser and system, the time in the room, how many times the room
+connection dropped, and the upload measured ([One upload per person](#one-upload-per-person)).
+Then a block per stream this page shares or has watched:
+
+- **A watch**: whose stream it is; now, its route (direct, through which viewer, direct through
+  the TURN server, or the server relay), codec, size, frame rate, full or small picture, the
+  rate it arrives at over the last 5 seconds (`RATE_MS`), and how far behind the sharer it
+  shows; the time live on each route, how many times the route changed, and how long it took to
+  go live; freezes (`FREEZE_MS`, a picture more than a second after the last, with the page
+  showing and the picture on: a move between routes counts, a hidden page does not); pictures
+  too late to show (live first), keyframes asked for, decoders set up again; how many times
+  the picture came lower than the page could take, and why; and its sound: how much came on
+  its lane, was lost, saved by a second copy, or covered, and how much came too late to play.
+- **A share**: its quality and codec now, viewers direct and in all, the rate it sends at, how
+  many times it stepped down, the pictures its upload had no room for or its encoder was too
+  slow for, and how many times its relay socket was lost.
+
+Each watch and share keeps a `Journal` (`report.js`), which `streams.js` gives every upkeep's
+stats (`engine.tick`): a watch moves to a new link each time its route changes, so the
+journal sums what each link counted (`keysAsked`, `remade`, `late`, `unplayed` and the lane's
+counts in the stats). It lives in memory only and is gone when the page leaves the room. The
+report names people as the page shows them and holds no room code, password, address, or chat.
+
 ### Noise cancelling
 
 **Noise cancelling** has two levels. While it is on (the default, at Standard), one click
@@ -2203,6 +2232,10 @@ project, so not linked here). None of the game's UI came across.
   brought by the second copies and the rest covered; and a viewer on the relay of a still
   screen back within seconds of losing its place. The relay's asks are played in
   `test_media_relay.py`.
+  `report.test.mjs` plays the [connection report](#the-connection-report)'s journal (a freeze
+  across a move, none for a still desktop or a hidden page, counts summed over links, a share's
+  steps down) and its words; `report.test.cjs` reads the report of a direct viewer, a relay
+  viewer, and a sharer in real pages, and the button that copies it.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual

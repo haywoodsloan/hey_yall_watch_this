@@ -51,6 +51,7 @@ import {AutoQuality} from './auto-quality.js';
 import {SPARE_MS} from './engine/cover.js';
 import {engine} from './engine/index.js';
 import {DEFAULT, ladder, validRung} from './engine/ladder.js';
+import {Journal} from './report.js';
 import {Return} from './return.js';
 
 const NONE = 0, REQUESTED = 1, LINKED = 2, REFUSED = 3;
@@ -159,6 +160,8 @@ export class Watcher {
 		// itself (`spared`). Kept here, since the link is replaced when the watch moves.
 		this.coveredAt = -Infinity;
 		this.ret = this.newReturn();
+		// How the watch has gone since it started, for the connection report (report.js).
+		this.journal = new Journal();
 	}
 
 	newReturn() {
@@ -179,6 +182,13 @@ export class Watcher {
 	get path() {
 		if (this.link && this.direct) return this.forwarded ? 'forwarded' : 'direct';
 		return this.phase !== NONE ? 'relay' : '';
+	}
+
+	// The route as the connection report names it (report.js): `path`, or 'turn' for a direct
+	// or forwarded watch through the room's TURN server.
+	get route() {
+		const path = this.path;
+		return path && path !== 'relay' && this.relayed ? 'turn' : path;
 	}
 
 	// Whether the stream reaches this page by way of the server: through its relay, or from a
@@ -223,6 +233,9 @@ export class Watcher {
 		this.stats = this.link ? engine.tick(this.link, this.options(false, now)) : null;
 		this.ret.stats = this.ret.link ? engine.tick(this.ret.link, this.options(true, now)) : null;
 		if (this.stats && this.stats.quality && this.stats.quality.converted) this.coveredAt = now;
+		this.journal.note(now, Date.now(), {link: this.link, stats: this.stats, route: this.route,
+			seen: !this.voice && !this.videoOff && !document.hidden && this.wanted
+				&& this.env.sharing(this.sharer, this.kind)});
 		if (!this.wanted || !this.env.sharing(this.sharer, this.kind)) {
 			if (this.phase !== NONE || this.link) this.forget();
 			return;
@@ -692,6 +705,7 @@ export class Share {
 		this.relinkAt = -Infinity;
 		this.relinking = false;
 		this.cut = false;
+		this.journal = new Journal();
 	}
 
 	get live() {
@@ -737,6 +751,7 @@ export class Share {
 			this.stats = engine.tick(this.link, options);
 			engine.mute(this.link, this.muted);
 		}
+		this.journal.note(now, Date.now(), {link: this.link, stats: this.stats});
 		if (this.phase === NONE) {
 			if (now < this.retryAt) return;
 			if (!engine.supported) return this.refuse('unsupported');

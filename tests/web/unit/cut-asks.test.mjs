@@ -30,7 +30,7 @@ beforeEach(() => {
 		supported: true, rtc: true, share: () => 7, direct: () => 9, canvas: () => {},
 		tick: () => stats, mute: () => {}, signals: () => [], keys: () => {},
 		relink: (link, url, ticket) => relinks.push(ticket), stop: (link) => stops.push(link),
-		peers: {reachable: () => true},
+		peers: {reachable: () => true, relayed: () => false},
 	});
 	stats = null;
 	up = true;

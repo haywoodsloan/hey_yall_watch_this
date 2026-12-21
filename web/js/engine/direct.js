@@ -321,6 +321,7 @@ export const askKey = (link) => {
 	link.keyAskedAt = now;
 	try {
 		out.send(new Uint8Array([WIRE, KEY_ASK, 0, 0]));
+		link.keysAsked = (link.keysAsked || 0) + 1;
 	} catch (e) { /* closing: the link settles */ }
 };
 // A keyframe of a link's layer `index` for one of its viewers, at most once a KEY_ASK_MS a

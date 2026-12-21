@@ -43,6 +43,8 @@ const strongCpuAt = (index) => `Your processor (CPU) does the encoding at ${rung
 const STRONG_CPU = 'Your GPU doesn\'t support this encoding, so your CPU will be used instead.';
 const NO_STRONG = 'This browser cannot encode AV1 or HEVC.';
 const STRONG_NO_SHARE = `Applies to a screen you share. ${SCREEN_SHARING_ONLY}`;
+const REPORT_COPIED = 'Connection report copied. Paste it to whoever is looking into a problem.';
+const REPORT_SAVED = 'The browser would not copy the report, so it was saved as a file.';
 const BLOCKED = 'The microphone is blocked for this site. Allow it in the browser\'s address bar '
 	+ 'and try again.';
 
@@ -243,6 +245,7 @@ export class SettingsDialog {
 		this.mic.addEventListener('change', () => this.pickMic(this.mic.value));
 		this.speaker.addEventListener('change', () => this.pickSpeaker(this.speaker.value));
 		$('settings-speaker-test').addEventListener('click', () => testSpeaker());
+		$('settings-report').addEventListener('click', () => this.copyReport());
 		$('settings-devices-allow').addEventListener('click', async () => {
 			if (!(await allowDevices())) toast(BLOCKED, true);
 			this.list();
@@ -262,9 +265,28 @@ export class SettingsDialog {
 		this.say('');
 		this.refreshSwitches();
 		this.showDevices();
+		$('settings-report').hidden = !this.room();
 		this.unwatch = onDevicesChanged(() => this.list());
 		this.dialog.showModal();
 		this.list();
+	}
+
+	// Copies the room's connection report (report.js); where the browser will not, saves it as
+	// a text file instead.
+	async copyReport() {
+		const room = this.room();
+		if (!room) return;
+		const text = room.report();
+		try {
+			await navigator.clipboard.writeText(text);
+			toast(REPORT_COPIED);
+		} catch (e) {
+			const link = el('a', {href: URL.createObjectURL(new Blob([text], {type: 'text/plain'}))});
+			link.download = 'connection-report.txt';
+			link.click();
+			setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+			toast(REPORT_SAVED);
+		}
 	}
 
 	// Closes it without applying anything: the room it was opened in has ended.
