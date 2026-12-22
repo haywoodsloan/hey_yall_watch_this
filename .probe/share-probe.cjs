@@ -14,7 +14,8 @@
 //          [--out file.json] [--rehearse] [--motion 1920x1080] [--awake]
 //
 // A copy of ../minimized-share/hidden-probe.cjs that can also share the whole screen
-// (`--source screen`, the moving window on it).
+// (`--source screen`, the moving window on it), and says what the capture was asked for and gives
+// (`asked=`, `gives=`, capture-rate.js).
 //
 // `--source fake` shares Chrome's own fake screen (moving test pattern); `--source window`
 // shares a real window, which this opens itself: a page drawing a moving picture in a window
@@ -140,9 +141,11 @@ const INSTRUMENT = `(() => {
 })()`;
 const SHARER_FACTS = `(async () => {
 	const {audioContext} = await import('/js/engine/audio.js');
+	const {links} = await import('/js/engine/state.js');
 	const ctx = audioContext();
 	const room = window.__hywtTest.room();
 	const probe = window.__probe;
+	const pace = ([...links.values()].find((link) => link.role === 'share' && link.picture) || {}).pace;
 	const share = room.streams.shares.get('screen');
 	const stats = share && share.stats || {};
 	return {shown: document.visibilityState, connection: room.connection, net: room.net.state,
@@ -156,7 +159,8 @@ const SHARER_FACTS = `(async () => {
 			capture: (() => {
 				const capture = room.captures.get('screen');
 				const track = capture && capture.stream.getVideoTracks()[0];
-				return track ? {...track.getSettings(), box: capture.box, muted: track.muted} : null;
+				return track ? {...track.getSettings(), box: capture.box, muted: track.muted,
+					asked: capture.rate, trial: capture.trial, pace} : null;
 			})()} : null};
 })()`;
 
@@ -306,7 +310,9 @@ const scenario = async (name, exe, server, viewerBrowser, report) => {
 							- printed.sharer.fires) / dt).toFixed(2)}/s upkeep=${((s.ticks - printed.sharer.ticks)
 							/ dt).toFixed(1)}/s encoded=${sent}/s codec=${s.share ? s.share.codec : '-'} `
 						+ `size=${s.share ? `${s.share.width}x${s.share.height}` : '-'} source=${((last.drawn - printed.drawn) / dt).toFixed(1)}/s `
-						+ `clock=${drift === null ? '-' : drift.toFixed(2)}ms/s viewer: ${v.path || '-'} ${fps}/s latency=${v.latency}ms away=${v.away}`
+						+ `asked=${s.share && s.share.capture ? s.share.capture.asked : '-'} `
+						+ `gives=${s.share && s.share.capture && s.share.capture.pace
+							? s.share.capture.pace.rate.toFixed(1) : '-'} clock=${drift === null ? '-' : drift.toFixed(2)}ms/s viewer: ${v.path || '-'} ${fps}/s latency=${v.latency}ms away=${v.away}`
 						+ (s.extra ? ` extra=${JSON.stringify(s.extra)}` : ''));
 					printed = last;
 				}
