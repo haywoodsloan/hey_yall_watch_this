@@ -3,7 +3,6 @@
 // to the direct viewers. Runs as a module worker.
 // Ported from Untitled Friends Game (scripts/media/web_media_worker_js.gd).
 
-import {Pace} from './capture-rate.js';
 import {ContentSense, flatBlocks} from './content.js';
 import {
 	WORLD_CODECS, familyOf, highOf, layerable, repeatsWorld, smallSource, worldBits, worldBox,
@@ -137,8 +136,6 @@ let ladder = null, asked = -1, box = null, source = null, choosing = 0;
 // A captured track's frames, read here rather than on the page: its reader, the page's
 // audible clock minus the wall clock in seconds, and each layer's pictures being made.
 let trackReader = null, clockOffset = null;
-// How many pictures a second the track gives, for the page (capture-rate.js).
-const pace = new Pace();
 // A still screen sends no frames, so a viewer who arrived then would wait for a picture until
 // something moved: the last frame is held, and encoded again every REFRESH_MS without a new one.
 let held = null, heldAt = 0;
@@ -173,7 +170,6 @@ const report = () => postMessage({type: 'status', state, error, code, viewers, f
 	lost: lostAt > 0 || doubtAt > 0, dialing: !!next,
 	audio: packets, bytes: sent, codec, full: fullState === 'ready' && fullViewers > 0,
 	fullFrames, fullLost, fullSlow, strongBroken, plan: plan(),
-	pace: {track: pace.track, runs: pace.runs, rate: pace.rate},
 	world: videoSetup ? {width: videoSetup.width, height: videoSetup.height} : null});
 const finish = (last, reason) => {
 	if (state === 'ended' || state === 'failed') return;
@@ -825,9 +821,8 @@ const lookAt = () => {
 // pictures come at: its first fits the world layer to that size and plans the full layer for
 // it, as after the page moved the capture to another box (`refit`), and a size that changes
 // later (a window resized) is kept for the next plan.
-const pull = async (readable, track) => {
+const pull = async (readable) => {
 	const reader = trackReader = readable.getReader();
-	pace.start(track);
 	nextAt[0] = nextAt[1] = -Infinity;
 	source = null;
 	for (;;) {
@@ -840,7 +835,6 @@ const pull = async (readable, track) => {
 		if (read.done) break;
 		const frame = read.value;
 		keep(frame);
-		if (trackReader === reader) pace.heard(frame.timestamp / 1000);
 		if (trackReader === reader && frame.displayWidth > 0 && frame.displayHeight > 0) {
 			const first = !source;
 			source = {width: frame.displayWidth, height: frame.displayHeight};
@@ -1015,7 +1009,7 @@ onmessage = async (event) => {
 			? message.offset : null;
 	} else if (message.type === 'track') {
 		if (state === 'ended' || state === 'failed') message.readable.cancel().catch(() => {});
-		else pull(message.readable, message.track);
+		else pull(message.readable);
 	} else if (message.type === 'port') {
 		port = message.port;
 		port.onmessage = (block) => {

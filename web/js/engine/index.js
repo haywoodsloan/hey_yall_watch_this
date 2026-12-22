@@ -23,9 +23,7 @@ import {DEFAULT, RUNGS, highOf, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
 import {riseOf} from './rise.js';
 import {LABEL as SCREENS_LABEL, attachScreens, screensTick, shared} from './screens.js';
-import {
-	clock, mute, regrab, relink, repace, requalify, share, stopShare, strengthen,
-} from './share.js';
+import {clock, mute, regrab, relink, requalify, share, stopShare, strengthen} from './share.js';
 import {CONFIG, drop, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
 import {
@@ -278,7 +276,6 @@ export const engine = {
 		}
 		if (sharing && link.clone) clock(link, false);
 		if (sharing) regrab(link);
-		if (sharing) repace(link);
 		if (link.direct) watchDirect(link);
 		syncTick(link);
 		upkeep(link);

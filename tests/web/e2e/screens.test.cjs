@@ -113,7 +113,8 @@ scene('a sharer\'s page hears whom the other has pass its screen on', async () =
 	// Ana sends one viewer a copy, and so does Ben, for her.
 	const [anaId, benId] = [await me(ana.page), await me(ben.page)];
 	let said = {};
-	for (let at = 0; at < 40 && !said[benId]; at++) {
+	// The two parts are counted alike only once the share's newest plan has reached them both.
+	for (let at = 0; at < 60 && !(said[benId] && said[anaId] === said[benId]); at++) {
 		await sleep(250);
 		[[, said]] = await heard(cy.page);
 	}
