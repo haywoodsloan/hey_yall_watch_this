@@ -658,6 +658,255 @@ def test_the_room_server_accepts_what_the_machine_gives_it(tmp_path) -> None:
     assert config.turn_urls == (f"turn:{host}:3478?transport=udp",)
 
 
+# Security updates and the restarts they need ---------------------------------------------------
+
+
+@needs_bash
+def test_updates_never_restart_the_machine_or_a_service_of_ours_by_themselves() -> None:
+    """Ubuntu restarted the room server after updates to Expat and Python (Dec 8 and 17) and
+    the machine at 09:00 UTC after libc (Dec 9), each time ending every open room."""
+    settings = functions("machine_settings")
+    assert 'Unattended-Upgrade::Automatic-Reboot "false";' in settings
+    assert "Automatic-Reboot-Time" not in SETUP.read_text("utf-8")
+    assert "restart_rules | write /etc/needrestart/conf.d/hywt.conf" in settings
+    rules = generated("restart-rules")
+    for service in ("hywt", "coturn", "caddy"):
+        assert f"$nrconf{{override_rc}}{{qr(^{service}\\.service$)}} = 0;" in rules
+    # Ubuntu still installs every night; only the restarts are left to hywt-updates.
+    assert "apt-daily-upgrade.timer" not in SETUP.read_text("utf-8")
+    assert "systemctl enable --now hywt-updates.timer" in settings
+    # A restart unattended-upgrades already set for its hour is called off.
+    assert "shutdown -c" in settings
+
+
+PERL = shutil.which("perl")
+
+
+@pytest.mark.skipif(PERL is None, reason="needs perl")
+def test_needrestart_reads_the_rules_as_leaving_only_our_services_alone(tmp_path) -> None:
+    """As needrestart 3.6 reads its conf.d and picks a service's restart in Ubuntu's mode."""
+    (tmp_path / "hywt.conf").write_text(generated("restart-rules"), "utf-8")
+    code = r"""
+        our %nrconf = (override_rc => { qr(^dbus) => 0 });
+        foreach my $fn (sort <$ARGV[0]/*.conf>) {
+            my $cfg = do { local $/; open my $fh, $fn or die; <$fh> };
+            eval $cfg; die $@ if $@;
+        }
+        foreach my $rc (@ARGV[1..$#ARGV]) {
+            my $restart = 1;
+            foreach my $re (keys %{$nrconf{override_rc}}) {
+                next unless ($rc =~ /$re/);
+                $restart = $nrconf{override_rc}->{$re};
+                last;
+            }
+            print "$rc=$restart\n";
+        }
+    """
+    services = ["hywt.service", "coturn.service", "caddy.service", "hywt-turn-quota.service",
+                "hywt-updates.service", "dbus.service", "cron.service"]  # fmt: skip
+    said = subprocess.run(
+        [PERL, "-e", code, str(tmp_path), *services], text=True, capture_output=True, check=True
+    ).stdout.split()
+    assert said == [
+        "hywt.service=0", "coturn.service=0", "caddy.service=0", "hywt-turn-quota.service=1",
+        "hywt-updates.service=1", "dbus.service=0", "cron.service=1",
+    ]  # fmt: skip
+
+
+SYSTEMD_ANALYZE = shutil.which("systemd-analyze")
+
+
+@pytest.mark.skipif(SYSTEMD_ANALYZE is None, reason="needs systemd-analyze")
+def test_restarts_are_looked_for_each_quarter_hour_from_2_to_8_am_in_sloans_time() -> None:
+    timer = generated("updates-timer")
+    calendar = re.search(r"^OnCalendar=(.+)$", timer, re.M).group(1)
+
+    def next_runs(base: str, count: int) -> list[str]:
+        said = subprocess.run(
+            [SYSTEMD_ANALYZE, "calendar", calendar, f"--base-time={base}",
+             f"--iterations={count}"],
+            text=True, capture_output=True, check=True, env={**os.environ, "TZ": "UTC"},
+        ).stdout  # fmt: skip
+        return re.findall(r"\d\d:\d\d:\d\d UTC", said)
+
+    # 2 AM Eastern is 07:00 UTC in winter and 06:00 UTC in summer; the last look is at 7:45.
+    assert next_runs("2026-12-22 00:00 UTC", 2) == ["07:00:00 UTC", "07:15:00 UTC"]
+    assert next_runs("2027-07-01 00:00 UTC", 1) == ["06:00:00 UTC"]
+    assert next_runs("2026-12-22 12:30 UTC", 1) == ["12:45:00 UTC"]
+    assert next_runs("2026-12-22 12:45 UTC", 1) == ["07:00:00 UTC"]
+    # And 3 AM, when a restart that has waited a night goes ahead, is one of them.
+    assert "LATE_TIME=0300\n" in generated("updates-script")
+    assert "WAIT_DAYS=1\n" in generated("updates-script")
+
+
+def test_quiet_reads_the_counts_the_room_server_reports() -> None:
+    stats = (FOLDER.parents[1] / "server" / "hywt" / "rooms.py").read_text("utf-8")
+    script = generated("updates-script") if BASH else ""
+    for key in ("rooms", "signal_sockets", "media_sockets"):
+        assert f'"{key}":' in stats
+        assert not script or f'held["{key}"]' in script
+
+
+class Machine:
+    """The restart script as generated, run with stand-ins for systemctl, curl, needrestart and
+    date that answer as told and write down what they were asked to do."""
+
+    def __init__(self, folder: Path, **settings: str) -> None:
+        self.folder = folder
+        self.waiting = folder / "restart-waiting"
+        self.reboot_required = folder / "reboot-required"
+        script = generated("updates-script", **settings)
+        script = script.replace("WAITING=/var/lib/hywt/restart-waiting", f"WAITING={self.waiting}")
+        script = script.replace(
+            "REBOOT_REQUIRED=/run/reboot-required", f"REBOOT_REQUIRED={self.reboot_required}"
+        )
+        self.script = folder / "hywt-updates"
+        self.script.write_text(script, "utf-8")
+        bin_ = folder / "bin"
+        bin_.mkdir()
+        self.log = folder / "asked"
+        stand_ins = {
+            "systemctl": f"""echo "systemctl $*" >> {self.log}
+case "$*" in
+  "is-active --quiet hywt.service") [ -z "${{ROOM_SERVER_DOWN:-}}" ] ;;
+  "is-active --quiet apt-daily-upgrade.service") [ -n "${{INSTALLING:-}}" ] ;;
+  *) exit 0 ;;
+esac""",
+            "curl": '[ -n "${HEALTH_SAYS:-}" ] || exit 7\nprintf %s "$HEALTH_SAYS"',
+            "needrestart": f'echo "needrestart $*" >> {self.log}\nprintf "%b" "${{STALE:-}}"',
+            "date": 'case "$*" in "+%s") echo "$NOW" ;; "+%H%M") echo "$TZ $HOUR" >&2; '
+            'echo "$HOUR" ;; *) exit 1 ;; esac',
+        }
+        for name, body in stand_ins.items():
+            (bin_ / name).write_text(f"#!/bin/bash\n{body}\n", "utf-8")
+            (bin_ / name).chmod(0o755)
+        self.path = f"{bin_}:{os.environ['PATH']}"
+
+    def run(
+        self,
+        *,
+        rooms: int = 0,
+        hour: str = "0300",
+        waited_hours: float | None = None,
+        stale: tuple[str, ...] = (),
+        reboot: bool = False,
+        **env: str,
+    ) -> list[str]:
+        # What the script touches has the real time: the stand-in for date answers with it.
+        now = int(datetime.datetime.now(datetime.UTC).timestamp())
+        if waited_hours is not None:
+            self.waiting.touch()
+            os.utime(self.waiting, (now - waited_hours * 3600,) * 2)
+        if reboot:
+            self.reboot_required.touch()
+        health = {"rooms": rooms, "members": 2 * rooms, "signal_sockets": 2 * rooms,
+                  "media_sockets": rooms, "media_bytes_sent": 5}  # fmt: skip
+        self.log.write_text("", "utf-8")
+        done = subprocess.run(
+            [BASH, str(self.script)],
+            env={"PATH": self.path, "NOW": str(now), "HOUR": hour,
+                 "HEALTH_SAYS": json.dumps(health),
+                 "STALE": "".join(f"NEEDRESTART-SVC: {name}\\n" for name in stale), **env},
+            text=True, capture_output=True, check=True,
+        )  # fmt: skip
+        self.said = done.stdout
+        self.zone = done.stderr
+        return [
+            line
+            for line in self.log.read_text("utf-8").splitlines()
+            if not line.startswith(("systemctl is-active", "needrestart -b"))
+        ]
+
+
+@needs_bash
+def test_nothing_waiting_restarts_nothing(tmp_path) -> None:
+    machine = Machine(tmp_path)
+    assert machine.run(waited_hours=30) == []
+    assert not machine.waiting.exists()
+    # Services of the machine's own that needrestart defers are Ubuntu's to leave as they are.
+    assert machine.run(stale=("networkd-dispatcher.service", "unattended-upgrades.service")) == []
+    assert not machine.waiting.exists()
+
+
+@needs_bash
+def test_with_no_room_open_the_services_the_updates_need_restarted_are(tmp_path) -> None:
+    machine = Machine(tmp_path)
+    asked = machine.run(stale=("caddy.service", "hywt.service", "unattended-upgrades.service"))
+    assert asked == ["systemctl restart caddy.service hywt.service"]
+    assert not machine.waiting.exists()
+    assert "2 services" in machine.said
+
+
+@needs_bash
+def test_with_no_room_open_a_machine_that_needs_a_restart_restarts(tmp_path) -> None:
+    machine = Machine(tmp_path)
+    assert machine.run(reboot=True, stale=("hywt.service",), hour="0215") == ["systemctl reboot"]
+    assert not machine.waiting.exists()
+
+
+@needs_bash
+def test_while_a_room_is_open_the_restart_waits_and_its_wait_is_counted(tmp_path) -> None:
+    machine = Machine(tmp_path)
+    assert machine.run(rooms=1, reboot=True, hour="0200") == []
+    assert machine.waiting.exists()
+    assert "a room is open" in machine.said
+    first = machine.waiting.stat().st_mtime
+    # Later looks the same night keep the time it was first found waiting.
+    assert machine.run(rooms=1, reboot=True, hour="0300") == []
+    assert machine.waiting.stat().st_mtime == first
+    # And it is made at the first look with no room open.
+    assert machine.run(rooms=0, hour="0545") == ["systemctl reboot"]
+
+
+@needs_bash
+def test_a_restart_that_waited_since_the_night_before_goes_ahead_at_3_am(tmp_path) -> None:
+    """Sloan, 2026-12-22: "After 1 day at 3 am"."""
+    machine = Machine(tmp_path)
+    assert machine.run(rooms=3, stale=("hywt.service",), waited_hours=24.5, hour="0245") == []
+    assert machine.run(rooms=3, stale=("hywt.service",), waited_hours=24.75, hour="0300") == [
+        "systemctl restart hywt.service"
+    ]
+    assert "America/Indiana/Indianapolis 0300" in machine.zone
+    assert "waited 1 nights" in machine.said
+    assert not machine.waiting.exists()
+    # The night before's first look came as late as 7:45: the next night's 3 AM still counts.
+    late = machine.run(rooms=1, reboot=True, waited_hours=19.25, hour="0300")
+    assert late == ["systemctl reboot"]
+    # Found waiting at 2 AM the same night is not a night of waiting.
+    assert machine.run(rooms=1, reboot=True, waited_hours=1, hour="0300") == []
+    assert machine.run(rooms=1, reboot=True, waited_hours=5, hour="0700") == []
+
+
+@needs_bash
+def test_with_no_wait_set_a_restart_waits_as_long_as_rooms_are_open(tmp_path) -> None:
+    machine = Machine(tmp_path, HYWT_UPDATE_WAIT_DAYS="0")
+    assert machine.run(rooms=1, reboot=True, waited_hours=24 * 30, hour="0300") == []
+
+
+@needs_bash
+def test_a_room_server_that_does_not_answer_may_hold_rooms_and_one_that_is_down_holds_none(
+    tmp_path,
+) -> None:
+    machine = Machine(tmp_path)
+    assert machine.run(stale=("coturn.service",), hour="0200", HEALTH_SAYS="") == []
+    assert machine.run(stale=("coturn.service",), hour="0200", HEALTH_SAYS="{}") == []
+    assert machine.run(stale=("coturn.service",), rooms=1, ROOM_SERVER_DOWN="yes") == [
+        "systemctl restart coturn.service"
+    ]
+
+
+@needs_bash
+def test_an_install_under_way_is_left_to_finish(tmp_path) -> None:
+    machine = Machine(tmp_path)
+    assert machine.run(reboot=True, stale=("hywt.service",), INSTALLING="yes") == []
+    assert "needrestart" not in machine.log.read_text("utf-8")
+
+
+@needs_bash
+def test_the_restart_script_is_valid_bash() -> None:
+    subprocess.run([BASH, "-n", "-c", generated("updates-script")], check=True)
+
+
 # The Terraform --------------------------------------------------------------------------------
 
 

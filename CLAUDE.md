@@ -257,7 +257,10 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   Web App. A new address or header goes through those two.
 - **The machine is set up by one script.** `infra/azure-vm/host/setup.sh` runs again on
   every deploy, so anything it does must be safe to repeat, and it restarts only what
-  changed (a restart of the room server ends open rooms).
+  changed (a restart of the room server ends open rooms). The restarts security updates need
+  (the machine, the room server, coturn, Caddy) are made only by `hywt-updates`, while no room
+  is open, or at 3 AM Eastern once one has waited a night (Sloan, 2026-12-22): never let
+  needrestart restart those services or unattended-upgrades restart the machine.
 - **coturn.** The machine runs coturn's own release, pinned at the top of `setup.sh`
   (`COTURN_VERSION` and `COTURN_SHA256`, changed together) and built there once per pin;
   Ubuntu's package (4.6.1, never patched) is installed only for its unit and its `turnserver`

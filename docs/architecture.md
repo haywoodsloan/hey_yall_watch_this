@@ -45,7 +45,10 @@ The server can still serve the page itself from one address (`HYWT_SITE=1`, the 
 which is how it runs on a developer's computer and in the tests.
 
 Rooms live in the server's memory. That keeps the server tiny and means there is no
-database, but it also means one replica (see [limits](#limits)).
+database, but it also means one replica (see [limits](#limits)), and that restarting it
+ends every room: a deployment restarts it only when its code changed, and the restarts
+security updates need wait for no room to be open
+([security updates](../infra/azure-vm/README.md#security-updates)).
 
 ## The server (`server/hywt`)
 

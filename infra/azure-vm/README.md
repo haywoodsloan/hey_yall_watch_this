@@ -29,7 +29,7 @@ it again; it changes only what differs and restarts only what changed.
 | Caddy | Gets and renews a Let's Encrypt certificate for the machine's name and passes `https://` and `wss://` to the room server. It appends the visitor's address to `X-Forwarded-For`, so the server runs with `HYWT_PROXY_HOPS=1`. |
 | coturn | The TURN and STUN server, on UDP 3478: [coturn's own release](#the-turn-servers-release), built on the machine. |
 | `hywt-turn-quota.service` | A firewall rule that holds each address to its TURN allowance. |
-| unattended-upgrades | Security updates install themselves. When one needs a restart, the machine restarts at 09:00 UTC, which ends open rooms. |
+| unattended-upgrades, `hywt-updates.timer` | Security updates install themselves every night; the restarts they need wait for no room to be open ([security updates](#security-updates)). |
 
 ### TURN
 
@@ -86,6 +86,30 @@ Nothing updates coturn by itself. To move to a later release:
 
 A build or a trial that fails stops the deployment with the old coturn still running. The
 build before the current one is kept on the machine, so going back is the same two lines.
+
+### Security updates
+
+Ubuntu installs its security updates by itself at about 06:00 UTC (unattended-upgrades).
+Some need a restart to take effect: a new kernel or C library needs the machine restarted,
+and a service still running a library an update replaced needs that service restarted.
+Ubuntu would make both by itself, at any hour. Restarting the machine or the room server
+ends every open room (the room server keeps its rooms in memory), and restarting the TURN
+server or Caddy drops what it carries for a moment, so the machine makes these restarts
+only while no room is open:
+
+- unattended-upgrades never restarts the machine (`Automatic-Reboot "false"`), and
+  needrestart, which apt runs after each install, leaves the room server, coturn and Caddy
+  alone (`/etc/needrestart/conf.d/hywt.conf`). It still restarts Ubuntu's own services.
+- `hywt-updates.timer` looks every quarter hour from 2 AM to 7:45 AM Eastern
+  (`HYWT_UPDATE_HOURS`, `HYWT_UPDATE_ZONE`). Once an install has finished, if
+  `/run/reboot-required` is there or needrestart lists one of those three services, and the
+  room server reports no room and no socket, it restarts the machine or those services.
+- A restart that is still waiting the next night, because a room was open at every look,
+  goes ahead at 3 AM Eastern with the room open (`HYWT_UPDATE_WAIT_DAYS`,
+  `HYWT_UPDATE_LATE_TIME`), so a room left open for days cannot hold security fixes back.
+
+While a restart waits, `/var/lib/hywt/restart-waiting` is there, dated when it was first
+found, and `journalctl -u hywt-updates` says what each look did about it.
 
 ## What it costs
 

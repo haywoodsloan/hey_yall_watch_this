@@ -13,10 +13,12 @@
 #   coturn   The TURN server on UDP 3478, for pairs of browsers with no direct route: coturn's
 #            own release, built here from its source (COTURN_VERSION below).
 #   nftables One rule that holds each address to its allowance of TURN data.
+#   hywt-updates  The restarts security updates need, made while no room is open.
 #
 # Other ways to run it print one generated file and change nothing, for the tests and for a
 # TURN server on your own computer:
 #   setup.sh turn-config | caddy-config | quota-rules | unit | turn-unit | turn-version
+#            restart-rules | updates-script | updates-unit | updates-timer
 # and two are for the tests, which run the machine's own TURN server:
 #   setup.sh turn-build <folder>       builds it, as <folder>/bin/turnserver
 #   setup.sh turn-check <turnserver>   whether it takes turn-config as written, started for a
@@ -52,8 +54,15 @@ HYWT_TURN_PORT="${HYWT_TURN_PORT:-3478}"
 HYWT_TURN_MIN_PORT="${HYWT_TURN_MIN_PORT:-49160}"
 HYWT_TURN_MAX_PORT="${HYWT_TURN_MAX_PORT:-65535}"
 HYWT_TURN_SECRET="${HYWT_TURN_SECRET:-}"
-# The hour (UTC) the machine restarts itself when a security update needs it to.
-HYWT_REBOOT_TIME="${HYWT_REBOOT_TIME:-09:00}"
+# Security updates install themselves at Ubuntu's own hour (about 06:00 UTC), and the restarts
+# they need wait for a moment with no room open: one is looked for at each quarter hour of
+# HYWT_UPDATE_HOURS in HYWT_UPDATE_ZONE (as systemd writes a range: 02..07 is 2 AM to 7:45 AM).
+# A restart that has waited HYWT_UPDATE_WAIT_DAYS nights goes ahead at HYWT_UPDATE_LATE_TIME
+# with rooms open; 0 nights for never. Sloan's choice (2026-12-22): the next night, at 3 AM.
+HYWT_UPDATE_ZONE="${HYWT_UPDATE_ZONE:-America/Indiana/Indianapolis}"
+HYWT_UPDATE_HOURS="${HYWT_UPDATE_HOURS:-02..07}"
+HYWT_UPDATE_WAIT_DAYS="${HYWT_UPDATE_WAIT_DAYS:-1}"
+HYWT_UPDATE_LATE_TIME="${HYWT_UPDATE_LATE_TIME:-03:00}"
 
 # The TURN server: coturn's own release, built on the machine from its source. Ubuntu 24.04's
 # package (4.6.1) has had no security fix since 24.04 came out, so it is installed only for
@@ -373,6 +382,126 @@ PYTHONDONTWRITEBYTECODE=1
 EOF
 }
 
+# Security updates. The room server keeps its rooms in memory, so restarting it, or the
+# machine, ends every room; restarting the TURN server or Caddy drops every pair or socket
+# they carry for a moment. Left to itself Ubuntu does all of that after its nightly install:
+# needrestart, which apt runs after every install, restarts each service still running a
+# library the install replaced (the room server, after updates to Python, Expat or OpenSSL),
+# and unattended-upgrades restarts the machine at a set hour when an update needs it. Both
+# are told to leave this machine's own services and the machine alone (machine_settings),
+# and hywt-updates makes those restarts instead, while no room is open.
+
+# What needrestart leaves to hywt-updates.
+restart_rules() {
+	cat <<'EOF'
+# Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
+# Restarting the room server ends every room, and the TURN server and Caddy drop what they
+# carry: hywt-updates restarts them while no room is open.
+$nrconf{override_rc}{qr(^hywt\.service$)} = 0;
+$nrconf{override_rc}{qr(^coturn\.service$)} = 0;
+$nrconf{override_rc}{qr(^caddy\.service$)} = 0;
+EOF
+}
+
+# Run by hywt-updates.timer. It makes the restarts the updates need, the machine's or else
+# those of the services needrestart left to it, once no room is open. A restart that has
+# waited WAIT_DAYS nights goes ahead at LATE_TIME with rooms open.
+updates_script() {
+	cat <<EOF
+#!/bin/bash
+# Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
+set -uo pipefail
+HEALTH=http://127.0.0.1:${PORT}/healthz
+# Made when a restart is first found waiting and removed once it is made: its age is the wait.
+WAITING=/var/lib/hywt/restart-waiting
+REBOOT_REQUIRED=/run/reboot-required
+ZONE=${HYWT_UPDATE_ZONE}
+WAIT_DAYS=${HYWT_UPDATE_WAIT_DAYS}
+LATE_TIME=${HYWT_UPDATE_LATE_TIME/:/}
+EOF
+	cat <<'EOF'
+
+# Whether no room is open. A room server that is not running holds none; one that does not
+# answer may hold some.
+quiet() {
+	systemctl is-active --quiet hywt.service || return 0
+	curl --silent --fail --max-time 5 "$HEALTH" | python3 -c '
+import json, sys
+held = json.load(sys.stdin)
+sys.exit(0 if held["rooms"] == held["signal_sockets"] == held["media_sockets"] == 0 else 1)
+' 2>/dev/null
+}
+
+# Whether the restart has waited WAIT_DAYS nights and it is LATE_TIME. Every look is made
+# between the same night hours, so half a day less than the days tells the nights apart.
+late() {
+	[ "$WAIT_DAYS" -gt 0 ] || return 1
+	local waited
+	waited=$(( $(date +%s) - $(stat -c %Y "$WAITING") ))
+	[ "$waited" -ge $(( WAIT_DAYS * 86400 - 43200 )) ] \
+		&& [ "$(TZ="$ZONE" date +%H%M)" -ge "$LATE_TIME" ]
+}
+
+# An install under way finishes first: what it needs restarted is known only once it is done.
+if systemctl is-active --quiet apt-daily-upgrade.service; then
+	exit 0
+fi
+stale=()
+if command -v needrestart >/dev/null; then
+	mapfile -t stale < <(needrestart -b 2>/dev/null \
+		| sed -n -E 's/^NEEDRESTART-SVC: ((hywt|coturn|caddy)\.service)$/\1/p')
+fi
+if [ ! -e "$REBOOT_REQUIRED" ] && [ "${#stale[@]}" -eq 0 ]; then
+	rm -f "$WAITING"
+	exit 0
+fi
+[ -e "$WAITING" ] || touch "$WAITING"
+if quiet; then
+	:
+elif late; then
+	echo "a restart the updates need has waited ${WAIT_DAYS} nights: it goes ahead with rooms open"
+else
+	echo "a room is open: the restart the updates need waits"
+	exit 0
+fi
+rm -f "$WAITING"
+if [ -e "$REBOOT_REQUIRED" ]; then
+	echo "the updates need the machine restarted"
+	systemctl reboot
+else
+	echo "the updates need ${#stale[@]} services restarted"
+	systemctl restart "${stale[@]}"
+fi
+EOF
+}
+
+updates_unit() {
+	cat <<EOF
+# Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
+[Unit]
+Description=Make the restarts security updates need while no room is open
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hywt-updates
+EOF
+}
+
+updates_timer() {
+	cat <<EOF
+# Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
+[Unit]
+Description=Make the restarts security updates need while no room is open, at night
+
+[Timer]
+OnCalendar=*-*-* ${HYWT_UPDATE_HOURS}:00/15:00 ${HYWT_UPDATE_ZONE}
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
+EOF
+}
+
 # The machine ----------------------------------------------------------------------------------
 
 healthy() {
@@ -410,12 +539,25 @@ machine_settings() {
 		|| useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin hywt
 	install -d -m 0755 "$ROOT" "$ROOT/releases" "$ROOT/venvs" "$ETC"
 
-	# Security updates install themselves (Ubuntu's unattended-upgrades). When one needs a
-	# restart the machine restarts at a quiet hour, which ends open rooms.
+	# Security updates install themselves (Ubuntu's unattended-upgrades), and the restarts they
+	# need are made by hywt-updates, while no room is open (restart_rules, updates_script).
 	write /etc/apt/apt.conf.d/52hywt-restart 0644 root:root <<EOF
-Unattended-Upgrade::Automatic-Reboot "true";
-Unattended-Upgrade::Automatic-Reboot-Time "${HYWT_REBOOT_TIME}";
+Unattended-Upgrade::Automatic-Reboot "false";
 EOF
+	[ -f "/usr/share/zoneinfo/${HYWT_UPDATE_ZONE}" ] || fail "no time zone ${HYWT_UPDATE_ZONE}"
+	install -d -m 0755 /etc/needrestart/conf.d /var/lib/hywt
+	restart_rules | write /etc/needrestart/conf.d/hywt.conf 0644 root:root
+	local updates=""
+	updates_script | write /usr/local/sbin/hywt-updates 0755 root:root
+	updates_unit | write /etc/systemd/system/hywt-updates.service 0644 root:root updates
+	updates_timer | write /etc/systemd/system/hywt-updates.timer 0644 root:root updates
+	[ -z "$updates" ] || systemctl daemon-reload
+	systemctl enable --now hywt-updates.timer >/dev/null 2>&1
+	[ -z "$updates" ] || systemctl restart hywt-updates.timer
+	# A restart of the machine that unattended-upgrades set for its hour before this is called
+	# off: hywt-updates makes it.
+	[ ! -e /run/systemd/shutdown/scheduled ] || shutdown -c 2>/dev/null \
+		|| say "note: a restart set for later could not be called off"
 	# The journal holds the room server's lines (counts, never people) and little else.
 	install -d -m 0755 /etc/systemd/journald.conf.d
 	local journal=""
@@ -699,6 +841,10 @@ case "${1:-install}" in
 	unit) unit ;;
 	turn-unit) turn_unit ;;
 	turn-version) say "$COTURN_VERSION" ;;
+	restart-rules) restart_rules ;;
+	updates-script) updates_script ;;
+	updates-unit) updates_unit ;;
+	updates-timer) updates_timer ;;
 	turn-check)
 		[ -n "${2:-}" ] || fail "turn-check needs the turnserver to check"
 		turn_accepts "$2" "$HYWT_TURN_PORT" || fail "the TURN configuration is not taken"
