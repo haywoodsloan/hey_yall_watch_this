@@ -1,13 +1,14 @@
 // The rate a screen's capture is asked for (capture.js's `heldTo`), and when a 60 share asks for
-// more (engine/capture-rate.js). A capture asked for 60 gave 48 to 57 on Sloan's PC, whatever it was
-// asked for, and once 32, where asking for 120 gave 56 (2026-12-22): a 60 share whose capture
-// falls that far short is tried at 120, and keeps it only where more pictures come.
+// more (engine/capture-rate.js). On Sloan's PC a capture asked for 60 gave 48 to 57, and 32 once no
+// window of the browser was in sight, where asking for 120 gave 48; one asked for 30 gave 29, and
+// 21 out of sight, where asking for 60 gave 32 (2026-12-22). A share whose capture falls that far
+// short is tried at twice the rate, and keeps it only where more pictures come.
 
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {heldTo, mayPush} from '../../../web/js/capture.js';
-import {Pace, REST_MS, RUN_MS, steer, trial} from '../../../web/js/engine/capture-rate.js';
+import {Pace, REST_MS, RUN_MS, pushed, steer, trial} from '../../../web/js/engine/capture-rate.js';
 import {pickBox, RUNGS} from '../../../web/js/engine/ladder.js';
 
 const nav = (platform, ...brands) => ({userAgentData: {platform, mobile: false,
@@ -22,9 +23,9 @@ test('a capture is asked for the size and rate that is sent', () => {
 	}
 });
 
-test('pushed, a 60 is asked for as 120, and a 30 stays a 30', () => {
+test('pushed, a capture is asked for twice the rate that is sent', () => {
 	for (const rung of RUNGS) {
-		const rate = rung.framerate === 60 ? 120 : 30, held = heldTo(box(rung.id), true);
+		const rate = rung.framerate === 60 ? 120 : 60, held = heldTo(box(rung.id), true);
 		assert.deepEqual(held.frameRate, {ideal: rate, max: rate}, rung.id);
 		assert.equal(held.width.max, rung.width);
 	}
@@ -75,33 +76,47 @@ test('a new track is read from its own start', () => {
 	assert.deepEqual(played(pace, 60, RUN_MS / 1000 + 1, 0), [60]);
 });
 
-// A 60 share on a capture that gives `gives(asked)` pictures a second, asked 60 or 120. `run`
-// plays readings for `seconds`, as the share's tick hears them, and says what was asked then.
-const sharing = (gives) => {
+// A share on a capture that gives `gives(asked)` pictures a second. `run` plays readings for
+// `seconds` at a quality of `fps`, as the share's tick hears them, and says what was asked then;
+// `moves` counts the times what is asked changed, `tries` those of them that asked for more.
+const sharing = (gives, first = 60) => {
 	const state = trial(), pace = {track: 1, runs: 0, rate: 0};
-	let asked = 60, now = 0, moves = 0;
-	const run = (seconds, {at60 = true, sending = true} = {}) => {
+	let asked = first, now = 0, moves = 0;
+	const ask = (rate) => {
+		if (rate === asked) return;
+		asked = rate;
+		moves++;
+		Object.assign(pace, {track: pace.track + 1, runs: 0, rate: 0});
+	};
+	const run = (seconds, {fps = first, sending = true} = {}) => {
+		// The page moves the capture with a new quality, by what is known then.
+		ask(fps * (pushed(state, fps) ? 2 : 1));
 		for (const end = now + seconds * 1000; now < end;) {
 			now += RUN_MS;
-			const rate = gives(at60 ? asked : 30);
+			const rate = gives(asked);
 			if (rate) Object.assign(pace, {runs: pace.runs + 1, rate});
-			const next = steer(state, rate || pace.runs ? pace : null, {at60, sending, now}) ? 120 : 60;
-			if (next !== asked) {
-				asked = next;
-				moves++;
-				Object.assign(pace, {track: pace.track + 1, runs: 0, rate: 0});
-			}
+			ask(fps * (steer(state, pace, {fps, sending, now}) ? 2 : 1));
 		}
 		return asked;
 	};
 	return {run, moves: () => moves, state};
 };
+// The capture on Sloan's PC with no window of the browser in sight.
+const outOfSight = (asked) => ({30: 21.4, 60: 32.1, 120: 48}[asked]);
 
-test('a capture that falls short is tried at 120, and keeps it where that gives more', () => {
-	const screen = sharing((asked) => (asked === 120 ? 56 : 32));
+test('a 60 that falls short is tried at 120, and keeps it where that gives more', () => {
+	const screen = sharing(outOfSight);
 	assert.equal(screen.run(3), 60, 'one short reading is not enough');
 	assert.equal(screen.run(3), 120);
 	assert.equal(screen.run(600), 120);
+	assert.equal(screen.moves(), 1);
+});
+
+test('a 30 that falls short is tried at 60', () => {
+	const screen = sharing(outOfSight, 30);
+	assert.equal(screen.run(3), 30, 'one short reading is not enough');
+	assert.equal(screen.run(3), 60);
+	assert.equal(screen.run(600), 60);
 	assert.equal(screen.moves(), 1);
 });
 
@@ -111,13 +126,18 @@ test('a capture that gives what Windows usually gives is left alone', () => {
 		usual.run(600);
 		assert.equal(usual.moves(), 0, `${rate}`);
 	}
+	const thirty = sharing((asked) => (asked === 60 ? 55 : 29.3), 30);
+	thirty.run(600);
+	assert.equal(thirty.moves(), 0, 'a 30');
 });
 
 test('a still screen, a slow one and a film are never tried', () => {
-	for (const rate of [0, 24, 25, 29.7, 30, 30.3]) {
-		const picture = sharing(() => rate);
-		picture.run(600);
-		assert.equal(picture.moves(), 0, `${rate}`);
+	for (const fps of [30, 60]) {
+		for (const rate of [0, 12, 15, 23.7, 24, 25, 29.7, 30, 30.3]) {
+			const picture = sharing(() => Math.min(rate, fps), fps);
+			picture.run(600);
+			assert.equal(picture.moves(), 0, `${rate} at ${fps}`);
+		}
 	}
 });
 
@@ -134,32 +154,37 @@ test('a picture that is slow itself goes back to 60, and is tried again less and
 
 test('a game that starts after a slow picture still gets its try', () => {
 	let game = false;
-	const screen = sharing((asked) => (!game ? 40 : asked === 120 ? 56 : 32));
+	const screen = sharing((asked) => (game ? outOfSight(asked) : 40));
 	screen.run(20);
 	game = true;
 	assert.equal(screen.run(3 * REST_MS / 1000), 120);
 });
 
-test('nothing is tried while no 60 goes out, or with a 30 picked', () => {
-	const short = () => sharing((asked) => (asked === 120 ? 56 : 32));
-	assert.equal(short().run(600, {sending: false}), 60);
-	assert.equal(short().run(600, {at60: false}), 60);
-	// A 30 picked in the middle of a try ends it, and is not held against the 60 picked next.
-	const screen = short();
+test('nothing is tried while the pictures go to nobody', () => {
+	for (const fps of [30, 60]) assert.equal(sharing(outOfSight, fps).run(600, {sending: false}), fps);
+});
+
+test('each rate has its own try, and what it found holds through the other', () => {
+	const screen = sharing(outOfSight);
 	screen.run(6);
-	assert.equal(screen.run(3, {at60: false}), 60);
-	assert.equal(screen.run(6), 120);
+	// A 30 picked in the middle of a try ends it, and is not held against the 60 picked next.
+	assert.equal(screen.run(3, {fps: 30}), 30);
+	assert.equal(screen.run(3), 60);
+	assert.equal(screen.run(3), 120);
 	screen.run(3);
-	// What a try found holds through a 30.
-	assert.equal(screen.run(30, {at60: false}), 120);
-	assert.equal(screen.run(600), 120);
+	assert.equal(screen.run(3, {fps: 30}), 30, 'a 30 lowers it all the same');
+	assert.equal(screen.run(6, {fps: 30}), 60);
+	assert.equal(screen.run(3), 120, 'at once');
+	assert.equal(screen.run(3, {fps: 30}), 60, 'at once');
 });
 
 test('a reading of the capture as it was says nothing of a try', () => {
-	const state = trial(), at = {at60: true, sending: true, now: 0};
+	const state = trial(), at = {fps: 60, sending: true, now: 0};
 	steer(state, {track: 1, runs: 1, rate: 32}, at);
 	assert.equal(steer(state, {track: 1, runs: 2, rate: 32}, at), true);
 	assert.equal(steer(state, {track: 1, runs: 3, rate: 32}, at), true, 'not yet moved');
-	assert.equal(steer(state, {track: 2, runs: 1, rate: 56}, at), true);
+	assert.equal(steer(state, {track: 2, runs: 1, rate: 48}, at), true);
 	assert.equal(steer(state, {track: 2, runs: 2, rate: 32}, at), true, 'kept');
+	assert.equal(pushed(state, 60), true);
+	assert.equal(pushed(state, 30), false);
 });

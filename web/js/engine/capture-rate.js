@@ -1,21 +1,24 @@
-// When a 60 frames a second share asks its capture for more than 60. Pure: the share's worker
-// reads the capture's rate (`Pace`), and its page decides by it (`steer`, from share.js).
+// When a share asks its capture for more pictures than it sends. Pure: the share's worker reads the
+// capture's rate (`Pace`), and its page decides by it (`steer`, from share.js).
 //
-// Windows hands a browser a new picture at most every 1/60 s unless the browser asks for more. A
-// screen's own refresh rarely meets that limit exactly, so on a 143 Hz screen a whole screen
-// asked for 60 gave 32 pictures a second, and 56 asked for 120 (Chrome 159, 2026-12-22). A
-// capture asks for the 60 it sends first. One that falls short for two readings in a row is
-// asked for more, and keeps it only where that brings more pictures.
+// Windows 11 stops keeping precise time for a program none of whose windows is in sight, and
+// Chromium times its captures from the program that owns its windows. So once the browser is
+// minimised or covered and its "is sharing your screen" bar hidden, each wait of the capture runs
+// on to one of Windows' slow ticks (15.6 ms): asked for 60 it gave 32 pictures a second, and asked
+// for 30, 21, on a computer that otherwise gave 48 to 57 and 29 (Chrome and Edge 159, 2026-12-22).
+// Asked for twice the rate, the waits are shorter: 48, and more than the 30 needed. In sight, asking
+// for more gained nothing. So a capture asks for the rate it sends first, and one that falls short
+// for two readings in a row is asked for twice that, which it keeps only where more pictures come.
 //
 // A screen sends a picture only when something changes, so few pictures alone say nothing: a
 // still desktop has none. A reading needs RUN_MS without a gap of HOLE_MS, which only steady
-// movement gives. A film's 24, 25 or 30 is under LOW_FPS, and what Windows usually gives a 60, 48
-// or more, is over SHORT_FPS: asking for more gained nothing there. Between them only the try
+// movement gives, and SHORT says between which rates it is one the slow ticks give: a film's 24,
+// 25 or 30 is outside, and so is what Windows gives a browser in sight. Between them only the try
 // tells a capture that falls short from a game that runs at 40. It costs about 0.2 s without new
 // pictures each way, so a try that brings nothing is made again only after REST_MS, then twice
 // that, and so on.
 export const RUN_MS = 3000, SETTLE_MS = 500, HOLE_MS = 100, REST_MS = 300000;
-export const LOW_FPS = 31, SHORT_FPS = 45, GAIN = 1.1;
+export const SHORT = {30: [18, 23], 60: [31, 45]}, GAIN = 1.1;
 
 // The rate a capture's pictures come at. `heard` takes the time each was captured (ms) and says
 // whether that made a new reading: `rate`, the `runs`th of track `track`. A track's first
@@ -48,40 +51,36 @@ export class Pace {
 	}
 }
 
-// What a capture's tries found: whether it is asked for more now (`pushed`) and for good
-// (`kept`), the track and rate a try began from, and when the next may be.
-export const trial = () => ({pushed: false, kept: false, track: 0, runs: 0, short: 0, before: 0,
+// What a capture's tries found: the rates (30, 60) it is asked for more at for good (`kept`), and
+// at the rate it is held to now, `fps`: whether it is on a try (`trying`), the newest reading
+// heard, how many short ones came in a row and the best of them, and when the next try may be.
+const fresh = (fps) => ({fps, trying: false, track: 0, runs: 0, short: 0, before: 0,
 	after: -Infinity, rest: REST_MS});
-// Whether the capture should be asked for more, by its newest reading `pace` ({track, runs,
-// rate} or null). `at60` is whether it is held to a 60 at all, and `sending` whether pictures go
-// out at 60 now, without which nobody would see the gain.
-export const steer = (state, pace, {at60, sending, now}) => {
-	if (state.kept) return true;
-	if (!at60) {
-		state.pushed = false;
-		state.short = 0;
-		return false;
-	}
-	if (!pace || !pace.runs || (pace.track === state.track && pace.runs === state.runs)) {
-		return state.pushed;
-	}
-	if (state.pushed && pace.track === state.track) return true;
+export const trial = () => ({kept: [], ...fresh(0)});
+// Whether a capture held to `fps` is asked for more, as things stand.
+export const pushed = (state, fps) => state.kept.includes(fps) || (state.fps === fps && state.trying);
+// The same once `pace`, the capture's newest reading ({track, runs, rate} or null), is heard.
+// `sending` is whether someone gets the pictures at that rate: else nobody would see the gain.
+export const steer = (state, pace, {fps, sending, now}) => {
+	if (state.fps !== fps) Object.assign(state, fresh(fps));
+	if (state.kept.includes(fps)) return true;
+	if (!pace || !pace.runs || (pace.track === state.track && (state.trying
+		|| pace.runs === state.runs))) return state.trying;
 	Object.assign(state, {track: pace.track, runs: pace.runs});
-	if (state.pushed) {
-		state.kept = pace.rate >= state.before * GAIN;
-		if (state.kept) return true;
-		state.pushed = false;
-		state.after = now + state.rest;
-		state.rest *= 2;
-		return false;
+	if (state.trying) {
+		state.trying = false;
+		if (pace.rate >= state.before * GAIN) state.kept.push(fps);
+		else Object.assign(state, {after: now + state.rest, rest: state.rest * 2});
+		return pushed(state, fps);
 	}
-	if (!sending || now < state.after || pace.rate < LOW_FPS || pace.rate >= SHORT_FPS) {
+	const [low, high] = SHORT[fps] || [0, 0];
+	if (!sending || now < state.after || pace.rate < low || pace.rate >= high) {
 		state.short = 0;
 		return false;
 	}
 	state.before = state.short ? Math.max(state.before, pace.rate) : pace.rate;
-	if (++state.short < 2) return false;
-	state.short = 0;
-	state.pushed = true;
+	state.short++;
+	if (state.short < 2) return false;
+	Object.assign(state, {short: 0, trying: true});
 	return true;
 };

@@ -1,7 +1,7 @@
-// A 60 frames a second share on Windows whose capture gives fewer pictures than it asked for
-// (engine/capture-rate.js): it is asked for 120, which it keeps where more pictures come, while
+// A share on Windows whose capture gives fewer pictures than it asked for
+// (engine/capture-rate.js): a 60 is asked for 120, which it keeps where more pictures come, while
 // what is encoded and sent stays at 60. A stand-in for the picker gives the pictures, at
-// 40 a second: the middle of what counts as short, so a busy machine that loses a few still tries.
+// rates in the middle of what counts as short, so a busy machine that loses a few still tries.
 // Its own server and browser, like the other files. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
@@ -30,10 +30,10 @@ after(async () => {
 	assert.deepEqual(errors, [], 'no page threw');
 });
 
-// Chrome on Windows sharing a picture that comes `atMost60` times a second while its capture is
-// asked for 60 or less, and `atMore` times when asked for more. `__asked` holds every frame rate
-// the capture was asked for, `__made` the pictures written.
-const windows = ({atMost60, atMore}) => {
+// Chrome on Windows sharing a picture that comes `gives[rate]` times a second while its capture is
+// asked for `rate`. `__asked` holds every frame rate the capture was asked for, `__made` the
+// pictures written.
+const windows = (gives) => {
 	Object.defineProperty(navigator, 'userAgentData', {get: () => ({platform: 'Windows',
 		mobile: false, brands: [{brand: 'Chromium', version: '159'}]})});
 	window.__asked = [];
@@ -41,7 +41,7 @@ const windows = ({atMost60, atMore}) => {
 	let rate = 0, next = performance.now();
 	const ask = ({max}) => {
 		window.__asked.push(max);
-		rate = max > 60 ? atMore : Math.min(max, atMost60);
+		rate = gives[max];
 	};
 	const apply = window.MediaStreamTrack.prototype.applyConstraints;
 	window.MediaStreamTrack.prototype.applyConstraints = function (wanted) {
@@ -69,11 +69,11 @@ const windows = ({atMost60, atMore}) => {
 		return new MediaStream([track]);
 	};
 };
-// Ana shares at 540p60 with Ben watching full size.
-const shared = async (rates) => {
-	const ana = await visit({init: windows, initArg: rates});
+// Ana shares at 540p, 60 or `fps` a second, with Ben watching full size.
+const shared = async (gives, fps = 60) => {
+	const ana = await visit({init: windows, initArg: gives});
 	const code = await create(ana.page, 'Ana');
-	await pickQuality(ana.page, '540p · 60 fps');
+	await pickQuality(ana.page, `540p · ${fps} fps`);
 	await ana.page.click('#tool-screen');
 	const ben = await visit({hash: code, viewport: {width: 1920, height: 1200}});
 	await join(ben.page, 'Ben');
@@ -97,7 +97,7 @@ const rates = async (page) => {
 };
 
 test('a 60 share whose capture falls short asks for 120, and sends 60', async () => {
-	const page = await shared({atMost60: 40, atMore: 120});
+	const page = await shared({30: 30, 60: 40, 120: 120});
 	await askedTimes(page, 2);
 	assert.deepEqual(await asked(page), [60, 120], 'asked for its 60 first');
 	const now = await rates(page);
@@ -113,10 +113,19 @@ test('a 60 share whose capture falls short asks for 120, and sends 60', async ()
 });
 
 test('a picture that is slow itself goes back to asking for 60', async () => {
-	const page = await shared({atMost60: 40, atMore: 40});
+	const page = await shared({60: 40, 120: 40});
 	await askedTimes(page, 3);
 	await sleep(8000);
 	assert.deepEqual(await asked(page), [60, 120, 60], 'and is left alone after');
 	const {sent} = await rates(page);
 	assert.ok(sent > 30 && sent < 42, `the share took ${sent.toFixed(1)} a second`);
+});
+
+test('a 30 share whose capture falls short asks for 60, and sends 30', async () => {
+	const page = await shared({30: 21, 60: 60}, 30);
+	await askedTimes(page, 2);
+	assert.deepEqual(await asked(page), [30, 60]);
+	const now = await rates(page);
+	assert.ok(now.made > 50, `the capture gave ${now.made.toFixed(1)} pictures a second`);
+	assert.ok(now.sent > 26 && now.sent < 32, `the share took ${now.sent.toFixed(1)} a second`);
 });

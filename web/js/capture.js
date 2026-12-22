@@ -52,17 +52,15 @@ const ended = (capture) => () => {
 	capture.onEnded();
 };
 
-// The most pictures a second Chromium takes from a screen, asked for where a capture asked for 60
-// falls short of it (engine/capture-rate.js).
-const PUSHED_RATE = 120;
-// Whether a capture may be asked for more than it sends: only Windows is known to give a browser
-// fewer pictures than it asked for, and only Chromium shares there (browser.js).
+// Whether a capture may be asked for more than it sends where it falls short: only Windows is known
+// to slow a browser's captures (engine/capture-rate.js), and only Chromium shares there
+// (browser.js).
 export const mayPush = (nav) => isChromium(nav) && desktop(nav) === 'windows';
-// What holds a screen's capture to `box`, a quality's size and rate, and with `pushed` a 60 to
-// PUSHED_RATE. The share's worker thins what it is handed to the rate sent
-// (engine/encoder.worker.js's `paced`), so asking for more never sends more.
+// What holds a screen's capture to `box`, a quality's size and rate, and with `pushed` to twice
+// that rate (120 is the most Chromium takes). The share's worker thins what it is handed to the
+// rate sent (engine/encoder.worker.js's `paced`), so asking for more never sends more.
 export const heldTo = (box, pushed = false) => {
-	const rate = pushed && box.fps >= 60 ? PUSHED_RATE : box.fps;
+	const rate = pushed ? box.fps * 2 : box.fps;
 	return {width: {ideal: box.width, max: box.width}, height: {ideal: box.height, max: box.height},
 		frameRate: {ideal: rate, max: rate}};
 };
@@ -94,7 +92,7 @@ export const captureScreen = async (quality) => {
 		stream,
 		box,
 		heldTo,
-		// The rate it is asked for now, and whether 60 was enough: null where more is never asked.
+		// The rate it is asked for now, and whether that was enough: null where more is never asked.
 		rate: box.fps,
 		trial: mayPush(globalThis.navigator) ? trial() : null,
 		source: sourceOf(audio),

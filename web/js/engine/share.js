@@ -3,7 +3,7 @@
 // Ported from Untitled Friends Game (scripts/media/web_media_link.gd).
 
 import {endTrack} from './call.js';
-import {steer} from './capture-rate.js';
+import {pushed, steer} from './capture-rate.js';
 import {beat, layerState, serving} from './direct.js';
 import {worldBox} from './ladder.js';
 import {myId} from './peers.js';
@@ -59,11 +59,11 @@ const sameBox = (a, b) => !!a && !!b && a.width === b.width && a.height === b.he
 // otherwise just scales and thins what it already captures, which never grows. So the worker's
 // clone is ended first and a new one handed over once the capture has moved; the picture on
 // the local screen is the same track throughout. A capture the browser leaves as it was keeps
-// sharing at what it gives. A 60 whose capture fell short is asked for more (`repace`).
+// sharing at what it gives. One that fell short is asked for more (`repace`).
 const recapture = async (link, box) => {
 	const item = link.item, track = item.stream ? item.stream.getVideoTracks()[0] : null;
 	if (!track || track.readyState !== 'live' || !item.box) return;
-	const want = item.heldTo(box, !!item.trial && item.trial.pushed), rate = want.frameRate.max;
+	const want = item.heldTo(box, !!item.trial && pushed(item.trial, box.fps)), rate = want.frameRate.max;
 	if (sameBox(item.box, box) && item.rate === rate) return;
 	const offloaded = !!link.clone;
 	if (offloaded) link.clone.stop();
@@ -106,18 +106,19 @@ export const requalify = (link, index, choice) => {
 		link.worker.postMessage(message);
 	}).catch(() => { /* the next move still runs */ });
 };
-// Each tick, a share that sends 60 pictures a second looks at how many its capture gives, as its
-// worker last read them (`link.pace`), and asks the capture for more where that is too few, or
-// for its 60 again where asking brought nothing (capture-rate.js's `steer`). Not while a move is
-// under way, which leaves the share without a reader.
+// Each tick, a share looks at how many pictures a second its capture gives, as its worker last read
+// them (`link.pace`), and asks the capture for more where that is too few, or for its own rate again
+// where asking brought nothing (capture-rate.js's `steer`). At a 60, only while the full layer goes
+// out at 60: the world layer needs 30. Not while a move is under way, which leaves the share
+// without a reader.
 export const repace = (link) => {
-	const item = link.item;
+	const item = link.item, plan = link.plan;
 	if (!item || !item.trial || !item.box || !link.clone || link.state !== 'live') return;
-	const plan = link.plan, was = item.trial.pushed;
-	const sending = !!plan && !plan.alias && plan.framerate >= 60 && link.layer === 1;
-	const pushed = steer(item.trial, link.pace && link.pace.track === link.track ? link.pace : null,
-		{at60: item.box.fps >= 60, sending, now: performance.now()});
-	if (pushed === was) return;
+	const fps = item.box.fps, was = pushed(item.trial, fps);
+	const sending = fps >= 60 ? !!plan && !plan.alias && plan.framerate >= 60 && link.layer === 1
+		: link.viewers > 0 || serving(link).length > 0;
+	const pace = link.pace && link.pace.track === link.track ? link.pace : null;
+	if (steer(item.trial, pace, {fps, sending, now: performance.now()}) === was) return;
 	link.requalified = link.requalified.then(() => (links.get(link.id) === link
 		? recapture(link, item.box) : null)).catch(() => { /* the next move still runs */ });
 };

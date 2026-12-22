@@ -221,17 +221,19 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   screen's sound never goes on call audio.
   `__hywtMediaNoCall` makes a page as one from before it. Play a change through
   `call.test.mjs` and `call.test.cjs`.
-- **Capture rate.** A capture is asked for the rate it sends, a 60 share first for 60. Windows
-  can give a browser fewer (32 a second of a whole screen at 143 Hz), so there a 60 whose capture
-  falls short is tried at 120, and keeps it only where that brings more pictures
+- **Capture rate.** A capture is asked for the rate it sends. Windows 11 slows the captures of a
+  browser with no window in sight (a 60 comes at 32, a 30 at 21), so there one that falls that far
+  short is tried at twice its rate, and keeps it only where that brings more pictures
   (`engine/capture-rate.js`, `repace` in `share.js`; Sloan, 2026-12-22: a fallback, never the
-  first ask, and never for a 30). A low rate alone is no shortfall: a still screen gives few
-  pictures, and only steady movement counts (`Pace`). What is sent stays at the rung's rate by
-  `paced` in `encoder.worker.js`, so nothing may read the track's own `frameRate` as the share's;
-  the rate is `box.fps`. It is meant to go once Chromium's own fix is widely out: what to take
-  out, and what that fix does and does not do, is in `docs/architecture.md` (*Capture rate*). Play
-  a change through `capture-rate.test.mjs` and `capture-rate.test.cjs`; real rates only on a PC,
-  through the kit in the project's files (`high-refresh/`).
+  first ask). A low rate alone is no shortfall: a still screen gives few pictures, and only steady
+  movement at a rate between films' counts (`Pace`, `SHORT`); a try stops the picture for 0.2 s, so
+  do not widen `SHORT` without measuring a gain (the usual 48 of a 60 at 143 Hz gains nothing).
+  What is sent stays at the rung's rate by `paced` in `encoder.worker.js`, so nothing may read
+  the track's own `frameRate` as the share's; the rate is `box.fps`. It is meant to go once
+  browsers keep the rate by themselves: what to measure and take out then is in
+  `docs/architecture.md` (*Capture rate*). Play a change through `capture-rate.test.mjs` and
+  `capture-rate.test.cjs`; real rates only on a PC, through the kit in the project's files
+  (`high-refresh/`).
 - **Decoder queues.** A long `decodeQueueSize` is not a slow decoder while the page holds
   decoded pictures (`HELD_FREE` in `watch.js`): a GPU's decoder lends out a few pictures and
   stops until the page closes one, and the page keeps them for the room's delay. Every
