@@ -9,12 +9,13 @@
 //
 // A screen sends a picture only when something changes, so few pictures alone say nothing: a
 // still desktop has none. A reading needs RUN_MS without a gap of HOLE_MS, which only steady
-// movement gives, and a rate under LOW_FPS is slower than the limit ever makes it. A film at 30
-// moves steadily too, and looks the same as a capture that falls short: only the try tells them
-// apart. It costs a moment without new pictures each way, so a try that brings nothing is made
-// again only after REST_MS, then twice that, and so on.
-export const RUN_MS = 3000, SETTLE_MS = 500, HOLE_MS = 100, REST_MS = 60000;
-export const LOW_FPS = 25, SHORT_FPS = 55, GAIN = 1.1;
+// movement gives. A film's 24, 25 or 30 is under LOW_FPS, and what Windows usually gives a 60, 48
+// or more, is over SHORT_FPS: asking for more gained nothing there. Between them only the try
+// tells a capture that falls short from a game that runs at 40. It costs about 0.2 s without new
+// pictures each way, so a try that brings nothing is made again only after REST_MS, then twice
+// that, and so on.
+export const RUN_MS = 3000, SETTLE_MS = 500, HOLE_MS = 100, REST_MS = 300000;
+export const LOW_FPS = 31, SHORT_FPS = 45, GAIN = 1.1;
 
 // The rate a capture's pictures come at. `heard` takes the time each was captured (ms) and says
 // whether that made a new reading: `rate`, the `runs`th of track `track`. A track's first

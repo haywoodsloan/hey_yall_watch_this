@@ -1,8 +1,7 @@
 // The rate a screen's capture is asked for (capture.js's `heldTo`), and when a 60 share asks for
-// more (engine/capture-rate.js). Windows hands a browser a new picture at most every 1/60 s
-// unless it is asked for more, which on a 143 Hz screen came to 32 a second of a whole screen
-// (measured on Sloan's PC, 2026-12-22): a 60 share whose capture falls short is tried at 120, and
-// keeps it only where more pictures come.
+// more (engine/capture-rate.js). A capture asked for 60 gave 48 to 57 on Sloan's PC, whatever it was
+// asked for, and once 32, where asking for 120 gave 56 (2026-12-22): a 60 share whose capture
+// falls that far short is tried at 120, and keeps it only where more pictures come.
 
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
@@ -106,33 +105,36 @@ test('a capture that falls short is tried at 120, and keeps it where that gives 
 	assert.equal(screen.moves(), 1);
 });
 
-test('a capture that gives its 60 is left alone', () => {
-	for (const rate of [57.7, 60]) assert.equal(sharing(() => rate).run(600), 60);
+test('a capture that gives what Windows usually gives is left alone', () => {
+	for (const rate of [47.5, 48, 52, 57.7, 60]) {
+		const usual = sharing((asked) => (asked === 120 ? 60 : rate));
+		usual.run(600);
+		assert.equal(usual.moves(), 0, `${rate}`);
+	}
+});
+
+test('a still screen, a slow one and a film are never tried', () => {
+	for (const rate of [0, 24, 25, 29.7, 30, 30.3]) {
+		const picture = sharing(() => rate);
+		picture.run(600);
+		assert.equal(picture.moves(), 0, `${rate}`);
+	}
 });
 
 test('a picture that is slow itself goes back to 60, and is tried again less and less', () => {
-	const film = sharing(() => 30);
-	film.run(6);
-	assert.equal(film.moves(), 1, 'tried');
-	assert.equal(film.run(3), 60, 'and back at the next reading');
-	film.run(REST_MS / 1000 - 6);
-	assert.equal(film.moves(), 2, 'left alone for a while');
-	film.run(3600);
-	assert.ok(film.moves() >= 6 && film.moves() <= 14, `${film.moves()} moves in an hour`);
-	assert.equal(sharing(() => 24).run(600), 60);
-});
-
-test('a still screen, and one too slow to be the limit, is never tried', () => {
-	for (const rate of [0, 24]) {
-		const desktop = sharing(() => rate);
-		desktop.run(600);
-		assert.equal(desktop.moves(), 0, `${rate}`);
-	}
+	const game = sharing(() => 40);
+	game.run(6);
+	assert.equal(game.moves(), 1, 'tried');
+	assert.equal(game.run(3), 60, 'and back at the next reading');
+	game.run(REST_MS / 1000 - 6);
+	assert.equal(game.moves(), 2, 'left alone for a while');
+	game.run(2 * 3600);
+	assert.ok(game.moves() >= 6 && game.moves() <= 12, `${game.moves()} moves in two hours`);
 });
 
 test('a game that starts after a slow picture still gets its try', () => {
 	let game = false;
-	const screen = sharing((asked) => (!game ? 30 : asked === 120 ? 56 : 32));
+	const screen = sharing((asked) => (!game ? 40 : asked === 120 ? 56 : 32));
 	screen.run(20);
 	game = true;
 	assert.equal(screen.run(3 * REST_MS / 1000), 120);

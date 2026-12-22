@@ -384,11 +384,11 @@ browser has not yet said that it stopped.
 
   Few pictures alone say nothing: a screen gives one only when something changes. The worker
   reads the rate over 3 seconds of pictures with no gap of 100 ms (`Pace`), which a still or
-  fitful screen never makes. Two readings in a row from 25 to 55, while pictures go out at 60,
+  fitful screen never makes. Two readings in a row from 31 to 45, while pictures go out at 60,
   start a try: the capture is asked for 120 as another quality would move it. A try whose first
   reading is a tenth higher stands for the rest of the capture, also through a 30 and back.
-  Otherwise, as for a film at 30, which looks the same, the capture is asked for its 60 again,
-  and the next try waits a minute, then two, then four (`steer`).
+  Otherwise, as for a game that runs at 40, the capture is asked for its 60 again, and the next
+  try waits 5 minutes, then 10, then 20 (`steer`).
 
   *What to do once Chromium's own fix is out.* It has the browser tell Windows the rate the page
   asked for, and in the code seen in December 2026 only where that is over 60 (WebRTC's
