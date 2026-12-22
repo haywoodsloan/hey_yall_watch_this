@@ -1,14 +1,15 @@
 // What this member shares: a screen, window or tab from the browser's own picker, with its
 // sound where the browser offers it, and a microphone. Each capture is an item the engine's
-// share takes: {kind, el, source, stream, box}. A microphone's also has a `gauge`, which says
-// how loud it is (engine/audio.js's `loudness`), and can switch its noise suppression, and how
-// hard it works, while it is shared (`denoise`).
+// share takes: {kind, el, source, stream, box, heldTo}. A microphone's also has a `gauge`,
+// which says how loud it is (engine/audio.js's `loudness`), and can switch its noise
+// suppression, and how hard it works, while it is shared (`denoise`).
 //
 // A screen's picture plays in a muted <video> (the local preview, and the engine's fallback
 // source), and its sound feeds only the encoder, never the speakers: the program already
 // plays here. Ending its tracks, as the browser's own "Stop sharing" does, ends the share.
 // Adapted from Untitled Friends Game (scripts/media/web_local_media.gd).
 
+import {desktop, isChromium} from './browser.js';
 import {audioContext, gauge} from './engine/audio.js';
 import {advancedReady} from './engine/deepfilter.js';
 import {canDenoise, denoiser} from './engine/denoise.js';
@@ -49,6 +50,23 @@ const ended = (capture) => () => {
 	capture.onEnded();
 };
 
+// The rate a screen is asked for at to send 60 pictures a second from Chromium on Windows.
+// Windows hands a browser a new picture at most every 1/60 s unless the browser asks for more,
+// which on a 143 Hz screen comes to every third refresh. Asked for 60 there, Chrome 159 gave 32
+// pictures a second of a whole screen and 48 of a window; asked for 120, 56 and 48 (measured
+// 2026-12-22). 120 is the most Chromium takes, and what its own fix for windows needs once it
+// ships: that lifts the limit only for a page that asks for more than 60.
+const WINDOWS_RATE = 120;
+// What holds a screen's capture to `box`, a quality's size and rate. The share's worker thins
+// what it is handed to the rate sent (engine/encoder.worker.js's `paced`), so asking for more
+// never sends more.
+export const heldTo = (box, nav = globalThis.navigator) => {
+	const rate = box.fps >= 60 && isChromium(nav) && desktop(nav) === 'windows'
+		? WINDOWS_RATE : box.fps;
+	return {width: {ideal: box.width, max: box.width}, height: {ideal: box.height, max: box.height},
+		frameRate: {ideal: rate, max: rate}};
+};
+
 // Opens the browser's picker and resolves with the capture once its first picture is in, at
 // most `quality`'s size and rate: its `box`, which says what the capture is held to from then
 // on. Rejects when the person cancels or the browser refuses.
@@ -58,8 +76,7 @@ export const captureScreen = async (quality) => {
 	const stream = await navigator.mediaDevices.getDisplayMedia({
 		// The box the capture is held to: `box` below. The share moves it when the sharer
 		// picks another quality (engine/share.js's `recapture`).
-		video: {width: {ideal: box.width, max: box.width}, height: {ideal: box.height, max: box.height},
-			frameRate: {ideal: box.fps, max: box.fps}},
+		video: heldTo(box),
 		audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false,
 			restrictOwnAudio: true, suppressLocalAudioPlayback: false},
 		windowAudio: 'window', systemAudio: 'include', selfBrowserSurface: 'exclude',
@@ -76,6 +93,7 @@ export const captureScreen = async (quality) => {
 		el,
 		stream,
 		box,
+		heldTo,
 		source: sourceOf(audio),
 		label: labelOf(video),
 		hasSound: !!audio,

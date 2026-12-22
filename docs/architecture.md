@@ -335,7 +335,15 @@ browser has not yet said that it stopped.
   picture.) A chunk goes out in messages of at most 16 KB.
 - **Quality** (`ladder.js`, `requalify` in `share.js`, `auto-quality.js`). The sharer picks
   one of eight rungs, 540p30 to 1440p60, before a share or during one. The capture is held
-  to the chosen rung's size and frame rate, so a lower choice also captures less. Chromium
+  to the chosen rung's size and frame rate, so a lower choice also captures less. One rate is
+  asked for higher: a 60 rung on Chromium on Windows asks for 120 (`heldTo` in `capture.js`),
+  and the worker still sends at most 60 (`paced`). Windows hands a browser a new picture at
+  most every 1/60 s unless the browser asks for more, which on a 143 Hz screen comes to every
+  third refresh; Chrome 159 never asks, and reads what it is handed on a timer of its own that
+  runs a little late. Measured there: a whole screen gave 32 pictures a second asked for 60 and
+  56 asked for 120, a window 48 either way (its pictures come more evenly), a tab, which Windows
+  has no part in, 60. Chromium's own fix, half of it in its code in December 2026, lifts the
+  limit for windows too, and only for a page that asks for more than 60. Chromium
   starts a running capture again at a new size or rate only for a track that is alone on
   its source; with a second track it just scales down and thins what it already captures,
   which can never grow. So to move a share the page ends the worker's copy of the track,

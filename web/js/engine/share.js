@@ -64,9 +64,7 @@ const recapture = async (link, box) => {
 	if (offloaded) link.clone.stop();
 	link.clone = null;
 	try {
-		await track.applyConstraints({width: {ideal: box.width, max: box.width},
-			height: {ideal: box.height, max: box.height},
-			frameRate: {ideal: box.fps, max: box.fps}});
+		await track.applyConstraints(item.heldTo(box));
 		item.box = box;
 	} catch (e) { /* refused: the capture stays as it was */ }
 	// A share that can no longer read its capture starts again (streams.js).
@@ -131,7 +129,7 @@ export const relink = (link, url, ticket) => {
 		link.worker.postMessage({type: 'relink', url, ticket});
 	}
 };
-// Shares `item` ({kind, el, source, stream, box} from capture.js): a screen's picture and
+// Shares `item` ({kind, el, source, stream, box, heldTo} from capture.js): a screen's picture and
 // sound, or with `options.voice` a microphone. `options.ladder` is the full layer's ladder, and
 // `options.strong` whether it starts with stronger compression.
 export const share = (item, url, ticket, options) => {
