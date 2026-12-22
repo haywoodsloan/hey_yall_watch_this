@@ -183,7 +183,8 @@ opens two browser pages on it and shares a screen between them: once as any visi
 once with only relayed routes allowed, which the TURN server has to carry, and once with
 Stronger compression switched on, which has to arrive in AV1 (or in HEVC, from a computer whose
 GPU encodes that and not AV1). The first two also send a chat message, which has to arrive
-formatted and be kept by the browser that got it.
+formatted and be kept by the browser that got it, and then share a second screen the other way,
+which has to arrive and be planned together with the first.
 
 ## A custom domain
 

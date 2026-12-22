@@ -8,9 +8,11 @@
 // AV1 (or in HEVC, from a computer whose GPU encodes that and not AV1). The first two also
 // send a chat message, which must arrive formatted and be kept by the browser that got it,
 // and talk (a steady note from a stand-in microphone), which must be heard, on the browser's
-// call audio where it can carry it. It prints what it saw and exits 1 when a stream did not
-// arrive, the TURN server did not carry the second one, the third one was in neither, the
-// message did not arrive, or the voice was not heard.
+// call audio where it can carry it; then the viewer shares a screen of its own, which must
+// arrive, and the two pages must plan both screens together (engine/screens.js). It prints what
+// it saw and exits 1 when a stream did not arrive, the TURN server did not carry the second one,
+// the third one was in neither, the message did not arrive, the voice was not heard, or the two
+// sharers' pages did not plan together.
 // It needs `npm install` and `npx playwright install chromium`, as the browser tests do.
 
 const {create, fakeMic, join, launch, loudness, person, pictured, watches} =
@@ -96,6 +98,22 @@ const talked = async (ana, ben) => {
 	}
 };
 
+// Ben shares a screen beside Ana's: whether it arrives, and whether both pages then plan the
+// two screens together.
+const together = async (ana, ben) => {
+	try {
+		await ben.click('#tool-screen');
+		const seen = await watches(ana, 'Ben', 'screen');
+		const planned = await Promise.all([ana, ben].map((page) => page.waitForFunction(() => {
+			const share = window.__hywtTest.room().streams.shares.get('screen');
+			return !!share && !!share.stats && share.stats.planned;
+		}, null, {timeout: 15000}).then(() => true, () => false)));
+		return {path: seen.path, picture: await pictured(ana, 'Ben'), planned};
+	} catch (error) {
+		return {path: '', picture: false, planned: [false, false]};
+	}
+};
+
 const look = async (browser, url, relayOnly) => {
 	const init = `(${visitor})(${relayOnly}); (${fakeMic})();`;
 	const ana = await person(browser, url, {init});
@@ -112,9 +130,11 @@ const look = async (browser, url, relayOnly) => {
 			{timeout: relayOnly ? 15000 : 1000}).then(() => true, () => false);
 		const chat = await chatted(ana.page, ben.page, code);
 		const voice = await talked(ana.page, ben.page);
+		const both = await together(ana.page, ben.page);
 		return {
 			servers, path: seen.path, frames: seen.frames, picture: await pictured(ben.page, 'Ana'),
-			routes: await routes(ben.page), badge, chat, voice, errors: [...ana.errors, ...ben.errors],
+			routes: await routes(ben.page), badge, chat, voice, both,
+			errors: [...ana.errors, ...ben.errors],
 		};
 	} finally {
 		await ana.close();
@@ -177,6 +197,11 @@ const main = async (url) => {
 			if (!each.chat.arrived) throw new Error('A chat message did not arrive formatted.');
 			if (!each.chat.kept) throw new Error('A chat message was not kept by the browser.');
 			if (!each.voice.heard) throw new Error('A voice was not heard.');
+			if (!each.both.path) throw new Error('A second shared screen did not arrive.');
+			// Two pages with no connection between them, on the relay, plan each alone.
+			if (each.both.path !== 'relay' && !each.both.planned.every(Boolean)) {
+				throw new Error('Two sharers\' pages did not plan their screens together.');
+			}
 		}
 		const arrived = {av01: 'AV1', hvc1: 'HEVC'}[compressed.codec];
 		if (!compressed.skipped && !arrived) {
@@ -188,6 +213,7 @@ const main = async (url) => {
 		console.log([open, relayed].every((each) => each.voice.call)
 			? 'OK: a voice is heard, on call audio, direct and through the TURN server.'
 			: 'OK: a voice is heard, but not on call audio every time (see "voice" above).');
+		console.log('OK: two people share at once, and their pages plan both screens together.');
 		console.log(compressed.skipped ? 'Stronger compression was not tried: this browser cannot '
 			+ 'encode AV1 or HEVC.' : `OK: a share with Stronger compression on arrives in ${arrived}.`);
 	} finally {
