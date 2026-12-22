@@ -18,7 +18,8 @@
 // (`asked=`, `gives=`, capture-rate.js). `--bar hide` (Windows) also hides every window its own
 // test browser still has while hidden, the browser's "is sharing your screen" bar, as a person's
 // click on its Hide does, so that Windows counts the whole browser as out of sight. `--step 5` is
-// the seconds between lines.
+// the seconds between lines. `--quality 3` picks a rung (ladder.js's index: 2 is 1080p60, 3 is
+// 1080p30), and `--ask 60` asks the capture for that rate whatever the site asks for.
 //
 // `--source fake` shares Chrome's own fake screen (moving test pattern); `--source window`
 // shares a real window, which this opens itself: a page drawing a moving picture in a window
@@ -51,7 +52,18 @@ const BAR = arg('bar', ''), STEP = Number(arg('step', '10'));
 let motionPage = null;
 const SCENARIOS = arg('scenarios', 'direct,relay,idle').split(',').filter(Boolean);
 // Script run in each hidden page before the site's own (a diagnosis), from a file.
-const SHARER_INIT = arg('sharer-init', '') ? fs.readFileSync(arg('sharer-init', ''), 'utf8') : '';
+const QUALITY = arg('quality', ''), ASK = Number(arg('ask', '0'));
+const SHARER_INIT = (arg('sharer-init', '') ? fs.readFileSync(arg('sharer-init', ''), 'utf8') : '')
+	+ (QUALITY ? `\ntry { localStorage.setItem('hywt.settings.v1', JSON.stringify({quality: ${Number(QUALITY)}})); } catch (e) {}` : '')
+	+ (ASK ? `\n(() => {
+		const at = (want) => ({...want, frameRate: {ideal: ${ASK}, max: ${ASK}}});
+		const media = navigator.mediaDevices, real = media.getDisplayMedia.bind(media);
+		media.getDisplayMedia = (options) => real({...options, video: at(options.video)});
+		const apply = MediaStreamTrack.prototype.applyConstraints;
+		MediaStreamTrack.prototype.applyConstraints = function (want) {
+			return apply.call(this, this.kind === 'video' ? at(want) : want);
+		};
+	})();` : '');
 const helpers = require(path.join(ROOT, 'tests/web/e2e/helpers.cjs'));
 const {chromium} = require(require.resolve('playwright', {paths: [process.cwd(), __dirname, ROOT]}));
 
