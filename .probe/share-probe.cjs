@@ -15,7 +15,10 @@
 //
 // A copy of ../minimized-share/hidden-probe.cjs that can also share the whole screen
 // (`--source screen`, the moving window on it), and says what the capture was asked for and gives
-// (`asked=`, `gives=`, capture-rate.js).
+// (`asked=`, `gives=`, capture-rate.js). `--bar hide` (Windows) also hides every window its own
+// test browser still has while hidden, the browser's "is sharing your screen" bar, as a person's
+// click on its Hide does, so that Windows counts the whole browser as out of sight. `--step 5` is
+// the seconds between lines.
 //
 // `--source fake` shares Chrome's own fake screen (moving test pattern); `--source window`
 // shares a real window, which this opens itself: a page drawing a moving picture in a window
@@ -44,6 +47,7 @@ const SOURCE = arg('source', 'fake');
 const IF_IDLE = process.argv.includes('--if-idle');
 const AWAKE = process.argv.includes('--awake');
 const [MOTION_W, MOTION_H] = arg('motion', '640x360').split('x').map(Number);
+const BAR = arg('bar', ''), STEP = Number(arg('step', '10'));
 let motionPage = null;
 const SCENARIOS = arg('scenarios', 'direct,relay,idle').split(',').filter(Boolean);
 // Script run in each hidden page before the site's own (a diagnosis), from a file.
@@ -298,7 +302,7 @@ const scenario = async (name, exe, server, viewerBrowser, report) => {
 			while (Date.now() < end) {
 				await sleep(2000);
 				last = await sample(phase);
-				if (last.t - printed.t >= 10 || Date.now() >= end) {
+				if (last.t - printed.t >= STEP || Date.now() >= end) {
 					const dt = last.t - printed.t;
 					const s = last.sharer, v = last.viewer;
 					const fps = name === 'idle' ? '-' : ((v.frames - printed.viewer.frames) / dt).toFixed(1);
@@ -321,10 +325,12 @@ const scenario = async (name, exe, server, viewerBrowser, report) => {
 		await run('shown', SHOWN_S);
 		await hide();
 		await sleep(1500);
+		if (BAR === 'hide') console.log(`[${name}] ${await barHidden(browser.child.pid, false)}`);
 		if (!name.includes('visible') && await evaluate('document.visibilityState') !== 'hidden') {
 			row.notes.push(`the page did not become hidden (${HIDE})`);
 		}
 		await run('hidden', HIDDEN_S);
+		if (BAR === 'hide') console.log(`[${name}] ${await barHidden(browser.child.pid, true)}`);
 		await show();
 		await run('shown again', SHOWN_S);
 	} catch (error) {
@@ -416,6 +422,35 @@ Write-Output ("IDLE " + [HywtIdle]::Ms())`;
 					resolve({gpu: Number.isFinite(gpu) ? gpu : null,
 						idleS: match ? Math.round(Number(match[1]) / 1000) : null});
 				});
+		});
+});
+
+// Hides (or with `show`, shows again) the windows of our own test browser, process `pid`, that are
+// still on the screen, and says which they were.
+let barWindows = [];
+const barHidden = (pid, show) => new Promise((resolve) => {
+	if (process.platform !== 'win32') return resolve('not Windows');
+	const script = `Add-Type @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class HywtBar { delegate bool Each(IntPtr w, IntPtr l);
+[DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint p);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+[DllImport("user32.dll")] static extern bool IsIconic(IntPtr w);
+[DllImport("user32.dll")] static extern bool ShowWindow(IntPtr w, int c);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder s, int n);
+public static string Hide(uint pid) { var said = new List<string>(); EnumWindows((w, l) => { uint p; GetWindowThreadProcessId(w, out p);
+if (p == pid && IsWindowVisible(w) && !IsIconic(w)) { var s = new StringBuilder(200); GetWindowText(w, s, 200); ShowWindow(w, 0); said.Add(w.ToInt64() + "=" + s); }
+return true; }, IntPtr.Zero); return String.Join("; ", said); }
+public static void Show(long w) { ShowWindow(new IntPtr(w), 8); } }
+'@
+${show ? barWindows.map((each) => `[HywtBar]::Show(${each})`).join('\n') + '\nWrite-Output "BAR shown"'
+		: `Write-Output ("BAR " + [HywtBar]::Hide(${pid}))`}`;
+	execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', script],
+		{timeout: 20000, windowsHide: true}, (error, out) => {
+			const said = String(out || '').trim();
+			if (!show) barWindows = [...said.matchAll(/(\d+)=/g)].map((each) => each[1]);
+			resolve(error ? `failed: ${error.message.slice(0, 200)}` : said);
 		});
 });
 
