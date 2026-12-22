@@ -221,12 +221,16 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   screen's sound never goes on call audio.
   `__hywtMediaNoCall` makes a page as one from before it. Play a change through
   `call.test.mjs` and `call.test.cjs`.
-- **Capture rate.** A 60 share on Chromium on Windows asks its capture for 120
-  (`heldTo` in `capture.js`, `item.heldTo` when the quality changes): Windows limits a capture
-  asked for 60 to every third refresh of a 143 Hz screen. What is sent stays at the rung's rate
-  by `paced` in `encoder.worker.js`, so nothing may read the track's own `frameRate` as the
-  share's; the rate is `box.fps`. Every other system, and every 30, asks for just what it sends
-  (Sloan, 2026-12-22). Play a change through `capture-rate.test.cjs`; real rates only on a PC,
+- **Capture rate.** A capture is asked for the rate it sends, a 60 share first for 60. Windows
+  can give a browser fewer (32 a second of a whole screen at 143 Hz), so there a 60 whose capture
+  falls short is tried at 120, and keeps it only where that brings more pictures
+  (`engine/capture-rate.js`, `repace` in `share.js`; Sloan, 2026-12-22: a fallback, never the
+  first ask, and never for a 30). A low rate alone is no shortfall: a still screen gives few
+  pictures, and only steady movement counts (`Pace`). What is sent stays at the rung's rate by
+  `paced` in `encoder.worker.js`, so nothing may read the track's own `frameRate` as the share's;
+  the rate is `box.fps`. It is meant to go once Chromium's own fix is widely out: what to take
+  out, and what that fix does and does not do, is in `docs/architecture.md` (*Capture rate*). Play
+  a change through `capture-rate.test.mjs` and `capture-rate.test.cjs`; real rates only on a PC,
   through the kit in the project's files (`high-refresh/`).
 - **Decoder queues.** A long `decodeQueueSize` is not a slow decoder while the page holds
   decoded pictures (`HELD_FREE` in `watch.js`): a GPU's decoder lends out a few pictures and

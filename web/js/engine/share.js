@@ -3,6 +3,7 @@
 // Ported from Untitled Friends Game (scripts/media/web_media_link.gd).
 
 import {endTrack} from './call.js';
+import {steer} from './capture-rate.js';
 import {beat, layerState, serving} from './direct.js';
 import {worldBox} from './ladder.js';
 import {myId} from './peers.js';
@@ -14,6 +15,8 @@ const REFRESH_MS = 500;
 // A voice needs far fewer bits than a programme's sound.
 const SOUND_BITRATE = 160000, VOICE_BITRATE = 64000;
 let tapReady = null;
+// The tracks handed to workers so far: each reading of a capture's rate names its own.
+let tracks = 0;
 
 // Tells a share's worker the audible clock's offset from the wall clock, in seconds, when it
 // moves by a millisecond or a second has passed: the worker stamps a track's frames with it.
@@ -38,7 +41,7 @@ const offload = (link, item) => {
 	try {
 		clone = track.clone();
 		const readable = new MediaStreamTrackProcessor({track: clone}).readable;
-		link.worker.postMessage({type: 'track', readable}, [readable]);
+		link.worker.postMessage({type: 'track', readable, track: link.track = ++tracks}, [readable]);
 	} catch (e) {
 		if (clone) clone.stop();
 		return false;
@@ -56,16 +59,19 @@ const sameBox = (a, b) => !!a && !!b && a.width === b.width && a.height === b.he
 // otherwise just scales and thins what it already captures, which never grows. So the worker's
 // clone is ended first and a new one handed over once the capture has moved; the picture on
 // the local screen is the same track throughout. A capture the browser leaves as it was keeps
-// sharing at what it gives.
+// sharing at what it gives. A 60 whose capture fell short is asked for more (`repace`).
 const recapture = async (link, box) => {
 	const item = link.item, track = item.stream ? item.stream.getVideoTracks()[0] : null;
-	if (!track || track.readyState !== 'live' || !item.box || sameBox(item.box, box)) return;
+	if (!track || track.readyState !== 'live' || !item.box) return;
+	const want = item.heldTo(box, !!item.trial && item.trial.pushed), rate = want.frameRate.max;
+	if (sameBox(item.box, box) && item.rate === rate) return;
 	const offloaded = !!link.clone;
 	if (offloaded) link.clone.stop();
 	link.clone = null;
 	try {
-		await track.applyConstraints(item.heldTo(box));
+		await track.applyConstraints(want);
 		item.box = box;
+		item.rate = rate;
 	} catch (e) { /* refused: the capture stays as it was */ }
 	// A share that can no longer read its capture starts again (streams.js).
 	if (offloaded && links.get(link.id) === link && !offload(link, item)) fail(link, 'capture');
@@ -100,6 +106,21 @@ export const requalify = (link, index, choice) => {
 		link.worker.postMessage(message);
 	}).catch(() => { /* the next move still runs */ });
 };
+// Each tick, a share that sends 60 pictures a second looks at how many its capture gives, as its
+// worker last read them (`link.pace`), and asks the capture for more where that is too few, or
+// for its 60 again where asking brought nothing (capture-rate.js's `steer`). Not while a move is
+// under way, which leaves the share without a reader.
+export const repace = (link) => {
+	const item = link.item;
+	if (!item || !item.trial || !item.box || !link.clone || link.state !== 'live') return;
+	const plan = link.plan, was = item.trial.pushed;
+	const sending = !!plan && !plan.alias && plan.framerate >= 60 && link.layer === 1;
+	const pushed = steer(item.trial, link.pace && link.pace.track === link.track ? link.pace : null,
+		{at60: item.box.fps >= 60, sending, now: performance.now()});
+	if (pushed === was) return;
+	link.requalified = link.requalified.then(() => (links.get(link.id) === link
+		? recapture(link, item.box) : null)).catch(() => { /* the next move still runs */ });
+};
 // Turns stronger compression on or off for a share's full layer (ladder.js's `strong`): the
 // worker plans the layer again, in AV1 or back in H.264.
 export const strengthen = (link, on) => {
@@ -129,7 +150,8 @@ export const relink = (link, url, ticket) => {
 		link.worker.postMessage({type: 'relink', url, ticket});
 	}
 };
-// Shares `item` ({kind, el, source, stream, box, heldTo} from capture.js): a screen's picture and
+// Shares `item` ({kind, el, source, stream, box} from capture.js, and for a screen `heldTo`, what
+// its capture is asked for, `rate`, the rate asked for now, and `trial`): a screen's picture and
 // sound, or with `options.voice` a microphone. `options.ladder` is the full layer's ladder, and
 // `options.strong` whether it starts with stronger compression.
 export const share = (item, url, ticket, options) => {
@@ -152,7 +174,7 @@ export const share = (item, url, ticket, options) => {
 		fullShown: -1, fullFlight: 0, outbox: [], peers: new Map(), refused: new Map(), me: myId(),
 		layers: [layerState(), layerState()], told: [0, 0, 0, 0], directBytes: 0,
 		ladder: readLadder(settings.ladder), quality: -1, choice: -1, qualityToken: 0,
-		requalified: Promise.resolve(), plan: null,
+		requalified: Promise.resolve(), plan: null, track: 0, pace: null,
 		picture: false, voice: !!settings.voice, muted: !!settings.muted, grab: null,
 		grabbedAt: 0, strong: !!settings.strong, fullSlow: 0, strongBroken: false});
 	worker.onmessage = (event) => {
@@ -167,6 +189,7 @@ export const share = (item, url, ticket, options) => {
 		}
 		link.layer = data.full ? 1 : 0;
 		link.plan = data.plan || null;
+		link.pace = data.pace;
 		// The world layer's size, which moves with the capture's box: what the page grabs at.
 		if (data.world && link.picture) {
 			link.width = data.world.width;

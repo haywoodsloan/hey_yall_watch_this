@@ -1,7 +1,7 @@
-// A 60 frames a second share on Windows, whose capture is asked for 120 pictures a second
-// (capture.js's `heldTo`): what is encoded and sent stays at 60, and another quality moves what
-// is asked for along with it. A stand-in for the picker hands over 120 pictures a second, as
-// Chrome does there. Its own server and browser, like the other files. Run with
+// A 60 frames a second share on Windows whose capture gives fewer pictures than it asked for
+// (engine/capture-rate.js): it is asked for 120, which it keeps where more pictures come, while
+// what is encoded and sent stays at 60. A stand-in for the picker gives the pictures a real
+// capture gave there. Its own server and browser, like the other files. Run with
 // `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
@@ -30,32 +30,38 @@ after(async () => {
 	assert.deepEqual(errors, [], 'no page threw');
 });
 
-// Chrome on Windows with a picture that moves 120 times a second, written as the capture would
-// write it. `__asked` holds every frame rate the capture was asked for, `__made` the pictures
-// written.
-const windowsAt120 = () => {
+// Chrome on Windows sharing a picture that comes `atMost60` times a second while its capture is
+// asked for 60 or less, and `atMore` times when asked for more. `__asked` holds every frame rate
+// the capture was asked for, `__made` the pictures written.
+const windows = ({atMost60, atMore}) => {
 	Object.defineProperty(navigator, 'userAgentData', {get: () => ({platform: 'Windows',
 		mobile: false, brands: [{brand: 'Chromium', version: '159'}]})});
 	window.__asked = [];
 	window.__made = 0;
+	let rate = 0, next = performance.now();
+	const ask = ({max}) => {
+		window.__asked.push(max);
+		rate = max > 60 ? atMore : Math.min(max, atMost60);
+	};
 	const apply = window.MediaStreamTrack.prototype.applyConstraints;
 	window.MediaStreamTrack.prototype.applyConstraints = function (wanted) {
-		if (this.kind === 'video') window.__asked.push(wanted.frameRate);
-		return this.kind === 'video' ? Promise.resolve() : apply.call(this, wanted);
+		if (this.kind !== 'video') return apply.call(this, wanted);
+		ask(wanted.frameRate);
+		return Promise.resolve();
 	};
 	navigator.mediaDevices.getDisplayMedia = async (options) => {
-		window.__asked.push(options.video.frameRate);
+		ask(options.video.frameRate);
 		const canvas = new window.OffscreenCanvas(960, 540), pen = canvas.getContext('2d');
 		const track = new window.MediaStreamTrackGenerator({kind: 'video'});
-		const writer = track.writable.getWriter(), from = performance.now();
+		const writer = track.writable.getWriter();
 		const write = () => {
-			while (window.__made * 1000 / 120 <= performance.now() - from) {
+			for (; next <= performance.now(); next += 1000 / rate) {
 				const step = window.__made++;
 				pen.fillStyle = `hsl(${step % 360} 70% 40%)`;
 				pen.fillRect(0, 0, 960, 540);
 				pen.fillStyle = '#fff';
 				pen.fillRect((step * 5) % 900, 240, 60, 60);
-				writer.write(new VideoFrame(canvas, {timestamp: Math.round(step * 1e6 / 120)}))
+				writer.write(new VideoFrame(canvas, {timestamp: Math.round(next * 1000)}))
 					.catch(() => {});
 			}
 		};
@@ -63,37 +69,54 @@ const windowsAt120 = () => {
 		return new MediaStream([track]);
 	};
 };
-
-test('a 60 share asks Windows for 120 pictures a second and sends 60 of them', async () => {
-	const ana = await visit({init: windowsAt120});
+// Ana shares at 540p60 with Ben watching full size.
+const shared = async (rates) => {
+	const ana = await visit({init: windows, initArg: rates});
 	const code = await create(ana.page, 'Ana');
 	await pickQuality(ana.page, '540p · 60 fps');
 	await ana.page.click('#tool-screen');
 	const ben = await visit({hash: code, viewport: {width: 1920, height: 1200}});
 	await join(ben.page, 'Ben');
 	await watches(ben.page, 'Ana');
-	await ana.page.waitForFunction(() => {
+	return ana.page;
+};
+const asked = (page) => page.evaluate(() => window.__asked);
+const askedTimes = (page, times) => page.waitForFunction((count) => window.__asked.length === count,
+	times);
+// The pictures a second the capture gave and the share took over the next few seconds.
+const rates = async (page) => {
+	const count = () => page.evaluate(() => {
 		const {stats} = window.__hywtTest.room().streams.shares.get('screen');
-		return stats && stats.quality.rate === 60 && stats.fullFrames > 60;
-	});
-	const count = () => ana.page.evaluate(() => {
-		const {stats} = window.__hywtTest.room().streams.shares.get('screen');
-		return {at: performance.now(), sent: stats.fullFrames, lost: stats.quality.lost || 0,
-			made: window.__made};
+		return {at: performance.now(), made: window.__made,
+			sent: stats.fullFrames + (stats.quality.lost || 0)};
 	});
 	const from = await count();
-	await sleep(5000);
+	await sleep(4000);
 	const to = await count(), seconds = (to.at - from.at) / 1000;
-	const made = (to.made - from.made) / seconds;
-	const sent = (to.sent + to.lost - from.sent - from.lost) / seconds;
-	assert.ok(made > 100, `the capture gave ${made.toFixed(1)} pictures a second`);
-	assert.ok(sent > 50 && sent < 63, `the share took ${sent.toFixed(1)} of them a second`);
+	return {made: (to.made - from.made) / seconds, sent: (to.sent - from.sent) / seconds};
+};
 
-	// Another quality moves what the capture is asked for, down and up again.
-	await pickQuality(ana.page, '540p · 30 fps');
-	await ana.page.waitForFunction(() => window.__asked.length === 2);
-	await pickQuality(ana.page, '720p · 60 fps');
-	await ana.page.waitForFunction(() => window.__asked.length === 3);
-	assert.deepEqual(await ana.page.evaluate(() => window.__asked), [{ideal: 120, max: 120},
-		{ideal: 30, max: 30}, {ideal: 120, max: 120}]);
+test('a 60 share whose capture falls short asks for 120, and sends 60', async () => {
+	const page = await shared({atMost60: 32, atMore: 120});
+	await askedTimes(page, 2);
+	assert.deepEqual(await asked(page), [60, 120], 'asked for its 60 first');
+	const now = await rates(page);
+	assert.ok(now.made > 100, `the capture gave ${now.made.toFixed(1)} pictures a second`);
+	assert.ok(now.sent > 50 && now.sent < 63, `the share took ${now.sent.toFixed(1)} a second`);
+
+	// A 30 lowers what the capture is asked for, and a 60 raises it to what was found.
+	await pickQuality(page, '540p · 30 fps');
+	await askedTimes(page, 3);
+	await pickQuality(page, '720p · 60 fps');
+	await askedTimes(page, 4);
+	assert.deepEqual(await asked(page), [60, 120, 30, 120]);
+});
+
+test('a picture that is slow itself goes back to asking for 60', async () => {
+	const page = await shared({atMost60: 30, atMore: 30});
+	await askedTimes(page, 3);
+	await sleep(8000);
+	assert.deepEqual(await asked(page), [60, 120, 60], 'and is left alone after');
+	const {sent} = await rates(page);
+	assert.ok(sent > 26 && sent < 32, `the share took ${sent.toFixed(1)} a second`);
 });

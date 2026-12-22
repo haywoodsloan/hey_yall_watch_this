@@ -76,8 +76,8 @@ const launch = () => chromium.launch({args: [
 ]});
 
 // One person's page. `options.init` runs before the site's scripts (to lower a limit, or take
-// WebRTC away); `options.storage` carries a browser's remembered settings to another visit;
-// `options.touch` gives the page a touch screen to tap.
+// WebRTC away), given `options.initArg`; `options.storage` carries a browser's remembered
+// settings to another visit; `options.touch` gives the page a touch screen to tap.
 const person = async (browser, url, options = {}) => {
 	const context = await browser.newContext({
 		viewport: options.viewport || {width: 1280, height: 800},
@@ -88,7 +88,7 @@ const person = async (browser, url, options = {}) => {
 	const errors = [];
 	page.on('pageerror', (error) => errors.push(String(error && error.stack || error)));
 	await page.addInitScript(() => { window.__hywtTest = {}; });
-	if (options.init) await page.addInitScript(options.init);
+	if (options.init) await page.addInitScript(options.init, options.initArg);
 	await page.goto(url);
 	page.setDefaultTimeout(WAIT_MS);
 	return {page, context, errors, close: () => context.close()};

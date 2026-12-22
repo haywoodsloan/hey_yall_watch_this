@@ -335,15 +335,8 @@ browser has not yet said that it stopped.
   picture.) A chunk goes out in messages of at most 16 KB.
 - **Quality** (`ladder.js`, `requalify` in `share.js`, `auto-quality.js`). The sharer picks
   one of eight rungs, 540p30 to 1440p60, before a share or during one. The capture is held
-  to the chosen rung's size and frame rate, so a lower choice also captures less. One rate is
-  asked for higher: a 60 rung on Chromium on Windows asks for 120 (`heldTo` in `capture.js`),
-  and the worker still sends at most 60 (`paced`). Windows hands a browser a new picture at
-  most every 1/60 s unless the browser asks for more, which on a 143 Hz screen comes to every
-  third refresh; Chrome 159 never asks, and reads what it is handed on a timer of its own that
-  runs a little late. Measured there: a whole screen gave 32 pictures a second asked for 60 and
-  56 asked for 120, a window 48 either way (its pictures come more evenly), a tab, which Windows
-  has no part in, 60. Chromium's own fix, half of it in its code in December 2026, lifts the
-  limit for windows too, and only for a page that asks for more than 60. Chromium
+  to the chosen rung's size and frame rate, so a lower choice also captures less (a 60
+  whose capture falls short is the exception: *Capture rate* below). Chromium
   starts a running capture again at a new size or rate only for a track that is alone on
   its source; with a second track it just scales down and thins what it already captures,
   which can never grow. So to move a share the page ends the worker's copy of the track,
@@ -379,6 +372,33 @@ browser has not yet said that it stopped.
   size in its status (`world`), which the page grabs its pictures at where it grabs them itself
   and which `layerBits` counts. A window the person resizes during a share is kept for the next
   plan, as before; it does not move the world layer by itself.
+- **Capture rate** (`capture-rate.js`, `repace` in `share.js`, `heldTo` in `capture.js`). A
+  capture is asked for the rate that is sent. Windows can give a browser fewer pictures than
+  that: it hands over a new one at most every 1/60 s unless the browser asks for more, which
+  few refresh rates meet exactly, and Chrome 159 never asks. It also reads what it is handed on
+  a timer of its own that runs a little late. On a 143 Hz screen a whole screen gave 32
+  pictures a second asked for 60 and 56 asked for 120, and a window 48 either way, every third
+  refresh; a tab, which Windows has no part in, gave its 60 (Chrome 159, 2026-12-22). So on
+  Chromium on Windows (`mayPush`) a 60 share asks for 60, and for 120 only once its capture falls
+  short of that; the worker still sends at most 60 (`paced`).
+
+  Few pictures alone say nothing: a screen gives one only when something changes. The worker
+  reads the rate over 3 seconds of pictures with no gap of 100 ms (`Pace`), which a still or
+  fitful screen never makes. Two readings in a row from 25 to 55, while pictures go out at 60,
+  start a try: the capture is asked for 120 as another quality would move it. A try whose first
+  reading is a tenth higher stands for the rest of the capture, also through a 30 and back.
+  Otherwise, as for a film at 30, which looks the same, the capture is asked for its 60 again,
+  and the next try waits a minute, then two, then four (`steer`).
+
+  *What to do once Chromium's own fix is out.* It has the browser tell Windows the rate the page
+  asked for, and in the code seen in December 2026 only where that is over 60 (WebRTC's
+  `StartCapture`, in Chromium 162's sources; nothing in Chromium passed it a rate yet). So a page
+  that asks for 60 may stay limited, and one that asks for 120 gets more: the try above then helps
+  windows too, with no change here. Measure a 60 on a high refresh screen in the stable release
+  with the kit in the project's files (`high-refresh/`). If it comes at 60, take all of this
+  out: `capture-rate.js`, `repace`, `mayPush`, `pushed` in `heldTo`, `rate` and `trial` on the
+  capture, `pace` in the worker's report, and its tests. If only an ask over 60 is quick, keep
+  `heldTo`'s 120 for every 60 on Windows and take out the measuring and the tries.
 - **The sound clock** (`audio.js`, `audible` in `state.js`). Every share is stamped on the
   page's one `AudioContext` and every watch is played on it, so a picture and its sound stay
   together; that only works while the clock runs in real time, which a browser does not
