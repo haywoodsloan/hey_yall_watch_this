@@ -163,7 +163,9 @@ scene('everything two people share with each other rides one connection', async 
 	await watches(ben.page, 'Ana', 'mic', 'direct');
 	await watches(ana.page, 'Ben', 'screen', 'direct');
 	await watches(ana.page, 'Ben', 'mic', 'direct');
-	const all = withLanes([`${anaId}:mic`, `${anaId}:screen`, `${benId}:mic`, `${benId}:screen`]);
+	// `screens` is the channel their pages plan both screens on (screens.js), while both share.
+	const all = [...withLanes([`${anaId}:mic`, `${anaId}:screen`, `${benId}:mic`,
+		`${benId}:screen`]), 'screens'];
 	const fromAna = {made: 1, held: [{id: benId, state: 'open', channels: all}]};
 	const fromBen = {made: 1, held: [{id: anaId, state: 'open', channels: all}]};
 	assert.deepEqual(await connectionsSettle(ana.page, fromAna), fromAna);
@@ -176,7 +178,8 @@ scene('everything two people share with each other rides one connection', async 
 	const now = await watching(ben.page, 'Ana');
 	assert.ok(now.live && now.frames > then.frames, 'the other screen still arrives');
 	const left = {made: 1, held: [{id: benId, state: 'open',
-		channels: all.filter((label) => !label.startsWith(`${benId}:screen`))}]};
+		channels: all.filter((label) => !label.startsWith(`${benId}:screen`)
+			&& label !== 'screens')}]};
 	assert.deepEqual((await connectionsSettle(ana.page, left)).held, left.held);
 });
 

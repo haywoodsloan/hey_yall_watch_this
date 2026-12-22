@@ -18,7 +18,7 @@ const simTimeout = (callback, delay = 0, ...rest) => {
 	timers.push({at: sim.clock + delay, callback: () => callback(...rest)});
 	return 0;
 };
-const simulated = (work) => {
+export const simulated = (work) => {
 	const real = globalThis.setTimeout;
 	globalThis.setTimeout = simTimeout;
 	try {
@@ -27,7 +27,7 @@ const simulated = (work) => {
 		globalThis.setTimeout = real;
 	}
 };
-const due = () => {
+export const due = () => {
 	for (const timer of timers.filter((one) => one.at <= sim.clock)) {
 		timers.splice(timers.indexOf(timer), 1);
 		timer.callback();
@@ -79,19 +79,23 @@ const offersLate = (converting) => {
 const LATE_OFFERS = [offersLate(false), offersLate(true)];
 
 let ids = 900;
-const channel = () => ({bufferedAmount: 0, readyState: 'open', sent: [],
+export const channel = () => ({bufferedAmount: 0, readyState: 'open', sent: [],
 	send(bytes) { this.sent.push(bytes); }, close() {}});
 
 // A room sharing a 1080p60 screen: `strong`, with stronger compression on, in `codec` ('av01'
 // or 'hvc1': what the sharer's GPU encodes). `room.text` is what its picture shows now: a share
-// in AV1 says so in its plan's hint, one in HEVC plans H.264 while it is text. A test sets
+// in AV1 says so in its plan's hint, one in HEVC plans H.264 while it is text, and `room.rung` the
+// rung its sharer sends at. A test sets
 // `room.sharerTurn` before anyone joins for a sharer whose network lets nothing through but the
 // TURN server; what the sharer's page saw of its routes (peers.js) starts over with the room.
+// With `beside`, the room keeps what another screen shared in it set up (screens-sim.mjs).
 export const makeRoom = ({strong = true, codec = 'av01', width = 1920, height = 1080,
-	rung = 2} = {}) => {
+	rung = 2, beside = false} = {}) => {
 	const rungs = ladder().rungs, told = [];
-	timers.length = 0;
-	peers.reset();
+	if (!beside) {
+		timers.length = 0;
+		peers.reset();
+	}
 	const share = {id: ids++, role: 'share', state: 'live', peers: new Map(), refused: new Map(),
 		layers: [direct.layerState(), direct.layerState()], upstream: 0, directBytes: 0, bytes: 0,
 		outbox: [], tree: true, told: [0, 0, 0, 0], ladder: {rungs}, plan: null,
@@ -100,9 +104,10 @@ export const makeRoom = ({strong = true, codec = 'av01', width = 1920, height = 
 	links.set(share.id, share);
 	const room = {share, viewers: new Map(), relayed: new Set(), waiting: new Map(),
 		back: new Set(), most: 0, over: 0, overMost: 0, told, asks: 0, until: 0, flips: 0,
-		moves: [], text: false, codec: codecBit(codec),
+		moves: [], text: false, codec: codecBit(codec), rung,
 		natural: naturalRung(width, height, rungs[rung].framerate)};
 	room.replan = () => {
+		const {rung} = room;
 		const would = strong && !(room.text && codec === 'hvc1');
 		const held = would && (room.asks > 0 || sim.clock < room.until);
 		if (share.plan && !!share.plan.strong !== (would && !held)) room.flips++;
@@ -283,12 +288,13 @@ export const returns = (room, viewer) => {
 // `wants`, it watches full screen; `leaf`, its bandwidth saver is on; `old`, a page from before
 // wide reports; `elsewhere`, its page converts another screen on an older watch, so its own
 // report sets ELSE (convert.js's `elsewhere`); `turn`, its network lets nothing through but the
-// TURN server, which the sharer's page sees of their connection (peers.js's `relayed`). A test
+// TURN server, which the sharer's page sees of their connection (peers.js's `relayed`); `id`, its
+// member id where it watches another room's screen too (screens-sim.mjs). A test
 // sets `away` on a viewer whose page has been hidden for AWAY_MS; its report keeps OWN_FULL
 // from `wants`.
 export const join = (room, name, {plain = false, takes = plain ? 0 : AV1 | HEVC, caps = null,
-	wants = true, leaf = false, old = false, elsewhere = false, turn = false} = {}) => {
-	const viewer = {id: ids++, name, takes, caps, wants, leaf, old, elsewhere, turn, stepped: false,
+	wants = true, leaf = false, old = false, elsewhere = false, turn = false, id = ids++} = {}) => {
+	const viewer = {id, name, takes, caps, wants, leaf, old, elsewhere, turn, stepped: false,
 		away: false, parent: -1, asked: 0, named: 0, says: 0, got: null, makes: null};
 	room.viewers.set(viewer.id, viewer);
 	peers.sawRoute(viewer.id, turn || !!room.sharerTurn);
@@ -382,9 +388,14 @@ export const crossing = (room) => {
 // plan, the planner, then its moves.
 // A `relay` from the sharer (a `demote`) puts that viewer on the relay.
 export const second = (room) => simulated(() => {
-	const {share} = room;
 	sim.clock += 1000;
 	due();
+	pass(room);
+});
+// What happens in that second, on a clock already moved on (screens-sim.mjs moves it once for
+// every screen).
+export const pass = (room) => {
+	const {share} = room;
 	// The members present, as the sharer's page's room knows them (engine.tick's `here`).
 	share.here = new Set(room.viewers.keys());
 	settle(room);
@@ -435,7 +446,7 @@ export const second = (room) => simulated(() => {
 		}
 	}
 	settle(room);
-});
+};
 export const run = (room, seconds) => {
 	for (let at = 0; at < seconds; at++) second(room);
 };
@@ -475,7 +486,7 @@ export const converted = (room) => {
 export const level = (room, viewer) => {
 	let depth = 0;
 	for (let at = viewer; at && at.parent >= 0; at = room.viewers.get(at.parent)) {
-		depth++;
+		if (++depth > room.viewers.size) throw new Error(`a loop of viewers: ${at.name}`);
 		if (at.parent === 0) return depth;
 	}
 	return 0;

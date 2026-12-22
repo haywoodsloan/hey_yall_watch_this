@@ -22,6 +22,7 @@ import * as peers from './peers.js';
 import {DEFAULT, RUNGS, highOf, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
 import {riseOf} from './rise.js';
+import {LABEL as SCREENS_LABEL, attachScreens, screensTick, shared} from './screens.js';
 import {clock, mute, regrab, relink, requalify, share, stopShare, strengthen} from './share.js';
 import {CONFIG, drop, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
@@ -165,6 +166,8 @@ const stats = (link) => {
 		call: sharing ? serving(link).filter((peer) => peer.call).length : !!link.call,
 		// A voice that called before this page's sound could play, and waits for it.
 		callWaits: !!link.callWaiting,
+		// For a screen's share: whether it plans with another screen's page (screens.js).
+		planned: sharing && shared(link),
 		lanes: lanesOf(serving(link), performance.now()),
 		// For the connection report (report.js), counted over the link's life: keyframes this
 		// watch asked its source for, coders set up again after an error, pictures not shown
@@ -212,6 +215,10 @@ export const engine = {
 	soundLabel: LABEL,
 	attachPictures,
 	picturesLabel: PICTURES_LABEL,
+	// The channel on which the pages that share screens tell each other their plans (screens.js),
+	// labelled `screensLabel` alone, for this page's own screen share `id`.
+	attachScreens,
+	screensLabel: SCREENS_LABEL,
 	// Runs a link's upkeep and returns its stats, or null for a link that is gone. `level` is
 	// a watch's volume (0 to 5); `full` whether it wants the full layer (a screen watch on a page
 	// that is away asks as if it did not: watch.js's `away`); `videoOff` whether its picture is
@@ -220,7 +227,8 @@ export const engine = {
 	// the rung a share sends, and `choice` the rung its sharer picked, which its capture is held
 	// to (`quality` itself when not given); `strong` whether a share's full layer uses stronger
 	// compression; `plain` and `noHevc` the ids of the members whose browsers cannot decode AV1
-	// and HEVC, as the room knows them, and `here` those of every member present; `spared`
+	// and HEVC, as the room knows them, `here` those of every member present, and `sharers` those of
+	// the other members sharing a screen, for a screen's share to plan with (screens.js); `spared`
 	// whether a watch had a converter's stream within SPARE_MS (cover.js), which on the relay
 	// keeps its request for a plain codec to itself (watch.js's `ask`).
 	tick(id, options) {
@@ -273,6 +281,7 @@ export const engine = {
 		upkeep(link);
 		report(link);
 		if (sharing) balance(link);
+		if (sharing && Array.isArray(options && options.sharers)) screensTick(link, options.sharers);
 		return stats(link);
 	},
 	// The person's "Try again now": a watch that stepped down for falling behind goes back to the

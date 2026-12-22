@@ -8,6 +8,7 @@ import {
 	CONNECT_MS, FAN_OUT, GUESS, MAX_DEPTH, MAX_VIA, OWN_FULL, REJOIN_MS, SIGNALS, SLOW_MS, STAY_MS,
 	TAKES, WAIT_MS, WEAK, claim, layerBits, maxDirect, pendingAt, serving, sharerFanOut, survey, weak,
 } from './direct.js';
+import {crowded, uploadNow} from './screens.js';
 import {swaps} from './seats.js';
 
 // The room as cover.js reads it (`model`), for placing a viewer while the share has a strong
@@ -39,8 +40,10 @@ export const joinTakes = (link, from) => {
 // not reported yet, is a last resort, and one that takes a viewer on a guess (GUESS) comes
 // after every one that knows it can. A weak viewer's subtree is passed over (one the sharer's
 // own channel to fell behind lately, or whose report sets WEAK), as is the asking viewer's
-// own. Without reports (a room
-// without `media_tree`) every direct viewer is a forwarder with none of its own.
+// own. Without reports (a room without `media_tree`) every direct viewer is a forwarder with none
+// of its own. While other screens are shared too, one whom this viewer would take past one upload
+// over all of them comes after every one with room, before the levels (`busy`, screens.js's
+// `crowded`), and what another sharer's page has just put on someone is off its upload already.
 // A strict call (with a slot to `spare`) names only reported forwarders with room down to
 // MAX_DEPTH whose bucket holds the viewer too; `route` places the viewer elsewhere only when
 // there are none. Naming one claims a place in it (`claim`), so `route` calls this once an ask.
@@ -99,7 +102,8 @@ export const forwarders = (link, from, spare, last = false) => {
 			const named = link.named.get(id), load = children + pendingAt(link, id, now, parents);
 			const seen = view && !plain ? view.nodes.get(id) : null;
 			found.push({id, level, load, full: load >= FAN_OUT ? 1 : 0, told,
-				order: named ? named.order : 0, branch, up: entryUpload(entry),
+				order: named ? named.order : 0, branch,
+				up: uploadNow(link, id, entryUpload(entry), now),
 				guess, away: seen && (seen.by || seen.blocked || seen.open) ? 1 : 0,
 				kept: seen && seen.able ? 1 : 0});
 		}
@@ -110,12 +114,15 @@ export const forwarders = (link, from, spare, last = false) => {
 		entry.levels = Math.max(deepest, entry.level + carried);
 		entry.other = entry.branch === layer ? 0 : 1;
 		entry.share = (entry.load + 1) / rated(entry.up);
+		entry.busy = crowded(link, entry.id,
+			(entry.load + 1) * bits[Math.max(entry.branch, layer)]) ? 1 : 0;
 		entry.fits = holds(entry.up, (entry.load + 1) * bits[Math.max(entry.branch, layer)]);
 	}
 	const ranked = spare || last ? found.filter((entry) => !entry.full && (!spare
 		|| (entry.told && entry.fits && entry.levels <= MAX_DEPTH))) : found;
 	ranked.sort((one, other) => one.full - other.full || one.guess - other.guess
-		|| one.away - other.away || one.levels - other.levels || one.other - other.other || one.kept - other.kept
+		|| one.away - other.away || one.busy - other.busy
+		|| one.levels - other.levels || one.other - other.other || one.kept - other.kept
 		|| one.level - other.level || one.share - other.share || one.order - other.order);
 	const rest = ranked.map((entry) => entry.id).filter((id) => id !== cover);
 	const via = (cover ? [cover, ...rest] : rest).slice(0, MAX_VIA);

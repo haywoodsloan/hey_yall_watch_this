@@ -749,6 +749,7 @@ export class Share {
 			if (!this.voice && this.env.noAv1) options.plain = this.env.noAv1();
 			if (!this.voice && this.env.noHevc) options.noHevc = this.env.noHevc();
 			if (!this.voice && this.env.here) options.here = this.env.here();
+			if (!this.voice && this.env.screens) options.sharers = this.env.screens();
 			this.stats = engine.tick(this.link, options);
 			engine.mute(this.link, this.muted);
 		}
@@ -861,7 +862,9 @@ export class Share {
 // bandwidthSaver, requestTicket, signal, peerSignal, keysFor, repairKeys}.
 export class Streams {
 	constructor(env) {
-		this.env = {...env, sharing: (sharer, kind) => this.on.has(streamKey(sharer, kind))};
+		this.env = {...env, sharing: (sharer, kind) => this.on.has(streamKey(sharer, kind)),
+			// The other members sharing a screen now, by id.
+			screens: () => this.remote('screen').map((watcher) => watcher.sharer)};
 		Object.defineProperties(this.env, {
 			me: {get: () => env.me},
 			ice: {get: () => env.ice},
@@ -899,9 +902,14 @@ export class Streams {
 	// A channel member `from` opened on the connection it shares with this page, named for the
 	// stream it carries: this page's share of it, or its watch, which passes it on. A label with
 	// the engine's `soundLabel` after it is that stream's sound lane, and one with
-	// `picturesLabel` after it its picture lane. False when neither expects it.
+	// `picturesLabel` after it its picture lane. One labelled `screensLabel` alone is another
+	// sharer's page, to plan both screens with this page's own. False when nothing expects it.
 	attach(from, label, channel) {
 		const name = String(label);
+		if (name === engine.screensLabel) {
+			const mine = this.shares.get('screen');
+			return !!mine && !!mine.link && engine.attachScreens(mine.link, from, channel);
+		}
 		const lane = [[engine.soundLabel, engine.attachSound],
 			[engine.picturesLabel, engine.attachPictures]].find(([end]) => name.endsWith(end));
 		const key = lane ? name.slice(0, -lane[0].length) : name;

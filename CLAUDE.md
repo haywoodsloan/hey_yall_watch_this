@@ -101,6 +101,16 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   surplus for `SPARE_MS`. The module and `direct.js` import each other, so it reads their
   exports only inside functions. Play any change through `tests/web/unit/room-sim.mjs`
   (`seats.test.mjs`) before a browser.
+- **Several screens.** The pages sharing screens hold one plan between them (`screens.js`), with no
+  leader: each says once a second what it has everyone send and whom its next move touches, and
+  decides for its own screen alone. With one screen, or an older page on the other, every choice
+  must stay exactly as without it (`screens-rooms.test.mjs` checks both, move for move). A new
+  planned move goes in `soon` (it cannot wait) or `waits` (through `agreed`, or two pages answer
+  one shortage with a move each), and every way out of `balance` ends with `say`. Someone past
+  `NOMINAL` over all screens is ranked last, never refused: a viewer is not left on the relay for
+  it. Play a change through `screens-sim.mjs` with many rooms, new against old: ideas that read
+  well (joins to the idlest first, ranking by the load over all screens) made more moves, not
+  fewer (2026-12-22).
 - **TURN.** A viewer whose stream reaches it through the TURN server from a source whose own
   does not is costly to put anyone under: the sharer's page keeps its report without `TAKES`
   (`heard` in `direct.js`) and names it only as the last thing before the relay (`forwarders`

@@ -5,6 +5,7 @@
 import {endTrack} from './call.js';
 import {beat, layerState, serving} from './direct.js';
 import {worldBox} from './ladder.js';
+import {myId} from './peers.js';
 import {fanned, readLadder} from './quality.js';
 import {audible, create, fail, fitted, links, running, supported} from './state.js';
 
@@ -150,7 +151,7 @@ export const share = (item, url, ticket, options) => {
 		return link.id;
 	}
 	Object.assign(link, {worker, item, tap: null, frameHandle: 0, shown: -1, flight: 0,
-		fullShown: -1, fullFlight: 0, outbox: [], peers: new Map(), refused: new Map(),
+		fullShown: -1, fullFlight: 0, outbox: [], peers: new Map(), refused: new Map(), me: myId(),
 		layers: [layerState(), layerState()], told: [0, 0, 0, 0], directBytes: 0,
 		ladder: readLadder(settings.ladder), quality: -1, choice: -1, qualityToken: 0,
 		requalified: Promise.resolve(), plan: null,

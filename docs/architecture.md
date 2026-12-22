@@ -731,6 +731,40 @@ browser has not yet said that it stopped.
   surplus, seat, relief, undo, a viewer left without its codec), a layer move (a viewer that
   turns full screen on and off gets its place back), and a promotion or a swap (with rests of
   their own) are not held back by the five minutes.
+- **Several screens** (`screens.js`). Each sharer's page places and moves the viewers of its own
+  screen, but the people who pass one screen on pass the others on too, each over one upload. Until
+  Dec 22 each page planned alone: both gave the same person two viewers, and when that upload
+  fell short both read it in the same reports and both moved a viewer off, one move too many. Now
+  the sharers' pages hold one plan between them. Each two of them open a channel labelled
+  `screens` on the connection they share (the lower id does), and once a second, or within a
+  tenth of one of giving someone a viewer, each says what it has every person send of its screen
+  (its own share included) and whom its next move touches. Nothing of this passes the server.
+  Every page still decides for its own screen and nobody leads, so nothing is handed over when a
+  sharer stops or leaves; what another page said counts until it has been silent for five seconds
+  (`SILENT_MS`). What it changes:
+  - *Placing.* A forwarder whom one viewer more would take past 10 Mbit/s over all the screens
+    (`crowded`; `NOMINAL`, what one upload is taken to carry), some of it for another screen, is
+    named after every one with room, before the levels count. No relief, surplus move, or calm move
+    puts a viewer there either, unless a viewer is waiting for a place or the sharer serves past
+    its fourth seat.
+  - *What is on its way.* A person's report shows a viewer another page gave them only seconds
+    later, so for four seconds (`FLUX_MS`) that viewer is taken off the upload the report gives
+    (`uploadNow`).
+  - *Evening out.* A peak move or a lift has to leave both people it touches carrying clearly
+    less, over every screen, than the one it relieves carries now (`worth`).
+  - *One answer.* A move that can wait (a relief, an undo, a layer move, a promotion, a swap, a
+    peak move, a lift, a late cover move) is said half a second before it is made (`agreed`,
+    `NOTICE_MS`), by every page but the lowest id sharing, which makes its own at once. It is
+    not made while another page's move touches either of its two people, nor within four seconds of
+    another page having relieved the one or loaded the other. A move that cannot wait (an overload,
+    a rescue, a surplus, a viewer without its codec) is made as before.
+
+  With one screen shared, or where the other sharer's page is from before this (it closes the
+  channel, and is asked again ever more rarely, a minute apart at most) or cannot be reached, each
+  screen is planned exactly as before. Over 400 random simulated rooms each, two screens took 13%
+  fewer moves and three 21% fewer, viewers spent 7% and 13% less time on a source that could not
+  carry them, and the times two pages moved a viewer off or onto the same person within three
+  seconds fell by 86%; the price is a stream reaching its viewers 2% and 4% deeper in the tree.
 - **Viewers reached through TURN** (`heard` in `direct.js`, `anyDirect` in `peers.js`). A
   viewer whose stream reaches it through the TURN server, from a source whose own does not, is
   costly to put anyone under: every stream it passed on would cross the server too, where the
@@ -2388,6 +2422,16 @@ project, so not linked here). None of the game's UI came across.
   queue becoming the base) and a source's reading of a viewer's word; `delay.test.cjs` a viewer
   whose stream comes 400 ms later than usual (`__hywtMediaRise`) making the sharer step down
   within seconds, and the word ending with the delay.
+  `screens.test.mjs` plays the plan [several screens](#the-engine-webjsengine) share: what the
+  pages say and what they make of anything else, whose move goes first, the channel opened,
+  closed, and tried again, and, in rooms of two and three screens (`screens-sim.mjs`: one
+  `room-sim.mjs` room a screen, the same people in each, every page measuring its one upload over
+  all of them with the engine's own code), a short upload answered by one move. There a page can be
+  from before the exchange (`old`), and every page can hear the others only after it has planned
+  (`apart`, the worst timing). `screens-rooms.test.mjs` plays 40 random rooms each way and holds
+  the plan to fewer moves than pages that plan alone, and one screen, or two with one older page,
+  to exactly the same. `screens.test.cjs` has two real sharers' pages find each other, stop, share
+  again, and leave, and one from before it plan alone.
   `report.test.mjs` plays the [connection report](#the-connection-report)'s journal (a freeze
   across a move, none for a still desktop or a hidden page, counts summed over links, a share's
   steps down) and its words; `report.test.cjs` reads the report of a direct viewer, a relay

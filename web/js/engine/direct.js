@@ -34,6 +34,9 @@ import {
 import {rescueMove} from './rescue.js';
 import {riseOf} from './rise.js';
 import {
+	agreed, closeScreens, crowds, settled, tell as tellScreens, uploadNow, worth,
+} from './screens.js';
+import {
 	bounce, noted, promoteMove, reliefMove, seatSurplus, swapMove, track, undoMove,
 } from './seats.js';
 import {SYNC_WINDOW} from './sync.js';
@@ -825,8 +828,7 @@ export const claim = (link, id, viewer, now) => {
 // or within MOVE_GAP_MS of another move, so the sharer returns to SHARER_FAN_OUT as soon as a
 // forwarder has room; else a late viewer's one move (`reliefMove`), or the undoing of one that
 // took a viewer a level further, did not help, and left the room worse (`undoMove`); else, while
-// the full layer
-// has chunks of its own, none while any viewer's full-screen choice changed in the last
+// the full layer has chunks of its own, none while any viewer's full-screen choice changed in the last
 // SETTLE_MS; else a layer move (`layerMove`), a promotion to a free seat (`promoteMove`), an idle
 // seat-holder making way for a forwarder (`swapMove`), a peak move (`peakMove`), a lift
 // (`liftMove`) or a late cover move (cover.js's `late`), in that order. A layer move, a peak
@@ -834,6 +836,11 @@ export const claim = (link, id, viewer, now) => {
 // and is fed a conversion (cover.js's `pins`: the late cover move would only take it out again),
 // and the last three never put a viewer back under the source a planned move took it from within
 // BACK_MS, unless that source has itself moved since (`cameFrom`).
+// While other screens are shared too, this one is planned with them (screens.js): the plan is said
+// to the other sharers' pages at the end of each tick; no move but an overload, a rescue or a
+// cover move puts a viewer under someone whom that takes past one upload over every screen
+// (`light`, while nobody waits for a place); a peak move and a lift must pay over every screen
+// (`worth`); and a move that can wait (`waits`) gives way to another page's (`agreed`).
 // A move with a `kind` is noted (seats.js's `noted`), so a viewer moved off a seat is not
 // promoted straight back. The sharer sends the viewer `forward` via its new source then its
 // current one, which keeps that pair signaling; via its current one alone to mean the sharer (a
@@ -846,6 +853,7 @@ export const balance = (link) => {
 	if (link.plan && !link.plan.alias && (link.plan.strong || link.plan.plain)) {
 		link.strongWas = {codec: strongOf(link, now), at: now};
 	}
+	settled(link, now);
 	const {nodes, branches, deepest} = survey(link, now);
 	const seen = link.layerSeen || (link.layerSeen = new Map());
 	const moved = link.moved || (link.moved = new Map());
@@ -906,12 +914,17 @@ export const balance = (link) => {
 		link.stepping = stepping;
 		refresh(link);
 	}
-	if (bounced) return;
-	if (cover.move) return issue(room, cover.move);
+	const say = () => tellScreens(link, nodes, now);
+	if (bounced || cover.move) link.next = null;
+	if (bounced) return say();
+	if (cover.move) {
+		issue(room, cover.move);
+		return say();
+	}
 	room.veto = cover.veto;
 	// Only a surplus move goes within MOVE_GAP_MS of another (`surplusMove` waits for its own).
 	const gap = now - (link.movedAt || -Infinity) < MOVE_GAP_MS;
-	if (gap && link.peers.size <= sharerFanOut(link)) return;
+	if (gap && link.peers.size <= sharerFanOut(link)) return say();
 	// A change still settling may bring a better move, which another move first could block.
 	const settling = layers && [...seen.values()].some((last) => now - last.at < SETTLE_MS);
 	Object.assign(room, loads(room));
@@ -933,22 +946,29 @@ export const balance = (link) => {
 		: node.kids.length ? 0 : node.more) & GUESS);
 	const sure = {...room, veto: (node, target) => !!(room.veto && room.veto(node, target))
 		|| guess(node, target)};
-	const kept = {...room, veto: (node, target) => sure.veto(node, target)
+	const light = {...room, veto: (node, target) => sure.veto(node, target)
+		|| (strict && !(link.waiting && link.waiting.size) && crowds(room, target))};
+	const kept = {...room, veto: (node, target) => light.veto(node, target)
 		|| !!(cover.pins && cover.pins(node, target))};
-	const calm = {...room, veto: (node, target) => kept.veto(node, target) || back(node, target)};
+	const calm = {...room, veto: (node, target) => kept.veto(node, target) || back(node, target)
+		|| !worth(room, node, target)};
 	const late = () => {
 		const found = cover.late();
-		return found && !back(found.node, found.target) ? found : null;
+		return found && !back(found.node, found.target) && !crowds(room, found.target) ? found : null;
 	};
-	const best = gap ? seatSurplus(sure) || surplusMove(sure)
-		: (over ? overloadMove(room) : null) || rescueMove(room) || seatSurplus(sure)
-			|| surplusMove(sure) || reliefMove(sure) || undoMove(sure)
-			|| (settling ? null : (layers ? layerMove(kept) : null) || promoteMove(sure)
-				|| swapMove(sure) || peakMove(calm) || liftMove(calm) || late());
+	const soon = gap ? seatSurplus(light) || surplusMove(light)
+		: (over ? overloadMove(room) : null) || rescueMove(room) || seatSurplus(light)
+			|| surplusMove(light);
+	const waits = soon || gap ? null : reliefMove(light) || undoMove(light)
+		|| (settling ? null : (layers ? layerMove(kept) : null) || promoteMove(sure)
+			|| swapMove(light) || peakMove(calm) || liftMove(calm) || late());
+	if (!waits) link.next = null;
+	const best = soon || (waits && agreed(link, waits, now) ? waits : null);
 	if (best) {
 		issue(room, best);
 		noted(room, best);
 	}
+	say();
 };
 // The reports as the sharer's page reads them: every viewer a node {id, parent, children,
 // flags, branch, level, kids, weak, shaky, more, takes, caps, upload} by id, parents before
@@ -981,7 +1001,7 @@ export const survey = (link, now) => {
 					: STRONG_CODECS & ~((cannot && cannot.get(id)) || 0);
 			const node = {id, parent, children, flags, branch, level, kids: [], weak: frail,
 				shaky: frail || (!!up && up.shaky), more, takes, caps: entryCaps(entry),
-				upload: entryUpload(entry)};
+				upload: uploadNow(link, id, entryUpload(entry), now)};
 			nodes.set(id, node);
 			if (up) up.kids.push(node);
 			branch.size++;
@@ -1265,6 +1285,7 @@ export const closeDirect = (link, ended) => {
 			dropPeer(link, id, watching ? LEAVE_MS : 0);
 		}
 	}
+	closeScreens(link);
 	stopConvert(link);
 	release(link.dc);
 	link.dc = null;

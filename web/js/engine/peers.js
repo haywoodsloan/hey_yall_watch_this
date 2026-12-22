@@ -161,6 +161,8 @@ export const configure = (options) => {
 	send = options.send || (() => {});
 	incoming = options.incoming || (() => false);
 };
+// This page's member id, 0 before it has one.
+export const myId = () => me;
 // Closes a channel so that whoever holds it hears, whatever the browser does about events
 // for a channel its own side closed.
 const shut = (dc) => {
