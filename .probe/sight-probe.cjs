@@ -33,6 +33,9 @@
 //   -floor   the capture asked for at least 60 (`frameRate: {min: 60}`), not only for 60 at best
 //   -still   the screen's moving picture stopped, in --last only: what a floor costs
 //
+// `--switch disable-backgrounding-occluded-windows` starts the browser with one more switch (the
+// kit's other probes have that one, a person's browser does not).
+//
 // Every state is checked by asking Windows which window lies on top at points over the browser's
 // windows (STATE lines: shown points of 81). `--wait-idle 240` waits up to that many minutes for
 // nobody to have used the computer for 5, its GPU at 30% or less. Prints a PASS line each (`cpu`:
@@ -86,6 +89,7 @@ const launch = (exe, profile) => {
 		KIND === 's' ? '--auto-select-screen-capture-source'
 			: KIND === 't' ? `--auto-select-tab-capture-source-by-title=${TAB}`
 				: `--auto-select-window-capture-source-by-title=${TITLE}`,
+		...(arg('switch', '') ? [`--${arg('switch', '')}`] : []),
 		...(LOG ? ['--enable-logging', `--log-file=${path.resolve(LOG)}`,
 			'--vmodule=*desktop_capture*=1,*fallback_desktop*=1,*wgc_*=1'] : []),
 		...(/msedge/i.test(exe) ? ['--disable-extensions', '--disable-sync',
