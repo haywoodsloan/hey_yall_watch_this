@@ -43,7 +43,8 @@ export const joinTakes = (link, from) => {
 // own. Without reports (a room without `media_tree`) every direct viewer is a forwarder with none
 // of its own. While other screens are shared too, one whom this viewer would take past one upload
 // over all of them comes after every one with room, before the levels (`busy`, screens.js's
-// `crowded`), and what another sharer's page has just put on someone is off its upload already.
+// `crowded`), but not where that would take the tree to MAX_DEPTH (`bottom`); and what another
+// sharer's page has just put on someone is off its upload already.
 // A strict call (with a slot to `spare`) names only reported forwarders with room down to
 // MAX_DEPTH whose bucket holds the viewer too; `route` places the viewer elsewhere only when
 // there are none. Naming one claims a place in it (`claim`), so `route` calls this once an ask.
@@ -114,6 +115,7 @@ export const forwarders = (link, from, spare, last = false) => {
 		entry.levels = Math.max(deepest, entry.level + carried);
 		entry.other = entry.branch === layer ? 0 : 1;
 		entry.share = (entry.load + 1) / rated(entry.up);
+		entry.bottom = entry.levels >= MAX_DEPTH ? 1 : 0;
 		entry.busy = crowded(link, entry.id,
 			(entry.load + 1) * bits[Math.max(entry.branch, layer)]) ? 1 : 0;
 		entry.fits = holds(entry.up, (entry.load + 1) * bits[Math.max(entry.branch, layer)]);
@@ -121,7 +123,7 @@ export const forwarders = (link, from, spare, last = false) => {
 	const ranked = spare || last ? found.filter((entry) => !entry.full && (!spare
 		|| (entry.told && entry.fits && entry.levels <= MAX_DEPTH))) : found;
 	ranked.sort((one, other) => one.full - other.full || one.guess - other.guess
-		|| one.away - other.away || one.busy - other.busy
+		|| one.away - other.away || one.bottom - other.bottom || one.busy - other.busy
 		|| one.levels - other.levels || one.other - other.other || one.kept - other.kept
 		|| one.level - other.level || one.share - other.share || one.order - other.order);
 	const rest = ranked.map((entry) => entry.id).filter((id) => id !== cover);

@@ -964,6 +964,11 @@ export const balance = (link) => {
 			|| swapMove(light) || peakMove(calm) || liftMove(calm) || late());
 	if (!waits) link.next = null;
 	const best = soon || (waits && agreed(link, waits, now) ? waits : null);
+	// A late cover move marks its viewer as tried when it is found (cover.js's `send`). One that
+	// waits its turn was not: it must come again on the next tick, or it would never be made.
+	if (waits && !best && link.coverAt && link.coverAt.get(waits.node.id) === now) {
+		link.coverAt.delete(waits.node.id);
+	}
 	if (best) {
 		issue(room, best);
 		noted(room, best);

@@ -744,7 +744,8 @@ browser has not yet said that it stopped.
   (`SILENT_MS`). What it changes:
   - *Placing.* A forwarder whom one viewer more would take past 10 Mbit/s over all the screens
     (`crowded`; `NOMINAL`, what one upload is taken to carry), some of it for another screen, is
-    named after every one with room, before the levels count. No relief, surplus move, or calm move
+    named after every one with room, before the levels count, unless that would take the tree to
+    its last level (`MAX_DEPTH`). No relief, surplus move, or calm move
     puts a viewer there either, unless a viewer is waiting for a place or the sharer serves past
     its fourth seat.
   - *What is on its way.* A person's report shows a viewer another page gave them only seconds
@@ -761,10 +762,12 @@ browser has not yet said that it stopped.
 
   With one screen shared, or where the other sharer's page is from before this (it closes the
   channel, and is asked again ever more rarely, a minute apart at most) or cannot be reached, each
-  screen is planned exactly as before. Over 400 random simulated rooms each, two screens took 13%
-  fewer moves and three 21% fewer, viewers spent 7% and 13% less time on a source that could not
+  screen is planned exactly as before. Over 400 random simulated rooms each, two screens took 11%
+  fewer moves and three 16% fewer, viewers spent 7% and 8% less time on a source that could not
   carry them, and the times two pages moved a viewer off or onto the same person within three
-  seconds fell by 86%; the price is a stream reaching its viewers 2% and 4% deeper in the tree.
+  seconds fell by 87%; the price is a stream reaching its viewers 2% and 3% deeper in the tree. In
+  fuller rooms (12 to 16 people) the gain is smaller: 6% and 14% fewer moves, and time spent
+  behind much the same.
 - **Viewers reached through TURN** (`heard` in `direct.js`, `anyDirect` in `peers.js`). A
   viewer whose stream reaches it through the TURN server, from a source whose own does not, is
   costly to put anyone under: every stream it passed on would cross the server too, where the

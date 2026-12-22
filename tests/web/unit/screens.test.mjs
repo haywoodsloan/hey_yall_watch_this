@@ -33,6 +33,7 @@ globalThis.RTCPeerConnection = class {
 	close() {}
 };
 
+const {GPU, level} = await import('./room-sim.mjs');
 const {
 	clashes, cost, joins, leaves, picture, run, share, sim, stop, viewerOf, world,
 } = await import('./screens-sim.mjs');
@@ -282,4 +283,35 @@ test('a sharer that stops, joins or leaves mid-way leaves the other screens serv
 		assert.ok(viewerOf(w, 'Ann', name).parent >= 0, `${name}\n${told(w)}`);
 	}
 	assert.equal(shared(w.shares[0].share), false, 'one screen left is planned alone');
+});
+
+test('a move that comes up only now and then is made by a page that must say it first', () => {
+	// Gus's GPU converts both screens for Pat until Tess's page hears of Hal's, which is idle:
+	// a late cover move, which cover.js offers once every few seconds and not every tick.
+	const w = world([{name: 'Sam'}, {name: 'Tess'}, {name: 'Ann'}, {name: 'Gus', gpu: GPU},
+		{name: 'Ben'}, {name: 'Pat', plain: true}, {name: 'Cy'}, {name: 'Hal', gpu: GPU},
+	].map((one) => ({up: 20, big: true, ...one})));
+	share(w, 'Sam');
+	run(w, 2);
+	share(w, 'Tess');
+	run(w, 15);
+	assert.deepEqual(w.moved.map(({by, who, from, to}) => [by, who, from, to]),
+		[['Tess', 'Pat', 'Gus', 'Hal']], told(w));
+	assert.ok(viewerOf(w, 'Sam', 'Gus').makes && viewerOf(w, 'Tess', 'Hal').makes, told(w));
+	assert.ok(!viewerOf(w, 'Tess', 'Gus').makes, told(w));
+});
+
+test('sparing the people two screens use does not take a third one\'s tree to the last level', () => {
+	const names = ['Sam', 'Ann', 'Tess', 'Ben', 'Uma', 'Cy', 'Dee', 'Eve', 'Fay', 'Gus', 'Hal',
+		'Ivy', 'Jo', 'Kai', 'Lu', 'Mo'];
+	const w = world(names.map((name) => ({name, up: {Ann: 5, Dee: 5, Hal: 3}[name] || 20})));
+	for (const name of ['Sam', 'Tess', 'Uma']) {
+		share(w, name);
+		run(w, 20);
+	}
+	run(w, 40);
+	for (const room of w.shares) {
+		const deepest = Math.max(...[...room.viewers.values()].map((one) => level(room, one)));
+		assert.ok(deepest > 0 && deepest < direct.MAX_DEPTH, told(w));
+	}
 });

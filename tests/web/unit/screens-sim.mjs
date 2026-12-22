@@ -9,6 +9,7 @@ import * as S from './room-sim.mjs';
 
 const {direct, sim, gets, kids} = S;
 const cap = await import('../../../web/js/engine/capacity.js');
+const convert = await import('../../../web/js/engine/convert.js');
 const {links} = await import('../../../web/js/engine/state.js');
 const {AutoQuality} = await import('../../../web/js/auto-quality.js');
 const {ladder} = await import('../../../web/js/engine/ladder.js');
@@ -67,12 +68,15 @@ const restage = (w) => {
 		for (const viewer of room.viewers.values()) viewer.wants = wants(w, room.who.get(viewer.id));
 	}
 };
-// What `viewer`'s page says of itself in its report, from its watch as the engine reads it.
+// What `viewer`'s page says of itself in its report, from its watch as the engine reads it. Its
+// GPU converts for two screens at most, and says where it already does for another (convert.js).
 const says = (w, person, room, viewer) => {
 	const link = person.watches.get(room);
 	Object.assign(viewer, as(person, () => {
 		const count = link.peers.size + 1, up = cap.uploadFor(link);
-		return {fineUp: cap.fine(up), noRoom: !cap.holds(up, count * direct.sendsEach(link)),
+		const others = [...links.values()].filter((other) => other !== link && other.conv).length;
+		return {caps: others < convert.MAX_CONVERTS ? person.gpu || null : null,
+			elsewhere: convert.elsewhere(link), fineUp: cap.fine(up), noRoom: !cap.holds(up, count * direct.sendsEach(link)),
 			guess: cap.guessing(link, count)};
 	}));
 };
