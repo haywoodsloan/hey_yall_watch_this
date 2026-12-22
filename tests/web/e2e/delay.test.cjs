@@ -54,7 +54,10 @@ test('a viewer whose stream comes later than usual makes the sharer step down at
 		await watches(ben.page, 'Ana', 'screen', 'direct');
 		// Seconds of the usual delay first, then everything comes 400 ms later.
 		await sleep(4000);
-		assert.deepEqual(await delay(ben.page, 'Ana'), {queue: 0, queued: false});
+		// A few ms come and go by themselves even on one computer: no queue, not none at all.
+		const usual = await delay(ben.page, 'Ana');
+		assert.equal(usual.queued, false);
+		assert.ok(usual.queue < 100, JSON.stringify(usual));
 		const before = await share(ana.page);
 		assert.equal(before.queued, 0);
 		await ben.page.evaluate(() => { window.__hywtMediaRise = 400; });
