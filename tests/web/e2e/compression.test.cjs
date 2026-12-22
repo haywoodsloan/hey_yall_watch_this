@@ -1201,6 +1201,7 @@ scene('a viewer that cannot play HEVC gets H.264 for everyone while it watches, 
 	async () => {
 		// Ben's browser is this one as it is: AV1, and no HEVC.
 		const {ana, ben} = await sharing({sharerInit: hevcGpu, quality: '720p · 60 fps',
+			viewerInit: onLinux,
 			ready: async (page) => {
 				await noting(page);
 				await inWorker(page);
@@ -1257,6 +1258,12 @@ const calls = (brand) => `(() => {
 		get: () => data});
 })();`;
 const asEdge = calls('Microsoft Edge'), asChrome = calls('Google Chrome');
+// The same browser saying it runs on Linux, where nothing is offered, whatever the computer
+// these tests run on.
+const onLinux = `(() => {
+	Object.defineProperty(NavigatorUAData.prototype, 'platform', {configurable: true,
+		get: () => 'Linux'});
+})();`;
 // A graphics card that decodes video. This Chromium has none, so what is asked of the card
 // alone is answered as it would be of the browser.
 const gpuDecodes = `(() => {
@@ -1312,7 +1319,7 @@ scene('a browser that plays HEVC, one that nothing would teach it, and one that 
 	// Edge with the extensions; Chrome, which asks the graphics card itself; and this Chromium
 	// as it is, on Linux.
 	for (const init of [`${asEdge}\n${gpuDecodes}\n(${hevcPlays})();`, `${asChrome}\n${gpuDecodes}`,
-		'']) {
+		onLinux]) {
 		const page = (await visit({init})).page;
 		await page.waitForSelector('#lobby:not([hidden])');
 		assert.equal(await fixOf(page), '');

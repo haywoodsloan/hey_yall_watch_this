@@ -62,7 +62,7 @@ scene('each page reports its streams: the route, the picture, and the sound', as
 
 	const seen = await report(ben.page);
 	assert.match(seen, /^Hey Y'all Watch This connection report, \d{4}-\d\d-\d\d \d\d:\d\d UTC\n/);
-	assert.match(seen, /\nChrome \d+ on Linux\. In the room for \d+ s; room connection dropped 0 times;/);
+	assert.match(seen, /\nChrome \d+ on (Linux|Windows|macOS)\. In the room for \d+ s; room connection dropped 0 times;/);
 	assert.match(seen, /\n\nAna's screen, watched for \d+ s\n {2}Now: direct, H\.264 \d+x\d+ at \d+ fps, (full|small) picture, [\d.]+ Mbit\/s/);
 	assert.match(seen, /\n {2}Routes: direct \d+ s; changed 0 times; first live after \d+ s\n/);
 	assert.match(seen, /\n {2}Pictures too late to show: \d+; keyframes asked for: \d+; decoder set up again: 0\n/);
