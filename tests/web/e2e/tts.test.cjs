@@ -59,10 +59,10 @@ test('a /tts message is read on every page, and its code only with /code-aloud',
 		await send(ana.page, 'quiet words');
 		await send(ana.page, '/tts hello there');
 		await shown(ben.page, 2);
-		await ben.page.waitForFunction(() => window.__hywtSaid.length === 1);
-		await ana.page.waitForFunction(() => window.__hywtSaid.length === 1);
-		assert.deepEqual(await said(ben.page), ['hello there']);
-		assert.deepEqual(await said(ana.page), ['hello there'], 'its writer hears it too');
+		await ben.page.waitForFunction(() => window.__hywtSaid.length === 2);
+		await ana.page.waitForFunction(() => window.__hywtSaid.length === 2);
+		assert.deepEqual(await said(ben.page), ['Ana says:', 'hello there']);
+		assert.deepEqual(await said(ana.page), ['Ana says:', 'hello there'], 'its writer hears it too');
 		assert.equal(await ben.page.locator('#chat-list .chat-text').nth(1).textContent(),
 			'hello there', 'the command is not shown');
 		// With Ben's /tts messages off, only Ana hears the next one.
@@ -73,17 +73,17 @@ test('a /tts message is read on every page, and its code only with /code-aloud',
 		await shown(ben.page, 3);
 		await ana.page.waitForFunction(() => window.__hywtSaid.some((each) =>
 			each.text === 'end code block'));
-		assert.deepEqual((await said(ana.page)).slice(1),
-			['look', 'code block', 'let x = 1;', 'end code block']);
-		assert.equal((await said(ben.page)).length, 1);
+		assert.deepEqual((await said(ana.page)).slice(2),
+			['Ana says:', 'look', 'code block', 'let x = 1;', 'end code block']);
+		assert.equal((await said(ben.page)).length, 2);
 		// The button still reads it, at the volume set.
 		await ben.page.click('#room-settings');
 		await ben.page.fill('#settings-tts-volume', '50');
 		await ben.page.click('#settings-done');
 		await ben.page.locator('#chat-list .chat-line').nth(1).hover();
 		await ben.page.locator('#chat-list .chat-speak').nth(1).click();
-		await ben.page.waitForFunction(() => window.__hywtSaid.length === 2);
-		assert.equal(await ben.page.evaluate(() => window.__hywtSaid[1].volume), 0.4);
+		await ben.page.waitForFunction(() => window.__hywtSaid.length === 4);
+		assert.equal(await ben.page.evaluate(() => window.__hywtSaid[3].volume), 0.4);
 	} finally {
 		const errors = open.flatMap((visitor) => visitor.errors);
 		await Promise.all(open.splice(0).map((visitor) => visitor.close()));

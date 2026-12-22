@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {parseMarkdown} from '../../../web/js/ui/markdown.js';
-import {CODE_CHUNK, codePieces, ttsCommand, utterances} from '../../../web/js/ui/speech.js';
+import {CODE_CHUNK, codePieces, preface, ttsCommand, utterances} from '../../../web/js/ui/speech.js';
 
 const say = (text, options) => utterances(parseMarkdown(text), options);
 const words = (text, options) => say(text, options).map((item) => item.text);
@@ -129,4 +129,8 @@ test('/tts and /code-aloud are taken off the front of a message, and only there'
 	for (const text of ['/tts', '/tts ', '/ttsx hello', 'say /tts hello', '/code-aloud hello']) {
 		assert.deepEqual(ttsCommand(text), {tts: false, code: false, body: text});
 	}
+});
+
+test('a message read aloud is introduced by its sender', () => {
+	assert.equal(preface('Bill').text, 'Bill says:');
 });

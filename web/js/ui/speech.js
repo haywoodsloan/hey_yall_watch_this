@@ -74,6 +74,9 @@ export const ttsCommand = (text) => {
 		: {tts: false, code: false, body: text};
 };
 
+// What introduces a message read aloud, as an utterance: its sender's name.
+export const preface = (name) => ({text: `${name} says:`, ...BASE});
+
 // A message's blocks (markdown.js's `parseMarkdown`) as the utterances to speak, in order:
 // [{text, pitch, rate, volume}]. `readCode` is whether code blocks are read aloud.
 export const utterances = (blocks, {readCode = false} = {}) => {

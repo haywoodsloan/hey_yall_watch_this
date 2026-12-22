@@ -29,7 +29,7 @@ import {settings} from '../settings.js';
 import {$, el, iconButton, relabel, set} from './dom.js';
 import {linkTitle, openFence, parseMarkdown, plainText} from './markdown.js';
 import {PlainBox} from './plain-box.js';
-import {Speaker, canSpeak, ttsCommand, utterances} from './speech.js';
+import {Speaker, canSpeak, preface, ttsCommand, utterances} from './speech.js';
 
 // Messages from one sender this close together share a name line.
 export const GROUP_MS = 5 * 60 * 1000;
@@ -188,7 +188,10 @@ export class ChatView {
 		const {code, body} = ttsCommand(message.text);
 		this.reading = message;
 		this.shown(message);
-		this.speaker.speak(utterances(parseMarkdown(body), {readCode: code}), () => {
+		const name = this.room ? this.room.chat.nameOf(message) : message.name;
+		const list = [preface(name),
+			...utterances(parseMarkdown(body), {readCode: code})];
+		this.speaker.speak(list, () => {
 			this.reading = null;
 			this.shown(message);
 			const next = this.queue.shift();
