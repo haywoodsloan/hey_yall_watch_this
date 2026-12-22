@@ -3,7 +3,6 @@
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
-const util = require('node:util');
 const {
 	create, fakeMic, fakeTabWithSound, join, launch, loudness, person,
 	pickQuality, pictured, room, sleep, startServer, watches, watching,
@@ -56,8 +55,9 @@ const micFilled = async (page, who, low, high) => {
 // These scenes make about 30 rooms, near all the server lets one visitor make in the time they
 // take (`new_rooms` in limits.py: 30, then one every 20 seconds), and loaded pages past its
 // `requests` once the page grew two files (Dec 21: the noise cancelling and full screen scenes
-// moved to `noise.test.cjs` and `full-screen.test.cjs` for it): a scene past either is refused
-// its room or its page. A new scene goes in another file, which has its own server.
+// moved to `noise.test.cjs` and `full-screen.test.cjs` for it) and again on Dec 22 (who a stream
+// comes from moved to `passing.test.cjs`): a scene past either is refused its room or its page.
+// A new scene goes in another file, which has its own server.
 const scene = (name, run) => test(name, async () => {
 	try {
 		await run();
@@ -817,70 +817,6 @@ scene('a share\'s sound and preview are set before or during a share, and rememb
 	}
 });
 
-scene('when someone leaves, the keys change and the stream carries on', async () => {
-	const ana = await visit();
-	const code = await create(ana.page, 'Ana');
-	const ben = await visit({hash: code});
-	await join(ben.page, 'Ben');
-	const cy = await visit({hash: code});
-	await join(cy.page, 'Cy');
-	await ana.page.click('#tool-screen');
-	await watches(ben.page, 'Ana');
-	await watches(cy.page, 'Ana');
-	const epoch = () => room(ben.page, () => window.__hywtTest.room().keys.epoch);
-	const before = await epoch();
-	await cy.page.click('#room-leave');
-	await ben.page.waitForFunction((was) => window.__hywtTest.room().keys.epoch > was, before);
-	// The share moves to the new key a moment later; pictures keep arriving and opening.
-	await sleep(2500);
-	const then = await watching(ben.page, 'Ana');
-	await sleep(1500);
-	const now = await watching(ben.page, 'Ana');
-	assert.ok(now.live && now.frames > then.frames, 'pictures still arrive');
-	assert.equal(now.unopened, 0);
-});
-
-scene('when the owner leaves, the next person owns the room and lets others in', async () => {
-	const ana = await visit();
-	const code = await create(ana.page, 'Ana');
-	const ben = await visit({hash: code});
-	await join(ben.page, 'Ben');
-	await ben.page.click('#tool-screen');
-	await watches(ana.page, 'Ben');
-	await ana.page.click('#room-leave');
-	await ben.page.waitForSelector('#room-lock:not([hidden])');
-	const cy = await visit({hash: code});
-	assert.equal(await join(cy.page, 'Cy'), '');
-	await watches(cy.page, 'Ben');
-	assert.ok(await pictured(cy.page, 'Ben'));
-});
-
-scene('a full sharer passes viewers on: one viewer forwards the stream to the next', async () => {
-	const limit = () => { window.__hywtMediaDirectLimit = 1; };
-	const ana = await visit({init: limit});
-	const code = await create(ana.page, 'Ana');
-	await ana.page.click('#tool-screen');
-	const ben = await visit({hash: code, init: limit});
-	await join(ben.page, 'Ben');
-	await watches(ben.page, 'Ana', 'screen', 'direct');
-	const cy = await visit({hash: code, init: limit});
-	await join(cy.page, 'Cy');
-	const watch = await watches(cy.page, 'Ana', 'screen', 'forwarded');
-	const benId = await room(ben.page, () => window.__hywtTest.room().me);
-	assert.equal(watch.peer, benId, 'Cy watches through Ben');
-	assert.ok(await pictured(cy.page, 'Ana'));
-	// The sharer counts everyone the stream reaches, not only the viewers it serves itself.
-	await ana.page.waitForFunction(() => /2 people watching/.test(
-		document.querySelector('.tile.mine').textContent));
-	// The forwarder leaves: its viewer moves to another source and keeps its picture.
-	await ben.page.click('#room-leave');
-	await sleep(3000);
-	const then = await watching(cy.page, 'Ana');
-	await sleep(2000);
-	const now = await watching(cy.page, 'Ana');
-	assert.ok(now.live && now.frames > then.frames, 'pictures still arrive');
-});
-
 scene('a share with nothing playing sends next to no sound, and it comes back whole', async () => {
 	const ana = await visit({init: fakeTabWithSound});
 	const code = await create(ana.page, 'Ana');
@@ -907,118 +843,4 @@ scene('a share with nothing playing sends next to no sound, and it comes back wh
 	await sleep(1000);
 	assert.ok((await heard(1000)).audio > 35, 'the sound is back in full');
 	assert.ok(await loudness(ben.page) > 0.02, 'and heard');
-});
-
-// Counts the WebRTC connections a page makes.
-const countConnections = () => {
-	const Real = window.RTCPeerConnection;
-	window.__hywtConnections = 0;
-	window.RTCPeerConnection = class extends Real {
-		constructor(...given) {
-			super(...given);
-			window.__hywtConnections++;
-		}
-	};
-};
-// The connections a page holds to other members now, and the streams on each.
-const connections = (page) => page.evaluate(async () => {
-	const peers = await import('/js/engine/peers.js');
-	return {made: window.__hywtConnections, held: peers.held().map((pair) =>
-		({...pair, channels: pair.channels.sort()}))};
-});
-// Each stream's channel and its sound lane (lane.js), which a direct viewer opens beside it on
-// the same connection a moment after the stream's channel.
-// A stream's own channel, its sound lane, and for a screen its picture lane.
-const withLanes = (labels) => labels.flatMap((label) => [label, `${label}:sound`,
-	...(label.endsWith(':screen') ? [`${label}:pictures`] : [])]).sort();
-// The connections once `want` (as `connections` gives them) or 5 seconds have passed.
-const connectionsSettle = async (page, want) => {
-	const until = Date.now() + 5000;
-	let now = await connections(page);
-	while (Date.now() < until && !util.isDeepStrictEqual(now, want)) {
-		await sleep(100);
-		now = await connections(page);
-	}
-	return now;
-};
-
-scene('everything two people share with each other rides one connection', async () => {
-	const ana = await visit({init: countConnections});
-	const code = await create(ana.page, 'Ana');
-	const ben = await visit({hash: code, init: countConnections});
-	await join(ben.page, 'Ben');
-	const [anaId, benId] = await Promise.all([ana, ben].map((each) =>
-		room(each.page, () => window.__hywtTest.room().me)));
-	await ana.page.click('#tool-screen');
-	await watches(ben.page, 'Ana', 'screen', 'direct');
-	const first = {made: 1, held: [
-		{id: anaId, state: 'open', channels: withLanes([`${anaId}:screen`])}]};
-	assert.deepEqual(await connectionsSettle(ben.page, first), first);
-	// Three more streams between the two, in both directions: no connection is added.
-	await ana.page.click('#tool-mic');
-	await ben.page.click('#tool-screen');
-	await ben.page.click('#tool-mic');
-	await watches(ben.page, 'Ana', 'mic', 'direct');
-	await watches(ana.page, 'Ben', 'screen', 'direct');
-	await watches(ana.page, 'Ben', 'mic', 'direct');
-	const all = withLanes([`${anaId}:mic`, `${anaId}:screen`, `${benId}:mic`, `${benId}:screen`]);
-	const fromAna = {made: 1, held: [{id: benId, state: 'open', channels: all}]};
-	const fromBen = {made: 1, held: [{id: anaId, state: 'open', channels: all}]};
-	assert.deepEqual(await connectionsSettle(ana.page, fromAna), fromAna);
-	assert.deepEqual(await connectionsSettle(ben.page, fromBen), fromBen);
-	// One stream ending leaves the others, and their connection, as they were.
-	await ben.page.click('#tool-screen');
-	await ana.page.waitForFunction(() => document.querySelectorAll('.tile').length === 1);
-	const then = await watching(ben.page, 'Ana');
-	await sleep(1500);
-	const now = await watching(ben.page, 'Ana');
-	assert.ok(now.live && now.frames > then.frames, 'the other screen still arrives');
-	const left = {made: 1, held: [{id: benId, state: 'open',
-		channels: all.filter((label) => !label.startsWith(`${benId}:screen`))}]};
-	assert.deepEqual((await connectionsSettle(ana.page, left)).held, left.held);
-});
-
-scene('a viewer that cannot connect to the sharer watches through another viewer', async () => {
-	const ana = await visit();
-	const code = await create(ana.page, 'Ana');
-	const ben = await visit({hash: code});
-	await join(ben.page, 'Ben');
-	const cy = await visit({hash: code});
-	await join(cy.page, 'Cy');
-	const [anaId, benId] = await Promise.all([ana, ben].map((each) =>
-		room(each.page, () => window.__hywtTest.room().me)));
-	// Nothing gets through between Cy and Ana but the server.
-	await cy.page.evaluate((id) => { window.__hywtMediaNoRoute = [id]; }, anaId);
-	await ana.page.click('#tool-screen');
-	await watches(ben.page, 'Ana', 'screen', 'direct');
-	// Once the connection to Ana is given up, Cy asks her who else has the stream.
-	await cy.page.waitForFunction(([who]) => {
-		const watcher = window.__hywtTest.room().streams.watchers.get(`${who}:screen`);
-		return watcher && watcher.live && watcher.path === 'forwarded' && watcher.stats.frames > 5;
-	}, [anaId], {timeout: 30000});
-	const watch = await watching(cy.page, 'Ana');
-	assert.equal(watch.peer, benId, 'Cy watches through Ben');
-	assert.ok(await pictured(cy.page, 'Ana'));
-	assert.deepEqual(await relayBadges(cy.page), [], 'the server relays nothing');
-	const held = (await connections(cy.page)).held;
-	assert.deepEqual(held.map((pair) => pair.id), [benId], 'and Cy holds no connection to Ana');
-});
-
-scene('a dropped connection takes its place back without losing the room', async () => {
-	const ana = await visit();
-	const code = await create(ana.page, 'Ana');
-	const ben = await visit({hash: code});
-	await join(ben.page, 'Ben');
-	await ana.page.click('#tool-screen');
-	await watches(ben.page, 'Ana');
-	const me = await room(ben.page, () => window.__hywtTest.room().me);
-	await room(ben.page, () => window.__hywtTest.room().net.socket.close());
-	await ben.page.waitForFunction(() => window.__hywtTest.room().connection === 'reconnecting');
-	await ben.page.waitForFunction(() => window.__hywtTest.room().connection === 'open');
-	assert.equal(await room(ben.page, () => window.__hywtTest.room().me), me);
-	const then = await watching(ben.page, 'Ana');
-	await sleep(1500);
-	const now = await watching(ben.page, 'Ana');
-	assert.ok(now.live && now.frames > then.frames, 'the stream never stopped');
-	assert.equal(await ana.page.locator('.person').count(), 2);
 });

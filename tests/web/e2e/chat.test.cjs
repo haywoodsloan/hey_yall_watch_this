@@ -1,18 +1,18 @@
 // The room's chat between people, and the same person across names and visits, driven through
 // the page the way people use them: the box, Enter, Settings, Leave and reloads, with the real
 // server passing the sealed messages and cards along. A person who comes back is a page given the
-// same browser storage (`storage`): their key pair, their kept messages, and what they set for
-// others all live there. Someone else is a page without it.
+// same browser storage (`storage`): their key pair and their kept messages live there. Someone
+// else is a page without it.
 //
-// What is written and how it shows is chat-text.test.cjs. Each file has a server of its own:
-// every page here comes from one address, whose allowance of requests (`limits.py`: 2,000 saved
-// up, 25 a second back) a page in these scenes spends about 70 of, and the two files' pages
-// together ran it out, leaving a later page blank. A new scene goes where there is room for its
-// pages.
+// What is written and how it shows is chat-text.test.cjs, and what someone set for a person
+// holding when they return is chat-choices.test.cjs. Each file has a server of its own: every
+// page here comes from one address, whose allowance of requests (`limits.py`: 2,000 saved up, 25
+// a second back) a page in these scenes spends about 80 of, and the files' pages together ran it
+// out, leaving a later page blank. A new scene goes where there is room for its pages.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
-const {create, join, launch, person, room, sleep, startServer, watches} = require('./helpers.cjs');
+const {create, join, launch, person, room, sleep, startServer} = require('./helpers.cjs');
 
 let server, browser;
 const open = [];
@@ -76,13 +76,6 @@ const leave = async (visitor) => {
 	await visitor.page.waitForSelector('#lobby:not([hidden])');
 	return visitor.context.storageState();
 };
-// The watch of `name`'s `kind` stream on this page: what this person set for it.
-const choice = (page, name, kind) => page.evaluate(([who, what]) => {
-	const room = window.__hywtTest.room();
-	const member = [...room.members.values()].find((each) => each.name === who);
-	const watcher = member && room.streams.watchers.get(`${member.id}:${what}`);
-	return watcher ? {level: watcher.level, muted: watcher.muted, off: watcher.videoOff} : null;
-}, [name, kind]);
 // Waits until the person this page calls `name` has shown their card here.
 const known = (page, name) => page.waitForFunction((who) => {
 	const room = window.__hywtTest.room();
@@ -240,101 +233,6 @@ scene('someone who leaves and returns under another name is still the same perso
 	await say(other.page, 'another Ben');
 	await shows(ana.page, 'another Ben');
 	await namedAs(ana.page, ['Benjamin', 'Ana', 'Ben']);
-});
-
-// Ana shares her screen and her microphone, and Ben sets them his way in the people panel: her
-// microphone to 150%, her screen hidden and its sound muted.
-const setChoices = async (ana, ben) => {
-	await ana.page.click('#tool-screen');
-	await ana.page.click('#tool-mic');
-	await watches(ben.page, 'Ana', 'mic');
-	await ben.page.waitForFunction(() => document.querySelectorAll('.person-row').length === 2);
-	await known(ben.page, 'Ana');
-	const row = (label) => ben.page.locator('.person', {hasText: 'Ana'}).locator('.person-row',
-		{hasText: label});
-	await row('Mic').locator('input[type=range]').fill('150');
-	await row('Screen').locator('.icon-button').first().click();
-	await row('Screen').locator('.volume .icon-button').click();
-	assert.deepEqual(await choice(ben.page, 'Ana', 'mic'), {level: 1.5, muted: false, off: false});
-	assert.deepEqual(await choice(ben.page, 'Ana', 'screen'), {level: 1, muted: true, off: true});
-	// Remembered for her person, twice a second.
-	await ben.page.waitForFunction(() => {
-		const people = JSON.parse(localStorage.getItem('hywt.people.v1') || '{}');
-		const entries = Object.values(people);
-		return entries.length === 1 && entries[0].mic && entries[0].mic.level === 1.5
-			&& entries[0].screen && entries[0].screen.muted === true && entries[0].screen.off === true;
-	});
-};
-// Ben's page has Ana (by `name`) as he set her: the watches, the people panel, and the stage.
-const asSet = async (page, name) => {
-	await page.waitForFunction((who) => {
-		const room = window.__hywtTest.room();
-		const member = [...room.members.values()].find((each) => each.name === who);
-		const mic = member && room.streams.watchers.get(`${member.id}:mic`);
-		const screen = member && room.streams.watchers.get(`${member.id}:screen`);
-		return !!mic && !!screen && mic.level === 1.5 && !mic.muted && screen.videoOff
-			&& screen.muted;
-	}, name);
-	const row = (label) => page.locator('.person', {hasText: name}).locator('.person-row',
-		{hasText: label});
-	await page.waitForFunction(() => document.querySelectorAll('.person-row').length === 2);
-	assert.equal((await row('Mic').locator('.volume-value').textContent()).trim(), '150%');
-	assert.equal((await row('Screen').locator('.volume-value').textContent()).trim(), 'Muted');
-	await page.waitForSelector('#stage-hidden:not([hidden])');
-	assert.equal(await page.textContent('#stage-hidden'), '1 screen hidden · Show');
-	assert.equal(await page.locator('.tile').count(), 0);
-};
-
-scene('what someone set for a person stays set when that person returns under another name', async () => {
-	const ana = await visit();
-	const code = await create(ana.page, 'Ana');
-	const ben = await visit({hash: code});
-	await join(ben.page, 'Ben');
-	await setChoices(ana, ben);
-	const storage = await leave(ana);
-	await ana.close();
-	await ben.page.waitForFunction(() => document.querySelectorAll('.person').length === 1);
-	const back = await visit({storage});
-	assert.equal(await join(back.page, 'Ana B', {code}), '');
-	await back.page.click('#tool-screen');
-	await back.page.click('#tool-mic');
-	await asSet(ben.page, 'Ana B');
-	// Someone who changed nothing gets her as she is.
-	const cy = await visit({hash: code});
-	await join(cy.page, 'Cy');
-	await watches(cy.page, 'Ana B', 'mic');
-	await watches(cy.page, 'Ana B');
-	await known(cy.page, 'Ana B');
-	assert.deepEqual(await choice(cy.page, 'Ana B', 'mic'), {level: 1, muted: false, off: false});
-	assert.deepEqual(await choice(cy.page, 'Ana B', 'screen'), {level: 1, muted: false, off: false});
-	assert.equal(await cy.page.locator('.tile').count(), 1);
-});
-
-scene('what someone set for a person follows them into the next room', async () => {
-	const ana = await visit();
-	const code = await create(ana.page, 'Ana');
-	const ben = await visit({hash: code});
-	await join(ben.page, 'Ben');
-	await setChoices(ana, ben);
-	const anaStorage = await leave(ana), benStorage = await leave(ben);
-	await Promise.all([ana.close(), ben.close()]);
-	const anaAgain = await visit({storage: anaStorage});
-	const next = await create(anaAgain.page, 'Ana');
-	assert.notEqual(next, code);
-	const benAgain = await visit({storage: benStorage});
-	assert.equal(await join(benAgain.page, 'Ben', {code: next}), '');
-	await anaAgain.page.click('#tool-screen');
-	await anaAgain.page.click('#tool-mic');
-	await asSet(benAgain.page, 'Ana');
-	// The stage's chip shows the hidden screen again, and a new room starts with no messages.
-	await benAgain.page.click('#stage-hidden');
-	await benAgain.page.waitForSelector('.tile');
-	assert.deepEqual(await transcript(benAgain.page), []);
-	// And showing it again is remembered too.
-	await benAgain.page.waitForFunction(() => {
-		const entry = Object.values(JSON.parse(localStorage.getItem('hywt.people.v1') || '{}'))[0];
-		return !!entry && !!entry.screen && !entry.screen.off;
-	});
 });
 
 scene('a room with a password chats, and a page without its keys reads nothing', async () => {
