@@ -7,14 +7,18 @@
 //
 //     node rate-probe.cjs --root <checkout> [--chrome <exe>] [--passes w60,w120,...]
 //          [--seconds 10] [--size 1920x1080] [--box 1920x1080] [--if-idle] [--awake]
-//          [--log <file>] [--out file.json] [--hz 120]
+//          [--log <file>] [--out file.json] [--hz 120] [--thin 30]
 //
 // A pass is <what><rate>[r]: w a window, s the whole screen, t a tab of the same browser (one of
 // the three a run, since the browser is told at its start which to pick for itself); the
 // frame rate given as ideal and max, 0 for none; r reads the numbers (which costs CPU of its own,
 // so a pass without it is the one to compare costs by). `idle` captures nothing.
+// `--thin 30` also says what is left of each pass once thinned to 30 a second as the share's worker
+// thins it (encoder.worker.js's `paced`): its rate, gaps, and steps between the window's pictures.
 // `--hz` (Windows) runs the main screen at that refresh rate meanwhile, where it lists it at its
 // size: a temporary mode, which Windows takes back by itself when the helper that asked goes.
+// `w60to120` captures at 60, then moves the running capture to 120 the way the share does (its
+// clone ended, the track's constraints changed, a new clone) and says how long no picture came.
 // Prints a PASS line each, then RATE_PROBE_DONE.
 
 const fs = require('node:fs');
@@ -34,6 +38,7 @@ const SECONDS = Number(arg('seconds', '10'));
 const [W, H] = arg('size', '1920x1080').split('x').map(Number);
 const [BOX_W, BOX_H] = arg('box', '1920x1080').split('x').map(Number);
 const LOG = arg('log', '');
+const THIN = Number(arg('thin', '0'));
 // What the passes of one run capture: the browser picks one kind of source by itself.
 const KIND = (PASSES.find((each) => each !== 'idle') || 'w')[0];
 if (PASSES.some((each) => each !== 'idle' && each[0] !== KIND)) throw new Error('One kind of source a run');
@@ -114,7 +119,7 @@ requestAnimationFrame(draw);</script>`;
 
 // The page under test. The frames are read in a worker, as the site's share does.
 const WORKER = `onmessage = async ({data}) => {
-	const {readable, seconds, read, cells} = data;
+	const {readable, seconds, read, cells, area} = data;
 	const reader = readable.getReader(), times = [], arrived = [], numbers = [];
 	let size = '', format = '';
 	const lens = read ? new OffscreenCanvas(cells * 4, 1).getContext('2d', {willReadFrequently: true}) : null;
@@ -127,7 +132,7 @@ const WORKER = `onmessage = async ({data}) => {
 		times.push(frame.timestamp / 1000); arrived.push(performance.now());
 		size = frame.displayWidth + 'x' + frame.displayHeight; format = frame.format;
 		if (lens) {
-			lens.drawImage(frame, 0, Math.floor(frame.displayHeight * 0.95), frame.displayWidth, 2, 0, 0, cells * 4, 1);
+			lens.drawImage(frame, frame.displayWidth * area.x, Math.floor(frame.displayHeight * (area.y + area.h * 0.94)), frame.displayWidth * area.w, 2, 0, 0, cells * 4, 1);
 			const px = lens.getImageData(0, 0, cells * 4, 1).data;
 			let n = 0;
 			for (let bit = 0; bit < cells; bit++) {
@@ -138,10 +143,10 @@ const WORKER = `onmessage = async ({data}) => {
 		}
 		frame.close();
 	}
-	postMessage({times, arrived, numbers, size, format});
+	postMessage({times, arrived, numbers, size, format, origin: performance.timeOrigin});
 };`;
 const PAGE = `<!doctype html><title>HYWT capture</title><body><script>
-window.pass = async (what, rate, seconds, read) => {
+window.pass = async (what, rate, seconds, read, area, to = 0) => {
 	const stream = await navigator.mediaDevices.getDisplayMedia({
 		video: {width: {ideal: ${BOX_W}, max: ${BOX_W}}, height: {ideal: ${BOX_H}, max: ${BOX_H}},
 			...(rate ? {frameRate: {ideal: rate, max: rate}} : {}),
@@ -152,15 +157,30 @@ window.pass = async (what, rate, seconds, read) => {
 	document.body.append(el);
 	await el.play();
 	await new Promise((resolve) => setTimeout(resolve, 1500));
-	const clone = track.clone();
-	const readable = new MediaStreamTrackProcessor({track: clone}).readable;
-	const worker = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(WORKER)}])));
-	window.__started && window.__started();
-	const out = await new Promise((resolve) => { worker.onmessage = (e) => resolve(e.data);
-		worker.postMessage({readable, seconds, read, cells: ${CELLS}}, [readable]); });
-	worker.terminate();
+	const made = () => new Worker(URL.createObjectURL(new Blob([${JSON.stringify(WORKER)}])));
+	const workers = to ? [made(), made()] : [made()];
+	const run = async (worker, secs) => {
+		const clone = track.clone();
+		const readable = new MediaStreamTrackProcessor({track: clone}).readable;
+		const out = await new Promise((resolve) => { worker.onmessage = (e) => resolve(e.data);
+			worker.postMessage({readable, seconds: secs, read, area, cells: ${CELLS}}, [readable]); });
+		clone.stop(); worker.terminate();
+		return out;
+	};
+	let out = await run(workers[0], to ? 4 : seconds);
+	if (to) {
+		const before = out, at = performance.now();
+		await track.applyConstraints({width: {ideal: ${BOX_W}, max: ${BOX_W}}, height: {ideal: ${BOX_H}, max: ${BOX_H}},
+			frameRate: {ideal: to, max: to}});
+		const applied = performance.now() - at;
+		out = await run(workers[1], seconds);
+		const list = before.arrived;
+		out.change = {before: +((list.length - 1) * 1000 / (list.at(-1) - list[0])).toFixed(1),
+			applyMs: Math.round(applied), pauseMs: Math.round(out.origin + out.arrived[0]
+				- before.origin - list.at(-1)), asked: track.getSettings().frameRate};
+	}
 	out.settings = settings;
-	clone.stop(); track.stop(); el.remove();
+	track.stop(); el.remove();
 	return out;
 };</script>`;
 
@@ -291,6 +311,15 @@ const quantile = (list, q) => [...list].sort((a, b) => a - b)[Math.floor((list.l
 	const motion = await chromium.launch({headless: false, args: ['--window-position=0,0']});
 	const moving = await motion.newPage({viewport: {width: W, height: H}});
 	await moving.setContent(MOVING(TITLE));
+	// Where on the whole screen the moving picture is, in shares of it.
+	const screenArea = async (at) => {
+		const cdp = await moving.context().newCDPSession(moving);
+		const {bounds} = await cdp.send('Browser.getWindowForTarget');
+		// Its frame is the same at the left, the right and the bottom; the rest is above.
+		const edge = Math.max(0, (bounds.width - W) / 2);
+		return {bounds, screen: at, x: (bounds.left + edge) / at.w,
+			y: (bounds.top + bounds.height - edge - H) / at.h, w: W / at.w, h: H / at.h};
+	};
 	const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'hywt-rate-'));
 	const browser = launch(exe, profile), {send} = browser;
 	const report = {exe, passes: []};
@@ -327,17 +356,21 @@ const quantile = (list, q) => [...list].sort((a, b) => a - b)[Math.floor((list.l
 			for (const each of processInfo) sum[each.type] = (sum[each.type] || 0) + each.cpuTime;
 			return sum;
 		};
+		// A window is captured with its frame, whose sides are too thin to matter.
+		const area = KIND === 's' ? await screenArea(
+			await evaluate('({w: screen.width, h: screen.height})')) : {x: 0, y: 0, w: 1, h: 1};
+		if (KIND === 's') console.log(`AREA ${JSON.stringify(area)}`);
 		for (const name of PASSES) {
 			const row = {name};
 			report.passes.push(row);
 			try {
-				const [, what, rate, read] = /^([wst])(\d+)(r?)$/.exec(name) || [null, '', '0', ''];
+				const [, what, rate, then, read] = /^([wst])(\d+)(?:to(\d+))?(r?)$/.exec(name) || [null, '', '0', '', ''];
 				const from = await cpu(), at = Date.now(), drawn = await moving.evaluate(() => window.__drawn);
 				const gpus = [];
 				const reading = setInterval(() => gpuNow().then((each) => each && gpus.push(each)), 1000);
 				let out = null;
 				if (name === 'idle') await sleep(SECONDS * 1000);
-				else out = await evaluate(`pass('${what}', ${rate}, ${SECONDS}, ${!!read})`);
+				else out = await evaluate(`pass('${what}', ${rate}, ${SECONDS}, ${!!read}, ${JSON.stringify(area)}, ${then || 0})`);
 				clearInterval(reading);
 				const wall = (Date.now() - at) / 1000, to = await cpu();
 				row.source = +((await moving.evaluate(() => window.__drawn) - drawn) / wall).toFixed(1);
@@ -351,15 +384,34 @@ const quantile = (list, q) => [...list].sort((a, b) => a - b)[Math.floor((list.l
 					const span = out.arrived.at(-1) - out.arrived[0];
 					row.fps = +((times.length - 1) * 1000 / span).toFixed(1);
 					row.size = out.size;
+					if (out.change) row.change = out.change;
 					row.format = out.format;
 					row.surface = out.settings.displaySurface;
 					row.asked = out.settings.frameRate;
 					row.gapMs = {p10: quantile(gaps, 0.1), p50: quantile(gaps, 0.5), p90: quantile(gaps, 0.9)};
 					for (const key of Object.keys(row.gapMs)) row.gapMs[key] = +row.gapMs[key].toFixed(2);
 					row.gapCounts = counted(gaps.map((each) => Math.round(each)));
+					if (THIN) {
+						// The share's own pacing (paced in encoder.worker.js), on the same times.
+						const gap = 1000 / THIN, kept = [];
+						let next = -Infinity;
+						times.forEach((at, i) => {
+							if (at < next - 2 * gap) next = -Infinity;
+							if (at < next - gap / 4) return;
+							next = (at - next > gap ? at : next) + gap;
+							kept.push(i);
+						});
+						const left = kept.slice(1).map((each, i) => times[each] - times[kept[i]]);
+						row.thin = {fps: +((kept.length - 1) * 1000 / span).toFixed(1),
+							gaps: counted(left.map((each) => Math.round(each)))};
+						if (out.numbers.length) row.thin.steps = counted(kept.slice(1).map((each, i) =>
+							(out.numbers[each] - out.numbers[kept[i]] + 65536) % 65536)
+							.map((each) => each > 20 ? 'more' : each));
+					}
 					if (out.numbers.length) {
 						const steps = out.numbers.slice(1).map((each, i) => (each - out.numbers[i] + 65536) % 65536);
 						row.steps = counted(steps.map((each) => each > 12 ? 'more' : each));
+						row.stepMean = +(steps.reduce((a, b) => a + b, 0) / steps.length).toFixed(2);
 						row.different = +(steps.filter((each) => each > 0).length * 1000 / span).toFixed(1);
 					}
 				}
