@@ -372,12 +372,12 @@ browser has not yet said that it stopped.
   and which `layerBits` counts. A window the person resizes during a share is kept for the next
   plan, as before; it does not move the world layer by itself.
 - **Capture rate.** A capture is asked for the rate that is sent, and on Windows it can give less
-  (Chrome and Edge 159 on a 143 Hz screen, 2026-12-22): a 60 came at 48 to 57, since Windows hands
-  over a new picture at most every 1/60 s unless the browser asks it for more; and with the browser
-  minimised and its "is sharing your screen" bar hidden, a 60 came at 32 and a 30 at 21, probably
-  because Windows 11 then slows the timer Chromium captures by. Asking for twice the rate gained
-  nothing in sight and brought 48 out of sight. That was built and taken out again the same day
-  (Sloan): this is the browser's to fix, so do not ask a capture for more than it sends.
+  (Chrome and Edge 159 on a 143 Hz screen, 2026-12-22): a 60 came at 46 to 57 whether the browser
+  was in sight, covered, or minimised, since Windows hands over a new picture at most every 1/60 s
+  unless the browser asks it for more (Chromium issue 565075148). Asking for twice the rate gained
+  nothing. For part of that afternoon a minimised browser's 60 came at 32 and its 30 at 21; the same
+  states gave 46 to 57 that evening, so the cause is not known. A fallback for it was built and taken
+  out again the same day (Sloan): do not ask a capture for more than it sends.
 - **The sound clock** (`audio.js`, `audible` in `state.js`). Every share is stamped on the
   page's one `AudioContext` and every watch is played on it, so a picture and its sound stay
   together; that only works while the clock runs in real time, which a browser does not
