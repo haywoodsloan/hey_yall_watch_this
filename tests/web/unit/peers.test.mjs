@@ -388,6 +388,36 @@ test('a connection through a TURN relay is told from a direct one by its chosen 
 	assert.equal(peers.relayed(2), null, 'unknown until a connection is looked at');
 });
 
+test('what the connections put on the wire is their transports\' count, looked at each second', async () => {
+	const {peers} = await page(1);
+	const stats = (...reports) => new Map(reports.map((report, at) => [`${at}`, report]));
+	const pair = (bytesSent) => ({type: 'candidate-pair', bytesSent});
+	assert.equal(peers.sentIn(stats({type: 'transport', bytesSent: 900}, pair(500), pair(400),
+		{type: 'data-channel', bytesSent: 7000})), 900);
+	assert.equal(peers.sentIn(stats({type: 'transport'}, pair(500), pair(400))), 900,
+		'a browser whose transport says nothing');
+	assert.equal(peers.sentIn(stats({type: 'data-channel', bytesSent: 7000})), null);
+
+	const one = await page(2);
+	await page(3);
+	const wide = async (after, sent) => {
+		clock += after;
+		for (const [connection, bytes] of sent) {
+			connection.getStats = async () => stats({type: 'transport', bytesSent: bytes});
+		}
+		one.peers.tick();
+		await settle();
+		return one.peers.wireRate(clock);
+	};
+	one.peers.open(3, 'a');
+	await deliver();
+	const [first] = FakeConnection.made;
+	assert.equal(await wide(1000, [[first, 1000]]), null, 'one look is no rate');
+	assert.equal(await wide(1000, [[first, 126000]]), 1000000);
+	assert.equal(await wide(500, [[first, 900000]]), 1000000, 'not looked at again so soon');
+	assert.equal(await wide(500, [[first, 251000]]), 1000000);
+	assert.equal(one.peers.wireRate(clock + peers.WIRE_FRESH_MS), null, 'an old look says nothing');
+});
 
 test('a page reaches someone directly once any connection it looked at is not relayed', async () => {
 	const {peers} = await page(1);

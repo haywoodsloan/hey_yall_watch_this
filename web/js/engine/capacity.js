@@ -2,10 +2,10 @@
 // Ported from Untitled Friends Game (scripts/media/web_media_capacity.gd).
 
 import {
-	DIRECT_MOVE, FAN_OUT, LEAVE, LEAVE_MS, MAX_DEPTH, MOVABLE, MOVE_GAP_MS, SETTLE_MS, TAKES,
-	TREE_MS, WORLD_BITS, branchNeeds, control, deliver, dropPeer, layerBits, pendingAt,
-	queuedBelow, sendsEach, serving, sharerFanOut, subtree,
+	DIRECT_MOVE, FAN_OUT, MAX_DEPTH, MOVABLE, MOVE_GAP_MS, SETTLE_MS, TAKES, TREE_MS, WORLD_BITS,
+	branchNeeds, layerBits, letGo, pendingAt, queuedBelow, sendsEach, serving, sharerFanOut, subtree,
 } from './direct.js';
+import {wireRate} from './peers.js';
 import {links} from './state.js';
 
 // A measured upload (`meter`) carries at most SAFE of itself (`holds`); an unmeasured peer is
@@ -20,20 +20,24 @@ export const rated = (upload) => (upload ? Math.min(upload, NOMINAL) : NOMINAL);
 // one stream): `upload` in bits a second, 0 until measured; `held`, the most the page was
 // seen to send. A measure nothing has confirmed for `calm` ms lifts (`lift`); `failedAt`, when
 // a limited window last came while it lifted (`shed`). `runAt` and `seenAt`: when the run of
-// limited windows the page weighs began, and when the last came (`short`).
+// limited windows the page weighs began, and when the last came (`short`). `solidAt`: when the
+// part of that run without a break began; `shortAt`, when the shortage began that a measure made
+// early was taken from (`fresh`).
 export const page = {upload: 0, held: 0, limitedAt: -Infinity, fadedAt: -Infinity, liftedAt: 0,
 	lifting: false, calm: 0, shedAt: -Infinity, failedAt: -Infinity, runAt: -Infinity,
-	seenAt: -Infinity};
+	seenAt: -Infinity, solidAt: -Infinity, shortAt: -Infinity};
 // A limited window fades what was held before by FADE, so an uplink that got worse is believed
 // within seconds. A link's need, as the page's other links see it, is its highest rate
 // lately, fading OUT_FADE a window; a viewer let go takes its copy out of that at once
 // (`eased`). A measure lifts LIFT a second once CALM_MS have gone by without a limited window,
 // up to one copy more than the page was seen to send (`ceiling`) and never past TOP (the
 // highest bucket), so an uplink that was weak only for a while gets its viewers back one at a
-// time, each proving the next; one limited again after lifting waits twice as long the next
-// time, up to MAX_CALM_MS, so an uplink that really is weak is seldom tried.
+// time, each proving the next; one limited again after lifting waits CALM_TIMES as long the next
+// time, up to MAX_CALM_MS: one that failed the first try is most likely that small for good, and
+// each try is a viewer's picture (Dec 22: doubling tried a small uplink four times in ten
+// minutes, this tries it twice).
 export const FADE = 0.9, OUT_FADE = 0.9, LIFT = 0.03, TOP = 64000000;
-export const CALM_MS = 30000, MAX_CALM_MS = 480000;
+export const CALM_MS = 30000, CALM_TIMES = 4, MAX_CALM_MS = 480000;
 page.calm = CALM_MS;
 // A limited window counts only once the shortage has lasted: limited windows that keep coming,
 // none more than APART_MS after the last, for CONFIRM_MS since the first. One hiccup of the
@@ -42,18 +46,49 @@ page.calm = CALM_MS;
 // a measure moved one viewer under another for good (Dec 21). A measure that lifts is tried at
 // once: a limited window then says the copy tried was one too many.
 export const CONFIRM_MS = 10000, APART_MS = 15000;
+// But one that begins within NEW_MS of a viewer the page took on, as at the start of a share, is
+// that viewer's copy being too much (`fresh`): it counts after QUICK_MS of limited windows
+// without a break (BREAK_MS), and what the page sends has been over since it began (`overFrom`).
+// The page must still send at least STEADY of the most it was seen to: an uplink that is full
+// keeps carrying what it can, and one that stalls carries next to nothing. The measure is then
+// what the page sends now, not that most, which was the burst that filled the queue.
+export const NEW_MS = 5000, QUICK_MS = 3000, BREAK_MS = 2500, STEADY = 0.25;
 // Starts the page's measure over, as a new page would.
 export const forget = () => Object.assign(page, {upload: 0, held: 0, limitedAt: -Infinity,
 	fadedAt: -Infinity, liftedAt: 0, lifting: false, calm: CALM_MS, shedAt: -Infinity,
-	failedAt: -Infinity, runAt: -Infinity, seenAt: -Infinity});
-// Whether a limited window at `now` is one of a shortage that has lasted CONFIRM_MS.
-const short = (now) => {
-	if (now - page.seenAt > APART_MS) page.runAt = now;
-	page.seenAt = now;
-	return page.lifting || now - page.runAt >= CONFIRM_MS;
+	failedAt: -Infinity, runAt: -Infinity, seenAt: -Infinity, solidAt: -Infinity,
+	shortAt: -Infinity});
+// When the page last took on a viewer of a picture, on any of its links.
+const newest = () => {
+	let at = -Infinity;
+	for (const link of links.values()) {
+		if (!link.peers || link.voice) continue;
+		for (const peer of link.peers.values()) at = Math.max(at, peer.since);
+	}
+	return at;
 };
-// What the page's links drained in their last windows, together.
-const sending = () => {
+// Whether the run of limited windows without a break up to `now`, with `total` sent lately, is a
+// new viewer's copy being more than the uplink carries.
+const fresh = (now, total) => now - page.solidAt >= QUICK_MS
+	&& page.solidAt - newest() <= NEW_MS && total >= STEADY * page.held;
+// Whether a limited window at `now`, which sent `total`, is one of a shortage that has lasted
+// CONFIRM_MS, or is a new viewer's (`fresh`).
+const short = (now, total) => {
+	if (now - page.seenAt > APART_MS) page.runAt = now;
+	if (now - page.seenAt > BREAK_MS) page.solidAt = now;
+	page.seenAt = now;
+	if (page.lifting || now - page.runAt >= CONFIRM_MS) return true;
+	if (!fresh(now, total)) return false;
+	if (!page.upload) Object.assign(page, {held: total, shortAt: page.solidAt});
+	return true;
+};
+// Since when a link found over what the page's upload holds at `now` has been.
+const overFrom = (now) => (now - page.shortAt < OVER_MS + QUICK_MS ? page.shortAt : now);
+// What the page sent in the last window: what its connections put on the wire (peers.js's
+// `wireRate`), or what its links' channels drained together where the browser does not say.
+const sending = (now) => {
+	const wired = wireRate(now);
+	if (wired !== null) return wired;
 	let sum = 0;
 	for (const link of links.values()) if (link.peers) sum += link.outBits || 0;
 	return sum;
@@ -140,15 +175,15 @@ export const meter = (link) => {
 	if (!(link.easedAt > last.at)) link.out = Math.max(rate, (link.out || 0) * OUT_FADE);
 	lift(now);
 	if (!open.length) return;
-	const total = sending();
-	if (limited(link, open, last.at) && short(now)) {
+	const total = sending(now);
+	if (limited(link, open, last.at) && short(now, total)) {
 		if (now - page.fadedAt >= TREE_MS) {
 			page.held *= FADE;
 			page.fadedAt = now;
 		}
 		page.held = Math.max(page.held, total);
 		if (page.lifting) {
-			page.calm = Math.min(page.calm * 2, MAX_CALM_MS);
+			page.calm = Math.min(page.calm * CALM_TIMES, MAX_CALM_MS);
 			page.failedAt = now;
 		}
 		page.lifting = false;
@@ -186,6 +221,9 @@ export const sureFor = (link) => {
 };
 // Whether a measured upload carries `bits` a second within SAFE; an unmeasured one (0) does.
 export const holds = (upload, bits) => !upload || bits <= SAFE * upload;
+// Whether `link` sends `count` viewers their copies on a guess: its uplink fell short, and only
+// what a lift has added since holds that many.
+export const guessing = (link, count) => !holds(sureFor(link), count * sendsEach(link));
 // The report's upload bucket: 0 unmeasured, else k (1 to 7) for 2^(k-1) Mbit/s, rounded down;
 // `uploadOf` reads an entry's back in bits a second.
 export const bucket = (upload) => (upload
@@ -239,7 +277,7 @@ export const loads = ({link, nodes, bits, sharer, now, parents}) => {
 // OVER_MS.
 export const overloaded = (link, sharer, now) => {
 	if (holds(uploadFor(link), sharer)) link.overSince = 0;
-	else link.overSince = link.overSince || now;
+	else link.overSince = link.overSince || overFrom(now);
 	return !!link.overSince && now - link.overSince >= OVER_MS;
 };
 // An overload move, once the sharer is `overloaded`, even while a choice settles, or a surplus
@@ -372,7 +410,7 @@ export const shed = (link) => {
 		link.shedSince = 0;
 		return;
 	}
-	link.shedSince = link.shedSince || now;
+	link.shedSince = link.shedSince || overFrom(now);
 	if (now - page.shedAt < OVER_MS) return;
 	const tried = now - page.failedAt < OVER_MS
 		? open.filter((one) => now - one.since < TRIAL_MS) : [];
@@ -382,7 +420,6 @@ export const shed = (link) => {
 		? tried.reduce((one, other) => (other.since > one.since ? other : one))
 		: open.reduce((one, other) => (size(other) < size(one)
 			|| (size(other) === size(one) && other.since > one.since) ? other : one));
-	deliver(link, peer, control(LEAVE, 0));
-	dropPeer(link, peer.id, LEAVE_MS);
+	letGo(link, peer);
 	link.shedSince = page.shedAt = now;
 };

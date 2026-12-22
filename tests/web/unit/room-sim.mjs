@@ -43,7 +43,7 @@ const peers = await import('../../../web/js/engine/peers.js');
 
 const {
 	BALANCE, BUSY, DIRECT_MOVE, ELSE, FAN_OUT, MOVABLE, MOVES, OWN_FULL, SAID, STEPPED, TAKES, TOLD,
-	TURNED, WEAK,
+	GUESS, TURNED, WEAK,
 } = direct;
 const {AV1, H264, HEVC, STRONG_CODECS, codecBit, naturalRung, pickTarget} = codecs;
 const {SPARE_MS} = await import('../../../web/js/engine/cover.js');
@@ -211,7 +211,8 @@ const late = (viewer) => (viewer.weakUntil || 0) > sim.clock;
 // Whether it watches through its return's probe still (`returns`).
 const probing = (viewer) => (viewer.probeUntil || 0) > sim.clock;
 const closed = (viewer) => viewer.leaf || viewer.noRoom || late(viewer) || probing(viewer);
-// A viewer's report entries, its own first: `fineUp` is its measured upload's fine byte.
+// A viewer's report entries, its own first: `fineUp` is its measured upload's fine byte, and
+// `guess`, that it offers to take a viewer only on what a lift added to that.
 const entries = (room, viewer, parent) => {
 	const below = kids(room, viewer.id);
 	const flags = (below.length < FAN_OUT && !closed(viewer) ? TAKES : 0)
@@ -219,7 +220,8 @@ const entries = (room, viewer, parent) => {
 	const caps = offers(room, viewer) ? viewer.caps : null, enc = caps ? caps.enc : {};
 	const more = viewer.old ? (wantsPlain(viewer) && parent ? TOLD : 0)
 		: SAID | (viewer.makes ? BUSY : 0) | (viewer.stepped ? STEPPED : 0)
-			| (viewer.elsewhere ? ELSE : 0) | (viewer.viaTurn ? TURNED : 0);
+			| (viewer.elsewhere ? ELSE : 0) | (viewer.viaTurn ? TURNED : 0)
+			| (flags & TAKES && viewer.guess ? GUESS : 0);
 	const own = [viewer.id, parent, below.length, flags, more,
 		viewer.old ? 0 : viewer.takes | (caps ? caps.dec << 2 : 0), enc[H264] || 0, enc[HEVC] || 0,
 		enc[AV1] || 0, viewer.fineUp || 0];
@@ -248,9 +250,8 @@ export const ask = (room, viewer, waited = 0, avoid = -1, back = false) => {
 		room.back.delete(viewer.id);
 	};
 	if (direct.refusing(share, viewer.id)) return toRelay();
-	const invited = !!share.invited && share.invited.delete(viewer.id)
-		&& share.peers.size < direct.maxDirect(share);
-	const way = invited ? 'direct' : route(share, viewer.id, waited, back, false);
+	const way = direct.expected(share, viewer.id) ? 'direct'
+		: route(share, viewer.id, waited, back, false);
 	if (way === 'wait') {
 		if (back) room.back.add(viewer.id);
 		return room.waiting.set(viewer.id, waited);

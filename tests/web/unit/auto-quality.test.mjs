@@ -138,6 +138,56 @@ test('choosing another quality starts over from that choice', () => {
 	assert.equal(auto.tick(LOOK_SECONDS, 4, null), 4);
 });
 
+test('a rung a measured upload cannot carry is dropped at the first strained look, straight to one that fits', () => {
+	const drop = (room, strong = false, choice = 2) => {
+		const auto = new AutoQuality(), feed = share(), lowered = [];
+		auto.onLowered = (rung, cause) => lowered.push([rung, cause]);
+		run(auto, feed, choice, SETTLE_SECONDS, 60, 0);
+		Object.assign(feed.stats.quality, {room, strong});
+		const rung = run(auto, feed, choice, 1, 40, 20);
+		assert.deepEqual(lowered, rung === choice ? [] : [[rung, 'connection']]);
+		return rung;
+	};
+	assert.equal(drop(3600000), 3, '1080p30 at 3.5 Mbit/s');
+	assert.equal(drop(3300000), 4, '720p60 at 3.2');
+	assert.equal(drop(2000000), 5, '720p30 at 1.9');
+	assert.equal(drop(500000), 5, 'never past the 720p30 the small picture is sent in anyway');
+	assert.equal(drop(6500000), 2, 'a rung that fits takes three looks');
+	assert.equal(drop(0), 2, 'as does one while nothing is measured');
+	assert.equal(drop(3300000, true), 2, 'an AV1 plan takes half the bits');
+	assert.equal(drop(2000000, true), 3);
+	assert.equal(drop(2000000, false, 1), 5, 'a 30 frames a second choice skips the 60 rungs');
+});
+
+test('the measure drops the rung as soon as it comes, once a look was strained', () => {
+	const auto = new AutoQuality(), feed = share();
+	run(auto, feed, 2, SETTLE_SECONDS, 60, 0);
+	assert.equal(run(auto, feed, 2, 1, 40, 20), 2);
+	feed.stats.quality.room = 2000000;
+	assert.equal(auto.tick(0.1, 2, feed.stats), 5, 'without waiting for the next look');
+	// Pictures the computer was too slow for say nothing of the upload.
+	const slow = new AutoQuality(), other = share();
+	run(slow, other, 2, SETTLE_SECONDS, 60, 0);
+	other.stats.quality.room = 2000000;
+	assert.equal(run(slow, other, 2, STRAIN_LOOKS - 1, 40, 20, 20), 2);
+	assert.equal(run(slow, other, 2, 1, 40, 20, 20), 3);
+});
+
+test('no climb goes to a rung the measured upload cannot carry', () => {
+	const auto = new AutoQuality(), feed = share();
+	run(auto, feed, 2, SETTLE_SECONDS, 60, 0);
+	feed.stats.quality.room = 2000000;
+	assert.equal(run(auto, feed, 2, 1, 40, 20), 5);
+	assert.equal(run(auto, feed, 2, 600, 60, 0), 5);
+	// The measure lifts: the calm it waited for has long passed, and the rung that fits is next.
+	feed.stats.quality.room = 3300000;
+	assert.equal(run(auto, feed, 2, 1, 60, 0), 4);
+	assert.equal(run(auto, feed, 2, 600, 60, 0), 4);
+	feed.stats.quality.room = 6100000;
+	assert.equal(run(auto, feed, 2, 600, 60, 0), 2);
+	assert.equal(auto.cap, -1);
+});
+
 test('a drop says whether the computer or the connection could not keep up', () => {
 	const lowered = (slowEach) => {
 		const auto = new AutoQuality(), feed = share(), causes = [];

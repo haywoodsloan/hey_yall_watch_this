@@ -9,14 +9,17 @@ let clock = 1000;
 performance.now = () => clock;
 
 const {
-	APART_MS, CALM_MS, CONFIRM_MS, FADE, MAX_CALM_MS, NOMINAL, OVER_MS, SAFE, TOP, TRIAL_MS, fine,
-	forget, holds, meter, page, rated, shed, sureFor, uploadFor, uploadOf,
+	APART_MS, CALM_MS, CALM_TIMES, CONFIRM_MS, FADE, MAX_CALM_MS, NEW_MS, NOMINAL, OVER_MS,
+	QUICK_MS, SAFE, TOP, TRIAL_MS, fine, forget, holds, meter, overloaded, page, rated, shed, sureFor, uploadFor,
+	uploadOf,
 } = await import('../../../web/js/engine/capacity.js');
 const {
-	LEAVE, SAID, TAKES, TREE_MS, WORLD_BITS, accepting, demote, dropPeer, treeBytes,
+	BALANCE, GUESS, LEAVE, SAID, TAKES, TREE_MS, TRIAL, WORLD_BITS, accepting, admit, demote,
+	dropPeer, layerState, readTree, treeBytes,
 } = await import('../../../web/js/engine/direct.js');
-const {forwarders} = await import('../../../web/js/engine/joins.js');
-const {links} = await import('../../../web/js/engine/state.js');
+const {forwarders, route} = await import('../../../web/js/engine/joins.js');
+const {sawWire} = await import('../../../web/js/engine/peers.js');
+const {CONVERTS, links} = await import('../../../web/js/engine/state.js');
 
 const MBIT = 1000000;
 let ids = 100;
@@ -27,7 +30,7 @@ const link = (role, viewers, more = {}) => {
 		reached: true, heardAt: clock, caps: 12, ...more};
 	for (let i = 0; i < viewers; i++) {
 		const id = ids++;
-		made.peers.set(id, {id, open: true, behindAt: -Infinity, since: clock, sent: [],
+		made.peers.set(id, {id, open: true, behindAt: -Infinity, since: clock - NEW_MS - TREE_MS, sent: [],
 			dc: {bufferedAmount: 0, readyState: 'open', send(bytes) { this.sent.push(bytes); },
 				sent: [], close() {}}});
 	}
@@ -50,9 +53,15 @@ const lasting = (...windows) => {
 	for (let at = 0; at < CONFIRM_MS; at += TREE_MS) second(...windows);
 };
 
+// `made`'s viewers were all taken just now.
+const joined = (made) => {
+	for (const peer of made.peers.values()) peer.since = clock;
+};
+
 afterEach(() => {
 	links.clear();
 	forget();
+	sawWire(0, -Infinity);
 });
 
 test('everything a page sends is measured as one upload', () => {
@@ -139,6 +148,83 @@ test('a hiccup is not a measure, however often it comes, but a shortage that las
 	assert.equal(page.upload, 1.5 * MBIT * FADE);
 });
 
+test('a shortage that comes with a new viewer is that copy being too much, and counts soon', () => {
+	const share = link('share', 2);
+	second([share, 0]);
+	joined(share);
+	// Two copies of 6 Mbit/s asked of an uplink that carries 3.
+	const began = clock + TREE_MS;
+	for (let at = 0; at < QUICK_MS; at += TREE_MS) {
+		second([share, 3 * MBIT, true]);
+		assert.equal(page.upload, 0, 'not on its first seconds');
+	}
+	second([share, 3 * MBIT, true]);
+	assert.equal(page.upload, 3 * MBIT);
+	// What the page sends has been over since the shortage began, not since it was measured.
+	assert.equal(overloaded(share, 6 * MBIT, clock), false);
+	assert.equal(overloaded(share, 6 * MBIT, began + OVER_MS - 1), false);
+	assert.equal(overloaded(share, 6 * MBIT, began + OVER_MS), true);
+});
+
+test('a forwarder lets a viewer it cannot carry go as soon', () => {
+	const pass = link('watch', 1, {inBits: 3 * MBIT});
+	second([pass, 0]);
+	joined(pass);
+	const began = clock + TREE_MS, [peer] = pass.peers.values();
+	for (let at = 0; at <= QUICK_MS; at += TREE_MS) second([pass, 2.5 * MBIT, true]);
+	shed(pass);
+	assert.equal(pass.peers.size, 1);
+	clock = began + OVER_MS;
+	shed(pass);
+	assert.equal(pass.peers.size, 0);
+	assert.deepEqual(peer.dc.sent.map((bytes) => bytes[1]), [LEAVE]);
+});
+
+test('a stall, a broken run, or a shortage long after anyone came still has to last', () => {
+	const share = link('share', 2);
+	const start = () => {
+		forget();
+		second([share, 0]);
+		joined(share);
+		second([share, 1.5 * MBIT]);
+	};
+	// The uplink carries next to nothing for a while.
+	start();
+	for (let i = 0; i < 6; i++) second([share, 0.2 * MBIT, true]);
+	assert.equal(page.upload, 0, 'a stall');
+	// The viewers catch up in between.
+	start();
+	for (let i = 0; i < 2; i++) {
+		for (let j = 0; j < 2; j++) second([share, 1.5 * MBIT, true]);
+		for (let j = 0; j < 2; j++) second([share, 1.5 * MBIT]);
+	}
+	second([share, 1.5 * MBIT, true]);
+	assert.equal(page.upload, 0, 'a broken run');
+	// Nobody new for a while.
+	start();
+	for (let at = 0; at < NEW_MS; at += TREE_MS) second([share, 1.5 * MBIT]);
+	for (let at = 0; at <= QUICK_MS; at += TREE_MS) second([share, 1.5 * MBIT, true]);
+	assert.equal(page.upload, 0, 'no new copy to blame');
+});
+
+test('a page never measures more than its connections put on the wire', () => {
+	const share = link('share', 2);
+	second([share, 0]);
+	const wired = (bits, behind) => {
+		sawWire(3 * MBIT, clock + TREE_MS);
+		second([share, bits, behind]);
+	};
+	// The channels gave up what waited too long, so they seem to drain twice the uplink.
+	for (let at = 0; at <= CONFIRM_MS; at += TREE_MS) wired(6 * MBIT, true);
+	assert.equal(page.upload, 3 * MBIT);
+	wired(6 * MBIT);
+	assert.equal(page.upload, 3 * MBIT, 'nor does a window that kept up raise it past that');
+	// A browser that says nothing of it: what the channels drained, as before.
+	clock += 5000;
+	second([share, 30 * MBIT]);
+	assert.equal(page.upload, 5 * MBIT);
+});
+
 test('a measure nothing confirms lifts, and waits longer once it proved right', () => {
 	const share = link('share', 2);
 	second([share, 0]);
@@ -157,8 +243,8 @@ test('a measure nothing confirms lifts, and waits longer once it proved right', 
 	// Tried again and found wanting: back to what it carries, and twice the wait.
 	second([share, 4 * MBIT, true]);
 	assert.equal(page.upload, 4 * MBIT);
-	assert.equal(page.calm, CALM_MS * 2);
-	for (let at = 0; at < CALM_MS * 2 - TREE_MS; at += TREE_MS) second([share, 2 * MBIT]);
+	assert.equal(page.calm, CALM_MS * CALM_TIMES);
+	for (let at = 0; at < CALM_MS * CALM_TIMES - TREE_MS; at += TREE_MS) second([share, 2 * MBIT]);
 	assert.equal(page.upload, 4 * MBIT);
 	// Left alone long enough it reaches that ceiling again and stays there.
 	for (let i = 0; i < 600; i++) second([share, 2 * MBIT]);
@@ -230,7 +316,7 @@ test('a limited window while the measure lifts sends the tried viewer away at on
 	assert.deepEqual([...pass.peers.keys()].includes(tried.id), false, 'the new copy goes');
 	assert.equal(pass.peers.size, 1, 'and only it');
 	assert.deepEqual(tried.dc.sent.map((bytes) => bytes[1]), [LEAVE]);
-	assert.equal(page.calm, CALM_MS * 2, 'and the calm still doubles');
+	assert.equal(page.calm, CALM_MS * CALM_TIMES, 'and the calm still grows');
 });
 
 test('one taken before the trial waits OVER_MS, as does one on a page that was not lifting', () => {
@@ -327,6 +413,51 @@ test('a lift stops one copy past what the uplink has proven, and never lowers a 
 	page.upload = 20 * MBIT;
 	second([pass, 3 * MBIT]);
 	assert.equal(page.upload, 20 * MBIT);
+});
+
+test('a forwarder says when it takes a viewer on a guess, to the sharer and to that viewer', () => {
+	const pass = link('watch', 1, {outbox: [], refused: new Map(), layers: [layerState(), layerState()],
+		upstream: 0, tree: true, caps: BALANCE | CONVERTS, inBits: 3 * MBIT});
+	const [peer] = pass.peers.values();
+	const says = () => {
+		const [own] = readTree({id: 5, caps: BALANCE | CONVERTS}, treeBytes(pass));
+		return [!!(own[3] & TAKES), !!(own[4] & GUESS)];
+	};
+	const told = () => {
+		const sent = [];
+		admit(pass, Object.assign(peer, {dc: {...peer.dc, send: (bytes) => sent.push(bytes)}}));
+		return !!(sent[0][4] & TRIAL);
+	};
+	assert.deepEqual(says(), [true, false], 'nothing measured');
+	assert.equal(told(), false);
+	Object.assign(page, {upload: 3 * MBIT, held: 3 * MBIT, limitedAt: clock});
+	assert.deepEqual(says(), [false, false], 'it carries not even the copy it sends');
+	// A lift adds room for one copy more than it was seen to send.
+	page.upload = 6 * MBIT / SAFE;
+	assert.deepEqual(says(), [true, true]);
+	assert.equal(told(), true, 'the viewer it took holds only by the lift');
+	// What it was seen to send holds both: no guess.
+	page.held = page.upload;
+	assert.deepEqual(says(), [true, false]);
+	assert.equal(told(), false);
+});
+
+test('a forwarder that only guesses it has room is named after every other', () => {
+	const share = link('share', 0, {named: new Map(), namings: 0});
+	const add = (id, more, up) => share.peers.set(id, {id, open: true, behindAt: -Infinity,
+		since: clock, want: 0, tree: [[id, 0, 0, TAKES, SAID | more, 0, 0, 0, 0, fine(up)]],
+		dc: {bufferedAmount: 0, readyState: 'open', send() {}, close() {}}});
+	add(11, GUESS, 9 * MBIT);
+	add(12, 0, 5 * MBIT);
+	assert.deepEqual(forwarders(share, 999, false), [12, 11]);
+	assert.deepEqual(forwarders(share, 999, true, GUESS), [11], 'only those that guess');
+	add(13, 0, 0);
+	add(14, 0, 0);
+	// The sharer serves one more than SHARER_FAN_OUT. A viewer coming back from the relay waits
+	// for a place while the surplus may still move to one, and tries a guess at once.
+	assert.deepEqual(route(share, 999, 0, true, false), [11]);
+	share.peers.get(11).tree[0][4] = SAID;
+	assert.equal(route(share, 999, 0, true, false), 'wait');
 });
 
 test('what is sure leaves out the lift, and is 0 unmeasured', () => {

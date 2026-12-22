@@ -11,10 +11,12 @@ performance.now = () => clock;
 const direct = await import('../../../web/js/engine/direct.js');
 const {forwarders} = await import('../../../web/js/engine/joins.js');
 const {forget} = await import('../../../web/js/engine/capacity.js');
+const {riseState} = await import('../../../web/js/engine/rise.js');
+const {SYNC_WINDOW} = await import('../../../web/js/engine/sync.js');
 const {WEAK_NEED_MS} = await import('../../../web/js/engine/timing.js');
 const {links} = await import('../../../web/js/engine/state.js');
 const {
-	BALANCE, DIRECT_MOVE, DROP, MOVABLE, MOVES, REFUSE_MS, SETTLE_MS, TAKES, TREE_ENTRY, WEAK,
+	BALANCE, DIRECT_MOVE, DROP, MAX_DIRECT, MOVABLE, MOVES, MOVE_GAP_MS, REFUSE_MS, SETTLE_MS, TAKES, TREE_ENTRY, WEAK,
 	WEAK_MS, WORLD_BITS,
 } = direct;
 
@@ -133,6 +135,41 @@ test('a viewer the stream reaches late says so, and takes nobody', () => {
 	// One bad second is not lateness.
 	state.steer.worst = [2, 0.1, 0.1, 0.1, 0.1, 0.1, null, null];
 	assert.equal(direct.accepting(pass), true);
+});
+
+test('a viewer late only from the sharer\'s queue takes viewers, also just after it drained', () => {
+	const late = {steer: {worst: [0.5, 0.5, 0.5, 0.5, null, null, null, null]},
+		time: {at: performance.timeOrigin + clock}};
+	const pass = link('watch', {timing: late, rise: {...riseState(), queued: true, at: clock}});
+	assert.equal(direct.accepting(pass), true, 'the stream queues on its way');
+	// The queue is gone, and its seconds are still in the lag.
+	pass.rise.queued = false;
+	clock += SYNC_WINDOW * 1000 - 1;
+	late.time.at = performance.timeOrigin + clock;
+	pass.heardAt = clock;
+	assert.equal(direct.accepting(pass), true, 'it queued a moment ago');
+	clock += 1;
+	assert.equal(direct.accepting(pass), false, 'late for a cause of its own');
+	// A forwarded watch's lateness is never the sharer's queue.
+	const below = link('watch', {timing: late, forwarded: true, heardAt: clock,
+		rise: {...riseState(), at: clock}});
+	assert.equal(direct.accepting(below), false);
+});
+
+test('a viewer a move sent away that comes straight back has its place', () => {
+	const share = link('share');
+	assert.equal(direct.expected(share, 7), false, 'nobody it knows');
+	share.cameFrom = new Map([[7, {from: 0, above: 0, at: clock}], [8, {from: 9, above: 0, at: clock}]]);
+	assert.equal(direct.expected(share, 7), true);
+	assert.equal(direct.expected(share, 8), false, 'one that was under someone else');
+	clock += MOVE_GAP_MS;
+	assert.equal(direct.expected(share, 7), false, 'long after its move');
+	// One a planned move sent here is taken once, and nobody past MAX_DIRECT.
+	share.invited = new Map([[8, clock + 1000], [9, clock + 1000]]);
+	assert.equal(direct.expected(share, 8), true);
+	assert.equal(direct.expected(share, 8), false);
+	for (let id = 20; share.peers.size < MAX_DIRECT; id++) viewer(share, id);
+	assert.equal(direct.expected(share, 9), false);
 });
 
 test('nobody new is sent to a weak viewer, or to anyone watching through one', () => {

@@ -13,6 +13,8 @@ export const supported = !!subtle && [
 	'AudioWorkletNode', 'MessageChannel',
 ].every((name) => typeof globalThis[name] === 'function');
 export const WIRE = 2, ACCEPTED = 0, CONFIG = 1, VIDEO = 2, AUDIO = 3, LAYER = 5;
+// Whether a message is a word between two pages, `[WIRE, kind, 0, value]`: no part of a stream.
+export const isWord = (bytes) => bytes.length === 4 && bytes[0] === WIRE && bytes[2] === 0;
 // STRONG marks a full layer's configuration whose video not every browser decodes (AV1 or
 // HEVC), and DROPPABLE every message of a full-layer picture no other refers to; neither is in a body's
 // additional data, which is the KEY and FULL bits alone (`AAD_BITS`).

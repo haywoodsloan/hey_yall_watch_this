@@ -22,6 +22,12 @@ import {engine} from './engine/index.js';
 
 export const DWELL_MS = 10000, STAY_MS = 60000, MAX_DWELL_MS = 60000;
 export const REFUSED_MS = 60000;
+// How long a probe shows the stream before it becomes the watch where its source, a viewer whose
+// uplink fell short before, takes it only to try whether that carries a copy more now (the
+// engine's `trial`): a try that fails ends within that, and the relay's picture stayed up. A
+// probe from any other source is swapped in at once, as two copies of a stream may be more than
+// this viewer's own connection carries.
+export const PROVE_MS = 5000;
 // How long the sharer may hold a probe's ask, unanswered, until a slot frees (the sharer's
 // page forgets it after its RETURN_MS, 35 s).
 export const HOLD_MS = 30000;
@@ -41,6 +47,8 @@ export class Return {
 		// Whether the probe's source answered it, and since when it waits on its step.
 		this.answered = false;
 		this.since = 0;
+		// Since when it has shown the stream, on trial without it queueing (`tend`).
+		this.shownAt = 0;
 		this.keysFor = '';
 		// The forwarders the sharer named for the probe, still to try.
 		this.via = [];
@@ -142,19 +150,27 @@ export class Return {
 		this.forwarded = forwarded;
 		this.answered = forwarded;
 		this.since = now;
+		this.shownAt = 0;
 		this.keysFor = '';
 		this.stats = null;
 		return true;
 	}
 
-	// Swaps in a probe that shows the stream. One that failed, lost its source or waited too
-	// long (HOLD_MS unanswered by the sharer; once answered the direct timeout, or the forward
-	// timeout through a forwarder) tries the next forwarder named for it, else the next probe
-	// waits longer.
+	// Swaps in a probe that shows the stream, and on trial has for PROVE_MS without its stream
+	// queueing: a source whose uplink is a copy short sends the first pictures too, each later
+	// than the last. One that failed, lost its source or waited too long (HOLD_MS unanswered by
+	// the sharer; once answered the direct timeout, or the forward timeout through a forwarder)
+	// tries the next forwarder named for it, else the next probe waits longer.
 	tend(now) {
 		const stats = this.stats;
 		const open = !!stats && ['connecting', 'live'].includes(stats.state);
-		if (open && stats.state === 'live' && this.shows()) return this.watcher.promote(now);
+		const queued = !!stats && stats.trial && stats.queued;
+		if (queued) this.shownAt = 0;
+		if (open && stats.state === 'live' && stats.orphan === '' && this.shows() && !queued) {
+			this.shownAt = this.shownAt || now;
+			if (stats.trial && now - this.shownAt < PROVE_MS) return;
+			return this.watcher.promote(now);
+		}
 		const limit = this.forwarded ? this.limits.forward
 			: this.answered ? this.limits.direct : HOLD_MS;
 		if (stats === null || (open && stats.orphan === '' && now - this.since <= limit)) return;

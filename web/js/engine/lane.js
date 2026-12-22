@@ -25,7 +25,7 @@
 // closes.
 
 import {open} from './peers.js';
-import {AUDIO, END, START, WIRE} from './state.js';
+import {AUDIO, END, START, WIRE, isWord} from './state.js';
 
 export const LABEL = ':sound';
 export const SOUNDS = 16;
@@ -150,11 +150,12 @@ export const laneTick = (link, apart, now, deliver) => {
 };
 // A message on the lane: each sound in it not already had, oldest first. A gap in the numbers
 // that neither copy filled is sound lost, which `deliver` hears of with the next. A sound older
-// than one already had came too late, and is let go as a lost one.
+// than one already had came too late, and is let go as a lost one. A word of the source's own
+// (`isWord`) goes to `deliver` as it is.
 export const laneIn = (link, bytes, now, deliver) => {
 	if (dropped() && Math.random() < dropped()) return;
 	const entries = unpack(bytes);
-	if (!entries) return;
+	if (!entries) return isWord(bytes) ? deliver(link, bytes, now, 0) : undefined;
 	link.bytes = (link.bytes || 0) + bytes.length;
 	const stats = laneStats(link), newest = entries[entries.length - 1][0];
 	for (const [number, sound] of entries) {

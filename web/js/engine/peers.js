@@ -86,6 +86,58 @@ const look = (pair) => {
 		if (relayed !== null && pairs.get(pair.id) === pair) seen.set(pair.id, relayed);
 	}, () => { /* closing */ });
 };
+// The bytes a connection put on the wire since it was made, from its statistics, headers and
+// resends included: its transport's count, or its routes' together from a browser that gives
+// its transport none. Null while nothing says.
+export const sentIn = (stats) => {
+	let whole = null, routes = null;
+	stats.forEach((report) => {
+		if (!Number.isFinite(report.bytesSent)) return;
+		if (report.type === 'transport') whole = (whole || 0) + report.bytesSent;
+		else if (report.type === 'candidate-pair') routes = (routes || 0) + report.bytesSent;
+	});
+	return whole === null ? routes : whole;
+};
+// What this page's connections put on the wire a second, together, asked of the browser every
+// WIRE_MS: `rate` (bits a second, over the last WIRE_SPAN_MS), as found at `at`. A channel's own
+// count says when a message left its queue, which is also so of one its connection gave up
+// (pictures.js) and of one that waits in the connection for its turn, so on an uplink with more
+// to carry than it can the channels seemed to drain a third to one and a half times what it
+// carried, a different share each second (Dec 22): only this says what went out.
+export const WIRE_MS = 1000, WIRE_SPAN_MS = 3000, WIRE_FRESH_MS = 2500;
+const wire = {rate: 0, at: -Infinity, askedAt: -Infinity, asking: false};
+// The bits a second a connection sent, from its counts of the last WIRE_SPAN_MS (`pair.sent`):
+// null with nothing to go by, one never asked before among them.
+const sentBy = async (pair) => {
+	try {
+		const bytes = sentIn(await pair.pc.getStats()), at = performance.now();
+		if (bytes === null) return null;
+		const sent = [...(pair.sent || []), {bytes, at}];
+		while (sent.length > 2 && at - sent[0].at > WIRE_SPAN_MS + WIRE_MS / 2) sent.shift();
+		pair.sent = sent;
+		return at > sent[0].at ? Math.max(0, bytes - sent[0].bytes) * 8000 / (at - sent[0].at) : null;
+	} catch (e) {
+		return null;
+	}
+};
+const weigh = (now) => {
+	if (wire.asking || now - wire.askedAt < WIRE_MS) return;
+	wire.askedAt = now;
+	const asked = [...pairs.values()].filter((pair) => pair.state === 'open' && pair.channels.size);
+	if (!asked.length) return;
+	wire.asking = true;
+	Promise.all(asked.map(sentBy)).then((rates) => {
+		wire.asking = false;
+		if (rates.includes(null)) return;
+		wire.rate = rates.reduce((sum, rate) => sum + rate, 0);
+		wire.at = performance.now();
+	});
+};
+// That rate where it was found within WIRE_FRESH_MS of `now`, else null: a browser that says
+// nothing of it, or a connection made since.
+export const wireRate = (now) => (now - wire.at < WIRE_FRESH_MS ? wire.rate : null);
+// For tests: what the browser would have said at `at`.
+export const sawWire = (rate, at) => Object.assign(wire, {rate, at});
 // Whether what reaches member `id` goes through a relay: true or false as last seen, null
 // while unknown.
 export const relayed = (id) => (seen.has(id) ? seen.get(id) : null);
@@ -306,6 +358,7 @@ export const inbound = (from, kind, body) => {
 // IDLE_MS.
 export const tick = () => {
 	const now = performance.now();
+	weigh(now);
 	for (const pair of [...pairs.values()]) {
 		if (pair.state !== 'open' && now - pair.since > CONNECT_MS) close(pair, true);
 		else if (pair.lostAt && now - pair.lostAt > LOST_MS) close(pair, false);
@@ -328,6 +381,7 @@ export const reset = () => {
 	for (const pair of [...pairs.values()]) close(pair, false, true);
 	blocked.clear();
 	seen.clear();
+	wire.at = -Infinity;
 };
 // What the page holds now, for the tests: each connection's member, state and channels.
 export const held = () => [...pairs.values()].map((pair) => ({id: pair.id, state: pair.state,

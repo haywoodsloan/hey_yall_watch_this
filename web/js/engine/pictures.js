@@ -29,7 +29,7 @@
 // channel, as does a lane that closes, from the next keyframe.
 
 import {open} from './peers.js';
-import {CONFIG, KEY, START, VIDEO, WIRE} from './state.js';
+import {CONFIG, KEY, START, VIDEO, WIRE, isWord} from './state.js';
 
 export const LABEL = ':pictures';
 export const PICS = 18, PICTURES = 1, LIFE_MS = 1500;
@@ -145,11 +145,11 @@ export const picsTick = (link, offered, now, deliver) => {
 };
 // A message on the lane: taken at once when it is the next in turn, else held until the ones
 // before it come (`picsFlush`). Its number counts from 0, so a first message numbered past that
-// came after some.
+// came after some. A word of the source's own (`isWord`) is out of turn: `deliver` has it now.
 export const picsIn = (link, bytes, now, deliver) => {
 	if (dropped() && Math.random() < dropped()) return;
 	const entry = unwrap(bytes);
-	if (!entry) return;
+	if (!entry) return isWord(bytes) ? deliver(link, bytes, now, 0, -1) : undefined;
 	const [number, message] = entry, held = link.picsHeld || (link.picsHeld = new Map());
 	if (number <= link.picsSeq || held.has(number)) return;
 	if (number === link.picsSeq + 1 && !held.size) return take(link, number, message, now, deliver);

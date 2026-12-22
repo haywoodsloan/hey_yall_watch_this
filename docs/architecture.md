@@ -347,7 +347,12 @@ browser has not yet said that it stopped.
   alone, scaling and pacing what is captured, and leaves the capture where the sharer put
   it. The sharer is told which it was: the computer, when more than half the pictures lost
   over the looks that led to the step were ones the encoder's queue had no room for
-  (`quality.slow`), else the connection. It steps no lower than a full layer that repeats the
+  (`quality.slow`), else the connection. A step takes three strained looks of a second and goes
+  one rung down, unless the sharer's upload is measured
+  ([One upload per person](#the-engine-webjsengine)) and one viewer's copy of the rung is more
+  than it carries (`room` in `quality.js`, `within`): then one strained look is enough, it goes
+  straight to the first rung that fits, and no climb goes to one that does not until the measure
+  lifts. It steps no lower than a full layer that repeats the
   world layer, or one no larger than 1280x720 at 30 frames a second (`atFloor`): at a 1080p
   choice it stops at 720p30, since 540p60 below it would be a second encode again, and at a
   540p60 choice it may go on to 540p30. A step goes to the next rung no faster than the choice
@@ -567,8 +572,9 @@ browser has not yet said that it stopped.
   ended on the relay about 6 s behind with about 7 pictures and 21 to 25 sounds a second;
   after, both stay direct, one moves under the other within seconds, about 18 pictures and 48
   sounds a second, about 1 s behind. At 5 Mbit/s: 14 pictures a second 3 s behind on the relay
-  before, 27 a second half a second behind after. The first seconds of a share on such a link are
-  still rough (a few pictures a second until the step down and the move), as before.
+  before, 27 a second half a second behind after. (That kit limited the sharer's own computer,
+  which holds its programs back; a home router drops what does not fit instead. The numbers
+  below are from a kit with the limit on a router of its own.)
 - **One upload per person** (`capacity.js`). Everything a page sends leaves by one uplink:
   its own screen and voice, and each stream it passes on. So the upload is measured once,
   for the page, as what all its links sent together in a second when the viewers of one of
@@ -577,7 +583,20 @@ browser has not yet said that it stopped.
   seconds, with no gap of more than fifteen (`short`, `CONFIRM_MS`, `APART_MS`): one hiccup of
   the uplink is not its measure, and what a still desktop's sharer was seen to send is far less
   than its uplink carries, so such a measure had moved one viewer under another for good
-  (Dec 21). Each stream is then allowed what the page's other streams
+  (Dec 21). The exception is a shortage that begins within five seconds of a viewer the page
+  took on (`fresh`, `NEW_MS`), as at the start of a share: that viewer's copy is one too many,
+  and it counts after three seconds without a break (`QUICK_MS`, `BREAK_MS`), and what the page
+  sends has been over since it began (`overFrom`), so the cure comes about six seconds into a
+  share. A stall, which sends next to nothing (`STEADY`), is no such shortage. What the page
+  sends is what its connections put on the wire over the last three seconds, from the browser's
+  own statistics (`wireRate` in `peers.js`), voices and resends included: what the channels
+  drain swings from a third of what the uplink carries to one and a half times that. A browser
+  that gives no such count is measured by its channels, as before. Measured on a 3 Mbit/s
+  upload with two friends (Dec 22): a 720p screen smooth from 7 to 9 seconds into the
+  share, where it took 18 to 20; a 1080p one from about 7, one step down, where it took 20 and
+  three steps; at 5 Mbit/s a 1080p one from 9 to 13 instead of 17. The first five or six seconds are
+  still rough: the opening pictures overfill the uplink before anything can be known of it.
+  Each stream is then allowed what the page's other streams
   do not need, the page's own shares first: a forwarder tells each sharer only what it has
   left for that stream, takes no viewer it cannot carry, and when the page is over lets go
   of one passed-on viewer at a time, never one of its own. A measured uplink is only ever
@@ -591,7 +610,8 @@ browser has not yet said that it stopped.
   that viewer's bytes is not taken as the stream's need. A measure fades when the uplink
   proves worse, and one that nothing has confirmed for 30 seconds lifts again, so a
   connection that was bad for a while gets its viewers back; found wanting again, it waits
-  twice as long before the next try, up to eight minutes. A lift goes no higher than the most
+  four times as long before the next try (`CALM_TIMES`), up to eight minutes: half a minute,
+  two minutes, then eight. A lift goes no higher than the most
   the page was seen to send and one more copy of the largest stream it sends a viewer, so the
   uplink takes one viewer more than it has carried, and only once that viewer has gone out
   without a shortage does the ceiling rise by the next. A viewer that copy proves one too many
@@ -600,7 +620,22 @@ browser has not yet said that it stopped.
   (`TRIAL_MS`) without waiting the usual five seconds (`OVER_MS`), since every viewer of the
   page is late while it stays, and the page still lets go of one viewer at a time. `sureFor`
   is a stream's allowance without what a lift added, for a decision that must not rest on a
-  guess. A measure is only
+  guess. A forwarder that would take a viewer only on what a lift added (`guessing`) says so in
+  its report (`GUESS`, 128 in the last flags byte, which is now full): it is named after every
+  forwarder that knows it can, and no move but an overload, a rescue, or a cover move puts a
+  viewer under it, since each such move risked a picture that was fine on a bet already lost
+  once (rooms of five and six friends on 3 and 4 Mbit/s uploads traded viewers some 45 times in
+  ten simulated minutes). A viewer on the relay is who tries it, out of sight
+  ([Back from the relay](#the-engine-webjsengine)): the forwarder tells it so when it takes it
+  (`TRIAL`, 2 in ACCEPTED's second capabilities byte), and a try that holds ends the guess. A
+  viewer let go is told on its sound and picture lanes too (`letGo`), since the stream's channel
+  holds seconds of stream at such a time and closing it drops what has not left: viewers sat up
+  to 14 seconds on a source that had let them go. A viewer that a
+  planned move sent off the sharer less than `MOVE_GAP_MS` ago and that comes straight back is
+  taken by the sharer again, up to its fourth seat, even where its measure says no (`expected`
+  in `direct.js`), and a source whose stream queued within the last eight seconds is not late for it
+  (`late`): one friend in eight had been left on the relay by a move that did not take. A measure
+  is only
   ever made of a shortage, and an uplink that never fell short has shown nothing less, so
   where an upload ranks or weighs one forwarder against another it counts for no more than
   10 Mbit/s, what an unmeasured one counts as (`rated`): a measured uplink never ranks above
@@ -720,9 +755,12 @@ browser has not yet said that it stopped.
   good. A viewer on it tries the direct route again after ten seconds, then twice as long
   after each try that fails, but never more than a minute apart, for as long as the share
   lasts. A try costs a handful of small signals. The try is a second, muted watch beside the
-  relay's, and takes over at the first picture it plays: the page plays its pictures each
-  display frame like the watch's own, on no canvas (`Watcher.show`), or it would never be
-  seen to show one.
+  relay's, and takes over at the first picture it plays, or, from a source that takes it on a
+  guess (`trial`, above), once it has played for five seconds without its stream queueing
+  (`PROVE_MS`): a try that fails is then never seen, as the relay's picture stays up. Other tries
+  take over at once, since two copies of the stream may be more than the viewer's own connection
+  carries. The page plays its pictures each display frame like the watch's own, on no canvas
+  (`Watcher.show`), or it would never be seen to show one.
 - **Live first.** Sloan's rule: a viewer that falls behind jumps to what is live, and
   nothing it missed is replayed. A source stops sending pictures to a viewer that is behind
   until its channel holds under an eighth of that mark, then starts again at a keyframe, which
@@ -2308,6 +2346,11 @@ project, so not linked here). None of the game's UI came across.
   when the page is shown, and given back on leaving, with the clock stopped until the next
   room. Whether a system then really stays awake, and sleeps again afterwards, is only ever
   seen on a real computer.
+  `capacity.test.mjs` also plays the [early measure](#the-engine-webjsengine) of a new viewer's
+  copy, `leave.test.mjs` a forwarder letting a viewer go past what waits on its channel, and
+  `return.test.mjs` a way back from the relay tried out of sight. What a narrow home upload does
+  to the first seconds of a share, and to friends passing it on, is only played by the queue kit
+  in the project's files (`delay/`), which needs root.
   `interrupts.test.mjs` plays [cuts and breaks](#the-engine-webjsengine) at the source and
   the watch: a cut's burst of reports, keyframe asks and pings let go (a malformed report
   or a flood still not), a viewer behind through a cut kept until `SLOW_MS` after its route
@@ -2370,8 +2413,9 @@ project, so not linked here). None of the game's UI came across.
   through another viewer, a viewer on the relay coming back to the direct route at its first
   try, a viewer whose page never says its hello still being let in (`opening.test.cjs`, with
   its own server: `room.test.cjs` makes all the rooms one visitor's allowance covers in the
-  time it takes and loads pages near its request allowance, so a new scene goes in another
-  file), silence
+  time it takes and loads pages near its request allowance, about 80 requests each, so a new
+  scene goes in another file, and who a stream comes from as people come and go has been in
+  `passing.test.cjs` since Dec 22), silence
   costing next to nothing, passwords
   (typed and generated, in fields a browser does not offer to save), sound on and off,
   volume, a microphone's icons filling with how loud it is for its owner and a listener,
@@ -2406,11 +2450,12 @@ project, so not linked here). None of the game's UI came across.
   a later joiner seeing nothing earlier, a rename changing every earlier name line on both
   pages, a reload and a return showing the kept messages, the line for the absence, and
   nothing said while away, someone who leaves and returns under another name keeping their
-  messages, what one person set for another (a microphone's volume, a screen muted and
-  hidden) holding through that other's return under another name and into a new room while
-  someone else gets the defaults, a room with a password (and a page never handed its keys
-  reading nothing), a dropped connection getting what was said while it was down exactly
-  once, and an ended room's kept messages going when its link is opened again.
+  messages, a room with a password (and a page never handed its keys reading nothing), a
+  dropped connection getting what was said while it was down exactly once, and an ended
+  room's kept messages going when its link is opened again.
+  `chat-choices.test.cjs` (its own server, since Dec 22) covers what one person set for
+  another (a microphone's volume, a screen muted and hidden) holding through that other's
+  return under another name and into a new room while someone else gets the defaults.
   `chat-text.test.cjs`, with its own server too, covers what is written and how it shows: a
   link being a link and markup being text, Shift+Enter and Enter and the box growing to five
   lines, the unread bubble, the title of a hidden tab and the previews, the "New messages"

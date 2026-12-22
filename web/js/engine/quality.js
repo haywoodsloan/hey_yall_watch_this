@@ -2,13 +2,19 @@
 // another rung is share.js's `requalify`, beside the capture it holds.
 // Ported from Untitled Friends Game (scripts/media/web_media_quality.gd).
 
-import {fanout, queuedBelow, serving} from './direct.js';
+import {SAFE, uploadFor} from './capacity.js';
+import {SOUND_BITS, fanout, queuedBelow, serving} from './direct.js';
 import {FULL, START, VIDEO, WIRE} from './state.js';
 import {lowered, smallHeight} from './watch.js';
 
 // The ladder (ladder.js) as the worker reads it, or null for a share without a full layer.
 export const readLadder = (ladder) =>
 	(ladder && Array.isArray(ladder.rungs) && ladder.rungs.length ? ladder : null);
+// What the page's measured upload carries of a stream's pictures beside its sound, for one viewer.
+const roomFor = (link) => {
+	const upload = uploadFor(link);
+	return upload ? Math.max(1, Math.round(SAFE * upload - SOUND_BITS)) : 0;
+};
 // A share's full layer as its worker last reported it (rung -1 without one) or a watch's shown
 // layer's frame rate (half while it skips droppable pictures), then the full-layer pictures a
 // share lost (auto-quality.js's strain): its worker's and the direct viewers' (`fanned`). Also
@@ -24,7 +30,8 @@ export const readLadder = (ladder) =>
 // is one another viewer converted (`converted`), and what it converts itself for its own
 // viewers (`converts`, convert.js: null while it converts nothing). A share adds whether the
 // room's converters cover everyone that does not take its codec (`absorb`, cover.js) and who
-// they cover (`covered`, ids).
+// they cover (`covered`, ids), and what the page's measured upload carries of the full layer
+// for one viewer (`room`, bits a second; 0 while it is unmeasured).
 export const qualityStatus = (link) => {
 	const sharing = link.role === 'share', plan = sharing ? link.plan : null;
 	const lost = sharing ? (link.fullLost || 0) + (link.directLost || 0) : 0;
@@ -34,7 +41,7 @@ export const qualityStatus = (link) => {
 			alias: !!plan.alias, lost, codec: plan.codec || '', strong: !!plan.strong,
 			hint: plan.hint || '', slow, broken, plain: !!plan.plain,
 			instead: plan.plain ? plan.instead || 'av01' : '', layers: plan.layers || 1,
-			absorb: !!link.absorb, covered: [...(link.covered || [])]};
+			absorb: !!link.absorb, covered: [...(link.covered || [])], room: roomFor(link)};
 	}
 	const status = {rung: -1, width: 0, height: 0, rate: 0, alias: false, lost, codec: '',
 		strong: false, hint: '', slow, broken, plain: false, instead: '', layers: 1};

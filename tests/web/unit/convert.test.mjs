@@ -82,7 +82,7 @@ const {steerState} = await import('../../../web/js/engine/sync.js');
 const {lagging, wallNow} = await import('../../../web/js/engine/timing.js');
 
 const {
-	BALANCE, BUSY, ELSE, MOVABLE, MOVES, SAID, STEPPED, TAKES, TOLD, TREE, TREE_ENTRY,
+	BALANCE, BUSY, ELSE, GUESS, MOVABLE, MOVES, SAID, STEPPED, TAKES, TOLD, TREE, TREE_ENTRY,
 	TREE_WIDE, WIDE_ENTRY,
 } = direct;
 const {CONVERTED, HOLD_MS} = convert;
@@ -331,15 +331,16 @@ test('a watch\'s own entry says ELSE when its page converts another stream first
 	const [own, kid] = read();
 	assert.equal(own[4], SAID | ELSE, 'kept as read');
 	assert.equal(kid[4], SAID, 'only its own entry');
-	// A bit nobody knows yet is lost on the way, written or read.
-	said.tree[0][4] = SAID | 128;
+	// What a page says of a guess goes along (`GUESS`), and a bit nobody knows yet, as the byte
+	// beside it still has, is lost on the way, written or read.
+	said.tree[0][4] = SAID | GUESS;
+	said.tree[0][5] = 128;
 	const bytes = direct.treeBytes(link);
-	assert.equal(bytes[4 + WIDE_ENTRY + 10], SAID, 'not passed on');
-	bytes[4 + WIDE_ENTRY + 10] |= 128;
-	bytes[4 + 10] |= 128;
-	const [mine, theirs] = direct.readTree(source, bytes);
-	assert.equal(mine[4], SAID | ELSE);
-	assert.equal(theirs[4], SAID, 'not read');
+	assert.equal(bytes[4 + WIDE_ENTRY + 10], SAID | GUESS);
+	assert.equal(bytes[4 + WIDE_ENTRY + 11], 0, 'not passed on');
+	bytes[4 + WIDE_ENTRY + 11] |= 128;
+	const theirs = direct.readTree(source, bytes)[1];
+	assert.deepEqual(theirs.slice(4, 6), [SAID | GUESS, 0], 'not read');
 	other.conv = null;
 });
 

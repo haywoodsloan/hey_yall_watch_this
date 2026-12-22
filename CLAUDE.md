@@ -176,6 +176,20 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   relay for it (`short` in `fanout`) nor counts as a weak branch (`survey`); the relay would
   carry the same bytes over the same upload. `__hywtMediaRise` adds to a watch's delay for the
   tests (`delay.test.cjs`, `rise.test.mjs`).
+- **Upload measure.** What a page sends is read off the wire (`wireRate` in `peers.js`), never
+  off what its channels drain, which swings from a third to one and a half times of it on a full
+  uplink; the channels are only the stand-in for a browser without the count. A shortage right
+  after a viewer came counts within seconds (`fresh` in `capacity.js`), any other only once it
+  lasted `CONFIRM_MS`: a still desktop's hiccup must stay no measure. A measured sharer drops
+  straight to a rung that fits (`within` in `auto-quality.js`). A forwarder that takes a viewer
+  only on what a lift added says `GUESS`, and no calm move uses such a place; only a viewer on
+  the relay tries it, and its probe takes over after `PROVE_MS` without a queue (`TRIAL`).
+  The report's last flags byte is full with `GUESS`. Let a viewer go with `letGo`, never a bare
+  LEAVE on the stream's channel: seconds of stream wait there, and closing it drops what has not
+  left. Play a change through `capacity.test.mjs`, `return.test.mjs`, `leave.test.mjs`, the room
+  simulator, and the queue kit in the project's files (`delay/`, its `rig.sh`: the limit must sit
+  on a router of its own, since one on the sharer's own computer holds the browser back and drops
+  nothing).
 - **Call audio.** Between two current pages a voice rides the pair connection's RTP audio
   (`call.js`), not a channel: the offerer's first offer carries one sendrecv audio transceiver
   (`offerVoice` in `make`) and the answerer takes it up between applying the offer and

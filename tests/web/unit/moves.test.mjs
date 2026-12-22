@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
 
-import {GPU, converted, layout, makeRoom, picture, run, sim, trouble} from './room-sim.mjs';
+import {GPU, ask, converted, layout, makeRoom, picture, run, sim, trouble} from './room-sim.mjs';
 
 const direct = await import('../../../web/js/engine/direct.js');
 const capacity = await import('../../../web/js/engine/capacity.js');
@@ -242,4 +242,37 @@ test('rescueMove offers the sharer\'s seat past the fan-out to a covered viewer,
 	full.room.share.peers.set(-1, {id: -1, open: true});
 	const none = rescueMove({...full.given, sent: false});
 	assert.ok(!none || none.target, 'no seat past MAX_DIRECT');
+});
+
+test('a viewer in a good place is never moved under a forwarder that only guesses it has room', () => {
+	// The sharer serves four, one more than SHARER_FAN_OUT, and only A offers to take a viewer.
+	const crowd = (guess) => {
+		const room = makeRoom();
+		const {A, B, C, D} = layout(room, [['A', {}], ['B', {}], ['C', {}], ['D', {}]], {});
+		for (const viewer of [B, C, D]) viewer.noRoom = true;
+		room.share.invited = new Map([[D.id, sim.clock + 1000]]);
+		ask(room, D);
+		assert.equal(room.share.peers.size, 4);
+		A.guess = guess;
+		run(room, 20);
+		return room;
+	};
+	assert.ok(crowd(false).moves.length > 0, 'the surplus goes where there is room');
+	const guessed = crowd(true);
+	assert.deepEqual(guessed.moves, [], shown(guessed));
+	assert.equal(guessed.share.peers.size, 4);
+});
+
+test('a sharer past its upload moves a viewer even to a forwarder that guesses', () => {
+	const room = makeRoom({strong: false});
+	const {A} = layout(room, [['A', {}], ['B', {}]], {});
+	A.guess = true;
+	room.viewers.get(A.id).fineUp = capacity.fine(20000000);
+	for (const viewer of room.viewers.values()) if (viewer !== A) viewer.noRoom = true;
+	run(room, 5);
+	assert.deepEqual(room.moves, [], shown(room));
+	Object.assign(capacity.page, {upload: 8000000, held: 8000000, limitedAt: sim.clock});
+	run(room, 10);
+	assert.equal(room.moves.length, 1, shown(room));
+	assert.deepEqual(room.moves[0].slice(0, 2), ['B', 'A'], shown(room));
 });

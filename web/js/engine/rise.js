@@ -12,11 +12,12 @@
 // a time when everything waits is. It counts once the base has MIN_S seconds behind it.
 // `queued` turns on at QUEUED_MS and off under CLEAR_MS, so a queue near the line does not
 // flicker. A queue that lasts past BASE_S becomes the base, so one standing for good (sent
-// exactly what the link carries) stops counting: by then whatever acts on it has acted.
+// exactly what the link carries) stops counting: by then whatever acts on it has acted. `at` is
+// when it last counted.
 export const BASE_S = 30, MIN_S = 2, RECENT_MS = 500, QUEUED_MS = 150, CLEAR_MS = 75;
 
 export const riseState = () => ({seconds: [], second: null, recent: [], queue: 0,
-	queued: false});
+	queued: false, at: -Infinity});
 // Counts a message that arrived at `at` (ms, this page's clock) with `delay` (ms).
 export const riseHeard = (state, at, delay) => {
 	if (!Number.isFinite(at) || !Number.isFinite(delay)) return;
@@ -41,5 +42,6 @@ export const riseOf = (state, now) => {
 	const least = Math.min(...state.recent.map(([, delay]) => delay));
 	state.queue = Math.max(0, Math.round(least - base));
 	state.queued = state.queued ? state.queue >= CLEAR_MS : state.queue >= QUEUED_MS;
+	if (state.queued) state.at = now;
 	return {queue: state.queue, queued: state.queued};
 };

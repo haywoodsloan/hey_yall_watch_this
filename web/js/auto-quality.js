@@ -15,13 +15,19 @@
 // back; a drop before a climb has stayed calm that long doubles the wait, up to
 // CALM_MOST_SECONDS. A look with fewer pictures (a still screen, nobody watching large) says
 // nothing, and a full layer already at its floor never drops.
+// Once the sharer's upload is measured, `quality.room` says what it carries of this layer for
+// one viewer, in bits a second. Then a rung that asks more is not tried rung by rung: one look
+// strained by the connection is enough, and drops straight to the first rung that fits
+// (`within`), and no climb goes to a rung that does not until the measure lifts. The number of
+// viewers is left out of it: moving one under another is the cheaper cure for more than one
+// (capacity.js), and where nobody can be moved the strained looks still count.
 // A step goes to the next rung down no faster than the choice (`lower`), and a climb back to the
 // next one up (`higher`): a 30 frames a second choice steps 1440p30, 1080p30, 720p30, never to
 // a 60 rung, which plans more bits than the rung above it (1080p60 6 Mbit/s to 1440p30's 5.5)
 // and, with the screen still captured at 30, keyframes half as often.
 // Ported from Untitled Friends Game (scripts/media/media_auto_quality.gd).
 
-import {LAST, RUNGS, WORLD_TOP} from './engine/ladder.js';
+import {LAST, RUNGS, STRONG_SHARE, WORLD_TOP} from './engine/ladder.js';
 
 export const LOOK_SECONDS = 1, MIN_PICTURES = 10, LOST_SHARE = 0.1, STRAIN_LOOKS = 3;
 export const SETTLE_SECONDS = 2, CALM_SECONDS = 10, CALM_MOST_SECONDS = 80;
@@ -52,6 +58,16 @@ export const higher = (cap, choice) => {
 	for (let at = cap - 1; at > choice; at--) if (steps(at, choice)) return at;
 	return -1;
 };
+
+// Whether one viewer's copy of `rung` is within what the upload carries (`quality.room`, 0 while
+// unmeasured), in the kind of plan the share sends now.
+export const within = (rung, stats) => {
+	const {room, strong} = stats.quality;
+	return !room || RUNGS[rung].bitrate * (strong ? STRONG_SHARE : 1) <= room;
+};
+// Whether no rung below `rung` is worth stepping to, whatever is shared (`atFloor`).
+const lowest = (rung) => rung >= LAST || (RUNGS[rung].framerate <= RUNGS[WORLD_TOP].framerate
+	&& RUNGS[rung].width <= RUNGS[WORLD_TOP].width);
 
 export class AutoQuality {
 	constructor() {
@@ -89,9 +105,20 @@ export class AutoQuality {
 			this.startLook(stats);
 			return rung;
 		}
+		if (this.streak && this.over(rung, stats)) return this.step(rung, stats);
 		this.look += delta;
 		if (this.look < LOOK_SECONDS) return rung;
 		return this.judge(rung, stats);
+	}
+
+	// What the pictures lost over the strained looks in a row say was too slow for them.
+	get cause() {
+		return this.strained.slow * 2 > this.strained.lost ? 'computer' : 'connection';
+	}
+
+	// Whether those looks, strained by the connection, came at a rung the upload cannot carry.
+	over(rung, stats) {
+		return this.cause === 'connection' && !within(rung, stats);
 	}
 
 	// Ends a look at `rung`: STRAIN_LOOKS strained looks in a row drop a rung, and a calm wait
@@ -111,10 +138,8 @@ export class AutoQuality {
 			this.streak++;
 			this.strained.lost += lost;
 			this.strained.slow += Math.min(slow, lost);
-			if (this.streak < STRAIN_LOOKS) return rung;
-			const cause = this.strained.slow * 2 > this.strained.lost ? 'computer' : 'connection';
-			this.calmed();
-			return this.drop(rung, stats, cause);
+			return this.streak < STRAIN_LOOKS && !this.over(rung, stats) ? rung
+				: this.step(rung, stats);
 		}
 		this.calmed();
 		this.quiet += looked;
@@ -123,9 +148,11 @@ export class AutoQuality {
 			this.climbed = false;
 			return rung;
 		}
+		const next = higher(this.cap, this.choice);
+		if (!within(next < 0 ? this.choice : next, stats)) return rung;
 		this.quiet = 0;
 		this.climbed = true;
-		this.cap = higher(this.cap, this.choice);
+		this.cap = next;
 		this.settle = SETTLE_SECONDS;
 		return Math.max(this.choice, this.cap);
 	}
@@ -136,12 +163,23 @@ export class AutoQuality {
 		this.strained = {lost: 0, slow: 0};
 	}
 
+	// Drops from `rung` for the strained looks in a row, and starts the next look afresh.
+	step(rung, stats) {
+		const cause = this.cause;
+		this.calmed();
+		this.startLook(stats);
+		return this.drop(rung, stats, cause);
+	}
+
 	drop(rung, stats, cause) {
 		if (this.climbed) {
 			this.climbed = false;
 			this.calm = Math.min(this.calm * 2, CALM_MOST_SECONDS);
 		}
-		const next = lower(rung, this.choice);
+		let next = lower(rung, this.choice);
+		while (cause === 'connection' && !lowest(next) && !within(next, stats)) {
+			next = lower(next, this.choice);
+		}
 		if (next === rung || atFloor(rung, stats)) return rung;
 		this.cap = next;
 		this.settle = SETTLE_SECONDS;

@@ -13,8 +13,8 @@ import {page as uplink} from './capacity.js';
 import {SAY, callKeys, heardFrom} from './call.js';
 import {AV1, HEVC} from './codecs.js';
 import {
-	attach, attachPictures, attachSound, balance, becomeLeaf, closeDirect, direct, inbound, namedBelow,
-	queuedBelow, reattach, report, serving, signals, takenBelow, upkeep, wantsFull, watchDirect,
+	TRIAL, attach, attachPictures, attachSound, balance, becomeLeaf, closeDirect, direct, inbound,
+	namedBelow, queuedBelow, reattach, report, serving, signals, takenBelow, upkeep, wantsFull, watchDirect,
 } from './direct.js';
 import {LABEL, laneStats, lanesOf} from './lane.js';
 import {LABEL as PICTURES_LABEL, picsStats} from './pictures.js';
@@ -154,6 +154,8 @@ const stats = (link) => {
 		fullFrames: link.fullFrames,
 		unopened: link.unopened,
 		orphan: link.orphan || '',
+		// Whether a watch's source took it on a guess of what its uplink carries (direct.js).
+		trial: !sharing && !!((link.caps2 || 0) & TRIAL),
 		answered: !!link.answered,
 		lost: !!link.lost,
 		dialing: !!link.dialing,

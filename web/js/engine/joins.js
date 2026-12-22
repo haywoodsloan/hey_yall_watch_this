@@ -5,8 +5,8 @@ import {entryUpload, holds, rated, sharerBits, uploadFor} from './capacity.js';
 import {STRONG_CODECS} from './codecs.js';
 import {coverJoin, model, shareOf, spares, strongPlan} from './cover.js';
 import {
-	CONNECT_MS, FAN_OUT, MAX_DEPTH, MAX_VIA, OWN_FULL, REJOIN_MS, SIGNALS, SLOW_MS, STAY_MS, TAKES,
-	WAIT_MS, WEAK, claim, layerBits, maxDirect, pendingAt, serving, sharerFanOut, survey, weak,
+	CONNECT_MS, FAN_OUT, GUESS, MAX_DEPTH, MAX_VIA, OWN_FULL, REJOIN_MS, SIGNALS, SLOW_MS, STAY_MS,
+	TAKES, WAIT_MS, WEAK, claim, layerBits, maxDirect, pendingAt, serving, sharerFanOut, survey, weak,
 } from './direct.js';
 import {swaps} from './seats.js';
 
@@ -36,7 +36,8 @@ export const joinTakes = (link, from) => {
 // counting those named in the last PENDING_MS) and the longest since named, so later viewers go
 // round-robin. A branch carries the layer its direct viewer gets; a viewer counts as in-world
 // unless a report says it, or one it serves, watches full screen. A forwarder that is full, or
-// not reported yet, is a last resort. A weak viewer's subtree is passed over (one the sharer's
+// not reported yet, is a last resort, and one that takes a viewer on a guess (GUESS) comes
+// after every one that knows it can. A weak viewer's subtree is passed over (one the sharer's
 // own channel to fell behind lately, or whose report sets WEAK), as is the asking viewer's
 // own. Without reports (a room
 // without `media_tree`) every direct viewer is a forwarder with none of its own.
@@ -53,7 +54,8 @@ export const joinTakes = (link, from) => {
 // that need them.
 // With `last`, the forwarders named are the costly ones instead (direct.js's `heard`: reached
 // through the TURN server, kept without TAKES), with room: `route`'s last resort before the
-// relay, ranked and claimed the same way, and never a place that covers by converting.
+// relay, ranked and claimed the same way, and never a place that covers by converting. With
+// `last` GUESS, only those that would take the viewer on a guess.
 export const forwarders = (link, from, spare, last = false) => {
 	const now = performance.now();
 	if (!link.named) {
@@ -90,13 +92,15 @@ export const forwarders = (link, from, spare, last = false) => {
 				blocked.add(id);
 				continue;
 			}
-			const open = last ? !!peer.costly && peer.costly.has(id) : !!(flags & TAKES);
+			const guess = (entry[4] || 0) & GUESS ? 1 : 0;
+			const open = last === true ? !!peer.costly && peer.costly.has(id)
+				: !!(flags & TAKES) && (!last || !!guess);
 			if (level >= MAX_DEPTH || !open) continue;
 			const named = link.named.get(id), load = children + pendingAt(link, id, now, parents);
 			const seen = view && !plain ? view.nodes.get(id) : null;
 			found.push({id, level, load, full: load >= FAN_OUT ? 1 : 0, told,
 				order: named ? named.order : 0, branch, up: entryUpload(entry),
-				away: seen && (seen.by || seen.blocked || seen.open) ? 1 : 0,
+				guess, away: seen && (seen.by || seen.blocked || seen.open) ? 1 : 0,
 				kept: seen && seen.able ? 1 : 0});
 		}
 	}
@@ -110,8 +114,8 @@ export const forwarders = (link, from, spare, last = false) => {
 	}
 	const ranked = spare || last ? found.filter((entry) => !entry.full && (!spare
 		|| (entry.told && entry.fits && entry.levels <= MAX_DEPTH))) : found;
-	ranked.sort((one, other) => one.full - other.full || one.away - other.away
-		|| one.levels - other.levels || one.other - other.other || one.kept - other.kept
+	ranked.sort((one, other) => one.full - other.full || one.guess - other.guess
+		|| one.away - other.away || one.levels - other.levels || one.other - other.other || one.kept - other.kept
 		|| one.level - other.level || one.share - other.share || one.order - other.order);
 	const rest = ranked.map((entry) => entry.id).filter((id) => id !== cover);
 	const via = (cover ? [cover, ...rest] : rest).slice(0, MAX_VIA);
@@ -155,9 +159,9 @@ export const soon = (link, from) => {
 // while one may soon take it (`soon`), nowhere yet, for up to WAIT_MS (REJOIN_MS for a viewer
 // re-attaching); then, only as a last resort, to that spare slot, else to the relay. A viewer
 // coming `back` from the relay (return.js) waits, unbounded and unanswered, for the slot below
-// SHARER_FAN_OUT or a forwarder with room once the sharer serves no surplus: never the last
-// resort. Where either would wait or go to the relay for want of a seat while every seat is
-// idle-held and nobody takes a viewer, it is taken as one more instead (seats.js's `swaps`: the
+// SHARER_FAN_OUT or a forwarder with room once the sharer serves no surplus, or a forwarder that
+// takes it on a guess even then: never the last resort. Where either would wait or go to the
+// relay for want of a seat while every seat is idle-held and nobody takes a viewer, it is taken as one more instead (seats.js's `swaps`: the
 // swap seat, which the idle seat-holders then move under). A `blind` viewer, one whose
 // connection to the sharer cannot be made, goes to forwarders alone: any of them, or coming
 // back only one with room, and it waits for that; it is never given the swap seat.
@@ -192,6 +196,11 @@ export const route = (link, from, waited, back, blind) => {
 	for (const id of link.sparing || []) if (link.peers.has(id)) sparing++;
 	if (back && link.peers.size - sparing > sharerFanOut(link)) {
 		if (swap()) return 'direct';
+		// No surplus move takes a place offered on a guess (direct.js's `balance`), so where nothing
+		// else is offered the surplus stays, and the viewer coming back tries one meanwhile: it
+		// keeps the relay's picture until the try has held (return.js).
+		const tried = forwarders(link, from, true, GUESS);
+		if (tried.length) return tried;
 		const last = costly();
 		return last.length ? last : held < SIGNALS ? 'wait' : 'relay';
 	}
