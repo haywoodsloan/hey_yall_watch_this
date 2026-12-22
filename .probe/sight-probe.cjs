@@ -14,6 +14,12 @@
 //   cover  a full-screen window over it, its "is sharing your screen" bar still showing
 //   min    minimised, the bar showing
 //   -bar   the same with the bar minimised, as its Hide does
+//   -gone  the same with the bar's window hidden outright (SW_HIDE), which no person can do: how
+//          this kit's first probes hid it
+//
+// `--low 40`: a state whose 60 came at less than that on average is entered again with Windows told
+// not to slow the browser's timers, there and back (plain, -timers, -timers, plain). `--hold min-bar
+// --hold-s 60`: one state kept that long before it is measured, for a slowdown that comes late.
 //
 // Then, asked for 60 only and in each state of --fix-in, what might bring the rate back, again
 // there and back:
@@ -53,6 +59,7 @@ const FIX_IN = arg('fix-in', 'min-bar,cover-bar').split(',').filter(Boolean);
 const FIXES = arg('fixes', 'plain,timers,sound,pip,video,floor').split(',').filter(Boolean);
 const FIX_ROUNDS = Number(arg('fix-rounds', '1'));
 const LAST = arg('last', 'min-bar-still,min-bar-floor-still').split(',').filter(Boolean);
+const LOW = Number(arg('low', '0')), HOLD = arg('hold', ''), HOLD_S = Number(arg('hold-s', '60'));
 const WAIT_IDLE = Number(arg('wait-idle', '0'));
 const W = 1920, H = 1080, KIND = 's', CELLS = 16, TITLE = 'HYWT rate', TAB = '';
 const LOG = '';
@@ -311,6 +318,7 @@ $verb, $rest = $line.Split(' ', 2); $said = 'ok'
 if ($verb -eq 'list') { $said = [HywtSight]::List([uint32]$rest) }
 elseif ($verb -eq 'find') { $said = [HywtSight]::Find($rest) }
 elseif ($verb -eq 'hide') { [HywtSight]::Show([int64]$rest, 7) }
+elseif ($verb -eq 'gone') { [HywtSight]::Show([int64]$rest, 0) }
 elseif ($verb -eq 'show') { [HywtSight]::Show([int64]$rest, 4) }
 elseif ($verb -eq 'top') { [HywtSight]::Top([int64]$rest) }
 elseif ($verb -eq 'timers') { $who, $on = $rest.Split(' '); $said = [HywtSight]::Timers([uint32]$who, $on -eq '1') }
@@ -413,7 +421,7 @@ const quantile = (list, q) => [...list].sort((a, b) => a - b)[Math.floor((list.l
 			await moving.evaluate((still) => { window.__still = still; }, flags.includes('still'));
 			if (helper) {
 				kept = await helper.ask(`timers ${browser.child.pid} ${flags.includes('timers') ? 1 : 0}`);
-				await helper.ask(`${flags.includes('bar') ? 'hide' : 'show'} ${bar.handle}`);
+				await helper.ask(`${flags.includes('gone') ? 'gone' : flags.includes('bar') ? 'hide' : 'show'} ${bar.handle}`);
 			}
 			await paint.send('Browser.setWindowBounds', {windowId: paintId,
 				bounds: {windowState: covered ? 'fullscreen' : 'normal'}});
@@ -426,8 +434,9 @@ const quantile = (list, q) => [...list].sort((a, b) => a - b)[Math.floor((list.l
 		const seen = async () => (helper ? (await listed()).map((each) =>
 			`${each.handle === bar.handle ? 'bar' : each.handle === main.handle ? 'page' : each.title || 'other'
 			} ${each.small ? 'minimised' : `${each.top}/81`}`).join(', ') || 'no window' : '-');
-		const measure = async (round, state, asks) => {
+		const measure = async (round, state, asks, hold = 0) => {
 			await enter(state);
+			if (hold) await sleep(hold * 1000);
 			const before = await seen(), flags = state.split('-');
 			const floor = flags.includes('floor'), look = flags.includes('pip') || flags.includes('video');
 			for (const ask of asks) {
@@ -459,6 +468,14 @@ const quantile = (list, q) => [...list].sort((a, b) => a - b)[Math.floor((list.l
 				await measure(round, state, thereAndBack(ASKS));
 			}
 		}
+		const mean = (state) => {
+			const list = report.passes.filter((each) => each.state === state && each.ask === 60 && each.fps);
+			return list.reduce((a, b) => a + b.fps, 0) / (list.length || 1);
+		};
+		for (const base of LOW ? STATES.filter((each) => mean(each) < LOW) : []) {
+			for (const state of thereAndBack([base, `${base}-timers`])) await measure('fix-low', state, [60]);
+		}
+		if (HOLD) await measure('fix-hold', HOLD, [60, 60], HOLD_S);
 		for (let round = 1; round <= FIX_ROUNDS; round++) {
 			for (const base of FIX_IN) {
 				for (const fix of thereAndBack(FIXES)) {
