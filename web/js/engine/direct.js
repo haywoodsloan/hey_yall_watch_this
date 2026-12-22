@@ -29,7 +29,7 @@ import {anyDirect, ensure, open, reachable, relayed, rtc, steadySince, voiceWith
 import {
 	ACCEPTED, APART, ASK_FULL, ASK_IF, ASK_PLAIN, ASK_STEPPED, ASK_TAKES, ASK_WORLD, AUDIO, CONFIG,
 	CONVERTS, FORMS, FULL, KEY, KEYS, KEY_ASK, KEY_ASK_MS, LAYER, LAYERS, START, STRONG, VIDEO, WIRE,
-	fail, links, supported,
+	fail, links, running, supported,
 } from './state.js';
 import {rescueMove} from './rescue.js';
 import {riseOf} from './rise.js';
@@ -1403,10 +1403,19 @@ export const laneArrived = (link, bytes, now, lost) => {
 };
 // The voice this watch hears now comes on call audio (1), or no longer does (0). One it cannot
 // hear there, from a call that opened nothing within CALL_WAIT_MS (`watchDirect`), goes back to
-// the stream's channel and stays there: the source hears CALL 0.
+// the stream's channel and stays there: the source hears CALL 0. A call that comes before the
+// page's sound clock runs waits for it (`callWaiting`, taken up by `watchDirect`), since nothing
+// plays without the clock on the stream either: Firefox starts it a moment after the click that
+// joined, and a join straight from a link has none before its first click. A voice already
+// talking has called by then.
 const called = (link, on) => {
+	link.callWaiting = false;
 	if (!on) return hangUp(link);
 	if (!link.voice || link.call || link.callRefused) return;
+	if (!running()) {
+		link.callWaiting = true;
+		return;
+	}
 	if (!hear(link, voiceWith(link.sharer), outlet)) refuseCall(link);
 };
 const refuseCall = (link) => {
@@ -1458,6 +1467,7 @@ export const watchDirect = (link) => {
 	}
 	laneTick(link, !!(link.caps & APART), now, laneArrived);
 	picsTick(link, !!(link.caps2 & PICTURES), now, picsArrived);
+	if (link.callWaiting && running()) called(link, 1);
 	if (callTick(link, now)) refuseCall(link);
 	convertTick(link, now);
 };

@@ -161,6 +161,8 @@ const stats = (link) => {
 		quality: qualityStatus(link),
 		sound: sharing ? null : {...laneStats(link), concealed: link.concealed || 0},
 		call: sharing ? serving(link).filter((peer) => peer.call).length : !!link.call,
+		// A voice that called before this page's sound could play, and waits for it.
+		callWaits: !!link.callWaiting,
 		lanes: lanesOf(serving(link), performance.now()),
 		// For the connection report (report.js), counted over the link's life: keyframes this
 		// watch asked its source for, coders set up again after an error, pictures not shown

@@ -144,6 +144,7 @@ const peers = await import('../../../web/js/engine/peers.js');
 const direct = await import('../../../web/js/engine/direct.js');
 const {ACCEPTED, links} = await import('../../../web/js/engine/state.js');
 const {engine} = await import('../../../web/js/engine/index.js');
+const {audioContext} = await import('../../../web/js/engine/audio.js');
 
 const WIRE = 2, AUDIO = 3, START = 2, END = 4;
 const {CALL} = call;
@@ -197,6 +198,7 @@ afterEach(() => {
 	signals.length = 0;
 	FakeConnection.made.length = 0;
 	delete globalThis.__hywtMediaNoCall;
+	audioContext().state = 'running';
 	clock = 100000;
 });
 
@@ -384,6 +386,47 @@ test('a call that opens nothing in CALL_WAIT_MS goes back to the stream, for goo
 	assert.deepEqual(source.to, []);
 	direct.arrived(link, new Uint8Array([WIRE, CALL, 0, 1]));
 	assert.equal(link.call, null, 'not tried again on this watch');
+});
+
+test('a call that comes before the sound clock runs waits for it, then is heard', async () => {
+	configure(9);
+	const pc = await answered(3);
+	const ctx = audioContext();
+	const id = engine.direct(3, false, {voice: true, stream: '3:mic'});
+	const link = links.get(id);
+	link.dc = channel();
+	link.state = 'live';
+	// A join straight from a link before its first click, or Firefox still opening the speakers.
+	ctx.state = 'suspended';
+	direct.arrived(link, new Uint8Array([WIRE, CALL, 0, 1]));
+	assert.ok(!link.call);
+	assert.equal(link.dc.sent.length, 0, 'not refused');
+	assert.equal(link.callWaiting, true);
+	clock += call.CALL_WAIT_MS * 10;
+	direct.watchDirect(link);
+	assert.ok(!link.call);
+	assert.equal(link.dc.sent.length, 0, 'still waiting');
+	ctx.state = 'running';
+	direct.watchDirect(link);
+	assert.ok(link.call, 'heard once the clock runs');
+	assert.equal(link.callWaiting, false);
+	assert.equal(link.rtp, pc.transceivers[0].receiver);
+	// Its own wait starts there: a call that then opens nothing still goes back to the stream.
+	clock += call.CALL_WAIT_MS + 1;
+	direct.watchDirect(link);
+	assert.equal(link.call, null);
+	assert.deepEqual(link.dc.sent.at(-1), [WIRE, CALL, 0, 0]);
+	// A source that ends a waiting call leaves nothing waiting.
+	const other = links.get(engine.direct(3, false, {voice: true, stream: '3:mic'}));
+	other.dc = channel();
+	other.state = 'live';
+	ctx.state = 'suspended';
+	direct.arrived(other, new Uint8Array([WIRE, CALL, 0, 1]));
+	direct.arrived(other, new Uint8Array([WIRE, CALL, 0, 0]));
+	ctx.state = 'running';
+	direct.watchDirect(other);
+	assert.ok(!other.call);
+	assert.equal(other.dc.sent.length, 0);
 });
 
 test('a listener with no call to hear on says so at once', async () => {

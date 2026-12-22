@@ -191,7 +191,10 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   hears a remote track only so) into `outlet`, never twice (`hear` hangs up an older watch of
   the same voice). A call that opens nothing within `CALL_WAIT_MS` goes back to the stream
   (`[WIRE, CALL, 0, 0]`), which a source takes only from a listener it called; anyone else saying
-  it is sent to the relay as for anything unknown. A screen's sound never goes on call audio.
+  it is sent to the relay as for anything unknown. A call that comes before the page's sound clock
+  runs waits for it (`callWaiting`) and is never turned down for it: that would put every voice
+  already talking when someone joins from a link, or in Firefox, on the stream for good. A
+  screen's sound never goes on call audio.
   `__hywtMediaNoCall` makes a page as one from before it. Play a change through
   `call.test.mjs` and `call.test.cjs`.
 - **Decoder queues.** A long `decodeQueueSize` is not a slow decoder while the page holds

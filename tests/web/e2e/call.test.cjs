@@ -53,6 +53,25 @@ const keyless = `(() => {
 	};
 })();`;
 const talker = `(${fakeMic})();`;
+// One whose sound clock runs only once the test says: a join straight from a link has none
+// before its first click, and Firefox's starts a moment after the click that joined.
+const lateClock = `(() => {
+	const Made = window.AudioContext;
+	let free = false;
+	const held = [];
+	window.AudioContext = class extends Made {
+		constructor(options) {
+			super(options);
+			held.push(this);
+			super.suspend();
+		}
+		resume() { return free ? super.resume() : Promise.resolve(); }
+	};
+	window.__hywtClockOn = () => {
+		free = true;
+		return Promise.all(held.map((one) => one.resume()));
+	};
+})();`;
 // The call as `page` hears `name`'s voice (true or false), or as it sends its own (how many
 // listeners): its engine's stats.
 const onCall = (page, name) => page.evaluate((who) => {
@@ -169,4 +188,26 @@ scene('a listener whose call opens nothing goes back to the stream by itself', a
 	await sleep(1000);
 	assert.ok(await sounds(ana.page, 'Ben') - before >= 30, 'the voice comes on the stream');
 	assert.ok(await loudness(ana.page) > 0.01, 'and is heard');
+});
+
+scene('a voice already talking is heard on the call by a page whose sound starts late', async () => {
+	const ana = await visit({init: talker});
+	const code = await create(ana.page, 'Ana');
+	await ana.page.click('#tool-noise');
+	await ana.page.click('#tool-mic');
+	const ben = await visit({hash: code, init: lateClock});
+	await join(ben.page, 'Ben');
+	// Ana's voice calls Ben's page while it cannot play anything yet.
+	await ana.page.waitForFunction(() => {
+		const share = window.__hywtTest.room().streams.shares.get('mic');
+		return share && share.stats && share.stats.call === 1;
+	});
+	// Longer than a call or a watch that plays nothing is given (CALL_WAIT_MS, START_MS).
+	await sleep(5000);
+	assert.equal(await onCall(ana.page, ''), 1, 'the call waits rather than going back to the stream');
+	await ben.page.evaluate(() => window.__hywtClockOn());
+	await watches(ben.page, 'Ana', 'mic', 'direct');
+	assert.equal(await onCall(ben.page, 'Ana'), true, 'heard on call audio once the clock runs');
+	assert.equal(await onCall(ana.page, ''), 1);
+	assert.ok(await loudness(ben.page) > 0.01, 'and heard');
 });

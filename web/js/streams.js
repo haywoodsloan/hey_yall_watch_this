@@ -392,10 +392,11 @@ export class Watcher {
 	// Whether the link has gone its start wait without showing a picture or playing a sound:
 	// START_MS, doubled for each start of this share that showed nothing up to MAX_START_MS,
 	// plus a direct watch's own connect timeout. A watch that showed anything, or one moving
-	// to another source, is never restarted here.
+	// to another source, is never restarted here; nor is a voice whose call waits for this
+	// page's own sound to start, which no other route would make heard sooner.
 	startStalled(now) {
 		if (this.started || this.moving || !open(this.stats)) return false;
-		if (this.stats.frames > 0 || this.stats.audio > 0) {
+		if (this.stats.frames > 0 || this.stats.audio > 0 || this.stats.callWaits) {
 			this.started = true;
 			this.startMisses = 0;
 			this.askedBlind = false;

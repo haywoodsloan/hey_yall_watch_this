@@ -813,7 +813,12 @@ browser has not yet said that it stopped.
   drops sound that still comes on the stream. What the call opens counts as the watch's sound
   and what it cannot open as unopened, so a missing key is asked for again. A call that opens
   nothing within `CALL_WAIT_MS` (3 s) goes back to the stream for that watch: the listener
-  says `[WIRE, CALL, 0, 0]` and the source sends its sound on the channel again. A share that
+  says `[WIRE, CALL, 0, 0]` and the source sends its sound on the channel again. A call that
+  comes before the listener's sound clock runs waits for it (`callWaiting`), and its watch
+  counts as started meanwhile: a page that joined straight from a link has no clock before its
+  first click, and Firefox's ran 1.3 to 1.8 s after the click that joined where Chromium's took
+  about 10 ms (measured 2026-12-22 on Linux). Until then such a call was turned down at once, and
+  every voice already talking when the person joined stayed on the stream. A share that
   ends, or a listener let go, takes the track off the sender, unless a newer share already put
   its own on. Each packet is sealed and opened in a worker (`call.worker.js`, through
   `RTCRtpScriptTransform`) with the same keys as the stream, so the server that passes the
@@ -2350,11 +2355,12 @@ project, so not linked here). None of the game's UI came across.
   calling), a listener's CALL 0 bringing the stream back without sending it to the relay, a
   listener let go stopping the sender unless a newer share took it, the listener hearing the
   call through its measure and volume and counting it, going back to the stream after
-  `CALL_WAIT_MS`, and the worker's sealing (nothing sent without a key, another voice's key
-  opening nothing). `call.test.cjs`, with its own server, plays it in real pages: a voice on
+  `CALL_WAIT_MS`, a call that comes before the sound clock runs waiting for it, and the
+  worker's sealing (nothing sent without a key, another voice's key opening nothing). `call.test.cjs`, with its own server, plays it in real pages: a voice on
   call audio heard, silent when quiet, gone with the microphone and back on the call; a page
-  from before it hearing and being heard on the stream either way round; and a listener whose
-  call opens nothing (its worker kept from the keys) going back to the stream by itself.
+  from before it hearing and being heard on the stream either way round; a listener whose
+  call opens nothing (its worker kept from the keys) going back to the stream by itself; and a
+  page whose sound starts 5 s after a voice called it hearing that voice on the call.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual
