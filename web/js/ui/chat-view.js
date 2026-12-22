@@ -29,7 +29,7 @@ import {settings} from '../settings.js';
 import {$, el, iconButton, relabel, set} from './dom.js';
 import {linkTitle, openFence, parseMarkdown, plainText} from './markdown.js';
 import {PlainBox} from './plain-box.js';
-import {Speaker, canSpeak, utterances} from './speech.js';
+import {Speaker, canSpeak, ttsCommand, utterances} from './speech.js';
 
 // Messages from one sender this close together share a name line.
 export const GROUP_MS = 5 * 60 * 1000;
@@ -42,6 +42,8 @@ const BOX_LINES = 5;
 export const BOX_MOST = 20000;
 // How near Send's icon the text beside it may come, in CSS pixels: room for the caret.
 const SEND_GAP = 3;
+// The most /tts messages that wait their turn to be read; past it the oldest is not read.
+const QUEUE_MOST = 10;
 // The scroll thumb's gap from the box's top edge and from Send, and its shortest length, in
 // CSS pixels.
 const THUMB_EDGE = 6, THUMB_LEAST = 16;
@@ -117,7 +119,7 @@ export const timeWords = (at, now = Date.now(), locale = undefined) => {
 // A message as a toast shows it: `Name: words` on one line, the words without their markdown
 // (`plainText`), cut to PREVIEW_LENGTH characters with `…` where it was cut.
 export const previewText = (name, text) => {
-	const line = plainText(parseMarkdown(text)).replace(/\s+/g, ' ').trim();
+	const line = plainText(parseMarkdown(ttsCommand(text).body)).replace(/\s+/g, ' ').trim();
 	const characters = [...line];
 	const cut = characters.length > PREVIEW_LENGTH
 		? `${characters.slice(0, PREVIEW_LENGTH).join('').trimEnd()}…` : line;
@@ -172,38 +174,59 @@ export class ChatView {
 		this.ready = false;
 		this.long = false;
 		this.boxMost = 0;
-		// One message is read aloud at a time, and only when its speaker button is pressed:
-		// `reading` is the button of the one being read.
+		// One message is read aloud at a time: `reading` is that message, `queue` the /tts
+		// messages waiting after it, and `buttons` each drawn message's speaker button.
 		this.speaker = new Speaker();
 		this.reading = null;
+		this.queue = [];
+		this.buttons = new WeakMap();
 		this.bind();
 	}
 
-	// Reads `message` aloud from its markdown tree, or stops it if it is the one being read.
-	read(message, button) {
-		if (this.reading === button) {
-			this.speaker.stop();
-			return;
-		}
-		const list = utterances(parseMarkdown(message.text));
-		// Starting another message ends the one before it first, which puts its button back.
-		this.speaker.stop();
-		this.reading = button;
-		this.shown(button, true);
-		this.speaker.speak(list, () => {
-			if (this.reading === button) this.reading = null;
-			this.shown(button, false);
-		}, settings.get('voiceId'));
+	// Reads `message` aloud from its markdown tree, then whatever waits.
+	read(message) {
+		const {code, body} = ttsCommand(message.text);
+		this.reading = message;
+		this.shown(message);
+		this.speaker.speak(utterances(parseMarkdown(body), {readCode: code}), () => {
+			this.reading = null;
+			this.shown(message);
+			const next = this.queue.shift();
+			if (next) this.read(next);
+		}, settings.get('voiceId'), settings.get('ttsVolume'));
 	}
 
-	shown(button, on) {
+	// Stops what is being read, and forgets what waits.
+	hush() {
+		this.queue = [];
+		this.speaker.stop();
+	}
+
+	// A /tts message arrived: it is read now, or after those before it.
+	announce(message) {
+		if (!canSpeak() || !settings.get('ttsPlay') || !ttsCommand(message.text).tts) return;
+		if (!this.reading) this.read(message);
+		else if (this.queue.push(message) > QUEUE_MOST) this.queue.shift();
+	}
+
+	shown(message) {
+		const button = this.buttons.get(message);
+		if (!button) return;
+		const on = this.reading === message;
 		relabel(button, on ? 'close' : 'sound', on ? 'Stop reading' : 'Read aloud', false);
 	}
 
 	// A button for a message: pressed, it reads that message aloud; pressed again, it stops.
 	speak(message) {
-		const button = iconButton('sound', 'Read aloud', () => this.read(message, button));
+		const button = iconButton('sound', 'Read aloud', () => {
+			const same = this.reading === message;
+			this.hush();
+			if (!same) this.read(message);
+		});
 		button.classList.add('chat-speak');
+		if (ttsCommand(message.text).tts) button.classList.add('tts');
+		this.buttons.set(message, button);
+		this.shown(message);
 		return button;
 	}
 
@@ -239,7 +262,7 @@ export class ChatView {
 		});
 		document.addEventListener('selectionchange', () => this.toCaret());
 		this.bindThumb();
-		window.addEventListener('pagehide', () => this.speaker.stop());
+		window.addEventListener('pagehide', () => this.hush());
 		// A box of another width (the panel in full screen, a narrow window) breaks its lines
 		// elsewhere.
 		new ResizeObserver(() => {
@@ -268,7 +291,7 @@ export class ChatView {
 	}
 
 	open(room) {
-		this.speaker.stop();
+		this.hush();
 		this.room = room;
 		this.items = [];
 		this.groups = [];
@@ -289,7 +312,7 @@ export class ChatView {
 	}
 
 	close() {
-		this.speaker.stop();
+		this.hush();
 		if (this.room) {
 			const chat = this.room.chat;
 			chat.onMessage = () => {};
@@ -362,7 +385,7 @@ export class ChatView {
 				el('span', {text: 'Messages sent while you were away are not shown.'})));
 			return;
 		}
-		const body = el('div', {className: 'chat-text'}, ...messageNodes(message.text));
+		const body = el('div', {className: 'chat-text'}, ...messageNodes(ttsCommand(message.text).body));
 		// The speaker button sits beside the message's text, not in it: the text holds only
 		// what the message's markdown makes.
 		const text = el('div', {className: 'chat-line'}, body);
@@ -417,6 +440,7 @@ export class ChatView {
 	arrived(message) {
 		const chat = this.room && this.room.chat;
 		if (!chat) return;
+		this.announce(message);
 		if (chat.mine(message)) {
 			this.stuck = true;
 			return;

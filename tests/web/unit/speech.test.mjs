@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {parseMarkdown} from '../../../web/js/ui/markdown.js';
-import {CODE_CHUNK, codePieces, utterances} from '../../../web/js/ui/speech.js';
+import {CODE_CHUNK, codePieces, ttsCommand, utterances} from '../../../web/js/ui/speech.js';
 
 const say = (text, options) => utterances(parseMarkdown(text), options);
 const words = (text, options) => say(text, options).map((item) => item.text);
@@ -119,5 +119,14 @@ test('the Speaker uses the voice the person chose while the browser lists it', a
 	} finally {
 		delete globalThis.window;
 		delete globalThis.document;
+	}
+});
+
+test('/tts and /code-aloud are taken off the front of a message, and only there', () => {
+	assert.deepEqual(ttsCommand('/tts hello'), {tts: true, code: false, body: 'hello'});
+	assert.deepEqual(ttsCommand('/TTS /code-aloud\n```\nx\n```'),
+		{tts: true, code: true, body: '```\nx\n```'});
+	for (const text of ['/tts', '/tts ', '/ttsx hello', 'say /tts hello', '/code-aloud hello']) {
+		assert.deepEqual(ttsCommand(text), {tts: false, code: false, body: text});
 	}
 });

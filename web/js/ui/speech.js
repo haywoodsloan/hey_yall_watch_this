@@ -1,4 +1,5 @@
-// Reading one chat message aloud, only when its speaker button is pressed: the message's
+// Reading one chat message aloud, when it starts with `/tts` or its speaker button is pressed:
+// the message's
 // markdown tree (markdown.js) as a list of utterances, and the one-at-a-time player for them on
 // the browser's own `speechSynthesis` (nothing is downloaded). `utterances` is pure, with no
 // page, so it imports in Node; `Speaker` touches the page only inside its methods.
@@ -6,8 +7,8 @@
 // The markdown shapes the voice: bold is louder and a little lower, italic a little higher, a
 // heading louder and slower, a quote lower and slower, inline code slower and flat, struck text
 // is skipped, a link is read by its words and never its address, and a list is read item by
-// item. A code block is skipped (`code block skipped`) unless asked for (`readCode`), and then
-// it is read whole, between `code block` and `end code block`.
+// item. A code block is skipped (`code block skipped`) unless the message's writer added
+// `/code-aloud` after `/tts`, and then it is read whole, between `code block` and `end code block`.
 //
 // speechSynthesis plays on the system's default output, not the speakers chosen in Settings.
 
@@ -61,6 +62,16 @@ export const codePieces = (text) => {
 	}
 	push();
 	return pieces;
+};
+
+// The commands a message may start with: `/tts`, read aloud as it arrives, and after it
+// `/code-aloud`, its code blocks too. `body` is the message without them: what is shown and
+// read. Commands with nothing after them are ordinary text.
+const COMMAND = /^\/tts(\s+\/code-aloud)?\s+(?=\S)/i;
+export const ttsCommand = (text) => {
+	const found = COMMAND.exec(text);
+	return found ? {tts: true, code: !!found[1], body: text.slice(found[0].length)}
+		: {tts: false, code: false, body: text};
 };
 
 // A message's blocks (markdown.js's `parseMarkdown`) as the utterances to speak, in order:
@@ -165,7 +176,7 @@ export class Speaker {
 		return this.voice;
 	}
 
-	speak(list, done, uri = '') {
+	speak(list, done, uri = '', volume = 1) {
 		this.stop();
 		if (!canSpeak() || !list.length) {
 			done();
@@ -184,7 +195,7 @@ export class Speaker {
 			const utterance = new window.SpeechSynthesisUtterance(item.text);
 			utterance.pitch = item.pitch;
 			utterance.rate = item.rate;
-			utterance.volume = item.volume;
+			utterance.volume = item.volume * volume;
 			if (voice) {
 				utterance.voice = voice;
 				utterance.lang = voice.lang;

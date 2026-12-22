@@ -150,7 +150,19 @@ export class SettingsDialog {
 			get: () => settings.get('chatSound'),
 			set: (on) => settings.set('chatSound', on),
 		});
-		if (canSpeak()) this.addVoicePicker($('settings-section-sound'));
+		if (canSpeak()) {
+			this.addVoicePicker($('settings-section-sound'));
+			this.addReadingVolume($('settings-section-sound'));
+			addSwitch($('settings-section-sound'), {
+				id: 'settings-tts-play',
+				label: 'Play /tts messages',
+				note: 'Read a message that starts with /tts aloud as it arrives; with /tts /code-aloud, '
+					+ 'its code blocks too, all of each. Messages are read on the computer\'s default '
+					+ 'output, not the speakers above.',
+				get: () => settings.get('ttsPlay'),
+				set: (on) => settings.set('ttsPlay', on),
+			});
+		}
 		addSwitch($('settings-section-streaming'), {
 			id: 'settings-saver',
 			label: 'Bandwidth saver',
@@ -358,7 +370,7 @@ export class SettingsDialog {
 		const test = el('button', {type: 'button', id: 'settings-voice-test', className: 'button',
 			title: 'Read a short line in this voice', text: 'Test',
 			on: {click: () => speaker.speak([{text: 'Hey y\'all, watch this.', pitch: 1, rate: 1,
-				volume: 1}], () => {}, select.value)}});
+				volume: 1}], () => {}, select.value, settings.get('ttsVolume'))}});
 		section.append(el('div', {className: 'field', id: 'settings-voice-field'},
 			el('label', {className: 'field-label', htmlFor: 'settings-voice',
 				text: 'Voice for reading messages aloud'}),
@@ -368,6 +380,23 @@ export class SettingsDialog {
 		if (window.speechSynthesis.addEventListener) {
 			window.speechSynthesis.addEventListener('voiceschanged', fill);
 		}
+	}
+
+	// How loud messages are read aloud; the speech's own volume, so the computer's stays.
+	addReadingVolume(section) {
+		const percent = () => `${Math.round(settings.get('ttsVolume') * 100)}%`;
+		const slider = el('input', {type: 'range', id: 'settings-tts-volume', min: '0', max: '100',
+			step: '5'});
+		slider.value = String(Math.round(settings.get('ttsVolume') * 100));
+		const value = el('span', {className: 'volume-value', text: percent()});
+		slider.addEventListener('input', () => {
+			settings.set('ttsVolume', Number(slider.value) / 100);
+			value.textContent = percent();
+		});
+		section.append(el('div', {className: 'field', id: 'settings-tts-volume-field'},
+			el('label', {className: 'field-label', htmlFor: 'settings-tts-volume',
+				text: 'Reading volume'}),
+			el('div', {className: 'volume'}, slider, value)));
 	}
 
 	askNameNote() {
