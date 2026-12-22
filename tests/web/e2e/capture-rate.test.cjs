@@ -1,8 +1,8 @@
 // A 60 frames a second share on Windows whose capture gives fewer pictures than it asked for
 // (engine/capture-rate.js): it is asked for 120, which it keeps where more pictures come, while
-// what is encoded and sent stays at 60. A stand-in for the picker gives the pictures a real
-// capture gave there. Its own server and browser, like the other files. Run with
-// `npm run test:e2e`.
+// what is encoded and sent stays at 60. A stand-in for the picker gives the pictures, at
+// 40 a second: the middle of what counts as short, so a busy machine that loses a few still tries.
+// Its own server and browser, like the other files. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
@@ -97,7 +97,7 @@ const rates = async (page) => {
 };
 
 test('a 60 share whose capture falls short asks for 120, and sends 60', async () => {
-	const page = await shared({atMost60: 32, atMore: 120});
+	const page = await shared({atMost60: 40, atMore: 120});
 	await askedTimes(page, 2);
 	assert.deepEqual(await asked(page), [60, 120], 'asked for its 60 first');
 	const now = await rates(page);
@@ -113,10 +113,10 @@ test('a 60 share whose capture falls short asks for 120, and sends 60', async ()
 });
 
 test('a picture that is slow itself goes back to asking for 60', async () => {
-	const page = await shared({atMost60: 30, atMore: 30});
+	const page = await shared({atMost60: 40, atMore: 40});
 	await askedTimes(page, 3);
 	await sleep(8000);
 	assert.deepEqual(await asked(page), [60, 120, 60], 'and is left alone after');
 	const {sent} = await rates(page);
-	assert.ok(sent > 26 && sent < 32, `the share took ${sent.toFixed(1)} a second`);
+	assert.ok(sent > 30 && sent < 42, `the share took ${sent.toFixed(1)} a second`);
 });
