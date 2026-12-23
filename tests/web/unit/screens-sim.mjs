@@ -92,7 +92,7 @@ export const enter = (w, room, name) => {
 	person.page.links.set(link.id, link);
 	person.watches.set(room, link);
 	const viewer = as(room.owner, () => {
-		const made = S.join(room, name, {id: person.id, plain: !!person.plain,
+		const made = S.join(room, name, {id: person.id, plain: !!person.plain, takes: person.takes,
 			caps: person.gpu || null, leaf: !!person.leaf, wants: wants(w, person)});
 		say(room);
 		return made;

@@ -30,10 +30,13 @@ import {LATE_MS, seatsOf} from './seats.js';
 // own seat comes first: there the viewer has a picture, where under another viewer it would
 // have none it can play.
 export const rescueMove = ({link, nodes, bits, sharer, seen, moved, now, parents, veto, sent,
-	share}) => {
+	share, waiting}) => {
 	const rank = (one, other) => other.size - one.size || one.levels - other.levels
 		|| one.level - other.level || one.load - other.load || one.order - other.order;
-	const seat = (place) => (place.target ? 1 : 0);
+	// Of the vetoed places, those with a picture first: the sharer's own seat, then under a viewer
+	// that waits there for a converter too, and so gets the world layer.
+	const seat = (place) => (!place.target ? 0
+		: waiting && waiting.has(place.target.branch.peer.id) ? 1 : 2);
 	const rankLast = (one, other) => seat(one) - seat(other) || rank(one, other);
 	let best = null, last = null;
 	for (const node of nodes.values()) {

@@ -34,7 +34,7 @@ import {
 import {rescueMove} from './rescue.js';
 import {riseOf} from './rise.js';
 import {
-	agreed, closeScreens, crowds, settled, tell as tellScreens, uploadNow, worth,
+	agreed, closeScreens, crowded, crowds, settled, tell as tellScreens, uploadNow, worth,
 } from './screens.js';
 import {
 	bounce, noted, promoteMove, reliefMove, seatSurplus, swapMove, track, undoMove,
@@ -1127,21 +1127,26 @@ export const layerMove = (room) => {
 // holds, taking its own viewers along, where every link it moves keeps its bits a second and
 // the room's peak share falls by SHARE_STEP or more without adding a level. A direct viewer
 // moves only when its report sets DIRECT_MOVE and the sharer serves more than SHARER_FAN_OUT
-// (its own slots come first), a deeper one when it sets MOVABLE.
+// (its own slots come first), a deeper one when it sets MOVABLE. Direct viewers that wait for a
+// converter (`waiting`) do not count towards that while the sharer's upload carries them: they go
+// under one again within SPARE_MS, and a move away for their sake would be undone just after.
 // Ties go to the lowest peak after it, the new source's lowest share after it (so forwarders
 // fill evenly), the shallowest, the fewest viewers, then round-robin.
 export const peakMove = (room) => {
-	const {link, nodes, deepest, bits, sharer, seen, moved, now, parents, up, weight, veto} = room;
+	const {link, nodes, deepest, bits, sharer, seen, moved, now, parents, up, weight, veto,
+		waiting} = room;
 	const share = (id, value) => value * weight.get(id);
 	const top = [...up].map(([id, value]) => [id, share(id, value)])
 		.sort((one, other) => other[1] - one[1]).slice(0, 3), peak = top[0][1];
 	const rank = (one, other) => one.peak - other.peak || one.to - other.to
 		|| one.level - other.level || one.load - other.load || one.order - other.order;
+	const passing = waiting && holds(uploadFor(link), sharer) && !crowded(link, 0, sharer)
+		? waiting.size : 0;
 	let best = null;
 	for (const node of nodes.values()) {
 		const from = node.branch, rate = bits[branchNeeds(from)];
 		if (!(node.flags & (node.level < 2 ? DIRECT_MOVE : MOVABLE)) || moved.has(node.id)
-			|| (node.level < 2 && link.peers.size <= sharerFanOut(link))
+			|| (node.level < 2 && link.peers.size - passing <= sharerFanOut(link))
 			|| now - seen.get(node.id).since < SETTLE_MS
 			|| share(node.parent, up.get(node.parent)) !== peak) continue;
 		const {inside, height, full, rest} = subtree(node, nodes);

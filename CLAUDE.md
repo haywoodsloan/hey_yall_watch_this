@@ -72,23 +72,27 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   `hevcPlays` in `compression.test.cjs`), so a real HEVC share is only ever checked on a GPU.
 - **Converters.** A viewer whose GPU re-encodes a share for the viewers under it
   (`engine/convert.js`) always configures its encoder with `prefer-hardware`, the one encoder
-  that is: it must fail rather than run on someone's CPU for another person's picture
-  (Sloan, 2026-12-17). `pickTarget` in `engine/codecs.js` is the one rule for what a converter
-  makes; the converter's page follows it and the sharer's page plans by it (`cover.js`), so a
-  change to it changes both. A conversion decodes the stream with a decoder of its own
+  that is: it must fail rather than run on someone's CPU for another person's picture (Sloan,
+  2026-12-17). `pickTarget` in `engine/codecs.js` is the one rule for what a converter makes;
+  the converter's page follows it and the sharer's page plans by it (`cover.js`), so a change
+  to it changes both. A conversion decodes the stream with a decoder of its own
   (`convertChunk`), never from the pictures its page shows: those wait for their time to play,
   and a hidden page shows none. The whole room in H.264 stays the fallback: `link.absorb` only
   ever keeps plain requests from the worker while `planCover` says every viewer is covered, or
   one that was covered within `SPARE_MS` waits on the world layer as the sharer's own direct
   viewer for a converter still in the room (`spared`, `link.here`); a covered viewer on the
-  relay holds its own request for the same time (`link.spared`). Never lengthen that wait
-  without Sloan: it is the bound on a viewer's time at the small picture (2026-12-20).
-  A planned move goes through `veto`. The planner tells an idle GPU from one busy with another
-  screen only by `ELSE` in the report, which `elsewhere` in `convert.js` owns. Reports and
-  requests grew by bytes and bits only a page offering `CONVERTS` is sent, so an older page and
-  the relay see what they always did. Play a change to the planning through
-  `tests/web/unit/room-sim.mjs` (`cover.test.mjs`) before a browser: the browser tests have no
-  GPU and convert in software (`__hywtMediaConvert`).
+  relay holds its own request for the same time (`link.spared`). A viewer that waits so is
+  never put under one with only the share's codec to pass on: the second to lose a converter
+  goes under the first (`waitJoin`) or waits on the relay (`waits` in `route`), or the room
+  turns. Never lengthen that wait without Sloan: it is the bound on a viewer's time at the
+  small picture (2026-12-20). A planned move goes through `veto`. The planner tells an idle
+  GPU from one busy with another screen only by `ELSE` in the report, which `elsewhere` in
+  `convert.js` owns. Reports and requests grew by bytes and bits only a page offering
+  `CONVERTS` is sent, so an older page and the relay see what they always did. Play a change
+  to the planning through `tests/web/unit/room-sim.mjs` (`cover.test.mjs`) before a browser,
+  and through `scenarios.test.mjs`, which holds the rooms of the document "How stream
+  balancing works": a change that fails one changes what the document says. The browser tests
+  have no GPU and convert in software (`__hywtMediaConvert`).
 - **Seats.** The sharer's seats go by merit (`engine/seats.js`). It may serve `MAX_DIRECT + 1`
   only while a swap seat resolves, and `bounce` ends that within `SWAP_MS` and keeps it from
   happening again for `SWAP_REST_MS`: nothing else may take a viewer past `MAX_DIRECT`. A

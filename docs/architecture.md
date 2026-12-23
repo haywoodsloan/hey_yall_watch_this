@@ -739,6 +739,9 @@ browser has not yet said that it stopped.
     check said that it cannot pass on what an idle one gets. At three seats
     it is the fourth seat a viewer coming back from the relay would otherwise never take, so a
     room whose three seats are all idle does not leave it on the relay for good.
+    While the sharer serves more than three, one coming back leaves the forwarders' room to the
+    surplus, but only for ten seconds (`SURPLUS_MS`): a surplus still there then has nowhere to
+    go, and waiting for it had left the viewer on the relay for good.
   - *Idle first.* While the sharer serves more than three, an idle seat-holder moves under a
     forwarder before any other direct viewer does (`seatSurplus`), into a branch already
     carrying its layer; past the fourth seat (a swap to resolve) into any branch with room.
@@ -1388,41 +1391,45 @@ whose computer converts the layer for it, and the share stays as it is.
   could convert, what the full layer would reach each viewer in, and who is left `open`, with
   no codec it takes. A viewer that does not take the share's codec is first sent where one
   covers it (`coverJoin`): under a viewer already fed a conversion it takes, or under a
-  converter that gets the stream as sent; the best place keeps no viewer that takes the
-  stream as sent in a conversion on its account, leaves a running conversion as it is, brings
-  a strong codec where the viewer takes one, starts no new conversion, starts none on a GPU
-  busy with another screen (`second`: an idle GPU first, though where the busy one is the only
-  one it still converts both), and is shallow and lightly loaded. Never the source the reports
-  still list the asking viewer under: it left that one to ask (a converter whose bandwidth
-  saver just went on still reads as one for a second), and a viewer named only the source it
-  left would go to the relay past a free slot of the sharer's. Each second `planCover` decides
-  whether the room is covered and moves one
-  viewer at most: a viewer left open goes to a place that covers it (ahead of every other
-  planned move, one a second); where none has room, a converter kept from the stream as sent
-  by the direct viewer it watches through is taken by the sharer itself, or a viewer that
-  takes the stream as sent leaves a full converter for it. When nothing else is due, a viewer
-  that takes the stream as sent but gets a conversion (it watches through one that needs it)
-  moves to where the stream comes as sent, and one in H.264 that takes a strong codec moves to
-  where a conversion brings it one. A viewer that needs another codec and is covered only
-  through one that takes the stream as sent (which then gets the conversion on its account)
-  moves to a place out from under that one, never to another place still under it, or a place
-  is made for it. A converter whose conversion of this stream is its page's second (`BUSY` and
-  `ELSE`) gives the viewers it converts for to a converter that is not busy elsewhere, one at a
-  time, but only to a place with room and upload for all of them (`coverPlaces`' count), so
-  its conversion really ends and the room never keeps three conversions where it had two. Only
-  one of a page's two conversions says `ELSE`, so only its tree moves, and two sharers' planners
-  never both give theirs away. Every other planned move (overload, rescue, seat, surplus,
-  relief, undo, layer, promotion, peak, lift) is checked against the same reading (`veto`):
-  none may leave a viewer without a codec it takes, put one that takes the stream as sent into
-  a conversion, take one
-  from a strong codec to H.264, change what a running conversion makes, or set an idle
-  converter to work. A rescue may still use a vetoed place when it has no other, but while the
-  share sends its strong codec only for a viewer whose source has been weak for ten seconds
-  without a break (`LATE_MS`): a converter's short stumble costs nobody a codec, where the
-  vetoed place would turn the whole room to H.264. A room already in H.264 has no codec to
-  lose, so there the vetoed place is used at once. A
-  converter's upload counts what it sends each viewer at the larger of the stream as sent and
-  its conversion (`sendsEach`).
+  converter that gets the stream as sent; the best place keeps no viewer that takes the stream
+  as sent in a conversion on its account, leaves a running conversion as it is, brings a strong
+  codec where the viewer takes one, starts no new conversion, starts none on a GPU busy with
+  another screen (`second`: an idle GPU first, though where the busy one is the only one it
+  still converts both), and is shallow and lightly loaded. Never the source the reports still
+  list the asking viewer under: it left that one to ask (a converter whose bandwidth saver just
+  went on still reads as one for a second), and a viewer named only the source it left would go
+  to the relay past a free slot of the sharer's. Each second `planCover` decides whether the
+  room is covered and moves one viewer at most: a viewer left open goes to a place that covers
+  it (ahead of every other planned move, one a second); where none has room, a converter kept
+  from the stream as sent by the direct viewer it watches through is taken by the sharer
+  itself, a viewer that takes the stream as sent leaves a full converter for it, or a converter
+  that sits too deep to take it moves up with its own viewers to where it can (`raiseMove`).
+  One that wants only the small picture needs no converter: it goes to a branch that carries
+  only the world layer, or to a seat of the sharer's (`restPlace`), rather than hold the room
+  to H.264. When nothing else is due, a viewer that takes the stream as sent but gets a
+  conversion (it watches through one that needs it) moves to where the stream comes as sent,
+  or, with no such place and only if it passes the stream on or offers to, to the sharer's last
+  seat (a seat-holder that passes nothing on then moves under it, `seatSurplus`), and one in
+  H.264 that takes a strong codec moves to where a conversion brings it one. A viewer that
+  needs another codec and is covered only through one that takes the stream as sent (which then
+  gets the conversion on its account) moves to a place out from under that one, never to
+  another place still under it, or a place is made for it. A converter whose conversion of this
+  stream is its page's second (`BUSY` and `ELSE`) gives the viewers it converts for to a
+  converter that is not busy elsewhere, one at a time, but only to a place with room and upload
+  for all of them (`coverPlaces`' count), so its conversion really ends and the room never
+  keeps three conversions where it had two. Only one of a page's two conversions says `ELSE`,
+  so only its tree moves, and two sharers' planners never both give theirs away. Every other
+  planned move (overload, rescue, seat, surplus, relief, undo, layer, promotion, peak, lift) is
+  checked against the same reading (`veto`): none may leave a viewer without a codec it takes,
+  put one that takes the stream as sent into a conversion, take one from a strong codec to
+  H.264, change what a running conversion makes, or set an idle converter to work. A room in
+  H.264 with nobody in it who converts has no codec to keep, so there none of this applies
+  (`mixed`). A rescue may still use a vetoed place when it has no other, but while the share
+  sends its strong codec only for a viewer whose source has been weak for ten seconds without a
+  break (`LATE_MS`): a converter's short stumble costs nobody a codec, where the vetoed place
+  would turn the whole room to H.264. A room already in H.264 has no codec to lose, so there
+  the vetoed place is used at once. A converter's upload counts what it sends each viewer at
+  the larger of the stream as sent and its conversion (`sendsEach`).
 - **The fallback** (`absorb`, `refresh`). While the room is covered the sharer's page tells
   its worker of no plain request, so the share stays in its strong codec; the direct viewer
   that passes one on keeps the layer as sent (`passing`), and one that itself cannot take it
@@ -1459,20 +1466,26 @@ whose computer converts the layer for it, and the share stays as it is.
   and so does a report under `SETTLE_MS` old, since a converter coming back from the relay
   reports first through its return's probe, which offers nothing until it becomes the watch.
   Three cases are not waited for: a converter that left the room, one whose bandwidth saver
-  went on, and one whose GPU gave up; nor is a viewer that never had a converter (a newcomer
-  to a room whose converter is away). The waiting viewer must be the sharer's own direct
-  viewer, where `refuses` gives it the world layer while `absorb` holds; under a forwarder it
-  would be sent a stream it cannot play. So `route` gives it any seat up to `MAX_DIRECT` that
-  the sharer's upload holds one more world layer on, a rescue off a converter offers it the
+  went on, and one whose GPU gave up; nor is a viewer that never had a converter (a newcomer to
+  a room whose converter is away). The waiting viewer must be the sharer's own direct viewer,
+  where `refuses` gives it the world layer while `absorb` holds; under any other forwarder than
+  one that waits too it would be sent a stream it cannot play. So `route` gives it any seat up to `MAX_DIRECT` that the
+  sharer's upload holds one more world layer on, a rescue off a converter offers it the
   sharer's seat (`invite`, ranked first among the places `veto` refuses), `veto` keeps a
-  planned move from putting it under a source whose stream it cannot take, and those that
-  wait (`link.sparing`, `room.waiting`) are no surplus for the seat rules or a surplus move,
-  nor a reason for a viewer coming back from the relay to wait: that viewer may be the
-  converter. A viewer on the relay holds its own request for a plain codec for the same time
-  (`link.spared`, from the `Watcher`'s `coveredAt`, which outlives the link), since the relay
-  would pass it straight to the sharer's worker; a direct channel's request goes as ever, and
-  the sharer's page answers it. When the time is up the request goes through and the room is
-  in H.264, as before. A page from before this change asks at once, as it always did.
+  planned move from putting it under a source whose stream it cannot take, and those that wait
+  (`link.sparing`, `room.waiting`) are no surplus for the seat rules or a surplus move, nor for
+  a peak move while the sharer's upload carries them, nor a reason for a viewer coming back
+  from the relay to wait: that viewer may be the converter. The next one to lose the converter
+  waits beside the first, under it (`waitJoin`, and second among a rescue's vetoed places): the
+  sharer sends that branch the world layer, so one seat holds them all and the others stay free
+  for the converter. Where there is no such place and every seat is taken it waits on the
+  relay, whose world layer it can play, and never under a viewer with only the share's codec to
+  pass on: a second viewer put there used to turn the room to H.264 three seconds after the
+  first was rescued. A viewer on the relay holds its own request for a plain codec for the same
+  time (`link.spared`, from the `Watcher`'s `coveredAt`, which outlives the link), since the
+  relay would pass it straight to the sharer's worker; a direct channel's request goes as ever,
+  and the sharer's page answers it. When the time is up the request goes through and the room
+  is in H.264, as before. A page from before this change asks at once, as it always did.
 - **A share that changes codec by itself.** A share in HEVC plans H.264 while its picture is
   text. Converters then make nothing and pass requests on, and the sharer's page goes on
   reading the room as covered for a minute (`KEEP_MS`, `strongOf`) without telling the worker
