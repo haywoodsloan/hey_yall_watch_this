@@ -14,6 +14,7 @@ const {links} = await import('../../../web/js/engine/state.js');
 const {AutoQuality} = await import('../../../web/js/auto-quality.js');
 const {ladder} = await import('../../../web/js/engine/ladder.js');
 const screens = await import('../../../web/js/engine/screens.js');
+const {FAST} = await import('../../../web/js/engine/upload-check.js');
 export {sim};
 const M = 1e6;
 // What a converter sends a viewer: 1080p60 in H.264, with sound.
@@ -56,7 +57,8 @@ export const as = (person, work) => {
 
 // The people of a room: {name, up, gpu, plain, leaf, old, big}. `up` is their upload, `gpu` what
 // it converts, `big` a monitor that draws every screen large (else each is small once there are
-// two), and `old` a page from before pages said what they plan to one another.
+// two), and `old` a page from before pages said what they plan to one another. With `checks` in
+// the options every page finds out what its upload carries, as upload-check.js does (`check`).
 export const world = (people, options = {}) => ({options, shares: [], log: [], moved: [], post: [],
 	t0: sim.clock,
 	people: new Map(people.map((one) => [one.name, {id: ids++, send: 0, wanted: 0, over: 0, most: 0,
@@ -102,16 +104,29 @@ export const enter = (w, room, name) => {
 		relayAt: 0});
 	room.who.set(viewer.id, person);
 	link.inBits = direct.layerBits(room.share)[viewer.wants ? 1 : 0];
+	check(w, person);
 	says(w, person, room, viewer);
+	// Its source counts it at once, so one that has no room for another turns the next away.
+	const source = room.viewers.get(viewer.parent);
+	if (source) {
+		serve(w);
+		says(w, room.who.get(source.id), room, source);
+	}
 	return viewer;
 };
 // `owner` starts sharing, and everyone else in `order` asks for it, in that order.
 export const share = (w, owner, order = [...w.people.keys()], options = {}) => {
 	const person = w.people.get(owner);
+	check(w, person, true);
 	const room = as(person, () => S.makeRoom({...w.options, ...options, beside: true}));
 	Object.assign(room, {owner: person, who: new Map(), done: 0, choice: room.rung,
 		auto: new AutoQuality(), sent: {fullFrames: 0, quality: {lost: 0}}});
 	room.share.me = person.id;
+	// It starts at a rung its upload is known to hold.
+	if (w.options.checks) {
+		room.rung = as(person, () => room.auto.tick(0, room.rung, sentBy(room, 0)));
+		room.replan();
+	}
 	w.shares.push(room);
 	wire(w, room);
 	restage(w);
@@ -209,7 +224,13 @@ const flow = (w) => {
 	const sends = [];
 	for (const room of w.shares) {
 		const bits = direct.layerBits(room.share), own = cap.sharerBits(room.share, bits);
-		sends.push({person: room.owner, link: room.share, bits: own, to: kids(room, 0)});
+		// The relay takes one copy of each picture somebody there asks for, over the same upload.
+		const there = [...room.viewers.values()].filter((viewer) => viewer.parent < 0
+			&& (room.relayed.has(viewer.id) || room.back.has(viewer.id)));
+		const relay = sum([0, 1].map((layer) => (there.some((viewer) =>
+			(viewer.wants ? 1 : 0) === layer) ? bits[layer] : 0)));
+		sends.push({person: room.owner, link: room.share, bits: own + relay,
+			to: [...kids(room, 0), ...there]});
 		for (const viewer of room.viewers.values()) {
 			const person = room.who.get(viewer.id), link = person.watches.get(room);
 			link.bytes += rate(room, viewer) / 8;
@@ -226,7 +247,10 @@ const flow = (w) => {
 		if (link.role === 'share') steps(w.shares.find((room) => room.share === link), part);
 		if (part === 1) continue;
 		for (const peer of link.peers.values()) peer.behindAt = sim.clock;
-		for (const kid of to) kid.weakUntil = sim.clock + direct.WEAK_MS;
+		// One the sharer sends straight to is late for the sharer's upload, not its own: it still
+		// takes viewers (direct.js's `late`).
+		const until = link.role === 'share' ? 'behindUntil' : 'weakUntil';
+		for (const kid of to) kid[until] = sim.clock + direct.WEAK_MS;
 	}
 	for (const person of w.people.values()) {
 		person.most = Math.max(person.most, person.wanted);
@@ -246,10 +270,24 @@ const steps = (room, part) => {
 	if (![...share.peers.values()].some((peer) => peer.want)) return;
 	const made = rungs[room.rung].framerate, lost = Math.round(made * (1 - part));
 	sent.fullFrames += made - lost;
-	sent.quality = {lost: sent.quality.lost + lost, slow: 0, strong: !!share.plan.strong,
-		room: as(room.owner, () => cap.SAFE * cap.uploadFor(share)), alias: false,
-		width: share.plan.width, height: share.plan.height, rate: made};
-	room.rung = room.auto.tick(1, choice, sent);
+	room.rung = room.auto.tick(1, choice, as(room.owner, () => sentBy(room, lost)));
+};
+// What a share's stats say of it after `lost` pictures more were lost (quality.js).
+const sentBy = ({share, sent}, lost) => Object.assign(sent, {quality: {lost: sent.quality.lost + lost,
+	slow: 0, strong: !!share.plan.strong, room: cap.SAFE * cap.uploadFor(share), alias: false,
+	width: share.plan.width, height: share.plan.height, rate: share.plan.framerate}});
+// `person`'s page checks its upload before it shares or, as it watches, before it passes anything
+// on, and again once its measure has stood as long as the engine lets it (`calmed`). A quick one
+// is found only quick, and one checked beside pictures the page is sending reads a fifth low.
+const check = (w, person, sharing = false) => {
+	if (!w.options.checks) return;
+	as(person, () => {
+		const beside = cap.carrying();
+		if (person.checked ? !(cap.page.checks && cap.calmed(sim.clock)) : beside && !sharing) return;
+		const found = person.up * M * (beside ? 0.8 : 1);
+		person.checked = true;
+		cap.checked(found >= FAST ? Infinity : found, beside);
+	});
 };
 // Every page measures its upload, lets a viewer go where it must, and says so.
 const measure = (w) => {
@@ -288,7 +326,7 @@ const tally = (w) => {
 			const source = away ? -1 : viewer.parent;
 			if (viewer.source !== undefined && source !== viewer.source) viewer.moves++;
 			viewer.source = source;
-			if ((viewer.weakUntil || 0) > sim.clock) viewer.late++;
+			if (Math.max(viewer.weakUntil || 0, viewer.behindUntil || 0) > sim.clock) viewer.late++;
 			viewer.hops += S.level(room, viewer);
 			if (away) viewer.relay++;
 			if (!room.relayed.has(viewer.id)) {
@@ -311,6 +349,7 @@ const tally = (w) => {
 // One second of everyone's.
 export const second = (w) => {
 	sim.clock += 1000;
+	for (const person of w.people.values()) if (person.watches.size || person.checked) check(w, person);
 	S.simulated(S.due);
 	for (const room of w.shares) {
 		const name = (id) => (id > 0 ? room.who.get(id).name : room.owner.name);

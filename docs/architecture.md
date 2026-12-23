@@ -706,7 +706,22 @@ browser has not yet said that it stopped.
     itself it found 2.7 there, and 4.0 and 4.7 on uplinks that had gone from 3 to 5 and 6, enough
     for the share to climb back. A quick one is not looked at again but for a new share.
   A sharer always takes its first viewer itself, however small its uplink: the relay would take
-  the same copy over the same upload.
+  the same copy over the same upload. A seat after that goes to a newcomer only where a
+  measured uplink holds the copies the sharer will soon send: a viewer asks for the small
+  picture as it connects and for the large one moments later, so the newcomer is counted at
+  what most of the others ask for, or at the large picture where nobody has said yet
+  (`soonSent` in `joins.js`). Counting it at the small one gave seats an uplink of 6 to 11
+  Mbit/s could not pay for: every friend's picture stood still for some seconds, and then one
+  was moved (Dec 23). A second viewer that asks before the share's worker has said what it
+  makes waits those 0.3 seconds, since until then a copy of either picture is taken to cost the
+  small one's rate. On real pages, two friends on a 1600x900 share over 6 Mbit/s stood still
+  for 6.2 s at the start before and 1.0 s after, the wait for the first picture included, and
+  at 1080p over 8 Mbit/s 4.6 and 0.8 s; five friends on a quick upload saw their first picture
+  in 0.8 s both ways. Two more rules came with it. While a forwarder is about to say whether it
+  has room, a newcomer waits those moments for it rather than be sent to one that may refuse,
+  which cost it ten seconds on the relay. And where the uplink holds no copy more and no viewer
+  has room, a free seat still comes before the relay while nobody else is on it (`alike`): the
+  relay's copy would go up the same uplink, and others can go under a viewer in a seat.
 - **Slow and late connections** (`direct.js`, `rescue.js`). A viewer counts as behind once
   a second and a half of its layer is waiting to be sent to it, once its picture lane's oldest
   waiting message has waited 800 ms, or once its channel, behind, has not drained 16 KB in two
@@ -782,26 +797,30 @@ browser has not yet said that it stopped.
     someone took it, the viewer stays. An undo is no second relief, which still waits
     `LATE_REST_MS`.
 
-  Each second the sharer plans at most one move, in this order (`balance` in `direct.js`): a
-  viewer left without a codec it takes ([converters](#converters)); then an overload move once
-  the sharer is past `SAFE`, a rescue, an idle seat-holder off a surplus seat, any other surplus
-  move, a relief, an undo; then, unless a full-screen choice is still settling, a layer move, a
-  promotion, a swap, a peak move, a lift, and a late cover move. Within five seconds of a move
-  only a surplus is moved (idle seat-holders first). A lift takes a viewer from the deepest
-  level (the third or lower) to a place two levels up only when every viewer at that level
-  can be given a place of its own at once, `veto` included (`liftMove` deals them out): a
-  lift that cannot empty the level is for nothing. The sharer keeps where each planned move
-  took its viewer from for five minutes (`cameFrom`, `BACK_MS`), and in that time the calm
-  moves (a peak move, a lift, a late cover move) never put the viewer back under that source
-  while it is still under the one it was under then (a source that has itself moved is a new
-  place); a peak move or a lift takes its next choice instead. Two calm moves could otherwise
-  trade one viewer back and forth for ever. A layer move, a peak move, and a lift also never
-  put a viewer that does not take the stream as sent under one that does and is fed a
-  conversion (`pins` in `cover.js`): that viewer would keep its new source in the conversion,
-  which is what the late cover move undoes. The moves that are needed (overload, rescue,
-  surplus, seat, relief, undo, a viewer left without its codec), a layer move (a viewer that
-  turns full screen on and off gets its place back), and a promotion or a swap (with rests of
-  their own) are not held back by the five minutes.
+  Each second the sharer plans at most one move, in this order (`balance` in `direct.js`): a viewer
+  left without a codec it takes ([converters](#converters)); then an overload move once the sharer
+  has been past `SAFE` for `OVER_MS`, a rescue, an idle seat-holder off a surplus seat, any other
+  surplus move, a relief, an undo; then, unless a full-screen choice is still settling, a layer
+  move, a promotion, a swap, a peak move, a lift, and a late cover move. The time past `SAFE` adds
+  up over the last three minutes (`overFor`, `OVER_KEEP_MS`): a share short of upload steps its
+  picture down in less than `OVER_MS`, which fits, and climbs back to one of which a single copy
+  fits, so before this a sharer whose upload fell to 5 Mbit/s with two viewers of its own was short
+  for four seconds at every climb, for good, and never moved the one viewer too many. While others
+  share too, each stretch counts by itself: adding them up only made more moves there. Within five
+  seconds of a move only a surplus is moved (idle seat-holders first). A lift takes a viewer from
+  the deepest level (the third or lower) to a place two levels up only when every viewer at that
+  level can be given a place of its own at once, `veto` included (`liftMove` deals them out): a lift
+  that cannot empty the level is for nothing. The sharer keeps where each planned move took its
+  viewer from for five minutes (`cameFrom`, `BACK_MS`), and in that time the calm moves (a peak
+  move, a lift, a late cover move) never put the viewer back under that source while it is still
+  under the one it was under then (a source that has itself moved is a new place); a peak move or a
+  lift takes its next choice instead. Two calm moves could otherwise trade one viewer back and forth
+  for ever. A layer move, a peak move, and a lift also never put a viewer that does not take the
+  stream as sent under one that does and is fed a conversion (`pins` in `cover.js`): that viewer
+  would keep its new source in the conversion, which is what the late cover move undoes. The moves
+  that are needed (overload, rescue, surplus, seat, relief, undo, a viewer left without its codec),
+  a layer move (a viewer that turns full screen on and off gets its place back), and a promotion or
+  a swap (with rests of their own) are not held back by the five minutes.
 - **Several screens** (`screens.js`). Each sharer's page places and moves the viewers of its own
   screen, but the people who pass one screen on pass the others on too, each over one upload. Until
   Dec 22 each page planned alone: both gave the same person two viewers, and when that upload
@@ -2572,9 +2591,10 @@ project, so not linked here). None of the game's UI came across.
   pages say and what they make of anything else, whose move goes first, the channel opened,
   closed, and tried again, and, in rooms of two and three screens (`screens-sim.mjs`: one
   `room-sim.mjs` room a screen, the same people in each, every page measuring its one upload over
-  all of them with the engine's own code), a short upload answered by one move. There a page can be
+  all of them with the engine's own code, or with `checks` also checking it beforehand), a short
+  upload answered by one move. There a page can be
   from before the exchange (`old`), and every page can hear the others only after it has planned
-  (`apart`, the worst timing). `screens-rooms.test.mjs` plays 40 random rooms each way and holds
+  (`apart`, the worst timing). `screens-rooms.test.mjs` plays 100 random rooms each way and holds
   the plan to fewer moves than pages that plan alone, and one screen, or two with one older page,
   to exactly the same. `screens.test.cjs` has two real sharers' pages find each other, stop, share
   again, and leave, and one from before it plan alone.

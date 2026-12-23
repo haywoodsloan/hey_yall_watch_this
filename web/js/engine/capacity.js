@@ -313,11 +313,26 @@ export const loads = ({link, nodes, bits, sharer, now, parents}) => {
 	return {up, weight, total};
 };
 // Whether the sharer's measured upload has carried what it sends (`sharer`) past SAFE for
-// OVER_MS.
-export const overloaded = (link, sharer, now) => {
-	if (holds(uploadFor(link), sharer)) link.overSince = 0;
-	else link.overSince = link.overSince || overFrom(now);
-	return !!link.overSince && now - link.overSince >= OVER_MS;
+// OVER_MS. A share short of upload steps its picture down within that time, fits again, and is as
+// short once it climbs back (auto-quality.js leaves the number of viewers to the moves made here):
+// so the time it was over before counts too (`overFor`), until it has been within SAFE for
+// OVER_KEEP_MS, longer than a climb ever waits. Only while this is the one screen shared
+// (`alone`): with several, the moves that made more of brought no one a better picture.
+export const OVER_KEEP_MS = 180000;
+export const overloaded = (link, sharer, now, alone = true) => {
+	if (!alone) link.overFor = 0;
+	if (holds(uploadFor(link), sharer)) {
+		if (link.overSince) {
+			const was = (link.overFor || 0) + now - link.overSince;
+			Object.assign(link, {overFor: was < OVER_MS ? was : 0, overSince: 0, overAt: now});
+		}
+		return false;
+	}
+	if (!link.overSince) {
+		link.overSince = overFrom(now);
+		if (now - (link.overAt || 0) >= OVER_KEEP_MS) link.overFor = 0;
+	}
+	return now - link.overSince + (link.overFor || 0) >= OVER_MS;
 };
 // An overload move, once the sharer is `overloaded`, even while a choice settles, or a surplus
 // move (`surplusMove`, only into a branch already carrying the moved viewers' layer), as soon as

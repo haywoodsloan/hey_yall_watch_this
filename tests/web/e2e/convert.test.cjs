@@ -268,8 +268,11 @@ scene('a viewer whose converter drops to the relay waits on the small picture, a
 		const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
 		return !!watcher && watcher.live && watcher.peer === sharer && watcher.stats.layer === 0;
 	}, anaId, {timeout: 15000});
-	await cy.page.waitForSelector('.tile-lowered:not([hidden])');
-	assert.equal(await cy.page.textContent('.tile-lowered:not([hidden])'), '720p');
+	// The badge says H.264 for Ben's copy until the page next looks at it.
+	await cy.page.waitForFunction(() => {
+		const badge = document.querySelector('.tile-lowered:not([hidden])');
+		return !!badge && badge.textContent === '720p';
+	}, null, {timeout: 5000});
 	await cy.page.hover('.tile-lowered:not([hidden])');
 	await cy.page.waitForSelector('#tip:not([hidden])');
 	assert.deepEqual(await cy.page.$$eval('#tip p', (nodes) =>

@@ -35,7 +35,7 @@ import {
 import {rescueMove} from './rescue.js';
 import {riseOf} from './rise.js';
 import {
-	agreed, closeScreens, crowded, crowds, settled, tell as tellScreens, uploadNow, worth,
+	agreed, closeScreens, crowded, crowds, settled, shared, tell as tellScreens, uploadNow, worth,
 } from './screens.js';
 import {
 	bounce, noted, promoteMove, reliefMove, seatSurplus, swapMove, track, undoMove,
@@ -904,7 +904,7 @@ export const balance = (link) => {
 	let sharer = 0;
 	for (const branch of branches) sharer += bits[branchNeeds(branch)];
 	for (const peer of link.peers.values()) if (!peer.open) sharer += bits[peer.want ? 1 : 0];
-	const over = overloaded(link, sharer, now);
+	const over = overloaded(link, sharer, now, !shared(link));
 	if (!link.named) {
 		link.named = new Map();
 		link.namings = 0;

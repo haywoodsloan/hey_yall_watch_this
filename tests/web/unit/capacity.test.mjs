@@ -10,11 +10,12 @@ performance.now = () => clock;
 
 const {
 	APART_MS, CALM_MS, CALM_TIMES, CONFIRM_MS, FADE, MAX_CALM_MS, NEW_MS, NOMINAL, OVER_MS,
-	QUICK_MS, SAFE, TOP, TRIAL_MS, checked, fine, forget, holds, meter, overloaded, page, rated, shed, sureFor, uploadFor,
-	uploadOf,
+	OVER_KEEP_MS, QUICK_MS, SAFE, TOP, TRIAL_MS, checked, fine, forget, holds, meter, overloaded,
+	page, rated, shed, sureFor, uploadFor, uploadOf,
 } = await import('../../../web/js/engine/capacity.js');
 const {
-	BALANCE, GUESS, LEAVE, PLAN_MS, SAID, TAKES, TREE_MS, TRIAL, WORLD_BITS, accepting, admit, demote,
+	BALANCE, GUESS, LEAVE, PLAN_MS, SAID, TAKES, TREE_MS, TRIAL, WAIT_MS, WORLD_BITS, accepting,
+	admit, demote,
 	dropPeer, layerState, readTree, treeBytes,
 } = await import('../../../web/js/engine/direct.js');
 const {forwarders, route, soon} = await import('../../../web/js/engine/joins.js');
@@ -164,6 +165,36 @@ test('a shortage that comes with a new viewer is that copy being too much, and c
 	assert.equal(overloaded(share, 6 * MBIT, clock), false);
 	assert.equal(overloaded(share, 6 * MBIT, began + OVER_MS - 1), false);
 	assert.equal(overloaded(share, 6 * MBIT, began + OVER_MS), true);
+});
+
+test('a share that steps down in time and climbs back too high is over for all of it', () => {
+	const share = link('share', 2);
+	checked(5 * MBIT);
+	clock += OVER_MS + QUICK_MS;
+	const rate = {high: 3 * MBIT, low: 2 * MBIT};
+	const seconds = (bits, count, alone = true) => {
+		let last;
+		for (let i = 0; i < count; i++) {
+			last = overloaded(share, bits * 2, clock += 1000, alone);
+		}
+		return last;
+	};
+	// Four seconds over, then the picture steps down, fits, and climbs back after a while.
+	assert.equal(seconds(rate.high, 4), false);
+	assert.equal(seconds(rate.low, 40), false);
+	assert.equal(seconds(rate.high, 1), false);
+	assert.equal(seconds(rate.high, 1), true, 'four seconds and one');
+	// The move that made then counts from nothing, and so does a share that fitted for long.
+	assert.equal(seconds(rate.low, 40), false);
+	assert.equal(seconds(rate.high, 4), false);
+	assert.equal(seconds(rate.low, OVER_KEEP_MS / 1000 + 1), false);
+	assert.equal(seconds(rate.high, 4), false);
+	// While others share too, each stretch counts by itself.
+	assert.equal(seconds(rate.low, 40, false), false);
+	assert.equal(seconds(rate.high, 4, false), false);
+	assert.equal(seconds(rate.low, 40, false), false);
+	assert.equal(seconds(rate.high, OVER_MS / 1000, false), false);
+	assert.equal(seconds(rate.high, 1, false), true);
 });
 
 test('a forwarder lets a viewer it cannot carry go as soon', () => {
@@ -526,13 +557,30 @@ test('a forwarder whose stream has just started goes by what it was planned at',
 });
 
 test('a sharer always takes its first viewer itself: the relay would take the same copy', () => {
-	const share = link('share', 0, {named: new Map(), namings: 0});
+	const share = link('share', 0, {named: new Map(), namings: 0, plan: {rung: 5}});
 	checked(MBIT);
 	assert.equal(route(share, 999, 0, false, false), 'direct');
 	share.peers.set(5, {id: 5, open: true, behindAt: -Infinity, since: clock, want: 0,
 		tree: [[5, 0, 0, 0, SAID, 0, 0, 0, 0, 0]],
 		dc: {bufferedAmount: 0, readyState: 'open', send() {}, close() {}}});
+	share.viewers = 1;
 	assert.equal(route(share, 999, 0, false, false), 'relay', 'one more does not fit');
+	share.viewers = 0;
+	assert.equal(route(share, 999, 0, false, false), 'direct', 'the relay would need a copy too');
+});
+
+test('a second viewer waits until the share knows what a copy of its picture costs', () => {
+	const ladder = {rungs: [{bitrate: 3.6 * MBIT}]};
+	const share = link('share', 0, {named: new Map(), namings: 0, ladder, plan: null});
+	checked(6 * MBIT);
+	assert.equal(route(share, 5, 0, false, false), 'direct', 'the first waits for nothing');
+	share.peers.set(5, {id: 5, open: true, behindAt: -Infinity, since: clock, want: 0,
+		tree: [[5, 0, 0, TAKES, SAID, 0, 0, 0, 0, 0]],
+		dc: {bufferedAmount: 0, readyState: 'open', send() {}, close() {}}});
+	assert.equal(route(share, 999, 0, false, false), 'wait');
+	assert.equal(route(share, 999, WAIT_MS, false, false), 'direct', 'but never for long');
+	share.plan = {rung: 0, bitrate: 3.6 * MBIT};
+	assert.deepEqual(route(share, 999, 200, false, false), [5], 'two copies do not fit');
 });
 
 test('nobody waits for a forwarder that has just found it cannot carry them', () => {

@@ -51,7 +51,7 @@ const random = (seed, count, more = {}, options = {}, one = {}) => {
 	return {moves: after.moves + before.moves - left.moves, late: after.late + before.late - left.late,
 		clashes: clashes(w)};
 };
-const ROOMS = 40;
+const ROOMS = 100;
 const total = (...args) => {
 	const sum = {moves: 0, late: 0, clashes: 0};
 	for (let seed = 1; seed <= ROOMS; seed++) {

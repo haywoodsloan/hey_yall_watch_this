@@ -171,36 +171,52 @@ export const soon = (link, from) => {
 	}
 	return false;
 };
-// Where the sharer sends an ask `waited` ms old: to a
-// free direct slot below SHARER_FAN_OUT its measured upload holds (`holds`), unless the viewer
-// does not take the share's strong codec and a place covers it (`forwarders`); else to forwarders
-// (`forwarders`: with a slot to spare up to MAX_DIRECT, only reported ones with room); else,
-// while one may soon take it (`soon`), nowhere yet, for up to WAIT_MS (REJOIN_MS for a viewer
-// re-attaching); then, only as a last resort, to that spare slot, else to the relay. A viewer
-// coming `back` from the relay (return.js) waits, unbounded and unanswered, for the slot below
-// SHARER_FAN_OUT or a forwarder with room once the sharer serves no surplus (or that surplus has
-// had SURPLUS_MS to move), or a forwarder that takes it on a guess even then: never the last
-// resort. Where either would wait or go to the relay for want of a seat while every seat is
-// idle-held and nobody takes a viewer, it is taken as one more instead (seats.js's `swaps`: the
-// swap seat, which the idle seat-holders then move under). A `blind` viewer, one whose
-// connection to the sharer cannot be made, goes to forwarders alone: any of them, or coming
-// back only one with room, and it waits for that; it is never given the swap seat.
+// What the sharer will send with one viewer more, in bits a second, once everyone has said which
+// layer they want: a viewer asks for the small one as it connects, and for the large one moments
+// later. One that comes or has just come is taken to want what most of the others do, or the large
+// one while there is nobody to go by.
+const soonSent = (link, bits, now) => {
+	const said = serving(link).filter((peer) => peer.want || now - peer.since >= WAIT_MS);
+	const wants = said.filter((peer) => peer.want).length;
+	const each = bits[2 * wants >= said.length ? 1 : 0];
+	return wants * bits[1] + (said.length - wants) * bits[0]
+		+ (link.peers.size + 1 - said.length) * each;
+};
+// Where the sharer sends an ask `waited` ms old: to a free direct slot below SHARER_FAN_OUT its
+// measured upload holds with what those it has will ask for (`soonSent`), unless the viewer
+// does not take the share's strong codec and a place covers it (`forwarders`); else to
+// forwarders (`forwarders`: with a slot to spare up to MAX_DIRECT, or while it may still wait,
+// only reported ones with room); else, while one may soon take it (`soon`), nowhere yet, for up
+// to WAIT_MS (REJOIN_MS for a viewer re-attaching); then, only as a last resort, to that spare
+// slot, else to the relay. A free slot below SHARER_FAN_OUT comes before the relay even where
+// the upload does not hold it, while nobody else is on the relay (`alike`): the relay's copy
+// goes up the same uplink.
+// A viewer coming `back` from the relay (return.js) waits, unbounded and unanswered, for the
+// slot below SHARER_FAN_OUT or a forwarder with room once the sharer serves no surplus (or that
+// surplus has had SURPLUS_MS to move), or a forwarder that takes it on a guess even then: never
+// the last resort. Where either would wait or go to the relay for want of a seat while every
+// seat is idle-held and nobody takes a viewer, it is taken as one more instead (seats.js's
+// `swaps`: the swap seat, which the idle seat-holders then move under). A `blind` viewer, one
+// whose connection to the sharer cannot be made, goes to forwarders alone: any of them, or
+// coming back only one with room, and it waits for that; it is never given the swap seat.
 // Before each answer of the relay, or of a wait for a viewer coming back, a costly forwarder
 // with room is tried (`forwarders` with `last`): a stream through it crosses the server as the
 // relay's would, but the viewer is in the tree. So the order is a forwarder that costs nothing,
 // a wait for one, the sharer's own spare seat, the swap seat, a costly forwarder, the relay.
 // A viewer that does not take the share's strong codec, had a converter's stream within
-// SPARE_MS (cover.js's `spares`), and has no place that covers it now waits for one on the world
-// layer: beside another that waits, under it (`waitJoin`), else as the sharer's own direct
-// viewer, on any seat up to MAX_DIRECT the sharer's upload holds one more world layer on, else on
-// the relay. Under any other forwarder it would be sent a stream it cannot play. Those that wait so (`link.sparing`, from direct.js's `balance`) are no surplus that keeps
-// a viewer coming back waiting: that viewer may be the converter they wait for.
+// SPARE_MS (cover.js's `spares`), and has no place that covers it now waits for one on the
+// world layer: beside another that waits, under it (`waitJoin`), else as the sharer's own
+// direct viewer, on any seat up to MAX_DIRECT the sharer's upload holds one more world layer
+// on, else on the relay. Under any other forwarder it would be sent a stream it cannot play.
+// Those that wait so (`link.sparing`, from direct.js's `balance`) are no surplus that keeps a
+// viewer coming back waiting: that viewer may be the converter they wait for.
 // Returns 'direct', the `via` list, 'wait' or 'relay'.
 export const route = (link, from, waited, back, blind) => {
 	const bits = layerBits(link), now = performance.now();
 	// Its first viewer it always takes: the relay would carry the same copy over the same upload.
-	const spare = link.peers.size < maxDirect(link) && (!link.peers.size
-		|| holds(uploadFor(link), sharerBits(link, bits) + bits[0]));
+	const some = link.peers.size, up = uploadFor(link);
+	const spare = some < maxDirect(link) && (!some || holds(up, sharerBits(link, bits) + bits[0]));
+	const roomy = spare && (!some || holds(up, soonSent(link, bits, now)));
 	const held = link.waiting ? link.waiting.size : 0;
 	// Called only once the earlier answers failed: it claims a place, so at most once an ask.
 	const costly = () => forwarders(link, from, true, true);
@@ -210,12 +226,19 @@ export const route = (link, from, waited, back, blind) => {
 		const last = costly();
 		return last.length ? last : back && held < SIGNALS ? 'wait' : 'relay';
 	}
+	// Until its worker has said what it makes, a share cannot tell what a second copy costs
+	// (`layerBits` gives the small picture's rate for both), so that viewer waits a moment.
+	if (some && up && !link.plan && waited < WAIT_MS && held < SIGNALS) return 'wait';
 	// The swap seat (seats.js's `swaps`) is taken wherever the viewer would otherwise wait or go
 	// to the relay for want of a seat.
 	const swap = () => swaps(link, from, now);
 	let sparing = 0;
 	for (const id of link.sparing || []) if (link.peers.has(id)) sparing++;
-	if (back && waited < SURPLUS_MS && link.peers.size - sparing > sharerFanOut(link)) {
+	const seated = some - sparing < sharerFanOut(link);
+	// The relay takes a copy over the same upload, for one viewer as for ten: while it would be for
+	// this one alone, a free seat costs no more, and others can go under a viewer in a seat.
+	const alike = (there) => seated && (link.viewers || 0) <= there;
+	if (back && waited < SURPLUS_MS && some - sparing > sharerFanOut(link)) {
 		if (swap()) return 'direct';
 		// No surplus move takes a place offered on a guess (direct.js's `balance`), so where nothing
 		// else is offered the surplus stays, and the viewer coming back tries one meanwhile: it
@@ -232,9 +255,7 @@ export const route = (link, from, waited, back, blind) => {
 	const plain = !!view && !(takes & view.share.codec);
 	const placed = plain && !!(coverJoin(view, from, takes) || waitJoin(view, from));
 	const waits = plain && !placed && spares(link, from, now);
-	if (spare && (link.peers.size - sparing < sharerFanOut(link) || waits) && !placed) {
-		return 'direct';
-	}
+	if ((waits ? spare : roomy && seated) && !placed) return 'direct';
 	const seen = link.known && link.known.get(from);
 	const bound = seen && now - seen < STAY_MS ? REJOIN_MS : WAIT_MS;
 	// One that waits for a converter and finds every seat taken is never put where it could play
@@ -244,17 +265,19 @@ export const route = (link, from, waited, back, blind) => {
 		if (back) return held < SIGNALS ? 'wait' : 'relay';
 		return waited < bound && held < SIGNALS && soon(link, from) ? 'wait' : 'relay';
 	}
-	const via = forwarders(link, from, spare || back);
+	// While a place may soon come free, only a forwarder known to have room is asked: one that is
+	// full or has not reported yet may refuse, and the viewer would sit on the relay for the ten
+	// seconds before it tries again.
+	const wait = !back && waited < bound && held < SIGNALS && soon(link, from);
+	const via = forwarders(link, from, spare || back || wait);
 	if (via.length) return via;
 	if (back) {
-		if (swap()) return 'direct';
+		if (swap() || alike(1)) return 'direct';
 		const last = costly();
 		return last.length ? last : held < SIGNALS ? 'wait' : 'relay';
 	}
-	if (waited < bound && held < SIGNALS && soon(link, from)) {
-		return 'wait';
-	}
-	if (spare || swap()) return 'direct';
+	if (wait) return 'wait';
+	if (spare || swap() || alike(0)) return 'direct';
 	const last = costly();
 	return last.length ? last : 'relay';
 };

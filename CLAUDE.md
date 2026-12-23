@@ -195,20 +195,23 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   relay for it (`short` in `fanout`) nor counts as a weak branch (`survey`); the relay would
   carry the same bytes over the same upload. `__hywtMediaRise` adds to a watch's delay for the
   tests (`delay.test.cjs`, `rise.test.mjs`).
-- **Upload measure.** What a page sends is read off the wire (`wireRate` in `peers.js`), never
-  off what its channels drain, which swings from a third to one and a half times of it on a full
-  uplink; the channels are only the stand-in for a browser without the count. A shortage right
-  after a viewer came counts within seconds (`fresh` in `capacity.js`), any other only once it
-  lasted `CONFIRM_MS`: a still desktop's hiccup must stay no measure. A measured sharer drops
-  straight to a rung that fits (`within` in `auto-quality.js`). A forwarder that takes a viewer
-  only on what a lift added says `GUESS`, and no calm move uses such a place; only a viewer on
-  the relay tries it, and its probe takes over after `PROVE_MS` without a queue (`TRIAL`).
-  The report's last flags byte is full with `GUESS`. Let a viewer go with `letGo`, never a bare
-  LEAVE on the stream's channel: seconds of stream wait there, and closing it drops what has not
-  left. Play a change through `capacity.test.mjs`, `return.test.mjs`, `leave.test.mjs`, the room
-  simulator, and the queue kit in the project's files (`delay/`, its `rig.sh`: the limit must sit
-  on a router of its own, since one on the sharer's own computer holds the browser back and drops
-  nothing).
+- **Upload measure.** What a page sends is read off the wire (`wireRate` in `peers.js`), never off
+  what its channels drain, which swings from a third to one and a half times of it on a full uplink;
+  the channels are only the stand-in for a browser without the count. A shortage right after a
+  viewer came counts within seconds (`fresh` in `capacity.js`), any other only once it lasted
+  `CONFIRM_MS`: a still desktop's hiccup must stay no measure. A measured sharer drops straight to a
+  rung that fits (`within` in `auto-quality.js`). A forwarder that takes a viewer only on what a
+  lift added says `GUESS`, and no calm move uses such a place; only a viewer on the relay tries it,
+  and its probe takes over after `PROVE_MS` without a queue (`TRIAL`). The report's last flags byte
+  is full with `GUESS`. Let a viewer go with `letGo`, never a bare LEAVE on the stream's channel:
+  seconds of stream wait there, and closing it drops what has not left. A viewer asks for the small
+  picture as it connects and the large one a moment later, so a seat is weighed at what it will soon
+  take (`soonSent` in `joins.js`), never at what it asks for now. `auto-quality.js` picks a rung by
+  what one copy needs; taking a viewer off is the plan's (`overloaded`), whose time over adds up
+  across the steps down (`overFor`) while no one else shares. Play a change through
+  `capacity.test.mjs`, `return.test.mjs`, `leave.test.mjs`, the room simulator, and the queue kit in
+  the project's files (`delay/`, its `rig.sh`: the limit must sit on a router of its own, since one
+  on the sharer's own computer holds the browser back and drops nothing).
 - **Upload check.** A page finds out what its uplink carries before a picture depends on it
   (`upload-check.js`), so a shortage is only the measure of last resort. A quick uplink must stay
   unmeasured (`Infinity` in `checked`), or every room with nobody slow plans otherwise than it

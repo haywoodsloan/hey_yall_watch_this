@@ -1,9 +1,10 @@
-// The rooms of the document "How stream balancing works", played second by second by room-sim.mjs
-// and, for several screens, screens-sim.mjs. The numbers are the document's: a change to the
-// planning that fails one of these changes what the document says, so bring it in step. Scenarios
-// 23 to 30 are cuts, which only real pages show (interrupts.test.cjs), and 1 to 22 are for the most
-// part cover.test.mjs's and seats.test.mjs's. Names: A plays everything, G also converts, P plays
-// only H.264, S HEVC but not AV1, F AV1 but not HEVC, and an L has its bandwidth saver on.
+// The rooms of the document "How stream balancing works", played second by second by
+// room-sim.mjs and, for several screens, screens-sim.mjs. The numbers are the document's: a
+// change to the planning that fails one of these changes what the document says, so bring it in
+// step. Scenarios 23 to 30 are cuts, which only real pages show (interrupts.test.cjs), 57 to 64
+// are slow uploads, and 1 to 22 are for the most part cover.test.mjs's and seats.test.mjs's.
+// Names: A plays everything, G also converts, P plays only H.264, S HEVC but not AV1, F AV1 but
+// not HEVC, and an L has its bandwidth saver on.
 
 import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
@@ -15,6 +16,7 @@ import {
 import * as screens from './screens-sim.mjs';
 
 const {forget} = await import('../../../web/js/engine/capacity.js');
+const {ladder} = await import('../../../web/js/engine/ladder.js');
 const {links} = await import('../../../web/js/engine/state.js');
 
 afterEach(() => {
@@ -373,8 +375,8 @@ test('a viewer coming back from the relay is not kept out by a surplus that cann
 });
 
 // Several screens: everyone has 20 Mbit/s up unless `more` says otherwise.
-const world = (names, more = () => ({})) => screens.world(names.map((name) =>
-	({name, up: 20, ...more(name)})));
+const world = (names, more = () => ({}), options = {}) => screens.world(names.map((name) =>
+	({name, up: 20, ...more(name)})), options);
 const SCREENS = ['Sam', 'Tess', 'Ann', 'Ben', 'Cy', 'Dee', 'Eve', 'Fay', 'Gus'];
 const well = (w, deep = 2) => {
 	for (const room of w.shares) {
@@ -451,4 +453,132 @@ test('56: an AV1 screen beside an HEVC one', () => {
 	const [one, two] = w.shares;
 	assert.equal(of(one, screens.viewerOf(w, 'Sam', 'Pia')), 'hevc*');
 	assert.equal(of(two, screens.viewerOf(w, 'Tess', 'Finn')), 'av1*');
+});
+
+// Slow uploads, each page's checked before a picture depends on it (upload-check.js). `ups` are
+// the uploads of those who have not 20 Mbit/s; everyone watches a large tile unless `big` is off.
+const checked = (names, ups, big = true) => world(names, (name) =>
+	({big, up: ups[name] || 20}), {checks: true});
+const enter = (w, names, ups = {}, gap = 3) => {
+	for (const name of names) {
+		screens.joins(w, {name, up: ups[name] || 20, big: true});
+		screens.run(w, gap);
+	}
+};
+const under = (w, sharer, name) => kids(w.shares.find((room) => room.owner.name === sharer),
+	name ? screens.viewerOf(w, sharer, name).id : 0).map((one) => one.name).sort();
+const height = (w, at = 0) => {
+	const rung = ladder().rungs[w.shares[at].rung];
+	return `${rung.height}p${rung.framerate}`;
+};
+// Nobody was moved, nobody's upload ever fell short, and nobody waited on the relay.
+const calm = (w) => {
+	const {moves, short, relay} = screens.cost(w);
+	assert.deepEqual({moves, short, relay}, {moves: 0, short: 0, relay: 0}, w.log.join('\n'));
+};
+
+test('57: a sharer on 3 Mbit/s sends one copy, at a quality that fits from the first picture', () => {
+	const w = checked(['Sam', 'Ann'], {Sam: 3});
+	screens.share(w, 'Sam');
+	screens.run(w, 3);
+	enter(w, ['Ben', 'Cy', 'Dee']);
+	screens.run(w, 60);
+	assert.equal(height(w), '1080p30');
+	assert.deepEqual([under(w, 'Sam'), under(w, 'Sam', 'Ann')], [['Ann'], ['Ben', 'Cy']]);
+	well(w, 3);
+	calm(w);
+});
+
+test('58: a sharer sends as many copies as its upload holds, however many join at once', () => {
+	const five = ['Ann', 'Ben', 'Cy', 'Dee', 'Eve'];
+	// One copy of the large picture takes 3.2 Mbit/s, and four fifths of an upload are used.
+	for (const [up, copies] of [[4, 1], [6, 1], [7, 1], [8, 2], [10, 2], [11, 2], [12, 3]]) {
+		const w = checked(['Sam', ...five], {Sam: up});
+		screens.share(w, 'Sam');
+		screens.run(w, 60);
+		assert.equal(under(w, 'Sam').length, copies, `${up} Mbit/s\n${screens.picture(w)}`);
+		assert.equal(height(w), '1080p60');
+		well(w, copies === 1 ? 3 : 2);
+		calm(w);
+	}
+});
+
+test('59: a friend with a slow upload gets a seat, and only as many under them as it holds', () => {
+	const others = ['Ben', 'Cy', 'Dee', 'Eve', 'Fay', 'Gus'];
+	for (const [up, most] of [[3, 0], [5, 1]]) {
+		const w = checked(['Sam', 'Ann'], {Ann: up});
+		screens.share(w, 'Sam');
+		screens.run(w, 3);
+		enter(w, up === 5 ? [...others, 'Hal'] : others, {}, 2);
+		screens.run(w, 60);
+		assert.deepEqual(under(w, 'Sam'), ['Ann', 'Ben', 'Cy']);
+		assert.equal(under(w, 'Sam', 'Ann').length, most, screens.picture(w));
+		well(w);
+		calm(w);
+	}
+});
+
+test('60: slow friends hold the seats, and a quick one is let in to carry them', () => {
+	const slow = {Ann: 3, Ben: 3, Cy: 3, Dee: 3};
+	const w = checked(['Sam', 'Ann'], slow);
+	screens.share(w, 'Sam');
+	screens.run(w, 3);
+	enter(w, ['Ben', 'Cy', 'Dee'], slow);
+	screens.run(w, 10);
+	enter(w, ['Eve'], {}, 60);
+	well(w);
+	assert.equal(under(w, 'Sam', 'Eve').length, 2, screens.picture(w));
+});
+
+test('61: a sharer whose upload gets better is measured again, and the picture climbs', () => {
+	const w = checked(['Sam', 'Ann', 'Ben'], {Sam: 3});
+	screens.share(w, 'Sam');
+	screens.run(w, 12);
+	assert.equal(height(w), '1080p30');
+	w.people.get('Sam').up = 6;
+	screens.run(w, 40);
+	assert.equal(height(w), '1080p60');
+	well(w);
+});
+
+test('62: a sharer whose upload falls sends a smaller picture, then fewer copies', () => {
+	const w = checked(['Sam', 'Ann', 'Ben', 'Cy', 'Dee'], {});
+	screens.share(w, 'Sam');
+	screens.run(w, 20);
+	assert.equal(under(w, 'Sam').length, 3);
+	w.people.get('Sam').up = 5;
+	screens.run(w, 40);
+	assert.equal(under(w, 'Sam').length, 2, screens.picture(w));
+	assert.equal(screens.cost(w).relay, 0);
+	// Two copies of the full picture do not fit: once a climb back to it has shown so twice, one
+	// more viewer moves, and the picture stays.
+	screens.run(w, 30);
+	assert.equal(under(w, 'Sam').length, 1, screens.picture(w));
+	for (let i = 0; i < 20; i++) {
+		screens.run(w, 10);
+		assert.equal(height(w), '1080p60', screens.picture(w));
+		assert.equal(w.people.get('Sam').short, false);
+	}
+});
+
+test('63: a friend with a slow upload watches two screens and passes neither on', () => {
+	const w = checked(['Sam', 'Tess', 'Ann', 'Ben', 'Cy', 'Dee', 'Eve'], {Ann: 5}, false);
+	screens.share(w, 'Sam');
+	screens.run(w, 5);
+	screens.share(w, 'Tess');
+	screens.run(w, 60);
+	for (const name of ['Sam', 'Tess']) assert.deepEqual(under(w, name, 'Ann'), []);
+	well(w);
+	calm(w);
+});
+
+test('64: both sharers on 5 Mbit/s: one copy each, and nobody on the relay', () => {
+	const w = checked(['Sam', 'Tess', 'Ann', 'Ben', 'Cy', 'Dee'], {Sam: 5, Tess: 5}, false);
+	screens.share(w, 'Sam');
+	screens.run(w, 5);
+	screens.share(w, 'Tess');
+	screens.run(w, 60);
+	well(w, 3);
+	assert.equal(screens.cost(w).relay, 0);
+	for (const name of ['Sam', 'Tess']) assert.equal(w.people.get(name).short, false);
 });

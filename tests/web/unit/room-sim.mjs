@@ -249,6 +249,8 @@ const leave = (room, viewer) => {
 // again (`refusing`); one coming back that is not taken stays on the relay, or waits.
 export const ask = (room, viewer, waited = 0, avoid = -1, back = false) => {
 	const {share} = room;
+	// The room server tells the sharer how many watch through the relay: one coming back still does.
+	share.viewers = room.relayed.size + room.back.size + (back && !room.back.has(viewer.id) ? 1 : 0);
 	leave(room, viewer);
 	viewer.parent = -1;
 	room.waiting.delete(viewer.id);
@@ -266,9 +268,11 @@ export const ask = (room, viewer, waited = 0, avoid = -1, back = false) => {
 	if (way === 'relay') return toRelay();
 	room.back.delete(viewer.id);
 	if (way === 'direct') return admit(room, viewer);
+	// A page never watches through one that watches through it (direct.js's `reattach`).
+	const above = (at) => !!at && (at === viewer || (at.parent > 0 && above(room.viewers.get(at.parent))));
 	for (const id of way) {
 		const source = room.viewers.get(id);
-		if (id !== avoid && source && source.parent >= 0 && !closed(source)
+		if (id !== avoid && source && source.parent >= 0 && !closed(source) && !above(source)
 			&& kids(room, id).length < FAN_OUT) {
 			viewer.parent = id;
 			room.relayed.delete(viewer.id);
