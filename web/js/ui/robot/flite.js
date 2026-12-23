@@ -1,5 +1,5 @@
 // The robot voice's engine: Flite (web/vendor/flite) with its "rms" voice, its pitch held
-// flatter than a person's, and the light metallic ring put on what it says. Runs in the voice's
+// flatter than a person's, and a faint metallic ring put on what it says. Runs in the voice's
 // worker (voice.worker.js), and in Node for the tests.
 
 // How far the pitch moves (Hz), and how much longer than Flite's own each sound lasts.
@@ -7,7 +7,7 @@ const SPREAD = 4, STRETCH = 1.05;
 // The voice's own pitch (Hz), which an utterance's `pitch` multiplies.
 const PITCH = 98;
 // The ring: each sound again, this much later (seconds) and this loud beside it.
-const RING_AFTER = 0.007, RING_DRY = 0.68, RING_WET = 0.38;
+const RING_AFTER = 0.007, RING_DRY = 0.82, RING_WET = 0.12;
 // How much louder than Flite's own it is.
 const GAIN = 2;
 // Flite puts a silence at each end of what it says. Kept of it: this much (seconds) at the
