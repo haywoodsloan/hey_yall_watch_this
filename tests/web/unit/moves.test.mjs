@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
 
-import {GPU, ask, converted, layout, makeRoom, picture, run, sim, trouble} from './room-sim.mjs';
+import {GPU, ask, converted, kids, layout, makeRoom, picture, run, sim, trouble} from './room-sim.mjs';
 
 const direct = await import('../../../web/js/engine/direct.js');
 const capacity = await import('../../../web/js/engine/capacity.js');
@@ -164,6 +164,23 @@ test('a peak move never puts a viewer back under the source a planned move took 
 	run(other.room, 30);
 	assert.ok(other.room.moves.length, shown(other.room));
 	assert.equal(other.room.moves[0][1], 'C', shown(other.room));
+});
+
+test('a peak move is made only where someone is past what their upload is taken to carry', () => {
+	// A serves two and B nobody: evener with one each, but at 8 Mbit/s A carries both well.
+	const two = (upload) => {
+		const room = makeRoom();
+		const made = layout(room, [['A', {}], ['B', {}], ['D', {}], ['E', {}]], {D: 'A', E: 'A'});
+		made.A.fineUp = capacity.fine(upload);
+		run(room, 60);
+		return {room, ...made};
+	};
+	const light = two(8000000);
+	assert.deepEqual(light.room.moves, [], shown(light.room));
+	// At 5 it does not.
+	const heavy = two(5000000);
+	assert.deepEqual(heavy.room.moves.map(([, to]) => to), ['B'], shown(heavy.room));
+	assert.deepEqual([heavy.A, heavy.B].map((one) => kids(heavy.room, one.id).length), [1, 1]);
 });
 
 test('a late cover move never puts a viewer back under the source a planned move took it from lately', () => {

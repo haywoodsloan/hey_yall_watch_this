@@ -3,7 +3,8 @@
 
 import {
 	DIRECT_MOVE, FAN_OUT, MAX_DEPTH, MOVABLE, MOVE_GAP_MS, SETTLE_MS, TAKES, TREE_MS, WORLD_BITS,
-	branchNeeds, layerBits, letGo, pendingAt, queuedBelow, sendsEach, serving, sharerFanOut, subtree,
+	branchNeeds, layerBits, letGo, pendingAt, queuedBelow, sendsAll, sendsEach, serving, sharerFanOut,
+	subtree,
 } from './direct.js';
 import {wireRate} from './peers.js';
 import {links} from './state.js';
@@ -260,9 +261,10 @@ export const sureFor = (link) => {
 };
 // Whether a measured upload carries `bits` a second within SAFE; an unmeasured one (0) does.
 export const holds = (upload, bits) => !upload || bits <= SAFE * upload;
-// Whether `link` sends `count` viewers their copies on a guess: its uplink fell short, and only
-// what a lift has added since holds that many.
-export const guessing = (link, count) => !holds(sureFor(link), count * sendsEach(link));
+// Whether `link` sends its viewers their copies on a guess, or would with one `more`: its uplink
+// fell short, and only what a lift has added since holds that many.
+export const guessing = (link, more = false) => !holds(sureFor(link),
+	sendsAll(link) + (more ? sendsEach(link) : 0));
 // The report's upload bucket: 0 unmeasured, else k (1 to 7) for 2^(k-1) Mbit/s, rounded down;
 // `uploadOf` reads an entry's back in bits a second.
 export const bucket = (upload) => (upload
@@ -460,7 +462,7 @@ export const liftMove = (given) => {
 export const shed = (link) => {
 	if (link.role !== 'watch') return;
 	const open = serving(link), now = performance.now();
-	if (!open.length || holds(uploadFor(link), open.length * sendsEach(link))) {
+	if (!open.length || holds(uploadFor(link), sendsAll(link, open))) {
 		link.shedSince = 0;
 		return;
 	}

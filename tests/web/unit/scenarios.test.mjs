@@ -307,12 +307,22 @@ test('a viewer resting on the small picture does not hold the room to H.264', ()
 });
 
 test('46: a viewer in a seat is late for good', () => {
-	const room = makeRoom(), {Ann} = fill(room, FRIENDS.slice(0, 10));
-	Ann.weakUntil = Infinity;
-	run(room, 90);
-	fine(room, {deep: 3});
-	assert.equal(kids(room, Ann.id).length, 0);
-	assert.ok(level(room, Ann) > 1, 'its seat goes to one who can use it');
+	const late = (count) => {
+		const room = makeRoom(), {Ann} = fill(room, FRIENDS.slice(0, count));
+		Ann.weakUntil = Infinity;
+		run(room, 90);
+		fine(room, {deep: 3});
+		assert.equal(kids(room, Ann.id).length, 0);
+		return {room, Ann};
+	};
+	// Eight fit on two levels once Ann's seat is someone's who passes the stream on.
+	const eight = late(8);
+	assert.ok(level(eight.room, eight.Ann) > 1, 'its seat goes to one who can use it');
+	assert.equal(deepest(eight.room), 2, picture(eight.room));
+	// Ten need three levels all the same: two moves would shorten nothing.
+	const ten = late(10);
+	assert.equal(level(ten.room, ten.Ann), 1, 'it keeps its seat');
+	assert.deepEqual(ten.room.moves.filter(([name]) => name === 'Ann'), []);
 });
 
 test('47: a viewer that falls 4 seconds behind goes to the relay for a minute', () => {

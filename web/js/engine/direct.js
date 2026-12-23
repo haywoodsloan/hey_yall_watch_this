@@ -78,8 +78,8 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // six more bytes. `more`: SAID, the entry is the viewer's own word (it sends wide reports);
 // TOLD, its source's word instead, for a viewer that sends none: what its request for a plain
 // codec said it takes; BUSY, it converts now (convert.js); STEPPED, it takes the layer only
-// with pictures it may skip (watch.js's `steppedNeed`); ELSE, its page converts another
-// stream that a conversion of this one comes on top of (gpu.js's `elsewhere`); TURNED, this
+// with pictures it may skip (watch.js's `steppedNeed`); ELSE, its page's GPU has other work that
+// a conversion of this stream comes on top of (gpu.js's `elsewhere`); TURNED, this
 // watch's source reaches it through a relay (peers.js's `relayed`: `heard`); QUEUED, the
 // stream reaches it later than usual, a queue building on its way (rise.js: `queuedBelow`);
 // GUESS, it offers to take a viewer only on a guess of what its uplink carries (capacity.js's
@@ -87,12 +87,12 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // Older pages read none of these past what they know (MORE_BITS). `codecs`: in its low two bits
 // the strong codecs it takes the full layer in now (codecs.js's family bits, watch.js's
 // `takesNow`: with neither it takes the layer only in H.264), in the next two those its GPU
-// decodes for converting, and in the top four how much its GPU converts besides this stream
-// (gpu.js's `pack`; a page from before that drops them). Then the rungs its GPU would encode this
-// stream at in H.264, in HEVC, and in AV1 (a byte each, bit `at` for rung `at`: convert.js's
-// `offers`, all 0 for a viewer that does not convert). `rate`: capacity.js's `fine` of what its
-// page's upload leaves this stream, 0 unmeasured. A stored entry is [id, parent, children, flags,
-// more, codecs, plain, hevc, av1, rate], the last six 0 from a TREE report.
+// decodes for converting, and in the top four how much its GPU does besides this stream (gpu.js's
+// `pack`; a page from before that drops them). Then the rungs its GPU would encode this stream at
+// in H.264, in HEVC, and in AV1 (a byte each, bit `at` for rung `at`: convert.js's `offers`, all 0
+// for a viewer that does not convert). `rate`: capacity.js's `fine` of what its page's upload
+// leaves this stream, 0 unmeasured. A stored entry is [id, parent, children, flags, more, codecs,
+// plain, hevc, av1, rate], the last six 0 from a TREE report.
 export const TREE_WIDE = 14, WIDE_ENTRY = 16, TOLD = 1, BUSY = 2, STEPPED = 4, SAID = 8;
 export const ELSE = 16, TURNED = 32, QUEUED = 64, GUESS = 128;
 export const MORE_BITS = TOLD | BUSY | STEPPED | SAID | ELSE | TURNED | QUEUED | GUESS;
@@ -102,7 +102,7 @@ export const entryCaps = (entry) => {
 	return dec && (entry[6] || entry[7] || entry[8])
 		? {dec, enc: {[H264]: entry[6] || 0, [HEVC]: entry[7] || 0, [AV1]: entry[8] || 0}} : null;
 };
-// What the GPU of a stored entry's viewer converts besides this stream, in pixels a second
+// What the GPU of a stored entry's viewer does besides converting this stream, in pixels a second
 // (gpu.js). A page from before that number, or one behind such a page, which passes it on without,
 // says only that there is something (ELSE): it counts as a 1080p60 conversion.
 export const entryWork = (entry) => unpack((entry[5] || 0) >> 4)
@@ -379,7 +379,7 @@ export const admit = (link, peer) => {
 	// for a stream with pictures (a voice has none, and a voice's watch never forwards), and
 	// whether a forwarder takes this viewer on a guess (TRIAL).
 	const caps2 = (((sharing && !link.voice) || link.tree) && !noOffer() ? PICTURES : 0)
-		| (!sharing && guessing(link, link.peers.size) ? TRIAL : 0);
+		| (!sharing && guessing(link) ? TRIAL : 0);
 	for (const bytes of [new Uint8Array([WIRE, ACCEPTED, 0, caps, caps2]), callOn(link, peer),
 		world.config, ...(world.keyed ? world.cache : [])]) {
 		if (!bytes) continue;
@@ -634,8 +634,8 @@ export const heard = (link, peer, tree) => {
 	return out;
 };
 // A forwarder takes another viewer while it is live, below FAN_OUT, hearing its own source,
-// keeping up with those it has and, once its page's upload is measured, holding one more of
-// what its source sends it (`inBits`) within SAFE of what that leaves this stream (`uploadFor`),
+// keeping up with those it has and, once its page's upload is measured, holding what it sends
+// them and one more (`sendsAll`, `sendsEach`) within SAFE of what that leaves this stream (`uploadFor`),
 // so a weak uplink, or one busy with other streams, forwards to fewer; one falling behind, or
 // whose viewers' stream queues on the way (`queuedBelow`), takes none until they catch up, one
 // moving or held none until its stream returns, one the stream reaches late (`lagging`) none,
@@ -646,7 +646,7 @@ export const accepting = (link) => !link.leaf && link.reached && link.state === 
 	&& !serving(link).some((peer) => peer.slow
 		|| picsBacklog(peer) > behindBytes(link, peer.layer || 0)
 		|| queuedBelow(link, peer, performance.now()))
-	&& holds(uploadFor(link), (link.peers.size + 1) * sendsEach(link));
+	&& holds(uploadFor(link), sendsAll(link) + sendsEach(link));
 // What a watch's stream was planned to take, in bits a second, for PLAN_MS after it started or
 // changed (another layer, size or plan): its first seconds, or a picture that has just begun to
 // move, say less than it will (`inBits`), and a page whose uplink is measured before then would
@@ -657,6 +657,13 @@ const plannedIn = (link) => (performance.now() - link.lookAt < PLAN_MS
 // The most a watch sends any one viewer, in bits a second: what its source sends it, or what
 // it converts that to where that is more.
 export const sendsEach = (link) => Math.max(link.inBits || 0, plannedIn(link), convertBits(link));
+// What a watch sends `peers`, all of its viewers unless given: what its source sends it to each,
+// and what it converts that to, twice as much in H.264, only to those it converts for.
+export const sendsAll = (link, peers = link.peers.values()) => {
+	const each = Math.max(link.inBits || 0, plannedIn(link));
+	return [...peers].reduce((sum, peer) =>
+		sum + (converted(link, peer) ? convertBits(link) : each), 0);
+};
 // This viewer's report: itself, then its viewers' subtrees, up to TREE_MAX entries, with the
 // flags its source reads (`link.caps`, from ACCEPTED), wide for a source that offers CONVERTS.
 // `fullScreen` is the viewer's own choice; streams.js follows a planned move (`_on_move`), a
@@ -673,7 +680,7 @@ export const treeBytes = (link) => {
 	const other = elsewhere(link, now);
 	const more = SAID | (link.conv ? BUSY : 0) | (steppedNeed(link) ? STEPPED : 0)
 		| (other ? ELSE : 0) | (relayed(link.sharer) === true ? TURNED : 0)
-		| (rising(link) ? QUEUED : 0) | (takes && guessing(link, link.peers.size + 1) ? GUESS : 0);
+		| (rising(link) ? QUEUED : 0) | (takes && guessing(link, true) ? GUESS : 0);
 	const caps = offers(link, now), enc = caps ? caps.enc : {};
 	const entries = [[0, 0, link.peers.size, own, more,
 		takesNow(link) | (caps ? caps.dec << 2 : 0) | pack(other) << 4, enc[H264] || 0,
@@ -822,7 +829,7 @@ export const layerBits = (link) => {
 // until a report (parents, each reported viewer's source) shows it there, and the order the
 // forwarder was last named in, so namings go round-robin.
 export const pendingAt = (link, id, now, parents) => {
-	const named = link.named.get(id);
+	const named = link.named ? link.named.get(id) : null;
 	if (!named) return 0;
 	let count = 0;
 	for (const [viewer, until] of named.viewers) {
@@ -1133,7 +1140,8 @@ export const layerMove = (room) => {
 	return best;
 };
 // A peak move, once no layer move is due: a viewer reported for SETTLE_MS whose source has the
-// room's highest share of its capacity (`loads`) moves to a forwarder with room, or one below
+// room's highest share of its capacity (`loads`), more than one upload is taken to carry
+// (NOMINAL: below it nobody is short of anything), moves to a forwarder with room, or one below
 // the direct viewers to a free direct slot below SHARER_FAN_OUT the sharer's measured upload
 // holds, taking its own viewers along, where every link it moves keeps its bits a second and
 // the room's peak share falls by SHARE_STEP or more without adding a level. A direct viewer
@@ -1149,6 +1157,7 @@ export const peakMove = (room) => {
 	const share = (id, value) => value * weight.get(id);
 	const top = [...up].map(([id, value]) => [id, share(id, value)])
 		.sort((one, other) => other[1] - one[1]).slice(0, 3), peak = top[0][1];
+	if (peak <= NOMINAL) return null;
 	const rank = (one, other) => one.peak - other.peak || one.to - other.to
 		|| one.level - other.level || one.load - other.load || one.order - other.order;
 	const passing = waiting && holds(uploadFor(link), sharer) && !crowded(link, 0, sharer)

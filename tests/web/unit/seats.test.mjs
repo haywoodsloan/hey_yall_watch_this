@@ -172,22 +172,32 @@ test('a viewer coming back from the relay gets the swap seat, and keeps a seat',
 	bounded(room);
 });
 
-test('a freed seat is filled from below, but never on a crept measure', () => {
-	const build = () => {
+test('a freed seat is filled from below where that shortens the tree, never on a crept measure', () => {
+	// Three in the seats, and `below` under A.
+	const build = (below = ['D']) => {
 		const room = makeRoom();
 		const [A, B, C] = fill(room, ['A', 'B', 'C']);
 		B.noRoom = C.noRoom = true;
-		const [D, E] = fill(room, ['D', 'E']);
+		for (const viewer of fill(room, below)) assert.equal(viewer.parent, A.id, picture(room));
 		run(room, 10);
-		assert.deepEqual([D.parent, E.parent], [A.id, A.id], picture(room));
-		return {room, A, B, C, D, E};
+		return {room, A, B, C};
 	};
 	const {room, C} = build();
 	part(room, C);
 	run(room, 10);
-	assert.equal(room.share.peers.size, SHARER_FAN_OUT, picture(room));
-	assert.ok(deepest(room) <= 2, picture(room));
-	assert.ok(room.moves.some(([, to]) => to === 'sharer'), JSON.stringify(room.moves));
+	assert.deepEqual(room.moves, [['D', 'sharer']], picture(room));
+	assert.equal(deepest(room), 1, picture(room));
+	// With two there, the other would stay on the second level: the room plays as late as
+	// before, and the move would buy nothing.
+	const two = build(['D', 'E']);
+	part(two.room, two.C);
+	run(two.room, 60);
+	assert.deepEqual(two.room.moves, [], picture(two.room));
+	assert.equal(two.room.share.peers.size, 2);
+	// The seat is there for the next to join.
+	const N = join(two.room, 'N');
+	run(two.room, 5);
+	assert.equal(N.parent, 0, picture(two.room));
 	// The sharer's measure has crept past what it was seen to send: only that crept part would
 	// hold one more full-layer copy, so nobody is promoted.
 	const crept = build();
@@ -483,21 +493,28 @@ test('a promotion or a seat move never leaves a viewer without its codec, nor fl
 		assert.equal(room.flips, 0, 'times the share changed codec');
 		assert.equal(room.share.plan.strong, true);
 	};
-	// A seat comes free while two viewers that need H.264 watch through a converter: one of them
-	// would rank first for the seat, where the sharer would send it AV1.
-	const room = makeRoom();
-	join(room, 'A1', {caps: GPU});
-	run(room, 3);
-	const [, A3] = fill(room, ['A2', 'A3'], {}, 3);
-	A3.noRoom = true;
-	const [P1, P2] = fill(room, ['P1', 'P2'], plain, 3);
-	fill(room, ['A4', 'A5'], {}, 3);
-	run(room, 20);
-	assert.equal(gets(room, P1).layer, 'conv', picture(room));
-	assert.equal(gets(room, P2).layer, 'conv', picture(room));
-	part(room, A3);
-	watched(room, 40);
-	assert.deepEqual(room.moves, [['A4', 'sharer']], picture(room));
+	// A seat comes free, and only a viewer with one of its own under it can make the tree
+	// shallower by taking it. One that takes the share's codec does (`kind` {}); one that
+	// watches through a converter, whom the sharer would send AV1, stays where it is.
+	const freed = (kind) => {
+		const room = makeRoom();
+		const made = layout(room, [['A1', {caps: GPU}], ['A2', {}], ['A3', {}], ['X', kind],
+			['Y', kind]], {X: 'A1', Y: 'X'});
+		for (const one of [made.A1, made.A2, made.A3]) one.noRoom = true;
+		part(room, made.A3);
+		run(room, 3);
+		room.flips = 0;
+		watched(room, 60);
+		return {room, ...made};
+	};
+	const strong = freed({});
+	assert.deepEqual(strong.room.moves, [['X', 'sharer']], picture(strong.room));
+	assert.equal(level(strong.room, strong.Y), 2);
+	const covered = freed(plain);
+	assert.deepEqual(covered.room.moves, [], picture(covered.room));
+	for (const one of [covered.X, covered.Y]) {
+		assert.equal(gets(covered.room, one).layer, 'conv', picture(covered.room));
+	}
 	// A saver holds a seat and a viewer below forwards: the saver makes way.
 	const swap = makeRoom();
 	const S = join(swap, 'S', saver);

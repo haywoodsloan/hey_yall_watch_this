@@ -197,6 +197,44 @@ scene('a viewer that cannot play AV1 gets H.264 from another viewer, and the sha
 		assert.deepEqual((await sent(ana.page)).covered, [cyId]);
 	});
 
+scene('a share that starts in a full room never leaves AV1 for a viewer that cannot play it',
+	async () => {
+		const ana = await visit({init: `(${fakeScreen})();`});
+		const code = await create(ana.page, 'Ana');
+		await pickQuality(ana.page, '720p · 60 fps');
+		await room(ana.page, () => window.__hywtTest.room().setStrongCompression(true));
+		// Cy, who needs H.264, asks as early as Ben, before Ben's page can say that it converts.
+		const cy = await visit({hash: code, viewport: large, init: `(${noAv1})();`});
+		await join(cy.page, 'Cy');
+		const ben = await visit({hash: code, viewport: large, init: converter});
+		await join(ben.page, 'Ben');
+		await sleep(1000);
+		// What the share is planned in, and whom Cy watches through, whenever either changes.
+		await room(ana.page, () => {
+			window.__plans = [];
+			setInterval(() => {
+				const share = window.__hywtTest.room().streams.shares.get('screen');
+				const quality = share && share.stats && share.stats.quality;
+				const now = quality && quality.codec ? quality.codec : '';
+				if (now && window.__plans.at(-1) !== now) window.__plans.push(now);
+			}, 50);
+		});
+		await room(cy.page, () => {
+			window.__sources = [];
+			setInterval(() => {
+				const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+				if (!watcher || !watcher.live) return;
+				const now = watcher.path === 'forwarded' ? watcher.peer : watcher.path;
+				if (window.__sources.at(-1) !== now) window.__sources.push(now);
+			}, 50);
+		});
+		await ana.page.click('#tool-screen');
+		await converted(cy.page, true);
+		await sleep(3000);
+		assert.deepEqual(await ana.page.evaluate(() => window.__plans), ['av01']);
+		assert.deepEqual(await cy.page.evaluate(() => window.__sources), [await me(ben.page)]);
+	});
+
 scene('a converter goes on converting while its own page shows nothing', async () => {
 	const ana = await visit({init: `(${fakeScreen})();`});
 	const code = await create(ana.page, 'Ana');
@@ -300,7 +338,7 @@ scene('a viewer whose converter drops to the relay waits on the small picture, a
 	assert.equal(await cy.page.textContent('.tile-lowered:not([hidden])'), 'H.264');
 });
 
-scene('of two viewers that could convert as well, the one that shares no screen does',
+scene('a viewer that shares a screen too is passed over for one whose GPU has nothing to do',
 	async () => {
 		const ana = await visit({init: `(${fakeScreen})();`});
 		const code = await create(ana.page, 'Ana');
@@ -315,7 +353,7 @@ scene('of two viewers that could convert as well, the one that shares no screen 
 		const dee = await visit({hash: code, viewport: wide, init: converter});
 		await join(dee.page, 'Dee');
 		await watches(dee.page, 'Ana', 'screen', 'direct');
-		// Both could convert, and Ben came first; but Ben starts a share too.
+		// Both could convert, and Ben came first; but he starts a share of his own.
 		await ben.page.click('#tool-screen');
 		await watches(dee.page, 'Ben', 'screen', 'direct');
 		const [benId, deeId, anaId] = [await me(ben.page), await me(dee.page), await me(ana.page)];
@@ -329,7 +367,8 @@ scene('of two viewers that could convert as well, the one that shares no screen 
 			return [...links.get(share.link).peers.values()].map(({id, tree}) =>
 				[id, entryWork(tree[0])]);
 		});
-		assert.deepEqual(new Map(work), new Map([[benId, 0], [deeId, 0]]), 'neither converts yet');
+		assert.ok(new Map(work).get(benId) > 0, `Ben's own screen counts: ${JSON.stringify(work)}`);
+		assert.equal(new Map(work).get(deeId), 0);
 		const cy = await visit({hash: code, viewport: wide, init: `(${noAv1})();`});
 		await join(cy.page, 'Cy');
 		await cy.page.waitForFunction((id) => {

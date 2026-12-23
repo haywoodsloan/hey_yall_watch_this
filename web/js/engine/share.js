@@ -156,7 +156,8 @@ export const share = (item, url, ticket, options) => {
 		ladder: readLadder(settings.ladder), quality: -1, choice: -1, qualityToken: 0,
 		requalified: Promise.resolve(), plan: null,
 		picture: false, voice: !!settings.voice, muted: !!settings.muted, grab: null,
-		grabbedAt: 0, strong: !!settings.strong, fullSlow: 0, strongBroken: false});
+		grabbedAt: 0, strong: !!settings.strong, absorb: !!settings.strong, fullSlow: 0,
+		strongBroken: false});
 	worker.onmessage = (event) => {
 		const data = event.data;
 		if (links.get(link.id) !== link) return;

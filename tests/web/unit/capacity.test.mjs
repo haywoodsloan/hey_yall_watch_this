@@ -10,14 +10,14 @@ performance.now = () => clock;
 
 const {
 	APART_MS, CALM_MS, CALM_TIMES, CONFIRM_MS, FADE, MAX_CALM_MS, NEW_MS, NOMINAL, OVER_MS,
-	OVER_KEEP_MS, QUICK_MS, SAFE, TOP, TRIAL_MS, checked, fine, forget, holds, meter, overloaded,
-	page, rated, shed, sureFor, uploadFor, uploadOf,
+	OVER_KEEP_MS, QUICK_MS, SAFE, TOP, TRIAL_MS, checked, fine, forget, guessing, holds, meter,
+	overloaded, page, rated, shed, sureFor, uploadFor, uploadOf,
 } = await import('../../../web/js/engine/capacity.js');
 const {
 	BALANCE, GUESS, LEAVE, PLAN_MS, SAID, TAKES, TREE_MS, TRIAL, WAIT_MS, WORLD_BITS, accepting,
-	admit, demote,
-	dropPeer, layerState, readTree, treeBytes,
+	admit, demote, dropPeer, layerState, readTree, sendsAll, sendsEach, treeBytes,
 } = await import('../../../web/js/engine/direct.js');
+const {converted} = await import('../../../web/js/engine/convert.js');
 const {forwarders, route, soon} = await import('../../../web/js/engine/joins.js');
 const {sawWire} = await import('../../../web/js/engine/peers.js');
 const {CONVERTS, links} = await import('../../../web/js/engine/state.js');
@@ -209,6 +209,33 @@ test('a forwarder lets a viewer it cannot carry go as soon', () => {
 	shed(pass);
 	assert.equal(pass.peers.size, 0);
 	assert.deepEqual(peer.dc.sent.map((bytes) => bytes[1]), [LEAVE]);
+});
+
+test('a converter counts each viewer at what it is sent, not every one at the conversion\'s', () => {
+	// One viewer that takes the 3 Mbit/s stream as it comes and one it converts for, to 6: 9 of
+	// the 12 it may send.
+	const made = link('watch', 2, {inBits: 3 * MBIT, upstream: 1, layers: [{}, {strong: true}],
+		conv: {state: 'ready', bitrate: 6 * MBIT - 160000, to: {codec: 'avc1.640028'}}});
+	const [as, conv] = made.peers.values();
+	Object.assign(as, {asked: 1, named: 1, takes: 1});
+	Object.assign(conv, {asked: 2, named: 2, takes: 0});
+	assert.deepEqual([as, conv].map((peer) => converted(made, peer)), [false, true]);
+	assert.equal(sendsAll(made), 9 * MBIT);
+	assert.equal(sendsAll(made, [conv]), 6 * MBIT);
+	assert.equal(sendsEach(made), 6 * MBIT, 'the next one may need the conversion');
+	Object.assign(page, {upload: 9 * MBIT / SAFE, held: 9 * MBIT / SAFE, limitedAt: clock});
+	clock += OVER_MS;
+	shed(made);
+	clock += OVER_MS;
+	shed(made);
+	assert.equal(made.peers.size, 2, 'an upload that holds both keeps both');
+	assert.equal(guessing(made), false);
+	assert.equal(guessing(made, true), true);
+	page.upload = page.held = 8 * MBIT / SAFE;
+	shed(made);
+	clock += OVER_MS;
+	shed(made);
+	assert.equal(made.peers.size, 1);
 });
 
 test('a stall, a broken run, or a shortage long after anyone came still has to last', () => {

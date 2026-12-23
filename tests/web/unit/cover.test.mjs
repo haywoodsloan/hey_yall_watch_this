@@ -12,7 +12,8 @@ import {
 } from './room-sim.mjs';
 
 const {KEEP_MS, SPARE_MS, strongOf} = await import('../../../web/js/engine/cover.js');
-const {SHARER_FAN_OUT, maxDirect} = await import('../../../web/js/engine/direct.js');
+const {SHARER_FAN_OUT, WAIT_MS, maxDirect} = await import('../../../web/js/engine/direct.js');
+const {route} = await import('../../../web/js/engine/joins.js');
 const {rungWork} = await import('../../../web/js/engine/gpu.js');
 const {DEFAULT} = await import('../../../web/js/engine/ladder.js');
 const {LATE_MS} = await import('../../../web/js/engine/seats.js');
@@ -135,6 +136,66 @@ test('without a converter the whole room drops to H.264 at once', () => {
 	run(room, 30);
 	assert.equal(room.share.plan.plain, true);
 	assert.deepEqual(room.moves, []);
+});
+
+test('a viewer that needs H.264 as a share starts waits for a converter, and is placed once', () => {
+	// Everyone asks in the first second or two, before anybody's report says who converts. Placed
+	// at once, such a viewer took a seat, turned the room to H.264 for seconds, was moved under the
+	// converter, and left the seat to someone else's move.
+	for (const order of [['A1', 'P1', 'A2', 'A3', 'A4'], ['P1', 'A2', 'A1', 'A3', 'A4']]) {
+		const room = makeRoom(), made = {};
+		room.share.here = new Set();
+		const options = {A1: {caps: GPU}, P1: plain};
+		const ids = Object.fromEntries(order.map((name, at) => [name, 900 + at]));
+		for (const id of Object.values(ids)) room.share.here.add(id);
+		room.share.cannot.set(ids.P1, AV1 | HEVC);
+		for (const name of order) made[name] = join(room, name, {id: ids[name], ...options[name]});
+		const seen = new Set();
+		const took = until(room, 10, () => {
+			seen.add(made.P1.parent);
+			return gets(room, made.P1).layer === 'conv';
+		});
+		assert.ok(took <= 3, `${order}: covered after ${took} s\n${picture(room)}`);
+		assert.deepEqual([...seen], [-1, made.A1.id], 'nowhere else before that');
+		run(room, 60);
+		settled(room);
+		assert.deepEqual(room.moves, [], picture(room));
+	}
+});
+
+test('a viewer that needs H.264 waits only while someone may yet turn out to convert', () => {
+	const seat = (room, viewer) => until(room, 10, () => viewer.parent === 0);
+	// Nobody can play the share's codec: there is nobody to wait for.
+	const none = makeRoom();
+	none.share.here = new Set([901, 902]);
+	for (const id of none.share.here) none.share.cannot.set(id, AV1 | HEVC);
+	const first = join(none, 'P1', {...plain, id: 901});
+	assert.equal(first.parent, 0);
+	join(none, 'P2', {...plain, id: 902});
+	run(none, 5);
+	assert.deepEqual(served(none), {P1: 'h264', P2: 'h264'});
+	// Everyone has reported and nobody converts: no wait either.
+	const said = makeRoom();
+	fill(said, [['A1', {}], ['A2', {}]]);
+	assert.equal(join(said, 'P1', plain).parent, 0);
+	run(said, 5);
+	assert.deepEqual(served(said), {A1: 'h264', A2: 'h264', P1: 'h264'});
+	// One that joins with them learns it from their first reports.
+	const fresh = makeRoom();
+	join(fresh, 'A1');
+	const late = join(fresh, 'P1', plain);
+	assert.equal(late.parent, -1, 'A1 may convert');
+	const took = seat(fresh, late);
+	assert.ok(took >= 1 && took <= 2, `seated after ${took} s`);
+	// One that never reports holds it up for WAIT_MS at most.
+	const mute = makeRoom();
+	join(mute, 'A1');
+	const waits = join(mute, 'P1', plain);
+	const {tree} = [...mute.share.peers.values()][0];
+	assert.equal(tree, null);
+	assert.equal(route(mute.share, waits.id, 0, false, false), 'wait');
+	assert.equal(route(mute.share, waits.id, WAIT_MS - 1, false, false), 'wait');
+	assert.equal(route(mute.share, waits.id, WAIT_MS, false, false), 'direct');
 });
 
 test('with stronger compression off nothing is covered, moved, or absorbed', () => {
@@ -745,7 +806,13 @@ const firstStrong = (log) => (log.find((entry) => entry.strong) || {at: Infinity
 
 test('a hidden viewer without AV1 gives the room its codec back, and takes H.264 again when it shows', () => {
 	const scenes = {
-		seat: () => settledRoom([['Ann', {}], ['Bo', {}], ['Vi', plain], ['Cy', {}]]),
+		seat: () => {
+			// Vi waits for Ann and Bo to say whether they convert, then takes the third seat.
+			const made = settledRoom([['Ann', {}], ['Bo', {}], ['Vi', plain]]);
+			join(made.room, 'Cy');
+			run(made.room, 5);
+			return made;
+		},
 		under: () => settledRoom([['Ann', {}], ['Bo', {}], ['Cy', {}], ['Vi', plain]], {Vi: 'Ann'}),
 		relay: () => {
 			const made = settledRoom([['Ann', {}], ['Bo', {}], ['Cy', {}], ['Vi', plain]]);

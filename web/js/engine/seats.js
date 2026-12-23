@@ -196,16 +196,18 @@ const rises = (room, node, sharer) => {
 };
 // A promotion: while the sharer serves fewer than SHARER_FAN_OUT, the viewer below it that
 // `rises` and saves the most levels (each of its viewers one level shorter) moves up to the free
-// seat, the shallowest first, then by id. The sharer takes it when it asks (`invite`).
+// seat, the shallowest first, then by id, but only where the tree gets shallower for it: everyone
+// plays at the delay the slowest viewer needs, so any other promotion interrupts someone for
+// nothing. The sharer takes it when it asks (`invite`).
 export const promoteMove = (room) => {
-	const {link, nodes, sharer} = room;
+	const {link, nodes, deepest, sharer} = room;
 	if (link.peers.size >= sharerFanOut(link)) return null;
 	const rank = (one, other) => other.saves - one.saves || one.level - other.level
 		|| one.node.id - other.node.id;
 	let best = null;
 	for (const node of nodes.values()) {
 		const sub = rises(room, node, sharer);
-		if (!sub) continue;
+		if (!sub || Math.max(sub.rest, sub.height) >= deepest) continue;
 		const place = {node, target: null, invite: true, kind: 'promote',
 			saves: sub.size * (node.level - 1), level: node.level};
 		if (!best || rank(place, best) < 0) best = place;
@@ -215,16 +217,25 @@ export const promoteMove = (room) => {
 // A swap, with every seat taken and none past SHARER_FAN_OUT: where a viewer below the sharer
 // forwards (offering alone is not enough, so a small settled room is not reshuffled for nothing)
 // and would rise once an idle seat-holder's copy is off the sharer, that idle seat-holder makes
-// way (`seatMove`, into a branch carrying its layer); the forwarder's promotion follows on a later
-// tick (`promoteMove`).
+// way (`seatMove`, into a branch carrying its layer), to a place from which the two moves
+// together leave the tree shallower (`pays`); the forwarder's promotion follows on a later tick
+// (`promoteMove`).
 export const swapMove = (room) => {
-	const {link, nodes, bits, sharer} = room;
+	const {link, nodes, deepest, bits, sharer, veto} = room;
 	if (link.peers.size !== sharerFanOut(link)) return null;
-	const move = seatMove(room, true);
-	if (!move) return null;
-	const left = sharer - bits[branchNeeds(move.node.branch)];
-	for (const node of nodes.values()) if (node.kids.length && rises(room, node, left)) return move;
-	return null;
+	const list = [...nodes.values()], forwarders = list.filter((node) => node.kids.length);
+	const pays = (idle, target) => {
+		const left = sharer - bits[branchNeeds(idle.branch)];
+		return forwarders.some((node) => {
+			const sub = rises(room, node, left);
+			if (!sub) return false;
+			const under = target.level + (sub.inside.has(target.id) ? 2 - node.level : 1);
+			return Math.max(under, sub.height) < deepest && !list.some((other) => other !== idle
+				&& other.level >= deepest && !sub.inside.has(other.id));
+		});
+	};
+	return seatMove({...room, veto: (node, target) => !!(veto && veto(node, target))
+		|| !pays(node, target)}, true);
 };
 
 // A relief: a viewer below the sharer's own that the stream has reached late for LATE_MS without

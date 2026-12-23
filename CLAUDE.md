@@ -85,14 +85,14 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   never put under one with only the share's codec to pass on: the second to lose a converter
   goes under the first (`waitJoin`) or waits on the relay (`waits` in `route`), or the room
   turns. Never lengthen that wait without Sloan: it is the bound on a viewer's time at the
-  small picture (2026-12-20). A planned move goes through `veto`. What a page converts besides
-  a stream is counted in pixels a second by `elsewhere` in `gpu.js` and said in the top four bits
-  of the report's `codecs` byte (`ELSE` alone from an older page); of a page's two conversions only
-  one may count the other, or both sharers' pages move theirs away. The screen its person shares is
-  never counted there: that moved viewers off sharers' GPUs, one move in nine (Sloan, 2026-12-23:
-  the balancing was mostly meant for converting); it only breaks a tie (`shares` in `coverPlaces`). A new way
-  to send a viewer to a converter calls `begins`, or two sharers pick the same GPU before the
-  reports say so. Reports and requests grew by bytes and bits only a
+  small picture (2026-12-20). A planned move goes through `veto`. What a GPU has to do besides a
+  conversion (its person's own screen, other conversions) is counted in pixels a second by
+  `elsewhere` in `gpu.js` and said in the top four bits of the report's `codecs` byte (`ELSE` alone
+  from an older page); of a page's two conversions only one may count the other, or both sharers'
+  pages move theirs away. A new way to send a viewer to a converter calls `begins`, or two sharers
+  pick the same GPU before the reports say so. A viewer that needs H.264 waits while someone may yet
+  report that it converts (`awaits`, `WAIT_MS` at most), and a share starts `absorb`ed: placed at once
+  it is moved twice and the room turns to H.264 for ten seconds. Reports and requests grew by bytes and bits only a
   page offering `CONVERTS` is sent, so an older page and the relay see what they always did. Play a
   change to the planning through `tests/web/unit/room-sim.mjs` (`cover.test.mjs`) before a
   browser, and through `scenarios.test.mjs`, which holds the rooms of the document "How stream
@@ -106,7 +106,10 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   or never undone). A relief is only ever undone where the room is better for it (`better` in
   `track`: a shallower tree, or less delay to need), never because the viewer is still late: a
   move back is a second interruption and must buy something (Sloan, 2026-12-19). A promotion
-  reads `sureFor`, never a crept measure. A direct viewer that waits so (`room.waiting`) is no
+  reads `sureFor`, never a crept measure. A promotion or a swap is only made where the tree gets a
+  level shallower, and a peak move only from someone past `NOMINAL`: without those every freed seat
+  was filled by moving someone for nothing (Sloan, 2026-12-23: fewer unneeded moves). A direct viewer
+  that waits so (`room.waiting`) is no
   surplus for `SPARE_MS`. The module and `direct.js` import each other, so it reads their
   exports only inside functions. Play any change through `tests/web/unit/room-sim.mjs`
   (`seats.test.mjs`) before a browser.
@@ -119,7 +122,8 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   `NOMINAL` over all screens is ranked last, never refused: a viewer is not left on the relay for
   it. Play a change through `screens-sim.mjs` with many rooms, new against old: ideas that read
   well (joins to the idlest first, ranking by the load over all screens) made more moves, not
-  fewer (2026-12-22). A change to whose GPU converts goes through `gpu-rooms.test.mjs`, and through
+  fewer (2026-12-22); only between two people both past `NOMINAL` does the less loaded come first
+  (`crowding`). A change to whose GPU converts goes through `gpu-rooms.test.mjs`, and through
   random rooms with the uploads watched too: sending every conversion to the idlest GPU put them
   all on one friend's small upload, and viewers fell behind a fifth more (2026-12-23).
 - **TURN.** A viewer whose stream reaches it through the TURN server from a source whose own

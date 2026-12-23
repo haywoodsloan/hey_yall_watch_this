@@ -479,7 +479,8 @@ browser has not yet said that it stopped.
   another and keeps its picture. A viewer that cannot connect to the sharer says so, and
   is named forwarders it may be able to reach instead, so the server's relay is only for
   someone who can reach nobody that has the stream. The sharer's answer to an ask (`route` in
-  `joins.js`) is, in order: a forwarder that costs nothing, a wait for one, its own spare seat,
+  `joins.js`) is, in order: a forwarder that costs nothing, a wait for one (or, for a viewer
+  that cannot take the share's codec, for word of [a converter](#converters)), its own spare seat,
   the swap seat (below), a forwarder reached only through TURN (below), and only then the
   relay. A watch that is a leaf (a return probe,
   a voice, or any watch while the bandwidth saver is on) forwards to nobody. A forwarder's
@@ -765,12 +766,16 @@ browser has not yet said that it stopped.
   - *Promotion.* A seat that comes free is filled from below (`promoteMove`): the viewer that
     forwards or offers to and saves the most levels (its viewers come up with it) moves up to
     the sharer, which takes it when it asks. Only where the sharer's sure upload (`sureFor`)
-    holds it: a guess never pulls a viewer onto the sharer.
+    holds it: a guess never pulls a viewer onto the sharer. And only where the tree gets a level
+    shallower for it: everyone plays at the delay the slowest viewer needs, so a move that leaves
+    someone else on the deepest level is an interruption that buys nobody anything, and the seat
+    is better kept for the next to join (Dec 23; it was a fifth of all moves in simulated rooms).
   - *The swap.* With three seats held and one idle, where a viewer below forwards to viewers of
     its own and would be promoted once that seat is free, the idle seat-holder makes way
-    (`swapMove`) and the promotion follows. Offering alone is not enough, so a small settled
-    room is not reshuffled for nothing. A viewer moved off a seat is not promoted back for five
-    minutes (`SEAT_REST_MS`).
+    (`swapMove`) and the promotion follows, where the two moves together leave the tree a level
+    shallower, by the place the idle one goes to as well. Offering alone is not enough, so a small
+    settled room is not reshuffled for nothing. A viewer moved off a seat is not promoted back for
+    five minutes (`SEAT_REST_MS`).
   - *Relief.* A viewer below the sharer's own that the stream has reached late for ten seconds
     without a break (`LATE_MS`), serving nobody, whose source is healthy (else a rescue moves
     it), moves once to another forwarder (`reliefMove`): one above it, where its path gets no
@@ -801,8 +806,11 @@ browser has not yet said that it stopped.
   left without a codec it takes ([converters](#converters)); then an overload move once the sharer
   has been past `SAFE` for `OVER_MS`, a rescue, an idle seat-holder off a surplus seat, any other
   surplus move, a relief, an undo; then, unless a full-screen choice is still settling, a layer
-  move, a promotion, a swap, a peak move, a lift, and a late cover move. The time past `SAFE` adds
-  up over the last three minutes (`overFor`, `OVER_KEEP_MS`): a share short of upload steps its
+  move, a promotion, a swap, a peak move, a lift, and a late cover move. A peak move takes a viewer
+  from the person who sends the most for their upload, and only where that is more than 10 Mbit/s
+  over all the screens (`NOMINAL`), or the same share of a measured upload: below it nobody is
+  short of anything, and evening the uploads out would interrupt someone for nothing. The time past
+  `SAFE` adds up over the last three minutes (`overFor`, `OVER_KEEP_MS`): a share short of upload steps its
   picture down in less than `OVER_MS`, which fits, and climbs back to one of which a single copy
   fits, so before this a sharer whose upload fell to 5 Mbit/s with two viewers of its own was short
   for four seconds at every climb, for good, and never moved the one viewer too many. While others
@@ -835,7 +843,8 @@ browser has not yet said that it stopped.
   - *Placing.* A forwarder whom one viewer more would take past 10 Mbit/s over all the screens
     (`crowded`; `NOMINAL`, what one upload is taken to carry), some of it for another screen, is
     named after every one with room, before the levels count, unless that would take the tree to
-    its last level (`MAX_DEPTH`). No relief, surplus move, or calm move
+    its last level (`MAX_DEPTH`). Where everyone is past it, the one furthest past comes last
+    (`crowding`, in whole uploads). No relief, surplus move, or calm move
     puts a viewer there either, unless a viewer is waiting for a place or the sharer serves past
     its fourth seat.
   - *What is on its way.* A person's report shows a viewer another page gave them only seconds
@@ -1311,8 +1320,8 @@ whose computer converts the layer for it, and the share stays as it is.
   a viewer in two sharers' trees may convert for both. No conversion starts on a late stream,
   but one that runs carries on through a late spell: its report keeps its GPU and `BUSY`, with
   `WEAK`, so the sharer's page moves its viewers only once the spell has lasted `LATE_MS`
-  (below), where letting go within a tick would turn the room to H.264. How much its GPU
-  converts already is no part of the offer: that is [weighed](#whose-gpu-converts) where the viewers
+  (below), where letting go within a tick would turn the room to H.264. How much its GPU has to
+  do already is no part of the offer: that is [weighed](#whose-gpu-converts) where the viewers
   are placed. After one of two conversions could not
   keep up, the other carries on and the page converts only one stream for a while
   (`pairBroken`, waiting as a broken converter does, below): a GPU that could not carry two is
@@ -1395,10 +1404,10 @@ whose computer converts the layer for it, and the share stays as it is.
   report (`TREE_WIDE`, 16 bytes an entry: the narrow entry and six more): whose word the entry
   is (`SAID` the viewer's own, `TOLD` its source's for a viewer on an older page: what its
   request said), whether it converts now (`BUSY`) or needs pictures it may skip (`STEPPED`),
-  whether its page converts another stream (`ELSE`), whether its source reaches it through a relay
+  whether its page's GPU has other work (`ELSE`), whether its source reaches it through a relay
   (`TURNED`, from `relayed` in
   `peers.js`: [viewers reached through TURN](#the-engine-webjsengine)), the strong codecs it
-  takes and those its GPU decodes, how much else its page's GPU converts (four bits beside
+  takes and those its GPU decodes, how much other work its page's GPU has (four bits beside
   those: [whose GPU converts](#whose-gpu-converts)), the three rung masks,
   and its upload in finer steps than the narrow entry's bucket (`fine` in `capacity.js`). A
   page strips the `more` bits it does not know (`MORE_BITS`), reading and passing on, and one
@@ -1411,12 +1420,17 @@ whose computer converts the layer for it, and the share stays as it is.
   could convert, what the full layer would reach each viewer in, and who is left `open`, with
   no codec it takes. A viewer that does not take the share's codec is first sent where one
   covers it (`coverJoin`): under a viewer already fed a conversion it takes, or under a
-  converter that gets the stream as sent; the best place keeps no viewer that takes the stream
+  converter that gets the stream as sent. While there is no such place but someone may yet turn
+  out to convert (`awaits`: a direct viewer that has not reported yet and whose browser may play
+  the codec, as in the first second or two of a share, or, while no direct viewer's may, someone
+  else in the room), it is told to wait, for `WAIT_MS` (3 seconds) at most. Placed at once, it took
+  a seat, the whole room went to H.264 for some ten seconds, it was moved under the converter a
+  second later, and the seat was filled by moving someone else. The best place keeps no viewer that takes the stream
   as sent in a conversion on its account, leaves a running conversion as it is, brings a strong
   codec where the viewer takes one, takes nobody past 10 Mbit/s over all the screens shared
-  (`crowded`, as for any other place), starts no new conversion, starts it on the GPU that
-  converts the least ([whose GPU converts](#whose-gpu-converts)), is shallow and lightly
-  loaded, and is not the person sharing another screen. Never the source the reports still
+  (`crowding`, as for any other place), starts no new conversion, starts it on the GPU with the
+  least other work ([whose GPU converts](#whose-gpu-converts)), and is shallow and lightly
+  loaded. Never the source the reports still
   list the asking viewer under: it left that one to ask (a converter whose bandwidth saver just
   went on still reads as one for a second), and a viewer named only the source it left would go
   to the relay past a free slot of the sharer's. Each second `planCover` decides whether the
@@ -1434,8 +1448,8 @@ whose computer converts the layer for it, and the share stays as it is.
   H.264 that takes a strong codec moves to where a conversion brings it one. A viewer that
   needs another codec and is covered only through one that takes the stream as sent (which then
   gets the conversion on its account) moves to a place out from under that one, never to
-  another place still under it, or a place is made for it. A converter that converts another
-  screen too gives the viewers it converts for to one that converts less, where that is worth it
+  another place still under it, or a place is made for it. A converter whose GPU has other work
+  gives the viewers it converts for to one whose GPU has less, where that is worth it
   ([whose GPU converts](#whose-gpu-converts)). Every other
   planned move (overload, rescue, seat, surplus, relief, undo, layer, promotion, peak, lift) is
   checked against the same reading (`veto`): none may leave a viewer without a codec it takes,
@@ -1446,14 +1460,17 @@ whose computer converts the layer for it, and the share stays as it is.
   sends its strong codec only for a viewer whose source has been weak for ten seconds without a
   break (`LATE_MS`): a converter's short stumble costs nobody a codec, where the vetoed place
   would turn the whole room to H.264. A room already in H.264 has no codec to lose, so there
-  the vetoed place is used at once. A converter's upload counts what it sends each viewer at
-  the larger of the stream as sent and its conversion (`sendsEach`).
+  the vetoed place is used at once. A converter's upload counts each of its viewers at what that
+  one is sent, the stream as it came or the conversion, about twice as much in H.264 (`sendsAll`),
+  and a viewer more at the larger of the two (`sendsEach`), as it may need either. (Counted all at
+  the larger, a converter with one viewer of each kind let one go that its upload held.)
 - **The fallback** (`absorb`, `refresh`). While the room is covered the sharer's page tells
-  its worker of no plain request, so the share stays in its strong codec; the direct viewer
-  that passes one on keeps the layer as sent (`passing`), and one that itself cannot take it
-  waits on the world layer for its move. The moment that fails, the worker is told as before
-  converters and the whole room gets H.264: with no converter in the room; when a viewer has
-  been open for a second and a half (`GRACE_MS`, while reports are on their way) with no place
+  its worker of no plain request, so the share stays in its strong codec. A share starts so, and
+  stays so while a direct viewer that has not reported yet may still turn out to convert. The
+  direct viewer that passes one on keeps the layer as sent (`passing`), and one that itself
+  cannot take it waits on the world layer for its move. The moment that fails, the worker is told
+  as before converters and the whole room gets H.264: with no converter in the room; when a viewer
+  has been open for a second and a half (`GRACE_MS`, while reports are on their way) with no place
   found or being made for it, or for four seconds (`COVER_MS`) with one; or when a direct
   viewer asks for a plain codec and no report says who for. For a viewer that had a converter's
   stream, that comes up to `SPARE_MS` later (below). The share returns to its strong
@@ -1548,35 +1565,35 @@ second vendor's GPU, or Safari and Firefox as viewers of a converted stream.
 #### Whose GPU converts
 
 Sloan's ask (2026-12-23): balance the GPU load of the converters, as the uploads are balanced over
-all the screens shared. Until then a planner knew only that a GPU converted another screen, not how
-much, and two sharers' pages could put the same idle one to work at the same moment.
+all the screens shared. Until then a planner knew one thing of a GPU, that it converted another
+screen. It did not know that its person shared a screen of their own, which is as much encoding as
+a conversion, nor how big any of it was. In simulated rooms with two screens, more than half of all
+converting ran on the computer of someone who was sharing too, and half of that while another GPU in
+the room had nothing to encode.
 
-- **What counts** (`gpu.js`). What a page converts, for any screen, and nothing else. No browser
-  says how busy a GPU is, so that is counted in pixels encoded a second: a 1080p60 conversion is
-  twice a 1080p30 one, on any GPU. Decoding is left out: everyone who watches decodes. So is the
-  screen a person shares themselves: the first build counted it like a conversion, which moved
-  viewers off sharers' GPUs whenever a better one was there, and that was most of the 15% to 20%
-  more moves it cost. The balancing was mostly meant for converting (Sloan, the same day), and a move is
-  an interruption that must buy something.
-- **What a report says** (`elsewhere`, `pack`). Each watch's report gives what its page converts
-  beside that watch's own stream, in four bits: steps of a third of a doubling. Of a page's two
+- **What counts** (`gpu.js`). No browser says how busy a GPU is, so its work is counted in pixels
+  encoded a second: a 1080p60 conversion is twice a 1080p30 one, on any GPU. A page adds up its
+  own screen share (the world layer and the full one, whether or not anyone asks for the full one
+  now) and what it converts, for any screen. Decoding is left out: everyone who watches decodes.
+- **What a report says** (`elsewhere`, `pack`). Each watch's report gives its page's work without
+  that watch's own conversion, in four bits: steps of a third of a doubling. Of a page's two
   conversions only the newer watch's counts the other, so only one of two planners ever moves its
   viewers off for it. A page from before this says only that it converts another stream (`ELSE`),
   which counts as a 1080p60 conversion.
-- **Starting one** (`coverPlaces`). A conversion starts on the GPU that converts the least, with
+- **Starting one** (`coverPlaces`). A conversion starts on the GPU with the least other work, with
   everything that matters more to a viewer weighed first ([placing viewers](#converters)). One that
   runs already still comes before starting another: two viewers on one conversion cost one GPU one
-  encoding. Where nothing else tells two places apart, the one whose person shares no screen
-  converts (`sharing` in `screens.js`: the sharers whose pages this one tells its plan): that costs
-  no move. Someone who shares still converts where nobody better placed can, and before anyone
-  converts two.
-- **Moving one** (the late cover move in `planCover`, `relieves`). A converter that converts another
-  screen too gives its viewers to one that converts less only where the busier of the two GPUs then
-  has at least a quarter less to convert than the one it leaves (`RELIEF`). It takes a place with
-  room and upload for all of the viewers (`coverPlaces`' count), so that the conversion it leaves
-  really ends, and they go one at a time. So a GPU that joins a room where someone converts two
-  screens takes one of them, and one that joins a room where two sharers convert each other's takes
-  neither.
+  encoding. Someone who shares still converts where nobody better placed can.
+- **Moving one** (the late cover move in `planCover`, `relieves`). A converter whose GPU has other
+  work gives its viewers to one with less only where the busier of the two GPUs then has at
+  least a quarter less to do than the one it leaves (`RELIEF`): a move is an interruption and must
+  buy something. It takes a place with room and upload for all of the viewers (`coverPlaces`' count),
+  so that the conversion it leaves really ends, and they go one at a time. So a GPU that joins a room
+  where two sharers convert each other's screens takes one of the two conversions, not both.
+  For a few hours only conversions counted, not a person's own screen: that moved a tenth fewer
+  viewers, and had GPUs encode two streams beside an idle one four times as long. Sloan had the
+  first rule back (the same day), with the moves to be saved elsewhere
+  ([seats, peak moves](#the-engine-webjsengine), and the wait for a converter above).
 - **At the same moment** (`WORKS` in `screens.js`, `starting`, `begins`). A report shows a new
   conversion seconds later, and two sharers' pages used to pick the same idle GPU meanwhile. Each now
   tells the others at once whose GPU it has put to work and with how much, beside what it has everyone
@@ -1586,15 +1603,27 @@ much, and two sharers' pages could put the same idle one to work at the same mom
   again after its wait ([the fallback](#converters)), but counts as still doing that work for eight
   minutes, so that one that never failed is asked first.
 
-Measured over 300 random simulated rooms each, viewers move 1% to 5% more than before GPUs were
-weighed so, where the first build moved them 15% to 20% more; with many slow uploads (3 to 15
-Mbit/s), up to 6% more, where it was 7% to 18%. One GPU converts two screens while another in the
-room has nothing to do for 2 seconds a room with two screens shared and 6 to 7 with three; without
-the late move it would be 13 and 30. A GPU has a conversion beside other work, its person's own
-screen included, while another has nothing for 35 seconds a room with two screens and 47 with three:
-less than the 68 and 75 from before, more than the first build's 8 and 14, which is what the moves
-bought. With one screen shared every choice is what it was, unless a GPU gave up. Not measured: how a
-weak GPU and a strong one differ. They are counted alike until one gives up.
+Measured over 300 random simulated rooms each, the time a GPU encodes two streams, one of them a
+conversion, while another in the room encodes none is 4 seconds a room with two screens shared and
+23 with three. With conversions alone counted it was 38 and 56. With one screen shared every
+choice of a GPU is what it was before this, unless a GPU gave up. Not measured: how a weak GPU and a
+strong one differ. They are counted alike until one gives up.
+
+What the savings of Dec 23 (a promotion, a swap, and a peak move only where they buy something, the
+wait for a converter, a converter's upload counted as it is, and the less loaded of two busy people)
+did beside that rule, over the same rooms, a move being any change of a viewer's source:
+
+| Screens shared | Moves a room | Seconds a room an upload was short | Seconds a viewer was behind | Seconds a room in H.264 |
+|---|---|---|---|---|
+| 1 | 2.8 to 1.8 | 0.4 to 0.1 | 2.1 to 0.5 | 25 to 17 |
+| 2 | 6.1 to 3.8 | 1.5 to 0.2 | 7.3 to 0.9 | 19 to 10 |
+| 3 | 9.6 to 5.9 | 4.2 to 1.6 | 23 to 8 | 19 to 8 |
+
+The trees are as deep as before (within 1% either way with one and three screens, 2% shallower with
+two). The moves that are left are mostly ones nobody can save: a source left the room. In real pages
+(one computer, converting in software) a viewer that needs H.264 had its first picture 0.7 seconds
+after the share began both ways, where the share before went to H.264 half a second in and stayed
+there until the eleventh second.
 
 ### What the stage does
 
@@ -2494,7 +2523,8 @@ project, so not linked here). None of the game's UI came across.
   real planning (`balance`, `planCover`, `route`) over made-up viewers that join, leave, fall
   behind, and turn the saver on, a second at a time, and counts moves, codec changes, and
   viewers left without a picture (ten viewers of two kinds settling with no move, the fallback
-  with no converter and the way back, a converter leaving, a viewer that left its converter
+  with no converter and the way back, a viewer that needs H.264 waiting as a share starts and being
+  placed once, a converter leaving, a viewer that left its converter
   asking before the reports say so, HEVC and H.264 viewers of one AV1
   share, an HEVC share's text phase, and a viewer whose converter goes away for a moment
   waiting at the sharer for `SPARE_MS` and no longer: a converter or its viewer on the relay,
@@ -2504,11 +2534,10 @@ project, so not linked here). None of the game's UI came across.
   as a forwarder or a converter). `gpu.test.mjs` holds
   [how a GPU's work is counted](#whose-gpu-converts), packed into a report, and when moving a
   conversion is worth it, and `gpu-rooms.test.mjs` plays rooms of two and three screens through
-  `screens-sim.mjs`: an idle GPU before a sharer's, one conversion each before anyone's second, one
-  that joins taking one of two and none of a sharer's one, and, over 40 random rooms each way, how
-  long one GPU converts two screens beside one with nothing to do. `convert.test.cjs` has a real
-  sharer's page pick, of two viewers that could convert as well, the one that shares no screen, and
-  tell the other sharer's page so. A viewer is
+  `screens-sim.mjs`: an idle GPU before a sharer's, one conversion each for two idle ones, one
+  that joins taking one of two, and, over 40 random rooms each way, how long one GPU encodes two
+  streams beside one with none. `convert.test.cjs` has a real sharer's page pass over a viewer who
+  shares a screen too for one whose GPU is idle, and tell the other sharer's page so. A viewer is
   away while a test says so (`away`), and its report keeps `OWN_FULL`. Its viewers on the relay ask the worker for a plain codec themselves, unless
   they hold that request (`held`); a converter late by its own measure (`lateOwn`) offers as
   the real `offers` answers for one, so it stops in the tick it turns late unless it converts;
@@ -2517,8 +2546,8 @@ project, so not linked here). None of the game's UI came across.
   through the same simulator, whose viewers can also be late (`weakUntil`), have no room
   (`noRoom`), come back from the relay (`returns`) and be sent there by the sharer: savers
   that asked first giving up their seats to viewers that forward, the swap seat and its bounce,
-  a freed seat filled from below and never on a crept measure, a weak seat-holder making way
-  only for a forwarder, a late viewer's one move, which is undone only where the tree gets
+  a freed seat filled from below only where the tree gets shallower and never on a crept measure, a
+  weak seat-holder making way only for a forwarder, a late viewer's one move, which is undone only where the tree gets
   shallower or the room has needed more delay since (`needing` plays the needs), a saver kept to its layer's
   branch, and codecs kept through all of it; and viewers reached only through TURN (`turn`,
   `room.sharerTurn`, with the streams that cross the server counted by `crossing`): one that
@@ -2530,7 +2559,8 @@ project, so not linked here). None of the game's UI came across.
   `moves.test.mjs` lays rooms out by hand (`layout`) for the calm moves: a lift made only where
   the deepest level can empty, its places dealt so every deepest viewer has one, and a viewer
   not put back where a planned move took it from by a peak move, a lift, or a late cover
-  move, and a rescue that offers a covered viewer the sharer's seat. The watch's side (what it takes at each form, a converted layer it falls behind on, the
+  move, a peak move only from someone past their upload, and a rescue that offers a covered viewer
+  the sharer's seat. The watch's side (what it takes at each form, a converted layer it falls behind on, the
   badge's facts, a long decoder queue the page's own
   pictures explain, a converter that stopped) is in `slow-decode.test.mjs`. The browser tests
   have no GPU, so `pooled` in `helpers.cjs` gives a page a GPU's way with decoded pictures (a
@@ -2745,7 +2775,9 @@ project, so not linked here). None of the game's UI came across.
   turns the bandwidth saver on and the whole room falls back to H.264 with the viewer named;
   off again, AV1 and the conversion return. In another, the converter drops to the relay: the
   viewer waits at the sharer on the world layer with the waiting note, the share stays AV1
-  throughout, and the converter's return brings the conversion back.
+  throughout, and the converter's return brings the conversion back. In a third, everyone is there
+  before the share starts: it never leaves AV1, and the viewer that needs H.264 only ever watches
+  through the converter.
 
 The tree's reactions to a weak uplink, a slow viewer or a lost route are tested with
 stand-ins for the channels and the clock, and the browser tests run on one machine where

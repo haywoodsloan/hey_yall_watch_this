@@ -71,16 +71,16 @@ const restage = (w) => {
 	}
 };
 // What `viewer`'s page says of itself in its report, from its watch as the engine reads it. Its
-// GPU converts for two screens at most (convert.js), and says what else it converts (gpu.js).
+// GPU converts for two screens at most (convert.js), and says what else it does (gpu.js).
 const says = (w, person, room, viewer) => {
 	const link = person.watches.get(room);
 	Object.assign(viewer, as(person, () => {
-		const count = link.peers.size + 1, up = cap.uploadFor(link);
+		const up = cap.uploadFor(link);
 		const others = [...links.values()].filter((other) => other !== link && other.conv).length;
 		return {caps: others < convert.MAX_CONVERTS ? person.gpu || null : null,
 			elsewhere: S.gpu.elsewhere(link), fineUp: cap.fine(up),
-			noRoom: !cap.holds(up, count * direct.sendsEach(link)),
-			guess: cap.guessing(link, count)};
+			noRoom: !cap.holds(up, direct.sendsAll(link) + direct.sendsEach(link)),
+			guess: cap.guessing(link, true)};
 	}));
 };
 // What a sharer's page does within moments of naming someone a place: the other sharers hear of it.
@@ -122,6 +122,8 @@ export const share = (w, owner, order = [...w.people.keys()], options = {}) => {
 	Object.assign(room, {owner: person, who: new Map(), done: 0, choice: room.rung,
 		auto: new AutoQuality(), sent: {fullFrames: 0, quality: {lost: 0}}});
 	room.share.me = person.id;
+	room.share.here = new Set([...w.people.values()].filter((one) => one !== person)
+		.map((one) => one.id));
 	// It starts at a rung its upload is known to hold.
 	if (w.options.checks) {
 		room.rung = as(person, () => room.auto.tick(0, room.rung, sentBy(room, 0)));
@@ -207,11 +209,16 @@ const serve = (w) => {
 			const now = new Set(kids(room, viewer.id).map((kid) => kid.id));
 			as(person, () => {
 				for (const id of [...link.peers.keys()]) if (!now.has(id)) direct.dropPeer(link, id);
+				link.layers[1].strong = !!room.share.plan.strong;
+				link.fullVideo = {codec: room.codec};
 				for (const id of now) {
 					if (!link.peers.has(id)) {
 						link.peers.set(id, {id, open: true, demoted: false, dc: S.channel(), layer: 1,
-							want: 1, asked: 1, named: 1, slow: 0, since: sim.clock, behindAt: -Infinity});
+							want: 1, slow: 0, since: sim.clock, behindAt: -Infinity});
 					}
+					// What it asks for and takes says whether it is sent the conversion.
+					const {asked, named, says: takes} = room.viewers.get(id);
+					Object.assign(link.peers.get(id), {asked, named, takes});
 				}
 			});
 		}

@@ -56,8 +56,6 @@ const others = (link) => link.screens || (link.screens = new Map());
 const heard = (link) => [...(link.screens || [])].filter(([, other]) => other.loads);
 // Whether another screen's page is heard, so that there is more than one screen to plan for.
 export const shared = (link) => heard(link).length > 0;
-// Whether person `id` shares a screen of their own, as far as this page can tell theirs its plan.
-export const sharing = (link, id) => !!link.screens && link.screens.has(id);
 // What the other pages changed lately, by person: {more: [{bits, until}], less: until when}.
 const changed = (link, before, after, now) => {
 	const flux = link.flux || (link.flux = new Map());
@@ -85,12 +83,16 @@ const weighed = (link, id) => heard(link).reduce((sum, [from, other]) => sum
 // unmeasured), less what the other pages have put on them since.
 export const uploadNow = (link, id, upload, now) => (upload
 	? Math.max(1, upload - coming(link, id, now) / SAFE) : 0);
-// Whether person `id`, sending `bits` of this screen, would send more over the room's screens than
-// one upload is taken to carry (NOMINAL), some of it for another screen.
-export const crowded = (link, id, bits) => {
+// How many uploads as one is taken to carry (NOMINAL) person `id` would need besides the first to
+// send `bits` of this screen and what the other screens have them send: 0 where one is enough, or
+// no other screen has them send anything. Of two people past one upload, the less loaded is
+// the better place.
+export const crowding = (link, id, bits) => {
 	const other = weighed(link, id);
-	return other > 0 && bits + other > NOMINAL;
+	return other > 0 ? Math.max(0, Math.ceil((bits + other) / NOMINAL) - 1) : 0;
 };
+// Whether that is any.
+export const crowded = (link, id, bits) => crowding(link, id, bits) > 0;
 // The same of a viewer more under `target`.
 export const crowds = ({link, bits, now, parents}, target) => !!target && crowded(link, target.id,
 	(target.children + pendingAt(link, target.id, now, parents) + 1)

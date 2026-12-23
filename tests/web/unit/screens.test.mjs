@@ -44,7 +44,7 @@ const {links} = await import('../../../web/js/engine/state.js');
 const {forget} = await import('../../../web/js/engine/capacity.js');
 const {
 	ENTRY, FLUX_MS, HEAD, LABEL, MARK_MS, MOST, NOTICE_MS, RATE, RETRY_MOST_MS, RETRY_MS, SILENT_MS,
-	agreed, attachScreens, closeScreens, crowded, decode, decodeWorks, encode, encodeWorks, hear, mark,
+	agreed, attachScreens, closeScreens, crowded, crowding, decode, decodeWorks, encode, encodeWorks, hear, mark,
 	meet, part, screensTick, settled, shared, starting, tell, uploadNow,
 } = screens;
 
@@ -176,6 +176,15 @@ test('someone is crowded only where another screen is part of it', () => {
 	// The other sharer's own share weighs two thirds: it takes no stream of its own in.
 	assert.equal(crowded(one, 20, 3.1 * M), false);
 	assert.equal(crowded(one, 20, 6.2 * M), true);
+});
+
+test('of two people past one upload, the less loaded is the better place', () => {
+	const one = link();
+	says(one, 20, {7: 6.2, 8: 18.6});
+	assert.equal(crowding(one, 7, 3.1 * M), 0);
+	assert.equal(crowding(one, 7, 6.2 * M), 1);
+	assert.equal(crowding(one, 8, 6.2 * M), 2);
+	assert.equal(crowding(one, 9, 30 * M), 0, 'one screen is weighed as ever');
 });
 
 test('of two pages about to move a viewer off the same person, the lower id\'s does', () => {
