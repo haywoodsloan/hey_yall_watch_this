@@ -269,6 +269,9 @@ export const steadySince = (id) => {
 	if (!pair) return -Infinity;
 	return pair.lostAt ? Infinity : pair.foundAt || -Infinity;
 };
+// The members this page is connected to now.
+export const connected = () => [...pairs.values()].filter((pair) => pair.state === 'open'
+	&& !pair.lostAt).map((pair) => pair.id);
 // Whether a connection to member `id` may be tried: not while the pair is blocked.
 export const reachable = (id) => {
 	if (!rtc || !me || !id || id === me) return false;

@@ -67,7 +67,11 @@ test('a share\'s quality says its codec, whether it is strong, its hint and its 
 	link.strongBroken = true;
 	assert.deepEqual(qualityStatus(link), {rung: -1, width: 0, height: 0, rate: 0, alias: false,
 		lost: 5, codec: '', strong: false, hint: '', slow: 3, broken: true, plain: false,
-		instead: '', layers: 1});
+		instead: '', layers: 1, room: 0});
+	// Known before the first picture, for the rung the share starts at (auto-quality.js).
+	page.upload = 3000000;
+	assert.equal(qualityStatus(link).room, 3000000 * SAFE - SOUND_BITS);
+	forget();
 });
 
 test('a watch\'s quality says its form, and half the frame rate while it skips pictures', () => {

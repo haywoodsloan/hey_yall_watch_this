@@ -459,7 +459,8 @@ test('a conversion starts with its first viewer, in H.264 at the picture\'s rung
 	assert.equal(layer.config[2] & (FULL | STRONG), FULL, 'H.264: every browser decodes it');
 	const said = JSON.parse(new TextDecoder().decode(layer.config.subarray(3)));
 	assert.deepEqual(said, {video: {codec: encoder.config.codec, width: 1920, height: 1080,
-		framerate: 60, converted: true, from: 'av01'}, audio: null, epoch: 5});
+		framerate: 60, bitrate: RUNGS[R1080].bitrate, converted: true, from: 'av01'}, audio: null,
+	epoch: 5});
 	assert.equal(layer.keyed, true);
 	const got = needy.dc.sent;
 	assert.equal(got.length, 2, 'the converted configuration and its keyframe');

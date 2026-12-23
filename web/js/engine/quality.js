@@ -45,6 +45,7 @@ export const qualityStatus = (link) => {
 	}
 	const status = {rung: -1, width: 0, height: 0, rate: 0, alias: false, lost, codec: '',
 		strong: false, hint: '', slow, broken, plain: false, instead: '', layers: 1};
+	if (sharing) return Object.assign(status, {strong: !!link.strong, room: roomFor(link)});
 	if (link.role !== 'watch') return status;
 	const halved = (link.form === 3 || !link.form) && link.layer === 1 && link.layered;
 	const conv = link.conv;

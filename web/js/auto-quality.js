@@ -100,6 +100,11 @@ export class AutoQuality {
 		}
 		if (!stats) return choice;
 		const rung = Math.max(choice, this.cap);
+		// Nobody was sent the large picture yet, and the upload is known not to carry it: the
+		// share starts where it fits.
+		if (!stats.fullFrames && !lowest(rung) && !within(rung, stats)) {
+			return this.drop(rung, stats, 'connection');
+		}
 		this.settle -= delta;
 		if (this.settle > 0) {
 			this.startLook(stats);

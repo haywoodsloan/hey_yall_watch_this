@@ -352,8 +352,9 @@ browser has not yet said that it stopped.
   ([One upload per person](#the-engine-webjsengine)) and one viewer's copy of the rung is more
   than it carries (`room` in `quality.js`, `within`): then one strained look is enough, it goes
   straight to the first rung that fits, and no climb goes to one that does not until the measure
-  lifts. It steps no lower than a full layer that repeats the
-  world layer, or one no larger than 1280x720 at 30 frames a second (`atFloor`): at a 1080p
+  rises. A share whose upload is known before anyone was sent the large picture starts at the
+  first rung that fits, with no strained look at all. It steps no lower than a full layer that
+  repeats the world layer, or one no larger than 1280x720 at 30 frames a second (`atFloor`): at a 1080p
   choice it stops at 720p30, since 540p60 below it would be a second encode again, and at a
   540p60 choice it may go on to 540p30. A step goes to the next rung no faster than the choice
   (`lower`, `higher`): a 30 frames a second choice steps 1440p30, 1080p30, 720p30, never to a
@@ -601,8 +602,9 @@ browser has not yet said that it stopped.
   that gives no such count is measured by its channels, as before. Measured on a 3 Mbit/s
   upload with two friends (Dec 22): a 720p screen smooth from 7 to 9 seconds into the
   share, where it took 18 to 20; a 1080p one from about 7, one step down, where it took 20 and
-  three steps; at 5 Mbit/s a 1080p one from 9 to 13 instead of 17. The first five or six seconds are
-  still rough: the opening pictures overfill the uplink before anything can be known of it.
+  three steps; at 5 Mbit/s a 1080p one from 9 to 13 instead of 17. That is the measure of last
+  resort: the opening pictures overfill the uplink before anything is known of it, so the
+  uplink is checked before that where it can be (the upload check, below).
   Each stream is then allowed what the page's other streams
   do not need, the page's own shares first: a forwarder tells each sharer only what it has
   left for that stream, takes no viewer it cannot carry, and when the page is over lets go
@@ -615,8 +617,9 @@ browser has not yet said that it stopped.
   takes its copy out of that at once (`eased`), so the page's other streams, and the sharers
   that read their reports, see the room it left straight away; the second that still carried
   that viewer's bytes is not taken as the stream's need. A measure fades when the uplink
-  proves worse, and one that nothing has confirmed for 30 seconds lifts again, so a
-  connection that was bad for a while gets its viewers back; found wanting again, it waits
+  proves worse, and one that nothing has confirmed for 30 seconds is looked at again: by a new
+  upload check where one can be made, which costs nobody's picture anything, or else it lifts, so
+  a connection that was bad for a while gets its viewers back; found wanting again, it waits
   four times as long before the next try (`CALM_TIMES`), up to eight minutes: half a minute,
   two minutes, then eight. A lift goes no higher than the most
   the page was seen to send and one more copy of the largest stream it sends a viewer, so the
@@ -642,11 +645,63 @@ browser has not yet said that it stopped.
   taken by the sharer again, up to its fourth seat, even where its measure says no (`expected`
   in `direct.js`), and a source whose stream queued within the last eight seconds is not late for it
   (`late`): one friend in eight had been left on the relay by a move that did not take. A measure
-  is only
-  ever made of a shortage, and an uplink that never fell short has shown nothing less, so
-  where an upload ranks or weighs one forwarder against another it counts for no more than
-  10 Mbit/s, what an unmeasured one counts as (`rated`): a measured uplink never ranks above
-  one that was never measured.
+  is only ever made of a shortage, or of a check that found less than plenty, and an uplink with
+  neither has shown nothing less, so where an upload ranks or weighs one forwarder against
+  another it counts for no more than 10 Mbit/s, what an unmeasured one counts as (`rated`): a
+  measured uplink never ranks above one that was never measured.
+- **The upload check** (`upload-check.js`). An uplink used to be measured only by falling short:
+  a share on 3 Mbit/s began with every picture frozen for five seconds or more, and a friend who
+  could not pass a stream on was found out by freezing whoever was put under them. So a page
+  finds out what its uplink carries first, as WebRTC probes a path with a burst of padding before
+  it sends more. It opens a channel labelled `upload`, unordered and never resent, to another
+  member on the connection the two share, and says `[2, 20, 0, 0]` (HELLO) until the other page
+  answers `[2, 20, 1, 0]` (GO), which it does for one page at a time. Then come messages of 1,100
+  bytes (`[2, 20, 2, 0]`, when each was sent and how many were), from 2 Mbit/s up, twice as fast
+  each 60 ms or round trip, and the other page says every 5 ms how much of them has reached it
+  and when (`[2, 20, 3, 0]`). Messages that come later and later at a rate that stays the same
+  wait in a queue, and that rate is what the uplink carries (`judge`). Ones that keep up with
+  16 Mbit/s (`FAST`) say it is quicker than anything here needs to know, and the page stays
+  unmeasured, as every page was before. No more is ever on its way than arrives in a round trip
+  and 80 ms (`inFlight`), so the queue the check builds stays about a tenth of a second. A check
+  takes a third of a second and up to half a megabyte on most connections, and twice as long over
+  a round trip of 100 ms.
+  - *What it does not say.* A lost message where no queue was makes the connection send half as
+    much from then on, whatever the uplink carries, so such a check says nothing (`spoiled`), and
+    an uplink called short is checked once more, with another member where there is one: the
+    better of the two counts, and a second that says nothing leaves nothing known. A page from
+    before the check closes the channel at once. In all of these the page is measured by a
+    shortage as above, and its measure lifts.
+  - *When.* As the browser's picker for a screen opens (`startScreen` in `room.js`), unless one
+    was made in the last minute, so it is over before there is a picture to send; else as soon as
+    there is someone to check with, and a screen's sharer holds whoever asks meanwhile
+    unanswered, for up to two seconds (`CHECK_MS` in `direct.js`). A page that watches a screen
+    checks once, with its source, or with the sharer where it comes through the relay. A page in a
+    room with no screen checks with someone it is connected to already, as by a voice, and opens
+    no connection for it. A page whose bandwidth saver is on passes nothing on and checks nothing
+    unless it shares. A forwarder holds nobody for its own check: it takes a viewer, and lets it go
+    at once where the check then says so.
+  - *What it decides.* The figure is the page's measure from then on (`checked`), and is no guess
+    (`sureFor`). The share starts at a rung that fits; the viewers the uplink cannot carry
+    directly go under others as they ask, not after a freeze; a forwarder takes no viewer it
+    cannot carry, reckoning by what the stream was planned at (`bitrate` in a full layer's
+    configuration) for the stream's first three seconds, when what arrives still says little
+    (`plannedIn`); and the page tells the sharers it watches (`[2, 20, 4, n]`, TELL, on a report's
+    scale), so a viewer on the relay that could not pass the stream on is not given the swap seat
+    (`uplinkOf`, `swaps`). What the page sends never raises the figure, since what it hands its
+    connections in a burst still waits in the uplink's queue. A shortage lowers it as it lowers
+    any measure, and shows the check was wrong: the next look then waits four times as long. One
+    on an uplink that was called quick may be a busy computer's, so the look after the first
+    waits half a minute, and only the look after another waits longer.
+  - *Looking again.* A measure that has stood for 30 seconds, then two minutes, then eight is
+    checked again. It rises where the check found 15% more (`AGAIN`), falls where it found that
+    much less, and is gone where the uplink turned out quick. A check made beside pictures the page
+    is sending finds less than the uplink carries, as they take their part, so it only ever raises
+    a measure, and a page that has none yet is not checked then. What they take cannot be added
+    to it, since the check pushes them aside: that read 4.8 Mbit/s on a 3 Mbit/s uplink. By
+    itself it found 2.7 there, and 4.0 and 4.7 on uplinks that had gone from 3 to 5 and 6, enough
+    for the share to climb back. A quick one is not looked at again but for a new share.
+  A sharer always takes its first viewer itself, however small its uplink: the relay would take
+  the same copy over the same upload.
 - **Slow and late connections** (`direct.js`, `rescue.js`). A viewer counts as behind once
   a second and a half of its layer is waiting to be sent to it, once its picture lane's oldest
   waiting message has waited 800 ms, or once its channel, behind, has not drained 16 KB in two
@@ -675,7 +730,8 @@ browser has not yet said that it stopped.
     ones that held seats before it never do, and nobody is taken past the fourth seat for a
     minute after (`SWAP_REST_MS`), so viewers asking one after another do not keep the sharer
     sending a copy too many. A viewer that was idle for a seat is not given the swap seat for
-    five minutes (`DULL_MS`), since it would only sit idle in it again. At three seats
+    five minutes (`DULL_MS`), since it would only sit idle in it again, nor one whose own upload
+    check said that it cannot pass on what an idle one gets. At three seats
     it is the fourth seat a viewer coming back from the relay would otherwise never take, so a
     room whose three seats are all idle does not leave it on the relay for good.
   - *Idle first.* While the sharer serves more than three, an idle seat-holder moves under a
@@ -2438,6 +2494,11 @@ project, so not linked here). None of the game's UI came across.
   queue becoming the base) and a source's reading of a viewer's word; `delay.test.cjs` a viewer
   whose stream comes 400 ms later than usual (`__hywtMediaRise`) making the sharer step down
   within seconds, and the word ending with the delay.
+  `upload-check.test.mjs` plays the [upload check](#the-engine-webjsengine) over a stand-in for a
+  network with a queue, a round trip, and lost messages: uplinks of 2 to 10 Mbit/s read within a
+  tenth and with a queue under 120 ms, a quick one only found quick, a lost message or a page
+  from before it saying nothing, pages taking turns, the second look, the sharers told, and an
+  ask held until it is over; `upload-check.test.cjs` plays it in real pages.
   `screens.test.mjs` plays the plan [several screens](#the-engine-webjsengine) share: what the
   pages say and what they make of anything else, whose move goes first, the channel opened,
   closed, and tried again, and, in rooms of two and three screens (`screens-sim.mjs`: one
@@ -2599,8 +2660,10 @@ Globals that exist only for those tests include `__hywtTest` (the page exposes i
 `__hywtMediaDirectLimit` and `__hywtMediaForwardLimit` (lower the fan-out so a small room
 exercises forwarding), `__hywtMediaNoRoute` (members this page's connections find no
 route to), `__hywtMediaTurnOnly` (members reached only through the TURN servers it
-names), and `__hywtMediaConvert` (`true` lets a page convert with the browser's software
-coders, since the test machine has no GPU; `false` keeps it from ever offering).
+names), `__hywtMediaConvert` (`true` lets a page convert with the browser's software
+coders, since the test machine has no GPU; `false` keeps it from ever offering), and
+`__hywtMediaNoCheck` (a page neither checks its upload nor answers a check, as one from before
+the upload check) and `__hywtMediaUplink` (what its checks find, in bits a second).
 `turn.test.cjs` uses `__hywtMediaTurnOnly` with a real coturn on the same machine: a watch
 through it is marked relayed, and a viewer reached only through it passes the stream to nobody
 while the fourth viewer goes under the second or third. Both TURN tests run the coturn release

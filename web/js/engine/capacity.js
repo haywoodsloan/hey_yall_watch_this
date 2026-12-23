@@ -12,8 +12,9 @@ import {links} from './state.js';
 // weighed against NOMINAL bits a second. UPLOAD is the report's bucket shift (bits 3-5).
 export const SAFE = 0.8, NOMINAL = 10000000, UPLOAD = 3;
 // An upload as a rank or a weight sees it: a measure, but never more than NOMINAL, which is
-// what an unmeasured one counts as. A measure is only ever made of a shortage, and an uplink
-// that never fell short has shown nothing less, so one measured is never ranked above it.
+// what an unmeasured one counts as: a measure is only ever made of a shortage or of an upload
+// check that found less than plenty (upload-check.js), so one measured is never ranked above an
+// uplink that has shown nothing less.
 export const rated = (upload) => (upload ? Math.min(upload, NOMINAL) : NOMINAL);
 // One uplink carries everything a page sends, its own shares and each stream it passes on, so
 // its upload is measured once, for the page (the game measured each link by itself, having
@@ -22,10 +23,12 @@ export const rated = (upload) => (upload ? Math.min(upload, NOMINAL) : NOMINAL);
 // a limited window last came while it lifted (`shed`). `runAt` and `seenAt`: when the run of
 // limited windows the page weighs began, and when the last came (`short`). `solidAt`: when the
 // part of that run without a break began; `shortAt`, when the shortage began that a measure made
-// early was taken from (`fresh`).
+// early was taken from (`fresh`). `found`: what the last upload check found, in bits a second,
+// until a shortage says otherwise; `told`, whether what the page takes its uplink for is a check's
+// word; and `checks`, whether checks can be made, so that one looks again instead of a lift.
 export const page = {upload: 0, held: 0, limitedAt: -Infinity, fadedAt: -Infinity, liftedAt: 0,
 	lifting: false, calm: 0, shedAt: -Infinity, failedAt: -Infinity, runAt: -Infinity,
-	seenAt: -Infinity, solidAt: -Infinity, shortAt: -Infinity};
+	seenAt: -Infinity, solidAt: -Infinity, shortAt: -Infinity, found: 0, told: false, checks: false};
 // A limited window fades what was held before by FADE, so an uplink that got worse is believed
 // within seconds. A link's need, as the page's other links see it, is its highest rate
 // lately, fading OUT_FADE a window; a viewer let go takes its copy out of that at once
@@ -57,7 +60,41 @@ export const NEW_MS = 5000, QUICK_MS = 3000, BREAK_MS = 2500, STEADY = 0.25;
 export const forget = () => Object.assign(page, {upload: 0, held: 0, limitedAt: -Infinity,
 	fadedAt: -Infinity, liftedAt: 0, lifting: false, calm: CALM_MS, shedAt: -Infinity,
 	failedAt: -Infinity, runAt: -Infinity, seenAt: -Infinity, solidAt: -Infinity,
-	shortAt: -Infinity});
+	shortAt: -Infinity, found: 0, told: false, checks: false});
+// Whether the measure has gone `calm` ms without a limited window by `now`: it may be too low.
+export const calmed = (now) => !!page.upload && now - page.limitedAt >= page.calm;
+// What an upload check found (upload-check.js): Infinity for an uplink quicker than anything here
+// asks, its bits a second, or null where it could not say. The first is the page's measure from
+// then on, before anyone's picture showed it, and what the page then sends past it has been too
+// much since long enough to act on at once (`overFrom`). One that looks again at a measure
+// (`calmed`) replaces it where it found AGAIN times as much, or as much less; else the next look
+// waits CALM_TIMES as long, as after a lift that failed, and so does the one after a shortage
+// that proved a figure wrong (`meter`). A shortage on an uplink called quick may be a busy
+// computer's: the first look after it waits CALM_MS, and calls it quick again or not; the look
+// after another such shortage waits CALM_TIMES as long. One made `beside` pictures the page was
+// sending found less than the uplink carries, as they took their part, so it can raise a measure
+// or call the uplink quick, and nothing else.
+export const AGAIN = 1.15;
+export const checked = (found, beside = false) => {
+	const now = performance.now(), {upload, calm} = page;
+	if (upload && !(found >= upload * AGAIN || (found && !beside && found <= upload / AGAIN))) {
+		if (page.checks && calmed(now)) {
+			Object.assign(page, {calm: Math.min(calm * CALM_TIMES, MAX_CALM_MS), limitedAt: now});
+		}
+		return;
+	}
+	if (!found || (beside && !upload && found < Infinity)) return;
+	if (found < Infinity) {
+		Object.assign(page, {upload: found, found, limitedAt: now, liftedAt: now, lifting: false,
+			shortAt: now - OVER_MS});
+	} else if (upload) {
+		Object.assign(forget(), {calm: Math.min(calm * CALM_TIMES, MAX_CALM_MS)});
+	}
+	Object.assign(page, {told: true, checks: true});
+};
+// Whether the page sends anyone a picture.
+export const carrying = () => [...links.values()].some((link) => link.peers && !link.voice
+	&& serving(link).length > 0);
 // When the page last took on a viewer of a picture, on any of its links.
 const newest = () => {
 	let at = -Infinity;
@@ -79,7 +116,7 @@ const short = (now, total) => {
 	page.seenAt = now;
 	if (page.lifting || now - page.runAt >= CONFIRM_MS) return true;
 	if (!fresh(now, total)) return false;
-	if (!page.upload) Object.assign(page, {held: total, shortAt: page.solidAt});
+	if (!page.upload || page.told) Object.assign(page, {held: total, shortAt: page.solidAt});
 	return true;
 };
 // Since when a link found over what the page's upload holds at `now` has been.
@@ -122,8 +159,9 @@ const ceiling = () => {
 	return (page.held + copy) / SAFE;
 };
 // A lift never lowers a measure that is already past its ceiling: a window drained that much.
+// Where the page can check its uplink instead, it is never lifted (`checked`).
 const lift = (now) => {
-	if (!page.upload || now - page.limitedAt < page.calm) {
+	if (page.checks || !calmed(now)) {
 		page.liftedAt = now;
 		return;
 	}
@@ -147,12 +185,14 @@ export const eased = (link, served) => {
 // what its channels drained (bytes handed to them, sound lanes too, less their backlogs'
 // growth), and `inBits` what its own source sent it. In a `limited` window the page's upload
 // becomes what all its links drained together, or what is still held of the most they ever did
-// if that is more; a later window draining more raises it, and limited windows count only once
-// they have lasted (`short`). Never limited, it stays 0 (unmeasured), so only an uplink that
-// could not keep up is ever weighed as weak. A window in which a viewer was let go (`eased`)
-// leaves the link's `out` as it was: it still holds the bytes of the viewer gone. A
-// limited window while the measure lifted is a tried copy that proved one too many
-// (`failedAt`, which `shed` acts on at once).
+// if that is more; a later window draining more raises it (not what a check found: what a page
+// hands its connections in a burst still waits in the uplink's queue), and limited windows count
+// only once they have lasted (`short`). Never limited, nor checked and found short, it stays 0
+// (unmeasured), so only an uplink that could not keep up is ever weighed as weak. A window in
+// which a viewer was let go (`eased`) leaves the link's `out` as it was: it still holds the bytes
+// of the viewer gone. A
+// limited window while the measure lifted, or past what a check found, is a tried copy that
+// proved one too many (`failedAt`, which `shed` acts on at once).
 export const meter = (link) => {
 	if (!link.peers) return;
 	const now = performance.now(), last = link.meter;
@@ -182,16 +222,15 @@ export const meter = (link) => {
 			page.fadedAt = now;
 		}
 		page.held = Math.max(page.held, total);
-		if (page.lifting) {
+		if (page.lifting || page.found) {
 			page.calm = Math.min(page.calm * CALM_TIMES, MAX_CALM_MS);
 			page.failedAt = now;
 		}
-		page.lifting = false;
 		page.upload = page.held;
-		page.limitedAt = now;
+		Object.assign(page, {lifting: false, told: false, found: 0, limitedAt: now});
 	} else {
 		page.held = Math.max(page.held, total);
-		if (page.upload && total > page.upload) page.upload = total;
+		if (page.upload && !page.told && total > page.upload) page.upload = total;
 	}
 };
 // What `link` may send of the page's measured upload, in bits a second, as `holds` reads an
@@ -214,10 +253,10 @@ export const uploadFor = (link) => {
 	return Math.max(1, page.upload - others / SAFE);
 };
 // `uploadFor` without what a lift has added to the measure past what the page was seen to send
-// (`held`): for a caller that must not act on a guess. 0 while unmeasured.
+// (`held`) or a check found: for a caller that must not act on a guess. 0 while unmeasured.
 export const sureFor = (link) => {
-	const up = uploadFor(link);
-	return up ? Math.max(1, up - Math.max(0, page.upload - page.held)) : 0;
+	const up = uploadFor(link), sure = Math.max(page.held, page.found);
+	return up ? Math.max(1, up - Math.max(0, page.upload - sure)) : 0;
 };
 // Whether a measured upload carries `bits` a second within SAFE; an unmeasured one (0) does.
 export const holds = (upload, bits) => !upload || bits <= SAFE * upload;

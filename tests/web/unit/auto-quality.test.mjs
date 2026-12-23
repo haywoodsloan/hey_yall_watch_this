@@ -173,6 +173,22 @@ test('the measure drops the rung as soon as it comes, once a look was strained',
 	assert.equal(run(slow, other, 2, 1, 40, 20, 20), 3);
 });
 
+test('a share whose upload was checked before it starts begins at a rung that fits', () => {
+	const begins = (room, frames = 0) => {
+		const auto = new AutoQuality(), feed = share(0, 0, 0), lowered = [];
+		auto.onLowered = (rung, cause) => lowered.push([rung, cause]);
+		Object.assign(feed.stats, {fullFrames: frames});
+		feed.stats.quality.room = room;
+		const rung = auto.tick(0.2, 2, feed.stats);
+		assert.deepEqual(lowered, rung === 2 ? [] : [[rung, 'connection']]);
+		return rung;
+	};
+	assert.equal(begins(2200000), 5, 'before anyone was sent the large picture');
+	assert.equal(begins(6500000), 2, 'the choice fits');
+	assert.equal(begins(0), 2, 'nothing is known');
+	assert.equal(begins(2200000, 40), 2, 'under way, it takes a strained look');
+});
+
 test('no climb goes to a rung the measured upload cannot carry', () => {
 	const auto = new AutoQuality(), feed = share();
 	run(auto, feed, 2, SETTLE_SECONDS, 60, 0);

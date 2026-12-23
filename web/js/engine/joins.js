@@ -135,22 +135,26 @@ export const forwarders = (link, from, spare, last = false) => {
 // direct viewer still connecting, or in a tree room open and not reported yet; a viewer named
 // in the last PENDING_MS and not reported yet, on its way to a forwarder with a level to spare
 // under MAX_DEPTH; or a reported forwarder with room whose report set TAKES within SLOW_MS and
-// no longer does (briefly behind). `from`, its subtree and a slow branch never count.
+// no longer does (briefly behind, where its upload as reported would hold the viewer: one that has
+// just found it cannot is no wait worth having). `from`, its subtree and a slow branch never count.
 export const soon = (link, from) => {
 	const now = performance.now(), depth = new Map(), reported = new Set();
+	const bits = layerBits(link);
 	for (const peer of link.peers.values()) {
 		if (peer.id === from || peer.demoted || now - peer.since >= CONNECT_MS) continue;
 		if (!peer.open || (link.tree && !peer.tree)) return true;
 	}
 	for (const peer of serving(link)) {
-		for (const [id, parent, children, flags] of peer.tree || []) {
+		for (const entry of peer.tree || []) {
+			const [id, parent, children, flags] = entry;
 			reported.add(id);
 			if (weak(peer, now) || flags & WEAK || id === from || depth.has(id)
 				|| (parent && !depth.has(parent))) continue;
 			const level = parent ? depth.get(parent) + 1 : 1, took = link.took && link.took.get(id);
 			depth.set(id, level);
 			if (!(flags & TAKES) && took && now - took < SLOW_MS && children < FAN_OUT
-				&& level < MAX_DEPTH) return true;
+				&& level < MAX_DEPTH
+				&& holds(entryUpload(entry), (children + 1) * bits[peer.want ? 1 : 0])) return true;
 		}
 	}
 	for (const [id, named] of link.named || []) {
@@ -187,8 +191,9 @@ export const soon = (link, from) => {
 // Returns 'direct', the `via` list, 'wait' or 'relay'.
 export const route = (link, from, waited, back, blind) => {
 	const bits = layerBits(link), now = performance.now();
-	const spare = link.peers.size < maxDirect(link)
-		&& holds(uploadFor(link), sharerBits(link, bits) + bits[0]);
+	// Its first viewer it always takes: the relay would carry the same copy over the same upload.
+	const spare = link.peers.size < maxDirect(link) && (!link.peers.size
+		|| holds(uploadFor(link), sharerBits(link, bits) + bits[0]));
 	const held = link.waiting ? link.waiting.size : 0;
 	// Called only once the earlier answers failed: it claims a place, so at most once an ask.
 	const costly = () => forwarders(link, from, true, true);

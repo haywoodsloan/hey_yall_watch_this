@@ -892,6 +892,7 @@ export class Streams {
 	// The server's list of shared streams, from a welcome, which also says who this page is:
 	// the connections it shares with the other members are told.
 	reset(list) {
+		if (engine.peers.myId() !== this.env.me) engine.check.reset();
 		engine.peers.configure({me: this.env.me, ice: this.env.ice,
 			send: (to, signal, payload) => this.env.peerSignal(to, signal, payload),
 			incoming: (from, label, channel) => this.attach(from, label, channel)});
@@ -910,6 +911,7 @@ export class Streams {
 			const mine = this.shares.get('screen');
 			return !!mine && !!mine.link && engine.attachScreens(mine.link, from, channel);
 		}
+		if (name === engine.uploadLabel) return engine.check.answer(channel, from);
 		const lane = [[engine.soundLabel, engine.attachSound],
 			[engine.picturesLabel, engine.attachPictures]].find(([end]) => name.endsWith(end));
 		const key = lane ? name.slice(0, -lane[0].length) : name;
@@ -994,8 +996,34 @@ export class Streams {
 		engine.peers.inbound(from, signal, payload);
 	}
 
+	// Finds out what this page's uplink carries before anyone's picture depends on it
+	// (engine/upload-check.js), where that is due: with whoever is here as the picker for a screen
+	// opens (`share`) and while a screen is shared, or while one is watched, when others may be put
+	// under this page. A watch checks with its source first, whom it is connected to, or with its
+	// sharer where it comes through the relay, and tells the sharers. With no screen in the room a
+	// page checks with someone it is connected to already, as by a voice: it then knows before
+	// there is one, and opens no connection for it.
+	checkUplink(share = false) {
+		if (!engine.check.due(share)) return;
+		const mine = this.shares.get('screen'), here = this.env.here();
+		if (share || (mine && mine.link)) return void engine.check.start(here);
+		if (this.env.bandwidthSaver) return;
+		const screens = this.remote('screen');
+		if (!screens.length) {
+			const near = new Set(engine.peers.connected());
+			return void engine.check.start(here.filter((id) => near.has(id)));
+		}
+		const watched = screens.filter((one) => one.stats && one.stats.state === 'live'
+			&& !one.stats.orphan);
+		if (!watched.length) return;
+		const sources = watched.map((one) => (one.direct && one.peer) || one.sharer);
+		engine.check.start([...sources, ...here], watched.map((one) => one.sharer));
+	}
+
 	tick(now) {
 		engine.peers.tick();
+		this.checkUplink();
+		engine.check.tick();
 		for (const share of this.shares.values()) share.update(now);
 		for (const watcher of this.watchers.values()) watcher.update(now);
 	}

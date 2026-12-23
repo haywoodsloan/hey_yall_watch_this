@@ -525,6 +525,8 @@ export class Room {
 	// Shares a screen, window or tab: opens the browser's picker. Call it from a click.
 	async startScreen() {
 		await resumeAudio();
+		// While the person picks what to share, the page finds out what its uplink carries.
+		if (this.streams) this.streams.checkUplink(true);
 		const capture = await captureScreen(settings.get('quality'));
 		this.stopCapture('screen');
 		this.captures.set('screen', capture);

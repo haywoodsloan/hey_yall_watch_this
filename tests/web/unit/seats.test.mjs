@@ -20,6 +20,8 @@ const {links} = await import('../../../web/js/engine/state.js');
 const {delayNeed} = await import('../../../web/js/engine/sync.js');
 const {timing, wallNow} = await import('../../../web/js/engine/timing.js');
 
+const uploads = await import('../../../web/js/engine/upload-check.js');
+
 const {MAX_DIRECT, SHARER_FAN_OUT, TAKES} = direct;
 const {
 	DULL_MS, LATE_MS, LATE_REST_MS, SEAT_MS, SEAT_REST_MS, SWAP_MS, SWAP_REST_MS, UNDO_AFTER_MS,
@@ -554,6 +556,19 @@ test('the swap seat is offered only while every seat is idle-held and nobody tak
 	voice.voice = true;
 	assert.equal(swaps(voice, 9, now), false, 'a voice link');
 	assert.equal(swaps({peers: new Map()}, 9, now), false, 'a link with no seats kept');
+	// The viewer's own check found that it could not pass on even the small picture an idle one
+	// gets: it would only sit in the seat.
+	const channel = {}, says = (bits) => {
+		uploads.answer(channel, 9);
+		channel.onmessage({data: new Uint8Array([2, uploads.CHECK, uploads.TELL,
+			capacity.fine(bits)]).buffer});
+	};
+	says(1000000);
+	assert.equal(swaps(handBuilt(four, {idle: [1]}), 9, now), false, 'an uplink too small');
+	assert.equal(swaps(handBuilt(four, {idle: [1]}), 10, now), true, 'nothing known of this one');
+	says(9000000);
+	assert.equal(swaps(handBuilt(four, {idle: [1]}), 9, now), true);
+	uploads.resetChecks();
 });
 
 test('route gives the swap seat where it would wait or relay for want of a seat', () => {

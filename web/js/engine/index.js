@@ -27,6 +27,9 @@ import {clock, mute, regrab, relink, requalify, share, stopShare, strengthen} fr
 import {CONFIG, drop, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
 import {
+	LABEL as UPLOAD_LABEL, answerCheck, checkDue, checkTick, checkUplink, resetChecks,
+} from './upload-check.js';
+import {
 	ask, away, cannotDecode, decoders, opened, pictureOff, present, reclock, restore, watch,
 } from './watch.js';
 
@@ -219,6 +222,13 @@ export const engine = {
 	// labelled `screensLabel` alone, for this page's own screen share `id`.
 	attachScreens,
 	screensLabel: SCREENS_LABEL,
+	// This page's checks of its uplink (upload-check.js): whether one is `due`, `start` one with the
+	// first of the members given that answers (and tell others what it found), `tick` for the
+	// page's tick, and `reset` for a page that is someone new. `answer` takes the channel, labelled
+	// `uploadLabel`, another member opened for theirs.
+	check: {due: checkDue, start: checkUplink, tick: checkTick, reset: resetChecks,
+		answer: answerCheck},
+	uploadLabel: UPLOAD_LABEL,
 	// Runs a link's upkeep and returns its stats, or null for a link that is gone. `level` is
 	// a watch's volume (0 to 5); `full` whether it wants the full layer (a screen watch on a page
 	// that is away asks as if it did not: watch.js's `away`); `videoOff` whether its picture is

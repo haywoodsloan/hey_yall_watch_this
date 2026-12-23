@@ -11,6 +11,7 @@ import {
 } from './direct.js';
 import {syncSlowest} from './sync.js';
 import {wallNow} from './timing.js';
+import {uplinkOf} from './upload-check.js';
 
 // A direct viewer that serves nobody and does not offer to (or is weak) for SEAT_MS is idle in
 // its seat, and its seat may go to a viewer that passes the stream on.
@@ -115,8 +116,9 @@ export const track = ({link, nodes, now}) => {
 // Whether the sharer takes `from` as one viewer more (the swap seat) where it would otherwise
 // wait or go to the relay for want of a seat: the sharer serves from SHARER_FAN_OUT to
 // MAX_DIRECT, every one of them a reported viewer, nobody anywhere offers to take a viewer, some
-// seat-holder is idle, `from` was not lately idle in a seat itself, and the sharer's upload holds
-// one more copy of the world layer. The idle seat-holders then move under it (`seatSurplus`),
+// seat-holder is idle, `from` was not lately idle in a seat itself nor has an uplink too small to
+// pass on what one of the idle gets (`uplinkOf`, what its own check found), and the sharer's upload
+// holds one more copy of the world layer. The idle seat-holders then move under it (`seatSurplus`),
 // which they could not do under anyone else. Past MAX_DIRECT that lasts SWAP_MS at most
 // (`bounce`), and is not tried again for SWAP_REST_MS after one that ended so; at SHARER_FAN_OUT
 // it is the slot a viewer coming back from the relay would never take otherwise, and with every
@@ -130,6 +132,8 @@ export const swaps = (link, from, now) => {
 	}
 	if (!seats.idle.size || (seats.dull.get(from) || 0) > now) return false;
 	const bits = layerBits(link);
+	const least = Math.min(...[...seats.idle].map((id) => bits[(link.peers.get(id) || {}).want ? 1 : 0]));
+	if (!holds(uplinkOf(from, now), least)) return false;
 	return holds(uploadFor(link), sharerBits(link, bits) + bits[0]);
 };
 

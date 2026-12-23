@@ -784,6 +784,14 @@ export const configure = (link, body, layer, flags = 0, now = performance.now())
 		height: Number(config.video.height), framerate: Number(config.video.framerate), kind,
 		codec: codecBit(kind === 'held' ? config.video.instead || 'av01' : config.video.codec),
 		text: config.video.hint === 'text'};
+	// What the stream was planned at when it last changed, and when (direct.js's `plannedIn`): the
+	// small layer's, or one a page from before the plan said its bits sends, is not said.
+	const planned = layer && video ? Number(config.video.bitrate) : 0;
+	const look = `${layer}:${video && config.video.width}:${planned}`;
+	if (look !== link.lookIn) {
+		Object.assign(link, {lookIn: look, lookAt: now,
+			planIn: planned > 0 && planned < 1e8 ? planned : 0});
+	}
 	// A strong codec this page is already known not to decode bars the watch at once; the
 	// share's own strong codec, as sent, in one the page does decode lifts a bar an earlier
 	// one set.

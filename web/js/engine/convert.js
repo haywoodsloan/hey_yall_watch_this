@@ -311,7 +311,8 @@ const post = (link, conv, id, kind, flags, plain) => {
 // viewers keep hearing as the sharer sent it.
 const announce = (link, conv, id) => {
 	const video = {codec: conv.name, width: conv.width, height: conv.height,
-		framerate: conv.framerate, converted: true, from: familyOfBit(conv.from)};
+		framerate: conv.framerate, bitrate: conv.bitrate, converted: true,
+		from: familyOfBit(conv.from)};
 	if (conv.layers === 2) video.layers = 2;
 	let audio = null;
 	try {

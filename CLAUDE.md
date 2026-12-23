@@ -200,6 +200,17 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   simulator, and the queue kit in the project's files (`delay/`, its `rig.sh`: the limit must sit
   on a router of its own, since one on the sharer's own computer holds the browser back and drops
   nothing).
+- **Upload check.** A page finds out what its uplink carries before a picture depends on it
+  (`upload-check.js`), so a shortage is only the measure of last resort. A quick uplink must stay
+  unmeasured (`Infinity` in `checked`), or every room with nobody slow plans otherwise than it
+  did. A lost message with no queue says nothing (`spoiled`): the connection halves its own rate,
+  and a slow answer read off that is false. An uplink called short is checked twice, and
+  `inFlight` bounds the queue it builds, which everyone the page serves would hear. While a
+  figure is a check's (`page.told`), what the page sends never raises it: a burst handed to the
+  connections still waits in the uplink's queue (3.3 Mbit/s read on a 2 Mbit/s uplink). A page
+  never opens a connection only to check while no screen is shared. A page from before it closes
+  the channel; `__hywtMediaNoCheck` makes a page one. Compare a change in alternating, repeated
+  runs of the queue kit (`delay/upload-check/`): single runs differ by seconds.
 - **Call audio.** Between two current pages a voice rides the pair connection's RTP audio
   (`call.js`), not a channel: the offerer's first offer carries one sendrecv audio transceiver
   (`offerVoice` in `make`) and the answerer takes it up between applying the offer and

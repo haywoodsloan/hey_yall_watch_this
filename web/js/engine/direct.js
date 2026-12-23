@@ -40,6 +40,7 @@ import {
 	bounce, noted, promoteMove, reliefMove, seatSurplus, swapMove, track, undoMove,
 } from './seats.js';
 import {SYNC_WINDOW} from './sync.js';
+import {checking} from './upload-check.js';
 import {heardAbove, heardBelow, lagging, syncCaps} from './timing.js';
 import {decoders, outlet, receive, receiveWhole, steppedNeed, takesNow, watcher} from './watch.js';
 
@@ -153,6 +154,11 @@ export const BEAT_BYTES = control(BEAT), HOLD_BYTES = control(HOLD);
 // viewer returning from the relay is held unanswered up to RETURN_MS, past its own 30 s
 // (return.js's HOLD_MS), then forgotten.
 export const PENDING_MS = 3000, WAIT_MS = 3000, REJOIN_MS = 1000, RETURN_MS = 35000;
+// A screen's sharer whose page is checking its uplink (upload-check.js) holds an ask until the
+// check has ended, up to CHECK_MS: where the viewer goes and how large its picture is follow from
+// what it finds. A check made while the sharer picked the screen holds nobody. A forwarder holds
+// nobody for its own: it takes a viewer, and lets it go at once if the check then says so (`shed`).
+export const CHECK_MS = 2000;
 // A viewer a source accepted has CONNECT_MS to open its channel, past the time the pair's
 // connection has to form (peers.js's CONNECT_MS).
 export const SIGNALS = 64, CONNECT_MS = 10000, LINGER_MS = 3000;
@@ -635,9 +641,16 @@ export const accepting = (link) => !link.leaf && link.reached && link.state === 
 		|| picsBacklog(peer) > behindBytes(link, peer.layer || 0)
 		|| queuedBelow(link, peer, performance.now()))
 	&& holds(uploadFor(link), (link.peers.size + 1) * sendsEach(link));
+// What a watch's stream was planned to take, in bits a second, for PLAN_MS after it started or
+// changed (another layer, size or plan): its first seconds, or a picture that has just begun to
+// move, say less than it will (`inBits`), and a page whose uplink is measured before then would
+// take a viewer it cannot carry. 0 after that, or where its source did not say.
+export const PLAN_MS = 3000;
+const plannedIn = (link) => (performance.now() - link.lookAt < PLAN_MS
+	? Math.max(WORLD_BITS, link.planIn ? link.planIn + SOUND_BITS : 0) : 0);
 // The most a watch sends any one viewer, in bits a second: what its source sends it, or what
 // it converts that to where that is more.
-export const sendsEach = (link) => Math.max(link.inBits || 0, convertBits(link));
+export const sendsEach = (link) => Math.max(link.inBits || 0, plannedIn(link), convertBits(link));
 // This viewer's report: itself, then its viewers' subtrees, up to TREE_MAX entries, with the
 // flags its source reads (`link.caps`, from ACCEPTED), wide for a source that offers CONVERTS.
 // `fullScreen` is the viewer's own choice; streams.js follows a planned move (`_on_move`), a
@@ -1192,8 +1205,9 @@ export const asked = (link, from, blind, held) => {
 	const far = !!blind || !reachable(from);
 	if (sharing) {
 		const back = !!(link.returning && link.returning.has(from));
-		const way = !far && expected(link, from) ? 'direct'
-			: route(link, from, held ? performance.now() - held.at : 0, back, far);
+		const waited = held ? performance.now() - held.at : 0;
+		const way = !link.voice && checking() && waited < CHECK_MS ? 'wait'
+			: !far && expected(link, from) ? 'direct' : route(link, from, waited, back, far);
 		if (way !== 'wait' && back) link.returning.delete(from);
 		if (way === 'wait') {
 			const waiting = link.waiting || (link.waiting = new Map());
