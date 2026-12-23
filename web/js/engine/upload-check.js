@@ -24,7 +24,7 @@
 // queue the check builds stays about a tenth of a second, less than what a person hears, and less
 // than counts as a queue for the streams beside it (rise.js's QUEUED_MS).
 
-import {AGAIN, calmed, carrying, checked, fine, fineOf, page} from './capacity.js';
+import {AGAIN, NOMINAL, calmed, carrying, checked, fine, fineOf, page} from './capacity.js';
 import {open} from './peers.js';
 import {WIRE} from './state.js';
 
@@ -114,6 +114,11 @@ export const judge = (state) => {
 	const before = rate(state, to - 2 * wide, to - wide);
 	return now <= before * SAME && before <= now * SAME ? now : 0;
 };
+// What a check that ran out of time or bytes makes of the acks: over a round trip of 100 ms and more
+// the pace takes most of both to double its way up. An uplink that was still keeping up at NOMINAL,
+// what an unmeasured one counts as, is quick; else nothing is known (null).
+export const settle = (state) => judge(state)
+	|| (state.since > end(state) - span(state) && arriving(state) >= NOMINAL ? Infinity : null);
 // The pace `ms` after the last one, `pace`.
 export const paced = (state, pace, ms) => {
 	if (state.late >= HIGH_MS) return Math.min(TOP, Math.max(START / 4, arriving(state) * OVER));
@@ -134,7 +139,7 @@ export const inFlight = (state) => Math.max(START, arriving(state)) / 8000
 // between ticks.
 export const check = (dc, done, most = MOST_MS) => {
 	const state = reading(), made = performance.now();
-	let begun = 0, said = -Infinity, sent = 0, due = 0, pace = START, last = 0, timer = 0;
+	let begun = 0, said = -Infinity, sent = 0, due = 0, pace = START, last = 0, timer = 0, over = 0;
 	const finish = (found) => {
 		if (!done) return;
 		const tell = done;
@@ -158,7 +163,15 @@ export const check = (dc, done, most = MOST_MS) => {
 		}
 		const ms = now - last;
 		last = now;
-		if (now - begun > most || sent >= MOST_BYTES) return finish(null);
+		if (!over && (now - begun > most || sent >= MOST_BYTES)) {
+			// What is still on the way says more than what came so far, and costs nothing more.
+			over = now + ROOM_MS + (state.trip < Infinity ? state.trip : ROOM_MS);
+		}
+		if (over) {
+			if (now >= over || end(state, 1) >= sent) return finish(settle(state));
+			timer = setTimeout(step, 10);
+			return;
+		}
 		pace = paced(state, pace, ms);
 		due = Math.min(due + pace / 8000 * ms / WIRE_SIZE * SIZE, sent + AHEAD);
 		try {

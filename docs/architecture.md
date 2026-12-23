@@ -663,12 +663,17 @@ browser has not yet said that it stopped.
   16 Mbit/s (`FAST`) say it is quicker than anything here needs to know, and the page stays
   unmeasured, as every page was before. No more is ever on its way than arrives in a round trip
   and 80 ms (`inFlight`), so the queue the check builds stays about a tenth of a second. A check
-  takes a third of a second and up to half a megabyte on most connections, and twice as long over
-  a round trip of 100 ms.
+  takes a third of a second and up to half a megabyte on most connections. Over a round trip of
+  100 ms and more the pace takes most of its time (`MOST_MS`) or its 700 KB (`MOST_BYTES`) to
+  double its way up, about a second on a connection that has sent nothing yet. So a check that
+  runs out of either still hears what is on its way, and an uplink that kept up at 10 Mbit/s to
+  the end is quick too (`settle`). Before that, all 12 checks from a quick connection to the
+  site's TURN server and back, 100 ms, found nothing (Dec 23).
   - *What it does not say.* A lost message where no queue was makes the connection send half as
     much from then on, whatever the uplink carries, so such a check says nothing (`spoiled`), and
     an uplink called short is checked once more, with another member where there is one: the
-    better of the two counts, and a second that says nothing leaves nothing known. A page from
+    better of the two counts, and a second that says nothing leaves nothing known. Over a round
+    trip of 150 ms and more a check mostly runs out of time and says nothing. A page from
     before the check closes the channel at once. In all of these the page is measured by a
     shortage as above, and its measure lifts.
   - *When.* As the browser's picker for a screen opens (`startScreen` in `room.js`), unless one

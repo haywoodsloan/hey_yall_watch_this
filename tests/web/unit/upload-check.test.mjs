@@ -148,6 +148,20 @@ test('a quick uplink is only found to be quick', () => {
 	}
 });
 
+test('a long round trip does not keep a quick uplink from being found quick', () => {
+	for (const rate of [20 * MBIT, 50 * MBIT, Infinity]) {
+		const {found, ms, bytes} = over({rate, trip: 110});
+		assert.equal(found, Infinity, `${rate}`);
+		assert.ok(ms < 1500, `${ms} ms`);
+		assert.ok(bytes < MOST_BYTES + 40000);
+	}
+	// Nor a smaller one from being read.
+	const {found} = over({rate: 6 * MBIT, trip: 110});
+	assert.ok(Math.abs(found / (6 * MBIT) - 1) < 0.1, `${found}`);
+	// So long that the pace is still on its way up when the time is out: nothing is known.
+	assert.equal(over({trip: 400}).found, null);
+});
+
 test('a message lost on the way, with no queue, says nothing of the uplink', () => {
 	assert.equal(over({loses: (count) => count === 40}).found, null);
 });
