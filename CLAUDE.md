@@ -107,11 +107,11 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   `track`: a shallower tree, or less delay to need), never because the viewer is still late: a
   move back is a second interruption and must buy something (Sloan, 2026-12-19). A promotion
   reads `sureFor`, never a crept measure. A promotion or a swap is only made where the tree gets a
-  level shallower, and a peak move only from someone past `NOMINAL`: without those every freed seat
-  was filled by moving someone for nothing (Sloan, 2026-12-23: fewer unneeded moves). A direct viewer
-  that waits so (`room.waiting`) is no
-  surplus for `SPARE_MS`. The module and `direct.js` import each other, so it reads their
-  exports only inside functions. Play any change through `tests/web/unit/room-sim.mjs`
+  level shallower, with one lift after it at most (`lifts`), and a peak move only from someone
+  past `NOMINAL`: without those every freed seat was filled by moving someone for nothing (Sloan,
+  2026-12-23: fewer unneeded moves). A direct viewer that waits so (`room.waiting`) is no surplus
+  for `SPARE_MS`. The module and `direct.js` import each other, so it reads their exports only
+  inside functions. Play any change through `tests/web/unit/room-sim.mjs`
   (`seats.test.mjs`) before a browser.
 - **Several screens.** The pages sharing screens hold one plan between them (`screens.js`), with no
   leader: each says once a second what it has everyone send and whom its next move touches, and

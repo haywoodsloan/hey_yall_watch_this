@@ -99,8 +99,10 @@ test('34: someone who passes the stream on turns on the bandwidth saver', () => 
 	const room = makeRoom(), {Ben} = fill(room, FRIENDS.slice(0, 9));
 	saver(room, Ben);
 	run(room, 60);
-	fine(room, {deep: 3});
+	fine(room);
 	assert.equal(kids(room, Ben.id).length, 0);
+	assert.ok(level(room, Ben) > 1, 'its seat goes to one who can use it');
+	assert.equal(room.moves.length, 3, `${room.moves}`);
 });
 
 test('35: half of a full room leaves', () => {

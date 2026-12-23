@@ -194,48 +194,70 @@ const rises = (room, node, sharer) => {
 	const sub = subtree(node, nodes);
 	return holds(sureFor(link), sharer + bits[sub.full ? 1 : 0]) ? sub : null;
 };
-// A promotion: while the sharer serves fewer than SHARER_FAN_OUT, the viewer below it that
-// `rises` and saves the most levels (each of its viewers one level shorter) moves up to the free
-// seat, the shallowest first, then by id, but only where the tree gets shallower for it: everyone
-// plays at the delay the slowest viewer needs, so any other promotion interrupts someone for
-// nothing. The sharer takes it when it asks (`invite`).
+// How many lifts (capacity.js's `liftMove`) have to follow before the tree is a level shallower,
+// once `node` has risen to a seat of the sharer's with its viewers (`sub`) and, for a swap, the
+// `idle` one that held it went under `target`: 0 where those moves alone do it, 1 where they
+// leave one viewer on the deepest level and there is a place for it two levels up, else
+// Infinity. Everyone plays at the delay the slowest viewer needs, so a level is what such a
+// move buys, and one that buys none interrupts someone for nothing.
+const lifts = (room, node, sub, idle = null, target = null) => {
+	const {link, nodes, deepest, bits, now, parents, veto} = room;
+	const levelOf = (other) => other.level - (sub.inside.has(other.id) ? node.level - 1 : 0);
+	const left = [...nodes.values()].filter((other) => other !== idle && levelOf(other) >= deepest);
+	const lands = target ? levelOf(target) + 1 : 0;
+	if (lands === deepest) left.push(idle);
+	if (!left.length && lands < deepest) return 0;
+	if (left.length > 1 || lands > deepest) return Infinity;
+	const [last] = left, needs = bits[branchNeeds(last.branch)];
+	const takes = (other) => {
+		const parent = other.id === node.parent;
+		const load = other.children + pendingAt(link, other.id, now, parents)
+			+ (other === target ? 1 : 0) - (parent ? 1 : 0);
+		return levelOf(other) <= deepest - 2 && other !== idle && !other.shaky
+			&& (parent || !!(other.flags & TAKES)) && load < FAN_OUT
+			&& bits[branchNeeds(other.branch)] === needs && holds(other.upload, (load + 1) * needs)
+			&& !(veto && veto(last, other));
+	};
+	return [...nodes.values()].some(takes) ? 1 : Infinity;
+};
+// A promotion: while the sharer serves fewer than SHARER_FAN_OUT, a viewer below it that
+// `rises` moves up to the free seat where the tree gets shallower for it (`lifts`), at once first,
+// then the one that saves the most levels (each of its viewers one level shorter), the
+// shallowest, then by id. The sharer takes it when it asks (`invite`).
 export const promoteMove = (room) => {
-	const {link, nodes, deepest, sharer} = room;
+	const {link, nodes, sharer} = room;
 	if (link.peers.size >= sharerFanOut(link)) return null;
-	const rank = (one, other) => other.saves - one.saves || one.level - other.level
-		|| one.node.id - other.node.id;
+	const rank = (one, other) => one.lifts - other.lifts || other.saves - one.saves
+		|| one.level - other.level || one.node.id - other.node.id;
 	let best = null;
 	for (const node of nodes.values()) {
 		const sub = rises(room, node, sharer);
-		if (!sub || Math.max(sub.rest, sub.height) >= deepest) continue;
-		const place = {node, target: null, invite: true, kind: 'promote',
-			saves: sub.size * (node.level - 1), level: node.level};
-		if (!best || rank(place, best) < 0) best = place;
+		const place = sub && {node, target: null, invite: true, kind: 'promote',
+			lifts: lifts(room, node, sub), saves: sub.size * (node.level - 1), level: node.level};
+		if (place && place.lifts < Infinity && (!best || rank(place, best) < 0)) best = place;
 	}
 	return best;
 };
 // A swap, with every seat taken and none past SHARER_FAN_OUT: where a viewer below the sharer
 // forwards (offering alone is not enough, so a small settled room is not reshuffled for nothing)
 // and would rise once an idle seat-holder's copy is off the sharer, that idle seat-holder makes
-// way (`seatMove`, into a branch carrying its layer), to a place from which the two moves
-// together leave the tree shallower (`pays`); the forwarder's promotion follows on a later tick
+// way (`seatMove`, into a branch carrying its layer), to a place from which the tree gets
+// shallower (`lifts`), at once if there is one. The forwarder's promotion follows on a later tick
 // (`promoteMove`).
 export const swapMove = (room) => {
-	const {link, nodes, deepest, bits, sharer, veto} = room;
+	const {link, nodes, bits, sharer, veto} = room;
 	if (link.peers.size !== sharerFanOut(link)) return null;
-	const list = [...nodes.values()], forwarders = list.filter((node) => node.kids.length);
-	const pays = (idle, target) => {
+	const forwarders = [...nodes.values()].filter((node) => node.kids.length);
+	const pays = (idle, target, most) => {
 		const left = sharer - bits[branchNeeds(idle.branch)];
 		return forwarders.some((node) => {
 			const sub = rises(room, node, left);
-			if (!sub) return false;
-			const under = target.level + (sub.inside.has(target.id) ? 2 - node.level : 1);
-			return Math.max(under, sub.height) < deepest && !list.some((other) => other !== idle
-				&& other.level >= deepest && !sub.inside.has(other.id));
+			return !!sub && lifts(room, node, sub, idle, target) <= most;
 		});
 	};
-	return seatMove({...room, veto: (node, target) => !!(veto && veto(node, target))
-		|| !pays(node, target)}, true);
+	const within = (most) => seatMove({...room, veto: (idle, target) =>
+		!!(veto && veto(idle, target)) || !pays(idle, target, most)}, true);
+	return within(0) || within(1);
 };
 
 // A relief: a viewer below the sharer's own that the stream has reached late for LATE_MS without

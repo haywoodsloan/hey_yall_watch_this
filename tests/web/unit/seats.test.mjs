@@ -198,6 +198,21 @@ test('a freed seat is filled from below where that shortens the tree, never on a
 	const N = join(two.room, 'N');
 	run(two.room, 5);
 	assert.equal(N.parent, 0, picture(two.room));
+	// D rises where it leaves one viewer on the deepest level, with a place for it two levels up,
+	// which a lift then gives it: three levels become two. Where two would be left there whoever
+	// rose, nobody does.
+	for (const free of [true, false]) {
+		const lift = makeRoom();
+		const made = layout(lift, [['A', {}], ['B', {}], ['C', {}], ['D', {}], ['E', {}], ['F', {}],
+			['G', {}], ...(free ? [] : [['H', {}], ['I', {}]])],
+		{D: 'A', E: 'A', F: 'D', G: 'E', ...(free ? {} : {H: 'D', I: 'E'})});
+		made.B.noRoom = made.C.noRoom = true;
+		part(lift, made.C);
+		run(lift, 60);
+		const shown = `${picture(lift)}\n${JSON.stringify(lift.moves)}`;
+		assert.equal(deepest(lift), free ? 2 : 3, shown);
+		assert.deepEqual(lift.moves, free ? [['D', 'sharer'], ['G', 'A']] : [], shown);
+	}
 	// The sharer's measure has crept past what it was seen to send: only that crept part would
 	// hold one more full-layer copy, so nobody is promoted.
 	const crept = build();

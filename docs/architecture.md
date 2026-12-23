@@ -767,13 +767,14 @@ browser has not yet said that it stopped.
     forwards or offers to and saves the most levels (its viewers come up with it) moves up to
     the sharer, which takes it when it asks. Only where the sharer's sure upload (`sureFor`)
     holds it: a guess never pulls a viewer onto the sharer. And only where the tree gets a level
-    shallower for it: everyone plays at the delay the slowest viewer needs, so a move that leaves
-    someone else on the deepest level is an interruption that buys nobody anything, and the seat
-    is better kept for the next to join (Dec 23; it was a fifth of all moves in simulated rooms).
+    shallower for it, at once or with one lift (below) after it (`lifts`): everyone plays at the
+    delay the slowest viewer needs, so a move that leaves others on the deepest level is an
+    interruption that buys nobody anything, and the seat is better kept for the next to join
+    (Dec 23; it was a fifth of all moves in simulated rooms).
   - *The swap.* With three seats held and one idle, where a viewer below forwards to viewers of
     its own and would be promoted once that seat is free, the idle seat-holder makes way
-    (`swapMove`) and the promotion follows, where the two moves together leave the tree a level
-    shallower, by the place the idle one goes to as well. Offering alone is not enough, so a small
+    (`swapMove`) and the promotion follows, where the tree gets a level shallower for the two moves,
+    and one lift at most, by the place the idle one goes to as well. Offering alone is not enough, so a small
     settled room is not reshuffled for nothing. A viewer moved off a seat is not promoted back for
     five minutes (`SEAT_REST_MS`).
   - *Relief.* A viewer below the sharer's own that the stream has reached late for ten seconds
@@ -1616,8 +1617,8 @@ did beside that rule, over the same rooms, a move being any change of a viewer's
 | Screens shared | Moves a room | Seconds a room an upload was short | Seconds a viewer was behind | Seconds a room in H.264 |
 |---|---|---|---|---|
 | 1 | 2.8 to 1.8 | 0.4 to 0.1 | 2.1 to 0.5 | 25 to 17 |
-| 2 | 6.1 to 3.8 | 1.5 to 0.2 | 7.3 to 0.9 | 19 to 10 |
-| 3 | 9.6 to 5.9 | 4.2 to 1.6 | 23 to 8 | 19 to 8 |
+| 2 | 6.1 to 3.9 | 1.5 to 0.2 | 7.3 to 0.9 | 19 to 10 |
+| 3 | 9.6 to 6.1 | 4.2 to 1.7 | 23 to 9 | 19 to 8 |
 
 The trees are as deep as before (within 1% either way with one and three screens, 2% shallower with
 two). The moves that are left are mostly ones nobody can save: a source left the room. In real pages
