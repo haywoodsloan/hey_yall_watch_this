@@ -85,12 +85,15 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   never put under one with only the share's codec to pass on: the second to lose a converter
   goes under the first (`waitJoin`) or waits on the relay (`waits` in `route`), or the room
   turns. Never lengthen that wait without Sloan: it is the bound on a viewer's time at the
-  small picture (2026-12-20). A planned move goes through `veto`. The planner tells an idle
-  GPU from one busy with another screen only by `ELSE` in the report, which `elsewhere` in
-  `convert.js` owns. Reports and requests grew by bytes and bits only a page offering
-  `CONVERTS` is sent, so an older page and the relay see what they always did. Play a change
-  to the planning through `tests/web/unit/room-sim.mjs` (`cover.test.mjs`) before a browser,
-  and through `scenarios.test.mjs`, which holds the rooms of the document "How stream
+  small picture (2026-12-20). A planned move goes through `veto`. What a GPU has to do besides a
+  conversion (its person's own screen, other conversions) is counted in pixels a second by
+  `elsewhere` in `gpu.js` and said in the top four bits of the report's `codecs` byte (`ELSE` alone
+  from an older page); of a page's two conversions only one may count the other, or both sharers'
+  pages move theirs away. A new way to send a viewer to a converter calls `begins`, or two sharers
+  pick the same GPU before the reports say so. Reports and requests grew by bytes and bits only a
+  page offering `CONVERTS` is sent, so an older page and the relay see what they always did. Play a
+  change to the planning through `tests/web/unit/room-sim.mjs` (`cover.test.mjs`) before a
+  browser, and through `scenarios.test.mjs`, which holds the rooms of the document "How stream
   balancing works": a change that fails one changes what the document says. The browser tests
   have no GPU and convert in software (`__hywtMediaConvert`).
 - **Seats.** The sharer's seats go by merit (`engine/seats.js`). It may serve `MAX_DIRECT + 1`
@@ -114,7 +117,9 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   `NOMINAL` over all screens is ranked last, never refused: a viewer is not left on the relay for
   it. Play a change through `screens-sim.mjs` with many rooms, new against old: ideas that read
   well (joins to the idlest first, ranking by the load over all screens) made more moves, not
-  fewer (2026-12-22).
+  fewer (2026-12-22). A change to whose GPU converts goes through `gpu-rooms.test.mjs`, and through
+  random rooms with the uploads watched too: sending every conversion to the idlest GPU put them
+  all on one friend's small upload, and viewers fell behind a fifth more (2026-12-23).
 - **TURN.** A viewer whose stream reaches it through the TURN server from a source whose own
   does not is costly to put anyone under: the sharer's page keeps its report without `TAKES`
   (`heard` in `direct.js`) and names it only as the last thing before the relay (`forwarders`

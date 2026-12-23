@@ -48,6 +48,7 @@ const {
 const {AV1, H264, HEVC, STRONG_CODECS, codecBit, naturalRung, pickTarget} = codecs;
 const {SPARE_MS} = await import('../../../web/js/engine/cover.js');
 const convert = await import('../../../web/js/engine/convert.js');
+export const gpu = await import('../../../web/js/engine/gpu.js');
 const {steerState} = await import('../../../web/js/engine/sync.js');
 const {wallNow} = await import('../../../web/js/engine/timing.js');
 export {AV1, H264, HEVC, direct};
@@ -228,7 +229,8 @@ const entries = (room, viewer, parent) => {
 			| (viewer.elsewhere ? ELSE : 0) | (viewer.viaTurn ? TURNED : 0)
 			| (flags & TAKES && viewer.guess ? GUESS : 0);
 	const own = [viewer.id, parent, below.length, flags, more,
-		viewer.old ? 0 : viewer.takes | (caps ? caps.dec << 2 : 0), enc[H264] || 0, enc[HEVC] || 0,
+		viewer.old ? 0 : viewer.takes | (caps ? caps.dec << 2 : 0)
+			| (viewer.elsewhere > 1 ? gpu.pack(viewer.elsewhere) << 4 : 0), enc[H264] || 0, enc[HEVC] || 0,
 		enc[AV1] || 0, viewer.fineUp || 0];
 	return [own, ...below.flatMap((kid) => entries(room, kid, viewer.id))];
 };
@@ -286,14 +288,15 @@ export const returns = (room, viewer) => {
 // A viewer joins. `takes`: the strong codecs its browser decodes (AV1 and HEVC unless said;
 // `plain` for neither), which the room's list knows of it; `caps`, what its GPU converts;
 // `wants`, it watches full screen; `leaf`, its bandwidth saver is on; `old`, a page from before
-// wide reports; `elsewhere`, its page converts another screen on an older watch, so its own
-// report sets ELSE (convert.js's `elsewhere`); `turn`, its network lets nothing through but the
-// TURN server, which the sharer's page sees of their connection (peers.js's `relayed`); `id`, its
-// member id where it watches another room's screen too (screens-sim.mjs). A test
+// wide reports; `elsewhere`, what its GPU does besides this screen, in pixels a second (gpu.js's
+// `elsewhere`), or true on a page from before that number, whose report sets ELSE alone; `turn`,
+// its network lets nothing through but the TURN server, which the sharer's page sees of their
+// connection (peers.js's `relayed`); `id`, its member id where it watches another room's screen
+// too (screens-sim.mjs). A test
 // sets `away` on a viewer whose page has been hidden for AWAY_MS; its report keeps OWN_FULL
 // from `wants`.
 export const join = (room, name, {plain = false, takes = plain ? 0 : AV1 | HEVC, caps = null,
-	wants = true, leaf = false, old = false, elsewhere = false, turn = false, id = ids++} = {}) => {
+	wants = true, leaf = false, old = false, elsewhere = 0, turn = false, id = ids++} = {}) => {
 	const viewer = {id, name, takes, caps, wants, leaf, old, elsewhere, turn, stepped: false,
 		away: false, parent: -1, asked: 0, named: 0, says: 0, got: null, makes: null};
 	room.viewers.set(viewer.id, viewer);

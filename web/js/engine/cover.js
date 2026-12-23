@@ -27,9 +27,11 @@ import {
 	AV1, H264, STRONG_CODECS, codecBit, naturalRung, pickTarget, targetBits,
 } from './codecs.js';
 import {
-	BUSY, DIRECT_MOVE, ELSE, FAN_OUT, MAX_DEPTH, MOVABLE, OWN_FULL, SETTLE_MS, SOUND_BITS, TAKES,
+	BUSY, DIRECT_MOVE, FAN_OUT, MAX_DEPTH, MOVABLE, OWN_FULL, SETTLE_MS, SOUND_BITS, TAKES,
 	branchNeeds, maxDirect, pendingAt, sharerFanOut, subtree,
 } from './direct.js';
+import {relieves, rungWork} from './gpu.js';
+import {crowded, mark, starting} from './screens.js';
 import {ASK_PLAIN} from './state.js';
 
 // A viewer left without a codec it takes has COVER_MS to be covered, by a move or a place being
@@ -145,28 +147,23 @@ const underOpen = (share, node) => node.blocked
 // What `node` and those it brings would be fed under `target` (null: as the sharer's direct
 // viewer): {got, via, stuck}, with `downs` where the conversion they would join has to change
 // what it makes for them (its other viewers lose the codec they have), `fresh` where a
-// converter with nothing to convert now would start, and `second` where that start would be
-// its page's second conversion (its report sets ELSE: it converts another screen). null where
-// the conversion they would join could make nothing for them all, and would end for everyone
-// in it.
+// converter with nothing to convert now would start. null where the conversion they would join
+// could make nothing for them all, and would end for everyone in it.
 const would = (share, node, target) => {
 	const {codec, natural, text} = share;
-	if (!target) {
-		return {got: codec, via: null, stuck: false, downs: 0, fresh: false, second: false};
-	}
+	if (!target) return {got: codec, via: null, stuck: false, downs: 0, fresh: false};
 	const stuck = underOpen(share, target);
 	const conv = target.by || (target.fed === codec && target.able && !stuck
 		&& !(node.own & codec) ? target : null);
-	if (!conv) return {got: target.fed, via: null, stuck, downs: 0, fresh: false, second: false};
+	if (!conv) return {got: target.fed, via: null, stuck, downs: 0, fresh: false};
 	const has = conv.to;
 	const to = pickTarget(conv.caps, codec, natural,
 		(has ? has.accept : STRONG_CODECS) & node.all, text, false);
 	if (!to) return null;
 	Object.assign(to, {bits: targetBits(to) + SOUND_BITS});
-	const fresh = !has && !(conv.more & BUSY);
 	return {got: to.codec, via: {conv, to}, stuck: false,
 		downs: has && (has.codec !== to.codec || has.rung !== to.rung) ? 1 : 0,
-		fresh, second: fresh && !!(conv.more & ELSE)};
+		fresh: !has && !(conv.more & BUSY)};
 };
 // What a feed leaves of `node` and its viewers: [how many get the layer in no codec they take,
 // how many of those get no picture at all (one the sharer turns away, or that watches through
@@ -222,14 +219,16 @@ const orderOf = (link, id) => {
 // fed (`would`) is a codec it takes; with room, not weak, within MAX_DEPTH, whose upload holds
 // what it would then send and, where its branch would start carrying the full layer for it, the
 // sharer's too. `sub` is what the viewer brings (direct.js's `subtree`), and `count` how many
-// such viewers the place must take (room and upload for each: the late move that ends a
-// second conversion places all of its viewers, one a turn). Each place names the converter it
-// comes through (`conv`). The best first: one that keeps no viewer that takes the stream as
-// sent in a conversion for it (`borrowed`), then one whose conversion need not change for it
-// (`downs`), one that brings it a strong codec where it takes one (`dull`: H.264 costs it and
-// its source twice the bits), one that starts no new conversion (`fresh`), one that starts none
-// on a GPU busy with another screen (`second`: an idle GPU first, though a busy one that is the
-// only one still converts both), the fewest levels, the shallowest, the least loaded, then
+// such viewers the place must take (room and upload for each: the late move that takes a
+// conversion off a busy GPU places all of its viewers, one a turn). Each place names the
+// converter it comes through (`conv`) and what that one would make (`make`). The best first: one
+// that keeps no viewer that takes the stream as sent in a conversion for it (`borrowed`), then
+// one whose conversion need not change for it (`downs`), one that brings it a strong codec where
+// it takes one (`dull`: H.264 costs it and its source twice the bits), one it takes past no
+// upload over all the screens shared (`busy`, screens.js's `crowded`), one that starts no new
+// conversion (`fresh`), one that starts it on the GPU with the least to do besides, over every
+// screen (`work`: one that shares no screen and converts none first, though a busy one that is
+// the only one still converts), the fewest levels, the shallowest, the least loaded, then
 // round-robin.
 export const coverPlaces = (room, node, sub, count = 1) => {
 	const {link, nodes, bits, sharer, now, parents, share} = room, found = [];
@@ -243,18 +242,26 @@ export const coverPlaces = (room, node, sub, count = 1) => {
 		if (load + count > FAN_OUT || levels > MAX_DEPTH) continue;
 		const needs = branchNeeds(target.branch), carries = needs || sub.full ? 1 : 0;
 		const per = carries ? next.via.to.bits : bits[0];
-		if (!holds(target.upload, sends(room, target) + count * per)
+		const total = sends(room, target) + count * per;
+		if (!holds(target.upload, total)
 			|| (carries > needs && !holds(uploadFor(link), sharer + bits[1] - bits[0]))) continue;
 		found.push({target, got: next.got, conv: next.via.conv,
 			borrowed: target.by && target.fit & share.codec ? 1 : 0, downs: next.downs,
 			dull: next.got === H264 && node.all & STRONG_CODECS ? 1 : 0,
-			fresh: next.fresh ? 1 : 0, second: next.second ? 1 : 0, levels, level: target.level,
-			load, order: orderOf(link, target.id)});
+			busy: crowded(link, target.id, total) ? 1 : 0, fresh: next.fresh ? 1 : 0,
+			work: next.fresh ? next.via.conv.work + starting(link, next.via.conv.id, now) : 0,
+			make: next.via.to, levels, level: target.level, load, order: orderOf(link, target.id)});
 	}
 	return found.sort((one, other) => one.borrowed - other.borrowed || one.downs - other.downs
-		|| one.dull - other.dull || one.fresh - other.fresh || one.second - other.second
-		|| one.levels - other.levels
-		|| one.level - other.level || one.load - other.load || one.order - other.order);
+		|| one.dull - other.dull || one.busy - other.busy || one.fresh - other.fresh
+		|| one.work - other.work || one.levels - other.levels || one.level - other.level
+		|| one.load - other.load || one.order - other.order);
+};
+// A viewer is sent to `place`: its converter counts as converting this screen from now on, here and
+// on the other sharers' pages (screens.js), before any report can say so.
+export const begins = ({link, now}, {target, conv, make}) => {
+	mark(link, target.id, 0, make.bits, now);
+	mark(link, conv.id, rungWork(make.rung), make.bits, now);
 };
 // Where a viewer that takes the stream as sent gets it so: under a viewer that does, not itself
 // in need of covering, with room, not weak, within MAX_DEPTH, whose upload holds it; or,
@@ -408,11 +415,11 @@ const fitMove = (room, tried) => {
 // is due: a viewer that would be left without a codec it takes if its branch took the full
 // layer; one that keeps a viewer that takes the stream as sent in a conversion, to a place out
 // from under that viewer, or a place made for it; one in H.264 that a place would bring a
-// strong codec; one converted for by a GPU busy with another screen, to one that is not; then
-// `fitMove`), `pins` (whether a viewer under a place would keep that place's
-// viewer in a conversion, for the calm moves), `covered` (the ids of those that do not take
-// the stream as sent and have it from a converter), and `waiting` (the ids of the sharer's
-// direct viewers that wait on the world layer for a converter: SPARE_MS).
+// strong codec; one converted for by a GPU with other work, to one with less, unless `bars`
+// has something against that place; then `fitMove`), `pins` (whether a viewer under a place
+// would keep that place's viewer in a conversion, for the calm moves), `covered` (the ids of
+// those that do not take the stream as sent and have it from a converter), and `waiting` (the ids
+// of the sharer's direct viewers that wait on the world layer for a converter: SPARE_MS).
 // A share with no strong codec has nothing to cover and nothing is absorbed.
 export const planCover = (room) => {
 	const {link, nodes, branches, seen, moved, now} = room;
@@ -434,6 +441,8 @@ export const planCover = (room) => {
 	for (const node of list) {
 		if (!(node.fit & codec) && !node.open) coverSeen.set(node.id, now);
 		if (node.able) ableSeen.set(node.id, now);
+		if (node.to) mark(link, node.id, rungWork(node.to.rung), node.to.bits, now);
+		else if (node.by) mark(link, node.id, 0, node.pbits, now);
 	}
 	for (const kept of [coverSeen, ableSeen]) {
 		for (const [id, at] of [...kept]) if (now - at >= SPARE_MS) kept.delete(id);
@@ -485,7 +494,7 @@ export const planCover = (room) => {
 		const [place] = movable(node) ? coverPlaces(room, node, sub) : [];
 		const rest = !place && (able || lately || small) && movable(node)
 			&& branchNeeds(node.branch) ? restPlace(room, node, sub) : null;
-		if (place) places.set(node.id, {node, target: place.target});
+		if (place) places.set(node.id, {node, target: place.target, place});
 		else if (rest) places.set(node.id, rest);
 	}
 	const stuck = urgent.filter((node) => !places.has(node.id))
@@ -521,7 +530,7 @@ export const planCover = (room) => {
 		if (found) tried.set(found.node.id, now);
 		return found;
 	};
-	const late = () => {
+	const late = (bars) => {
 		for (const node of open) {
 			if (!branchNeeds(node.branch) && places.has(node.id) && due(node)) {
 				return send(places.get(node.id));
@@ -539,7 +548,7 @@ export const planCover = (room) => {
 			const sub = subtree(node, nodes), {inside} = subtree(up, nodes);
 			const place = coverPlaces(room, node, sub).find((found) => !found.borrowed
 				&& !found.downs && !inside.has(found.target.id));
-			if (place) return send({node, target: place.target});
+			if (place) return send({node, target: place.target, place});
 			pinned.push([node, sub]);
 		}
 		const made = pinned.length ? roomMove(room, pinned, tried, false) : null;
@@ -551,26 +560,27 @@ export const planCover = (room) => {
 				|| !due(node)) continue;
 			const [place] = coverPlaces(room, node, subtree(node, nodes));
 			if (place && !place.dull && !place.borrowed && !place.downs) {
-				return send({node, target: place.target});
+				return send({node, target: place.target, place});
 			}
 		}
-		// A converter whose conversion of this stream is its page's second (BUSY and ELSE) gives
-		// the viewers it converts for to one that is not busy elsewhere, but only to a place
-		// with room and upload for all of them (those still under it; one already sent from it
-		// is counted at its new place by `pendingAt`), so its conversion really ends. Only one
-		// of a page's two conversions says ELSE, so only its tree ever moves for this.
+		// A converter whose GPU has other work too (its own screen share, or a conversion of
+		// another screen) gives the viewers it converts for to one whose GPU has less, where that
+		// is worth it (gpu.js's `relieves`), but only to a place with room and upload for all of
+		// them (those still under it; one already sent from it is counted at its new place by
+		// `pendingAt`), so its conversion really ends. Of a page's two conversions only one counts
+		// the other, so only its tree ever moves for that.
 		const leaving = (kid, by) => moved.has(kid.id) && !!link.cameFrom
 			&& (link.cameFrom.get(kid.id) || {}).from === by.id;
 		for (const node of list) {
 			const by = node.by;
-			if (!by || node.parent !== by.id || (by.more & (BUSY | ELSE)) !== (BUSY | ELSE)
-				|| !due(node)) continue;
+			if (!by || node.parent !== by.id || !(by.more & BUSY) || !by.work || !due(node)) continue;
 			const count = by.kids.filter((kid) => kid.by === by
 				&& (kid === node || !leaving(kid, by))).length;
 			const place = coverPlaces(room, node, subtree(node, nodes), count).find((found) =>
 				!found.borrowed && !found.downs && found.got === node.fed && found.conv !== by
-				&& !(found.conv.more & ELSE));
-			if (place) return send({node, target: place.target});
+				&& !found.busy && !bars(node, found.target)
+				&& relieves(by.work, found.work, rungWork(by.to.rung), !found.fresh));
+			if (place) return send({node, target: place.target, place});
 		}
 		return send(fitMove(room, tried));
 	};
@@ -599,6 +609,7 @@ export const coverJoin = (room, from, takes) => {
 		: {inside: new Set([from]), height: 1, full: 0, rest: deepest, size: 1};
 	const place = coverPlaces(room, node, sub).find((entry) => !known
 		|| entry.target.id !== known.parent);
+	if (place) begins(room, place);
 	return place ? place.target.id : 0;
 };
 // Where a viewer that does not take the stream as sent, with no place that covers it, waits beside

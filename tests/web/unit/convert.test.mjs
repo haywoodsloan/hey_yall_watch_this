@@ -75,6 +75,7 @@ const direct = await import('../../../web/js/engine/direct.js');
 const convert = await import('../../../web/js/engine/convert.js');
 const capacity = await import('../../../web/js/engine/capacity.js');
 const {AV1, H264, HEVC, STRONG_CODECS} = await import('../../../web/js/engine/codecs.js');
+const gpu = await import('../../../web/js/engine/gpu.js');
 const {RUNGS} = await import('../../../web/js/engine/ladder.js');
 const state = await import('../../../web/js/engine/state.js');
 const {resetForms, setPlainOnly} = await import('../../../web/js/engine/watch.js');
@@ -302,45 +303,30 @@ test('a wide report says what a viewer takes and converts, and reads back the sa
 	link.conv = null;
 });
 
-test('of a page\'s conversions only the newer watch\'s is elsewhere, and any other link is', () => {
-	const one = watch(), two = watch(), idle = watch();
-	assert.deepEqual([one, two, idle].map(convert.elsewhere), [false, false, false],
-		'a page that converts nothing');
-	one.conv = {gen: 4};
-	assert.deepEqual([one, two, idle].map(convert.elsewhere), [false, true, true],
-		'one conversion: every other link would come second to it');
-	two.conv = {gen: 7};
-	assert.deepEqual([one, two, idle].map(convert.elsewhere), [false, true, true],
-		'two: only the newer watch, and a link that converts nothing');
-	one.conv = {gen: 9};
-	assert.deepEqual([one, two].map(convert.elsewhere), [false, true],
-		'a conversion that starts over keeps its place');
-	one.conv = null;
-	assert.deepEqual([one, two].map(convert.elsewhere), [true, false],
-		'the older watch, converting nothing, would come second now');
-	one.conv = two.conv = null;
-});
-
-test('a watch\'s own entry says ELSE when its page converts another stream first', () => {
+test('a watch\'s own entry says what else its page\'s GPU does', () => {
 	const link = watch(), other = watch(), said = viewer(link);
 	said.tree = [[said.id, 0, 0, TAKES | MOVABLE, SAID, 0, 0, 0, 0, 0]];
 	const source = {id: 77, caps: BALANCE | MOVES | CONVERTS};
 	const read = () => direct.readTree(source, direct.treeBytes(link));
 	assert.equal(read()[0][4], SAID);
-	other.conv = {gen: 1};
+	assert.equal(direct.entryWork(read()[0]), 0);
+	other.conv = {gen: 1, ...RUNGS[R1080]};
 	const [own, kid] = read();
-	assert.equal(own[4], SAID | ELSE, 'kept as read');
+	assert.equal(own[4], SAID | ELSE, 'for a page from before the number, that there is something');
+	assert.equal(own[5] >> 4, gpu.pack(gpu.rungWork(R1080)));
+	assert.equal(own[5] & 0x0f, direct.readTree(source, direct.treeBytes(other))[0][5] & 0x0f,
+		'beside the codecs, which it leaves alone');
+	assert.equal(direct.entryWork(own), gpu.unpack(gpu.pack(gpu.rungWork(R1080))));
 	assert.equal(kid[4], SAID, 'only its own entry');
-	// What a page says of a guess goes along (`GUESS`), and a bit nobody knows yet, as the byte
-	// beside it still has, is lost on the way, written or read.
-	said.tree[0][4] = SAID | GUESS;
-	said.tree[0][5] = 128;
-	const bytes = direct.treeBytes(link);
-	assert.equal(bytes[4 + WIDE_ENTRY + 10], SAID | GUESS);
-	assert.equal(bytes[4 + WIDE_ENTRY + 11], 0, 'not passed on');
-	bytes[4 + WIDE_ENTRY + 11] |= 128;
-	const theirs = direct.readTree(source, bytes)[1];
-	assert.deepEqual(theirs.slice(4, 6), [SAID | GUESS, 0], 'not read');
+	assert.equal(direct.entryWork(kid), 0);
+	// What a viewer's page says of itself is passed on as it came: a guess (`GUESS`), and its work.
+	said.tree[0][4] = SAID | GUESS | ELSE;
+	said.tree[0][5] = 9 << 4 | HEVC;
+	assert.deepEqual(read()[1].slice(4, 6), [SAID | GUESS | ELSE, 9 << 4 | HEVC]);
+	assert.equal(direct.entryWork(read()[1]), gpu.unpack(9));
+	// A page from before the number says ELSE alone: as much as a 1080p60 conversion.
+	said.tree[0][5] = HEVC;
+	assert.equal(direct.entryWork(read()[1]), gpu.rungWork(R1080));
 	other.conv = null;
 });
 
@@ -563,6 +549,7 @@ test('a converter that cannot keep up stops offering, twice as long each time', 
 	assert.equal(convert.absorbs(link, clock), false, 'its viewers\' requests climb the tree again');
 	assert.equal(direct.wantsFull(link), ASK_PLAIN);
 	assert.deepEqual(link.convBroken, {until: clock + convert.BROKEN_MS, wait: convert.BROKEN_MS});
+	assert.equal(gpu.elsewhere(link, clock), gpu.rungWork(R1080), 'its GPU is asked last for a while');
 	await tick(link, convert.BROKEN_MS);
 	assert.ok(link.conv, 'it tries again');
 	// Its encoder fails outright.

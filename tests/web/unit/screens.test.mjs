@@ -43,9 +43,9 @@ const peers = await import('../../../web/js/engine/peers.js');
 const {links} = await import('../../../web/js/engine/state.js');
 const {forget} = await import('../../../web/js/engine/capacity.js');
 const {
-	ENTRY, FLUX_MS, HEAD, LABEL, MOST, NOTICE_MS, RATE, RETRY_MOST_MS, RETRY_MS, SILENT_MS, agreed,
-	attachScreens, closeScreens, crowded, decode, encode, hear, meet, part, screensTick, settled,
-	shared, uploadNow,
+	ENTRY, FLUX_MS, HEAD, LABEL, MARK_MS, MOST, NOTICE_MS, RATE, RETRY_MOST_MS, RETRY_MS, SILENT_MS,
+	agreed, attachScreens, closeScreens, crowded, decode, decodeWorks, encode, encodeWorks, hear, mark,
+	meet, part, screensTick, settled, shared, starting, tell, uploadNow,
 } = screens;
 
 const M = 1e6;
@@ -90,6 +90,67 @@ test('anything else is no plan', () => {
 	}
 	const one = link();
 	assert.equal(hear(one, 4, good), false, 'nor from someone who shares nothing');
+});
+
+test('what GPUs convert is read back as it was said, and is not taken for a plan', () => {
+	const works = encodeWorks(new Map([[7, 124416000], [9, 0], [12, 62208000.4]]));
+	assert.deepEqual([...decodeWorks(works)], [[7, 124416000], [12, 62208000]], 'nobody idle');
+	assert.equal(decode(4, works), null, 'nothing to a page from before it');
+	assert.equal(decodeWorks(encode(loads({7: 1}), null)), null);
+	assert.deepEqual([...decodeWorks(encodeWorks(new Map()))], []);
+	for (const spoil of [(bytes) => bytes.subarray(0, bytes.length - 1), (bytes) => bytes.subarray(0, 3),
+		(bytes) => { bytes[0] = 1; return bytes; }, (bytes) => { bytes[2] = 1; return bytes; },
+		(bytes) => { bytes[3] = 1; return bytes; },
+		() => new Uint8Array(4 + ENTRY * (MOST + 1)).fill(MOST + 1, 3, 4)]) {
+		assert.equal(decodeWorks(spoil(works.slice())), null);
+	}
+	const most = encodeWorks(new Map(Array.from({length: 200}, (_, at) => [at + 1, 5])));
+	assert.equal(decodeWorks(most).size, MOST);
+});
+
+test('a GPU another page just put to work counts at once, until its report says so', () => {
+	const one = link(), told = (list) => assert.ok(hear(one, 20, encodeWorks(new Map(list))));
+	assert.equal(hear(one, 20, encodeWorks(new Map([[7, 100]]))), false, 'not from who shares nothing');
+	says(one, 20, {7: 3});
+	told([[7, 100]]);
+	assert.equal(starting(one, 7, sim.clock), 0, 'its first word: it had been so');
+	told([[7, 100], [8, 50]]);
+	assert.equal(starting(one, 8, sim.clock), 50);
+	told([[7, 130], [8, 50]]);
+	assert.equal(starting(one, 7, sim.clock), 30);
+	told([[8, 50]]);
+	assert.equal(starting(one, 7, sim.clock), 30, 'one that stops is left to its report');
+	sim.clock += FLUX_MS;
+	assert.equal(starting(one, 7, sim.clock) + starting(one, 8, sim.clock), 0);
+	settled(one, sim.clock);
+	assert.deepEqual(one.began, []);
+	assert.ok(shared(one), 'a word of it is no plan, and takes none away');
+});
+
+test('a page says whom its screen has convert, and counts what each of their viewers is sent', () => {
+	const one = link(), sent = [];
+	meet(one, 20, {send: (bytes) => sent.push(bytes), close() {}});
+	const nodes = new Map([[7, {id: 7, parent: 0, children: 2, branch: {full: 1, size: 3}, kids: []}],
+		[8, {id: 8, parent: 7, children: 1, branch: {full: 1, size: 3}, kids: []}]]);
+	const said = () => {
+		sent.length = 0;
+		tell(one, nodes, sim.clock);
+		assert.equal(sent.length, 2);
+		return [decode(10, sent[0]).loads, decodeWorks(sent[1])];
+	};
+	const [before, none] = said();
+	assert.equal(none.size, 0);
+	mark(one, 7, 124416000, 6.2 * M, sim.clock);
+	mark(one, 8, 0, 6.2 * M, sim.clock);
+	const [after, works] = said();
+	assert.deepEqual([...works], [[7, 124416000]], 'one who only passes it on converts nothing');
+	assert.ok(before.get(7) < 2 * 6.2 * M);
+	assert.equal(after.get(7), 2 * 6.2 * M);
+	assert.equal(after.get(8), 6.2 * M);
+	sim.clock += MARK_MS;
+	assert.deepEqual(said(), [before, none], 'a conversion no report ever spoke of');
+	settled(one, sim.clock);
+	assert.equal(one.makes.size, 0);
 });
 
 test('what another page puts on someone counts at once, and its first word is no change', () => {

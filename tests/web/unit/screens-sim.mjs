@@ -69,14 +69,15 @@ const restage = (w) => {
 	}
 };
 // What `viewer`'s page says of itself in its report, from its watch as the engine reads it. Its
-// GPU converts for two screens at most, and says where it already does for another (convert.js).
+// GPU converts for two screens at most (convert.js), and says what else it does (gpu.js).
 const says = (w, person, room, viewer) => {
 	const link = person.watches.get(room);
 	Object.assign(viewer, as(person, () => {
 		const count = link.peers.size + 1, up = cap.uploadFor(link);
 		const others = [...links.values()].filter((other) => other !== link && other.conv).length;
 		return {caps: others < convert.MAX_CONVERTS ? person.gpu || null : null,
-			elsewhere: convert.elsewhere(link), fineUp: cap.fine(up), noRoom: !cap.holds(up, count * direct.sendsEach(link)),
+			elsewhere: S.gpu.elsewhere(link), fineUp: cap.fine(up),
+			noRoom: !cap.holds(up, count * direct.sendsEach(link)),
 			guess: cap.guessing(link, count)};
 	}));
 };
@@ -177,7 +178,7 @@ export const viewerOf = (w, owner, name) => {
 // What `viewer` receives a second, which is what it sends each viewer that takes it as it comes.
 const rate = (room, viewer) => {
 	const bits = direct.layerBits(room.share), got = gets(room, viewer).layer;
-	return got === 'relay' ? 0 : got === 'world' ? bits[0] : bits[1];
+	return got === 'relay' ? 0 : got === 'world' ? bits[0] : got === 'conv' ? CONV_BITS : bits[1];
 };
 const copies = (room, viewer) => kids(room, viewer.id).map((kid) =>
 	(gets(room, kid).layer === 'conv' ? CONV_BITS : rate(room, viewer)));
@@ -213,8 +214,8 @@ const flow = (w) => {
 			const person = room.who.get(viewer.id), link = person.watches.get(room);
 			link.bytes += rate(room, viewer) / 8;
 			const each = copies(room, viewer);
-			link.conv = viewer.makes ? {state: 'ready', bitrate: CONV_BITS - direct.SOUND_BITS,
-				at: sim.clock} : null;
+			link.conv = viewer.makes ? {...ladder().rungs[viewer.makes.rung], state: 'ready',
+				bitrate: CONV_BITS - direct.SOUND_BITS, at: sim.clock} : null;
 			sends.push({person, link, bits: sum(each), to: kids(room, viewer.id)});
 		}
 	}

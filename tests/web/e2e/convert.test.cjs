@@ -72,6 +72,21 @@ const noAv1 = () => {
 		? Promise.resolve({supported: false, config}) : real(config));
 };
 const converter = 'window.__hywtMediaConvert = true;';
+// A small screen that hardly moves: a share that costs this machine next to nothing.
+const still = () => {
+	navigator.mediaDevices.getDisplayMedia = async () => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 640;
+		canvas.height = 360;
+		const pen = canvas.getContext('2d');
+		let step = 0;
+		setInterval(() => {
+			pen.fillStyle = `hsl(${step++ * 20 % 360} 60% 40%)`;
+			pen.fillRect(0, 0, 640, 360);
+		}, 500);
+		return new MediaStream([canvas.captureStream(5).getVideoTracks()[0]]);
+	};
+};
 const large = {width: 1920, height: 1200};
 const me = (page) => room(page, () => window.__hywtTest.room().me);
 // The sharer's screen share: its full layer's plan as its stats say it.
@@ -281,3 +296,52 @@ scene('a viewer whose converter drops to the relay waits on the small picture, a
 	await cy.page.waitForSelector('.tile-lowered:not([hidden])');
 	assert.equal(await cy.page.textContent('.tile-lowered:not([hidden])'), 'H.264');
 });
+
+scene('a viewer that shares a screen too is passed over for one whose GPU has nothing to do',
+	async () => {
+		const ana = await visit({init: `(${fakeScreen})();`});
+		const code = await create(ana.page, 'Ana');
+		await pickQuality(ana.page, '720p · 60 fps');
+		await room(ana.page, () => window.__hywtTest.room().setStrongCompression(true));
+		await ana.page.click('#tool-screen');
+		// Wide enough that each of two screens is drawn large.
+		const wide = {width: 2600, height: 1400};
+		const ben = await visit({hash: code, viewport: wide, init: `${converter}(${still})();`});
+		await join(ben.page, 'Ben');
+		await watches(ben.page, 'Ana', 'screen', 'direct');
+		const dee = await visit({hash: code, viewport: wide, init: converter});
+		await join(dee.page, 'Dee');
+		await watches(dee.page, 'Ana', 'screen', 'direct');
+		// Both could convert, and Ben came first; but he starts a share of his own.
+		await ben.page.click('#tool-screen');
+		await watches(dee.page, 'Ben', 'screen', 'direct');
+		const [benId, deeId, anaId] = [await me(ben.page), await me(dee.page), await me(ana.page)];
+		await showing(dee.page, 'av01');
+		await sleep(2500);
+		// What their reports say of their GPUs, as Ana's page reads it.
+		const work = await room(ana.page, async () => {
+			const {links} = await import('/js/engine/state.js');
+			const {entryWork} = await import('/js/engine/direct.js');
+			const share = window.__hywtTest.room().streams.shares.get('screen');
+			return [...links.get(share.link).peers.values()].map(({id, tree}) =>
+				[id, entryWork(tree[0])]);
+		});
+		assert.ok(new Map(work).get(benId) > 0, `Ben's own screen counts: ${JSON.stringify(work)}`);
+		assert.equal(new Map(work).get(deeId), 0);
+		const cy = await visit({hash: code, viewport: wide, init: `(${noAv1})();`});
+		await join(cy.page, 'Cy');
+		await cy.page.waitForFunction((id) => {
+			const watcher = window.__hywtTest.room().streams.watchers.get(`${id}:screen`);
+			return !!watcher && watcher.live && watcher.stats.layer === 1
+				&& watcher.stats.quality.converted === true;
+		}, anaId);
+		assert.equal((await watching(cy.page, 'Ana')).peer, deeId, 'Cy watches Ana through Dee');
+		assert.equal((await sent(ana.page)).codec, 'av01');
+		// Ana's page has told Ben's whose GPU it put to work, so that his would ask another first.
+		const told = await ben.page.evaluate(async (sharer) => {
+			const {links} = await import('/js/engine/state.js');
+			const share = window.__hywtTest.room().streams.shares.get('screen');
+			return [...links.get(share.link).screens.get(sharer).works];
+		}, anaId);
+		assert.deepEqual(told, [[deeId, 1280 * 720 * 60]]);
+	});

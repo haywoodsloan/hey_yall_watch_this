@@ -12,15 +12,16 @@ import {
 import {CALL, callTick, callTrack, hangUp, hear, quiet, speak} from './call.js';
 import {AV1, H264, HEVC, STRONG_CODECS} from './codecs.js';
 import {
-	CONVERTED, absorbs, convertBits, convertTick, converted, elsewhere, needs, offers, probe,
-	stopConvert, wantsPlain,
+	CONVERTED, absorbs, convertBits, convertTick, converted, needs, offers, probe, stopConvert,
+	wantsPlain,
 } from './convert.js';
-import {planCover, strongOf} from './cover.js';
+import {begins, planCover, strongOf} from './cover.js';
+import {elsewhere, pack, rungWork, unpack} from './gpu.js';
 import {route} from './joins.js';
 import {
 	attachLane, closeLane, laneCarries, laneTick, noApart, numbered, releaseLane, sent, toLane,
 } from './lane.js';
-import {worldBits} from './ladder.js';
+import {DEFAULT, worldBits} from './ladder.js';
 import {
 	CAUGHT_MS, LANE_WAIT_MS, PICS, PICTURES, attachPics, closePics, freshConfig, midPicture, noOffer,
 	picsBacklog, picsCarry, picsTick, picsWait, picsWay, releasePics, staleConfig, toPics, unwrap,
@@ -77,21 +78,21 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // six more bytes. `more`: SAID, the entry is the viewer's own word (it sends wide reports);
 // TOLD, its source's word instead, for a viewer that sends none: what its request for a plain
 // codec said it takes; BUSY, it converts now (convert.js); STEPPED, it takes the layer only
-// with pictures it may skip (watch.js's `steppedNeed`); ELSE, its page converts another
-// stream that a conversion of this one comes second to (convert.js's `elsewhere`); TURNED, this
+// with pictures it may skip (watch.js's `steppedNeed`); ELSE, its page's GPU has other work that
+// a conversion of this stream comes on top of (gpu.js's `elsewhere`); TURNED, this
 // watch's source reaches it through a relay (peers.js's `relayed`: `heard`); QUEUED, the
 // stream reaches it later than usual, a queue building on its way (rise.js: `queuedBelow`);
 // GUESS, it offers to take a viewer only on a guess of what its uplink carries (capacity.js's
 // `guessing`): a try for a viewer that needs a place, never for one that has a good one.
-// Older pages read none of these past what they know (MORE_BITS). `codecs`:
-// in its low two bits the strong
-// codecs it takes the full layer in now (codecs.js's family bits, watch.js's `takesNow`: with
-// neither it takes the layer only in H.264), and in the next two those its GPU decodes for
-// converting. Then the rungs its GPU would encode this stream at in H.264, in HEVC, and in AV1
-// (a byte each, bit `at` for rung `at`: convert.js's `offers`, all 0 for a viewer that does not
-// convert). `rate`: capacity.js's `fine` of what its page's upload leaves this stream, 0
-// unmeasured. A stored entry is [id, parent, children, flags, more, codecs, plain, hevc, av1,
-// rate], the last six 0 from a TREE report.
+// Older pages read none of these past what they know (MORE_BITS). `codecs`: in its low two bits
+// the strong codecs it takes the full layer in now (codecs.js's family bits, watch.js's
+// `takesNow`: with neither it takes the layer only in H.264), in the next two those its GPU
+// decodes for converting, and in the top four how much its GPU does besides this stream (gpu.js's
+// `pack`; a page from before that drops them). Then the rungs its GPU would encode this stream at
+// in H.264, in HEVC, and in AV1 (a byte each, bit `at` for rung `at`: convert.js's `offers`, all 0
+// for a viewer that does not convert). `rate`: capacity.js's `fine` of what its page's upload
+// leaves this stream, 0 unmeasured. A stored entry is [id, parent, children, flags, more, codecs,
+// plain, hevc, av1, rate], the last six 0 from a TREE report.
 export const TREE_WIDE = 14, WIDE_ENTRY = 16, TOLD = 1, BUSY = 2, STEPPED = 4, SAID = 8;
 export const ELSE = 16, TURNED = 32, QUEUED = 64, GUESS = 128;
 export const MORE_BITS = TOLD | BUSY | STEPPED | SAID | ELSE | TURNED | QUEUED | GUESS;
@@ -101,6 +102,11 @@ export const entryCaps = (entry) => {
 	return dec && (entry[6] || entry[7] || entry[8])
 		? {dec, enc: {[H264]: entry[6] || 0, [HEVC]: entry[7] || 0, [AV1]: entry[8] || 0}} : null;
 };
+// What the GPU of a stored entry's viewer does besides converting this stream, in pixels a second
+// (gpu.js). A page from before that number, or one behind such a page, which passes it on without,
+// says only that there is something (ELSE): it counts as a 1080p60 conversion.
+export const entryWork = (entry) => unpack((entry[5] || 0) >> 4)
+	|| ((entry[4] || 0) & ELSE ? rungWork(DEFAULT) : 0);
 // A viewer stays weak in its source's eyes for WEAK_MS after its channel last fell behind.
 export const WEAK_MS = 5000;
 export const weak = (peer, now) => !!peer.slow || now - (peer.behindAt || -Infinity) < WEAK_MS;
@@ -581,7 +587,7 @@ export const readTree = (peer, bytes) => {
 	for (let i = 0; i < n; i++) {
 		const at = 4 + size * i, children = bytes[at + 8], flags = bytes[at + 9];
 		const id = view.getUint32(at, true), parent = view.getUint32(at + 4, true);
-		const more = wide ? [bytes[at + 10] & MORE_BITS, bytes[at + 11] & 0x0f, bytes[at + 12],
+		const more = wide ? [bytes[at + 10] & MORE_BITS, bytes[at + 11], bytes[at + 12],
 			bytes[at + 13], bytes[at + 14], bytes[at + 15]] : [0, 0, 0, 0, 0, 0];
 		if (flags & ~known || (i === 0 && (id !== 0 || parent !== 0))) return null;
 		if (i === 0) tree.push([peer.id, 0, children, flags, ...more]);
@@ -664,13 +670,14 @@ export const treeBytes = (link) => {
 		| DIRECT_MOVE | bucket(uploadFor(link)) << UPLOAD | (late(link) ? WEAK : 0);
 	const bits = (link.caps & BALANCE ? BALANCE_BITS : TAKES)
 		| (link.caps & MOVES ? DIRECT_MOVE : 0);
+	const other = elsewhere(link, now);
 	const more = SAID | (link.conv ? BUSY : 0) | (steppedNeed(link) ? STEPPED : 0)
-		| (elsewhere(link) ? ELSE : 0) | (relayed(link.sharer) === true ? TURNED : 0)
+		| (other ? ELSE : 0) | (relayed(link.sharer) === true ? TURNED : 0)
 		| (rising(link) ? QUEUED : 0) | (takes && guessing(link, link.peers.size + 1) ? GUESS : 0);
 	const caps = offers(link, now), enc = caps ? caps.enc : {};
 	const entries = [[0, 0, link.peers.size, own, more,
-		takesNow(link) | (caps ? caps.dec << 2 : 0), enc[H264] || 0, enc[HEVC] || 0,
-		enc[AV1] || 0, fine(uploadFor(link))]];
+		takesNow(link) | (caps ? caps.dec << 2 : 0) | pack(other) << 4, enc[H264] || 0,
+		enc[HEVC] || 0, enc[AV1] || 0, fine(uploadFor(link))]];
 	const seen = new Set([0]);
 	for (const peer of serving(link)) {
 		for (const entry of peer.tree || [[peer.id, 0, 0, 0]]) {
@@ -701,7 +708,7 @@ export const treeBytes = (link) => {
 		bytes[at + 9] = flags & bits;
 		if (!wide) return;
 		const [said = 0, codecs = 0, plain = 0, hevc = 0, av1 = 0, rate = 0] = extra;
-		bytes.set([said & MORE_BITS, codecs & 0x0f, plain & 0xff, hevc & 0xff, av1 & 0xff,
+		bytes.set([said & MORE_BITS, codecs & 0xff, plain & 0xff, hevc & 0xff, av1 & 0xff,
 			rate & 0xff], at + 10);
 	});
 	return bytes;
@@ -966,8 +973,9 @@ export const balance = (link) => {
 	const calm = {...room, veto: (node, target) => kept.veto(node, target) || back(node, target)
 		|| !worth(room, node, target)};
 	const late = () => {
-		const found = cover.late();
-		return found && !back(found.node, found.target) && !crowds(room, found.target) ? found : null;
+		const bars = (node, target) => back(node, target) || crowds(room, target);
+		const found = cover.late(bars);
+		return found && !bars(found.node, found.target) ? found : null;
 	};
 	const soon = gap ? seatSurplus(light) || surplusMove(light)
 		: (over ? overloadMove(room) : null) || rescueMove(room) || seatSurplus(light)
@@ -1019,7 +1027,7 @@ export const survey = (link, now) => {
 					: STRONG_CODECS & ~((cannot && cannot.get(id)) || 0);
 			const node = {id, parent, children, flags, branch, level, kids: [], weak: frail,
 				shaky: frail || (!!up && up.shaky), more, takes, caps: entryCaps(entry),
-				upload: uploadNow(link, id, entryUpload(entry), now)};
+				work: entryWork(entry), upload: uploadNow(link, id, entryUpload(entry), now)};
 			nodes.set(id, node);
 			if (up) up.kids.push(node);
 			branch.size++;
@@ -1033,8 +1041,11 @@ export const survey = (link, now) => {
 // its current one alone to mean the sharer, or, a direct viewer, via its new source alone. One
 // the sharer `invite`s is taken when it asks, up to MAX_DIRECT (`asked`). Where it took the
 // viewer from is kept for BACK_MS (`cameFrom`: its old source's id, 0 for the sharer, and the
-// id of the one that source was under, `above`).
-const issue = ({link, moved, now, parents}, {node, target, invite}) => {
+// id of the one that source was under, `above`). A cover move says too which conversion it brings
+// the viewer to (`place`, cover.js's `begins`).
+const issue = (room, {node, target, invite, place}) => {
+	const {link, moved, now, parents} = room;
+	if (place) begins(room, place);
 	const from = node.parent || 0;
 	(link.cameFrom || (link.cameFrom = new Map())).set(node.id,
 		{from, above: (from && parents.get(from)) || 0, at: now});

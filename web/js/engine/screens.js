@@ -24,15 +24,17 @@ import {
 import {open} from './peers.js';
 import {WIRE, links} from './state.js';
 
-// The channel's label (an older page takes none by this name, and closes it), and its one
+// The channel's label (an older page takes none by this name, and closes it), and its
 // message: `[WIRE, SCREENS, next, n]`, u32 from and u32 to (whom the sender's next move, where
 // `next` is 1, takes a viewer from and gives it to), then n entries of u32 id and u32 bits a
-// second, all little-endian. An id of 0 is the sender itself.
-export const LABEL = 'screens', SCREENS = 19, HEAD = 12, ENTRY = 8, MOST = 64;
+// second, all little-endian. An id of 0 is the sender itself. With it goes what its screen has
+// people's GPUs convert, `[WIRE, WORKS, 0, n]` and n entries of u32 id and u32 pixels encoded a
+// second (gpu.js), which a page from before that takes for nothing.
+export const LABEL = 'screens', SCREENS = 19, WORKS = 20, HEAD = 12, ENTRY = 8, MOST = 64;
 // What another page said counts until it has been silent this long, and a page takes at most RATE
 // messages a second from it. A page says its plan every tick of `balance`, and between two
 // at most every GAP_MS, when it has just given someone a viewer.
-export const SILENT_MS = 5000, RATE = 20, GAP_MS = 100;
+export const SILENT_MS = 5000, RATE = 40, GAP_MS = 100;
 // A channel that closed is opened again after RETRY_MS, twice as long each time it closed before
 // a word came, up to RETRY_MOST_MS: a page from before this closes it at once, every time.
 export const RETRY_MS = 2000, RETRY_MOST_MS = 60000;
@@ -48,8 +50,8 @@ const STEP = 100000;
 const ROUND = 2 ** (1 / 20);
 
 // The other sharers' pages, by member id: {send, close, loads (bits a second by person, null until
-// heard), at (when last heard), move (whom its next move touches, or null) and since when it has
-// said that}.
+// heard), works (pixels a second each person's GPU converts for that screen, the same way), at (when
+// last heard), move (whom its next move touches, or null) and since when it has said that}.
 const others = (link) => link.screens || (link.screens = new Map());
 const heard = (link) => [...(link.screens || [])].filter(([, other]) => other.loads);
 // Whether another screen's page is heard, so that there is more than one screen to plan for.
@@ -132,8 +134,25 @@ export const agreed = (link, {node, target}, now) => {
 	return false;
 };
 
+// Conversions of this screen, by the person whose GPU makes them, as cover.js plans and reads them:
+// {work, bits, until}: pixels encoded a second (0 for one who only passes a conversion on), the bits
+// a second each viewer of it is sent, and until when that stands unless `mark` says it again: by
+// then a report says so, or it never came to be.
+export const MARK_MS = 3000;
+export const mark = (link, id, work, bits, now) =>
+	(link.makes || (link.makes = new Map())).set(id, {work, bits, until: now + MARK_MS});
+const made = (link, id, now) => {
+	const one = link.makes ? link.makes.get(id) : null;
+	return one && now < one.until ? one : {work: 0, bits: 0};
+};
+// What the other pages have had person `id`'s GPU convert since lately, in pixels a second, which
+// their report may not say yet.
+export const starting = (link, id, now) => (link.began || []).reduce((sum, one) =>
+	sum + (one.id === id && now < one.until ? one.work : 0), 0);
+
 // What this page has each person send, in bits a second: the viewers their reports give, those on
-// their way to them more and those on their way off less, and this page's own share of it (0).
+// their way to them more and those on their way off less, each at what they are sent (a conversion
+// in H.264 is twice the stream it is made from), and this page's own share of it (0).
 const planned = (link, nodes, now) => {
 	const bits = layerBits(link), loads = new Map([[0, sharerBits(link, bits)]]), by = new Map();
 	const goes = (viewer, to) => {
@@ -147,8 +166,9 @@ const planned = (link, nodes, now) => {
 	}
 	for (const [viewer, until] of link.invited || []) if (now < until) goes(viewer, 0);
 	for (const node of nodes.values()) {
-		const count = node.children + (by.get(node.id) || 0);
-		if (count > 0) loads.set(node.id, count * bits[branchNeeds(node.branch)]);
+		const count = node.children + (by.get(node.id) || 0), needs = branchNeeds(node.branch);
+		const each = Math.max(bits[needs], needs ? made(link, node.id, now).bits : 0);
+		if (count > 0) loads.set(node.id, count * each);
 	}
 	return loads;
 };
@@ -164,6 +184,25 @@ export const encode = (loads, move) => {
 	});
 	return bytes;
 };
+export const encodeWorks = (works) => {
+	const list = [...works].filter(([, work]) => work > 0).slice(0, MOST);
+	const bytes = new Uint8Array(4 + ENTRY * list.length), view = new DataView(bytes.buffer);
+	bytes.set([WIRE, WORKS, 0, list.length]);
+	list.forEach(([id, work], at) => {
+		view.setUint32(4 + ENTRY * at, id, true);
+		view.setUint32(8 + ENTRY * at, Math.round(work), true);
+	});
+	return bytes;
+};
+export const decodeWorks = (bytes) => {
+	if (bytes.length < 4 || bytes[0] !== WIRE || bytes[1] !== WORKS || bytes[2] !== 0
+		|| bytes[3] > MOST || bytes.length !== 4 + ENTRY * bytes[3]) return null;
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), works = new Map();
+	for (let at = 4; at < bytes.length; at += ENTRY) {
+		works.set(view.getUint32(at, true), view.getUint32(at + 4, true));
+	}
+	return works;
+};
 // What member `from` said, as {loads, move}, or null for anything else.
 export const decode = (from, bytes) => {
 	if (bytes.length < HEAD || bytes[0] !== WIRE || bytes[1] !== SCREENS || bytes[2] > 1
@@ -174,13 +213,13 @@ export const decode = (from, bytes) => {
 	return {loads, move: bytes[2] ? {from: who(4), to: who(8)} : null};
 };
 // Another sharer's page can be told: `way` is {send, close}.
-export const meet = (link, id, way) => others(link).set(id, {...way, loads: null, move: null,
-	at: performance.now(), since: 0});
+export const meet = (link, id, way) => others(link).set(id, {...way, loads: null, works: null,
+	move: null, at: performance.now(), since: 0});
 // What it said is no longer so: it stopped sharing, cannot be reached, or fell silent.
 const unheard = (link, id, now) => {
 	const other = others(link).get(id);
 	if (other && other.loads) changed(link, other.loads, new Map(), now);
-	if (other) Object.assign(other, {loads: null, move: null});
+	if (other) Object.assign(other, {loads: null, works: null, move: null});
 };
 export const part = (link, id, now = performance.now()) => {
 	unheard(link, id, now);
@@ -188,7 +227,16 @@ export const part = (link, id, now = performance.now()) => {
 };
 // Takes what member `from`'s page said. Its first word is no change: it has been so for a while.
 export const hear = (link, from, bytes, now = performance.now()) => {
-	const other = others(link).get(from), said = other && decode(from, bytes);
+	const other = others(link).get(from), works = other && decodeWorks(bytes);
+	if (works) {
+		for (const [id, work] of other.works ? works : []) {
+			const by = work - (other.works.get(id) || 0);
+			if (by > 0) (link.began || (link.began = [])).push({id, work: by, until: now + FLUX_MS});
+		}
+		other.works = works;
+		return true;
+	}
+	const said = other && decode(from, bytes);
 	if (!said) return false;
 	if (other.loads) changed(link, other.loads, said.loads, now);
 	const still = said.move && other.move && said.move.from === other.move.from
@@ -200,13 +248,16 @@ export const hear = (link, from, bytes, now = performance.now()) => {
 // it has given someone a viewer (`screensTick`). `nodes` are its viewers (direct.js's `survey`).
 export const tell = (link, nodes, now) => {
 	if (!link.screens || !link.screens.size) return;
-	const bytes = encode(planned(link, nodes, now), link.next);
+	const words = [encode(planned(link, nodes, now), link.next), encodeWorks([...(link.makes || [])]
+		.map(([id]) => [id, made(link, id, now).work]))];
 	Object.assign(link, {toldAt: now, toldOf: `${link.namings || 0}|${link.peers.size}`});
-	for (const other of link.screens.values()) other.send(bytes);
+	for (const other of link.screens.values()) for (const bytes of words) other.send(bytes);
 };
 // Each `balance`, first: who fell silent, and what is no longer lately.
 export const settled = (link, now) => {
 	for (const [id, other] of link.screens || []) if (now - other.at >= SILENT_MS) unheard(link, id, now);
+	link.began = (link.began || []).filter((one) => now < one.until);
+	for (const [id, one] of [...link.makes || []]) if (now >= one.until) link.makes.delete(id);
 	for (const [id, one] of link.flux || []) {
 		one.more = one.more.filter((each) => now < each.until);
 		if (!one.more.length && now >= one.less) link.flux.delete(id);

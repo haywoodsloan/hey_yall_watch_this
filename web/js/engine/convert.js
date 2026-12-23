@@ -51,6 +51,7 @@ import {
 	AV1, H264, HEVC, STRONG_CODECS, familyOfBit, naturalRung, pickTarget, targetBits,
 } from './codecs.js';
 import {SOUND_BITS, clearLayer, fanout, serving} from './direct.js';
+import {rested, rungWork, wore} from './gpu.js';
 import {RUNGS, highOf} from './ladder.js';
 import {
 	AAD_BITS, ASK_PLAIN, ASK_STEPPED, CONFIG, DROPPABLE, END, FULL, KEY, START, STRONG, VIDEO, WIRE,
@@ -167,6 +168,7 @@ export const setCaps = (value, decoded = value ? value.dec : 0) => {
 	decoding = decoded & STRONG_CODECS;
 	probing = Promise.resolve(caps);
 	pairBroken = null;
+	rested();
 };
 // Whether a viewer takes the full layer only in a plain codec, or in a strong one it names: its
 // request (asked, or named with ASK_IF) is for one.
@@ -188,17 +190,6 @@ export const offers = (link, now = performance.now()) => {
 	let others = 0;
 	for (const other of links.values()) if (other !== link && other.conv) others++;
 	return others < most ? caps : null;
-};
-// Whether a conversion of this watch's stream would come second on its page (its report's
-// ELSE, direct.js): another of the page's links converts, and this one does not, or is the
-// newer watch of the two (the higher id: a conversion that starts over keeps its place, so the
-// two never swap). Of two conversions on one page only one's says so, so the planner of that
-// stream (cover.js) can tell a GPU busy with another screen from an idle one.
-export const elsewhere = (link) => {
-	for (const other of links.values()) {
-		if (other !== link && other.conv && (!link.conv || other.id < link.id)) return true;
-	}
-	return false;
 };
 // Whether `peer` needs this watch's full layer converted: its request is for a plain codec,
 // and does not say it takes the family the layer is in (watch.js's `fullVideo`).
@@ -261,13 +252,15 @@ export const stopConvert = (link, keep = false) => {
 };
 // The converter could not keep up, or its encoder failed: it stops, and offers again only after
 // a wait that doubles each time. One that broke beside another conversion of the page's leaves
-// the page converting one stream at most for a wait of the same kind (`pairBroken`).
+// the page converting one stream at most for a wait of the same kind (`pairBroken`). Its GPU then
+// counts as busier than it is for a while (gpu.js's `wore`), so another is asked first.
 const later = (last, now) => {
 	const wait = last ? Math.min(last.wait * 2, MAX_BROKEN_MS) : BROKEN_MS;
 	return {until: now + wait, wait};
 };
 const broke = (link, now = performance.now()) => {
 	link.convBroken = later(link.convBroken, now);
+	if (link.conv) wore(rungWork(link.conv.rung), now);
 	for (const other of links.values()) {
 		if (other !== link && other.conv) {
 			pairBroken = later(pairBroken, now);

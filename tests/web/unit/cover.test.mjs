@@ -13,6 +13,8 @@ import {
 
 const {KEEP_MS, SPARE_MS, strongOf} = await import('../../../web/js/engine/cover.js');
 const {SHARER_FAN_OUT, maxDirect} = await import('../../../web/js/engine/direct.js');
+const {rungWork} = await import('../../../web/js/engine/gpu.js');
+const {DEFAULT} = await import('../../../web/js/engine/ladder.js');
 const {LATE_MS} = await import('../../../web/js/engine/seats.js');
 const {forget} = await import('../../../web/js/engine/capacity.js');
 const {links} = await import('../../../web/js/engine/state.js');
@@ -32,6 +34,8 @@ const fill = (room, list, gap = 2) => {
 	return made;
 };
 const plain = {plain: true};
+// What converting the rooms' 1080p60 share takes of a GPU.
+const HD60 = rungWork(DEFAULT);
 // What everyone gets: {name: codec}, a converter's stream marked with a star.
 const served = (room) => Object.fromEntries([...room.viewers.values()].map((viewer) =>
 	[viewer.name, codecOf(room, viewer) + (gets(room, viewer).layer === 'conv' ? '*' : '')]));
@@ -427,17 +431,35 @@ test('a viewer that needs H.264 goes to an idle GPU before one busy with another
 	assert.equal(served(room).P, 'h264*');
 });
 
+test('a conversion starts on the GPU with the least to do besides', () => {
+	// D shares a 1080p60 screen of its own, E converts a 1080p60 one, and G one of half that.
+	const work = {D: 1.25 * HD60, E: HD60, G: HD60 / 2};
+	for (const order of [['D', 'E', 'G'], ['G', 'E', 'D'], ['E', 'G', 'D']]) {
+		const room = makeRoom();
+		const made = fill(room, order.map((name) => [name, {caps: GPU, elsewhere: work[name]}]));
+		const P = join(room, 'P', plain);
+		run(room, 10);
+		settled(room);
+		assert.equal(P.parent, made.G.id, `${order}\n${picture(room)}`);
+		// The next one joins the conversion there is, rather than starting one on a second GPU.
+		const Q = join(room, 'Q', plain);
+		run(room, 30);
+		assert.equal(Q.parent, made.G.id, `${order}\n${picture(room)}`);
+		assert.deepEqual(room.moves, []);
+	}
+});
+
 // E converts for P and Q and is `elsewhere` (or not); B and C take AV1; then G, a GPU that
-// converts nothing, joins. `crowded`: G's upload (about 10 Mbit/s) holds one conversion of
-// 6.16 but not two, so it has room for only one of them.
-const busyRoom = ({elsewhere = true, crowded = false} = {}) => {
+// converts nothing (or does `other` besides), joins. `crowded`: G's upload (about 10 Mbit/s)
+// holds one conversion of 6.16 but not two, so it has room for only one of them.
+const busyRoom = ({elsewhere = true, crowded = false, other = 0} = {}) => {
 	const room = makeRoom();
 	const list = [['E', {caps: GPU, elsewhere}], ['B', {}], ['C', {}], ['P', plain], ['Q', plain]];
 	const made = layout(room, list, {P: 'E', Q: 'E'});
 	run(room, 10);
 	settled(room);
 	assert.deepEqual(room.moves, [], picture(room));
-	made.G = join(room, 'G', {caps: GPU});
+	made.G = join(room, 'G', {caps: GPU, elsewhere: other});
 	if (crowded) made.G.fineUp = 135;
 	return {room, ...made};
 };
@@ -469,6 +491,20 @@ test('a busy converter keeps its viewers where the idle one has room for only on
 	assert.equal(Q.parent, E.id, shown);
 	assert.deepEqual(room.moves.filter(([name]) => name === 'P' || name === 'Q'), [], shown);
 	settled(room);
+});
+
+test('a sharer that converts another\'s screen hands it to a GPU with less to do, if it is worth it', () => {
+	// The busier of the two GPUs ends up at least a quarter less loaded, or nobody is moved.
+	for (const [elsewhere, other, moves] of [[1.25 * HD60, 0, true], [1.25 * HD60, HD60 / 2, true],
+		[1.25 * HD60, HD60, false], [HD60, HD60, false], [HD60 / 4, 0, false]]) {
+		const {room, E, G, P, Q} = busyRoom({elsewhere, other});
+		run(room, 40);
+		const shown = `${elsewhere / HD60} ${other / HD60}\n${picture(room)}\n${JSON.stringify(room.moves)}`;
+		for (const viewer of [P, Q]) assert.equal(viewer.parent, moves ? G.id : E.id, shown);
+		assert.equal(room.moves.filter(([name]) => name === 'P' || name === 'Q').length,
+			moves ? 2 : 0, shown);
+		settled(room);
+	}
 });
 
 test('a converter that is not busy elsewhere never gives its viewers away so', () => {
