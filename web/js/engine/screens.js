@@ -56,6 +56,8 @@ const others = (link) => link.screens || (link.screens = new Map());
 const heard = (link) => [...(link.screens || [])].filter(([, other]) => other.loads);
 // Whether another screen's page is heard, so that there is more than one screen to plan for.
 export const shared = (link) => heard(link).length > 0;
+// Whether person `id` shares a screen of their own, as far as this page can tell theirs its plan.
+export const sharing = (link, id) => !!link.screens && link.screens.has(id);
 // What the other pages changed lately, by person: {more: [{bits, until}], less: until when}.
 const changed = (link, before, after, now) => {
 	const flux = link.flux || (link.flux = new Map());

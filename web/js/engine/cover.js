@@ -31,7 +31,7 @@ import {
 	branchNeeds, maxDirect, pendingAt, sharerFanOut, subtree,
 } from './direct.js';
 import {relieves, rungWork} from './gpu.js';
-import {crowded, mark, starting} from './screens.js';
+import {crowded, mark, sharing, starting} from './screens.js';
 import {ASK_PLAIN} from './state.js';
 
 // A viewer left without a codec it takes has COVER_MS to be covered, by a move or a place being
@@ -226,10 +226,10 @@ const orderOf = (link, id) => {
 // one whose conversion need not change for it (`downs`), one that brings it a strong codec where
 // it takes one (`dull`: H.264 costs it and its source twice the bits), one it takes past no
 // upload over all the screens shared (`busy`, screens.js's `crowded`), one that starts no new
-// conversion (`fresh`), one that starts it on the GPU with the least to do besides, over every
-// screen (`work`: one that shares no screen and converts none first, though a busy one that is
-// the only one still converts), the fewest levels, the shallowest, the least loaded, then
-// round-robin.
+// conversion (`fresh`), one that starts it on the GPU that converts the least besides, over every
+// screen (`work`: one that converts nothing first, though a busy one that is the only one still
+// converts), the fewest levels, the shallowest, the least loaded, one whose person shares no
+// screen (`shares`: where nothing else tells two apart), then round-robin.
 export const coverPlaces = (room, node, sub, count = 1) => {
 	const {link, nodes, bits, sharer, now, parents, share} = room, found = [];
 	for (const target of nodes.values()) {
@@ -250,12 +250,13 @@ export const coverPlaces = (room, node, sub, count = 1) => {
 			dull: next.got === H264 && node.all & STRONG_CODECS ? 1 : 0,
 			busy: crowded(link, target.id, total) ? 1 : 0, fresh: next.fresh ? 1 : 0,
 			work: next.fresh ? next.via.conv.work + starting(link, next.via.conv.id, now) : 0,
+			shares: next.fresh && sharing(link, next.via.conv.id) ? 1 : 0,
 			make: next.via.to, levels, level: target.level, load, order: orderOf(link, target.id)});
 	}
 	return found.sort((one, other) => one.borrowed - other.borrowed || one.downs - other.downs
 		|| one.dull - other.dull || one.busy - other.busy || one.fresh - other.fresh
 		|| one.work - other.work || one.levels - other.levels || one.level - other.level
-		|| one.load - other.load || one.order - other.order);
+		|| one.load - other.load || one.shares - other.shares || one.order - other.order);
 };
 // A viewer is sent to `place`: its converter counts as converting this screen from now on, here and
 // on the other sharers' pages (screens.js), before any report can say so.
@@ -415,11 +416,12 @@ const fitMove = (room, tried) => {
 // is due: a viewer that would be left without a codec it takes if its branch took the full
 // layer; one that keeps a viewer that takes the stream as sent in a conversion, to a place out
 // from under that viewer, or a place made for it; one in H.264 that a place would bring a
-// strong codec; one converted for by a GPU with other work, to one with less, unless `bars`
-// has something against that place; then `fitMove`), `pins` (whether a viewer under a place
-// would keep that place's viewer in a conversion, for the calm moves), `covered` (the ids of
-// those that do not take the stream as sent and have it from a converter), and `waiting` (the ids
-// of the sharer's direct viewers that wait on the world layer for a converter: SPARE_MS).
+// strong codec; one converted for by a GPU that converts another screen too, to one that
+// converts less, unless `bars` has something against that place; then `fitMove`), `pins` (whether
+// a viewer under a place would keep that place's viewer in a conversion, for the calm moves),
+// `covered` (the ids of those that do not take the stream as sent and have it from a converter),
+// and `waiting` (the ids of the sharer's direct viewers that wait on the world layer for a
+// converter: SPARE_MS).
 // A share with no strong codec has nothing to cover and nothing is absorbed.
 export const planCover = (room) => {
 	const {link, nodes, branches, seen, moved, now} = room;
@@ -563,12 +565,11 @@ export const planCover = (room) => {
 				return send({node, target: place.target, place});
 			}
 		}
-		// A converter whose GPU has other work too (its own screen share, or a conversion of
-		// another screen) gives the viewers it converts for to one whose GPU has less, where that
-		// is worth it (gpu.js's `relieves`), but only to a place with room and upload for all of
-		// them (those still under it; one already sent from it is counted at its new place by
-		// `pendingAt`), so its conversion really ends. Of a page's two conversions only one counts
-		// the other, so only its tree ever moves for that.
+		// A converter that converts another screen too gives the viewers it converts for to one
+		// whose GPU converts less, where that is worth it (gpu.js's `relieves`), but only to a
+		// place with room and upload for all of them (those still under it; one already sent from
+		// it is counted at its new place by `pendingAt`), so its conversion really ends. Of a
+		// page's two conversions only one counts the other, so only its tree ever moves for that.
 		const leaving = (kid, by) => moved.has(kid.id) && !!link.cameFrom
 			&& (link.cameFrom.get(kid.id) || {}).from === by.id;
 		for (const node of list) {

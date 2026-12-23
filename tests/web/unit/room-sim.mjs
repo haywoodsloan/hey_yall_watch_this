@@ -292,7 +292,7 @@ export const returns = (room, viewer) => {
 // A viewer joins. `takes`: the strong codecs its browser decodes (AV1 and HEVC unless said;
 // `plain` for neither), which the room's list knows of it; `caps`, what its GPU converts;
 // `wants`, it watches full screen; `leaf`, its bandwidth saver is on; `old`, a page from before
-// wide reports; `elsewhere`, what its GPU does besides this screen, in pixels a second (gpu.js's
+// wide reports; `elsewhere`, what its GPU converts besides this screen, in pixels a second (gpu.js's
 // `elsewhere`), or true on a page from before that number, whose report sets ELSE alone; `turn`,
 // its network lets nothing through but the TURN server, which the sharer's page sees of their
 // connection (peers.js's `relayed`); `id`, its member id where it watches another room's screen

@@ -85,12 +85,14 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
   never put under one with only the share's codec to pass on: the second to lose a converter
   goes under the first (`waitJoin`) or waits on the relay (`waits` in `route`), or the room
   turns. Never lengthen that wait without Sloan: it is the bound on a viewer's time at the
-  small picture (2026-12-20). A planned move goes through `veto`. What a GPU has to do besides a
-  conversion (its person's own screen, other conversions) is counted in pixels a second by
-  `elsewhere` in `gpu.js` and said in the top four bits of the report's `codecs` byte (`ELSE` alone
-  from an older page); of a page's two conversions only one may count the other, or both sharers'
-  pages move theirs away. A new way to send a viewer to a converter calls `begins`, or two sharers
-  pick the same GPU before the reports say so. Reports and requests grew by bytes and bits only a
+  small picture (2026-12-20). A planned move goes through `veto`. What a page converts besides
+  a stream is counted in pixels a second by `elsewhere` in `gpu.js` and said in the top four bits
+  of the report's `codecs` byte (`ELSE` alone from an older page); of a page's two conversions only
+  one may count the other, or both sharers' pages move theirs away. The screen its person shares is
+  never counted there: that moved viewers off sharers' GPUs, one move in nine (Sloan, 2026-12-23:
+  the balancing was mostly meant for converting); it only breaks a tie (`shares` in `coverPlaces`). A new way
+  to send a viewer to a converter calls `begins`, or two sharers pick the same GPU before the
+  reports say so. Reports and requests grew by bytes and bits only a
   page offering `CONVERTS` is sent, so an older page and the relay see what they always did. Play a
   change to the planning through `tests/web/unit/room-sim.mjs` (`cover.test.mjs`) before a
   browser, and through `scenarios.test.mjs`, which holds the rooms of the document "How stream

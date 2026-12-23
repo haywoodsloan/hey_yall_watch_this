@@ -78,8 +78,8 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // six more bytes. `more`: SAID, the entry is the viewer's own word (it sends wide reports);
 // TOLD, its source's word instead, for a viewer that sends none: what its request for a plain
 // codec said it takes; BUSY, it converts now (convert.js); STEPPED, it takes the layer only
-// with pictures it may skip (watch.js's `steppedNeed`); ELSE, its page's GPU has other work that
-// a conversion of this stream comes on top of (gpu.js's `elsewhere`); TURNED, this
+// with pictures it may skip (watch.js's `steppedNeed`); ELSE, its page converts another
+// stream that a conversion of this one comes on top of (gpu.js's `elsewhere`); TURNED, this
 // watch's source reaches it through a relay (peers.js's `relayed`: `heard`); QUEUED, the
 // stream reaches it later than usual, a queue building on its way (rise.js: `queuedBelow`);
 // GUESS, it offers to take a viewer only on a guess of what its uplink carries (capacity.js's
@@ -87,10 +87,10 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // Older pages read none of these past what they know (MORE_BITS). `codecs`: in its low two bits
 // the strong codecs it takes the full layer in now (codecs.js's family bits, watch.js's
 // `takesNow`: with neither it takes the layer only in H.264), in the next two those its GPU
-// decodes for converting, and in the top four how much its GPU does besides this stream (gpu.js's
-// `pack`; a page from before that drops them). Then the rungs its GPU would encode this stream at
-// in H.264, in HEVC, and in AV1 (a byte each, bit `at` for rung `at`: convert.js's `offers`, all 0
-// for a viewer that does not convert). `rate`: capacity.js's `fine` of what its page's upload
+// decodes for converting, and in the top four how much its GPU converts besides this stream
+// (gpu.js's `pack`; a page from before that drops them). Then the rungs its GPU would encode this
+// stream at in H.264, in HEVC, and in AV1 (a byte each, bit `at` for rung `at`: convert.js's
+// `offers`, all 0 for a viewer that does not convert). `rate`: capacity.js's `fine` of what its page's upload
 // leaves this stream, 0 unmeasured. A stored entry is [id, parent, children, flags, more, codecs,
 // plain, hevc, av1, rate], the last six 0 from a TREE report.
 export const TREE_WIDE = 14, WIDE_ENTRY = 16, TOLD = 1, BUSY = 2, STEPPED = 4, SAID = 8;
@@ -102,7 +102,7 @@ export const entryCaps = (entry) => {
 	return dec && (entry[6] || entry[7] || entry[8])
 		? {dec, enc: {[H264]: entry[6] || 0, [HEVC]: entry[7] || 0, [AV1]: entry[8] || 0}} : null;
 };
-// What the GPU of a stored entry's viewer does besides converting this stream, in pixels a second
+// What the GPU of a stored entry's viewer converts besides this stream, in pixels a second
 // (gpu.js). A page from before that number, or one behind such a page, which passes it on without,
 // says only that there is something (ELSE): it counts as a 1080p60 conversion.
 export const entryWork = (entry) => unpack((entry[5] || 0) >> 4)

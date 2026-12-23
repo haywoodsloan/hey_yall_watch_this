@@ -1311,8 +1311,8 @@ whose computer converts the layer for it, and the share stays as it is.
   a viewer in two sharers' trees may convert for both. No conversion starts on a late stream,
   but one that runs carries on through a late spell: its report keeps its GPU and `BUSY`, with
   `WEAK`, so the sharer's page moves its viewers only once the spell has lasted `LATE_MS`
-  (below), where letting go within a tick would turn the room to H.264. How much its GPU has to
-  do already is no part of the offer: that is [weighed](#whose-gpu-converts) where the viewers
+  (below), where letting go within a tick would turn the room to H.264. How much its GPU
+  converts already is no part of the offer: that is [weighed](#whose-gpu-converts) where the viewers
   are placed. After one of two conversions could not
   keep up, the other carries on and the page converts only one stream for a while
   (`pairBroken`, waiting as a broken converter does, below): a GPU that could not carry two is
@@ -1395,10 +1395,10 @@ whose computer converts the layer for it, and the share stays as it is.
   report (`TREE_WIDE`, 16 bytes an entry: the narrow entry and six more): whose word the entry
   is (`SAID` the viewer's own, `TOLD` its source's for a viewer on an older page: what its
   request said), whether it converts now (`BUSY`) or needs pictures it may skip (`STEPPED`),
-  whether its page's GPU has other work (`ELSE`), whether its source reaches it through a relay
+  whether its page converts another stream (`ELSE`), whether its source reaches it through a relay
   (`TURNED`, from `relayed` in
   `peers.js`: [viewers reached through TURN](#the-engine-webjsengine)), the strong codecs it
-  takes and those its GPU decodes, how much other work its page's GPU has (four bits beside
+  takes and those its GPU decodes, how much else its page's GPU converts (four bits beside
   those: [whose GPU converts](#whose-gpu-converts)), the three rung masks,
   and its upload in finer steps than the narrow entry's bucket (`fine` in `capacity.js`). A
   page strips the `more` bits it does not know (`MORE_BITS`), reading and passing on, and one
@@ -1414,9 +1414,9 @@ whose computer converts the layer for it, and the share stays as it is.
   converter that gets the stream as sent; the best place keeps no viewer that takes the stream
   as sent in a conversion on its account, leaves a running conversion as it is, brings a strong
   codec where the viewer takes one, takes nobody past 10 Mbit/s over all the screens shared
-  (`crowded`, as for any other place), starts no new conversion, starts it on the GPU with the
-  least other work ([whose GPU converts](#whose-gpu-converts)), and is shallow and lightly
-  loaded. Never the source the reports still
+  (`crowded`, as for any other place), starts no new conversion, starts it on the GPU that
+  converts the least ([whose GPU converts](#whose-gpu-converts)), is shallow and lightly
+  loaded, and is not the person sharing another screen. Never the source the reports still
   list the asking viewer under: it left that one to ask (a converter whose bandwidth saver just
   went on still reads as one for a second), and a viewer named only the source it left would go
   to the relay past a free slot of the sharer's. Each second `planCover` decides whether the
@@ -1434,8 +1434,8 @@ whose computer converts the layer for it, and the share stays as it is.
   H.264 that takes a strong codec moves to where a conversion brings it one. A viewer that
   needs another codec and is covered only through one that takes the stream as sent (which then
   gets the conversion on its account) moves to a place out from under that one, never to
-  another place still under it, or a place is made for it. A converter whose GPU has other work
-  gives the viewers it converts for to one whose GPU has less, where that is worth it
+  another place still under it, or a place is made for it. A converter that converts another
+  screen too gives the viewers it converts for to one that converts less, where that is worth it
   ([whose GPU converts](#whose-gpu-converts)). Every other
   planned move (overload, rescue, seat, surplus, relief, undo, layer, promotion, peak, lift) is
   checked against the same reading (`veto`): none may leave a viewer without a codec it takes,
@@ -1548,31 +1548,35 @@ second vendor's GPU, or Safari and Firefox as viewers of a converted stream.
 #### Whose GPU converts
 
 Sloan's ask (2026-12-23): balance the GPU load of the converters, as the uploads are balanced over
-all the screens shared. Until then a planner knew one thing of a GPU, that it converted another
-screen. It did not know that its person shared a screen of their own, which is as much encoding as
-a conversion, nor how big any of it was. In simulated rooms with two screens, more than half of all
-converting ran on the computer of someone who was sharing too, and half of that while another GPU in
-the room had nothing to encode.
+all the screens shared. Until then a planner knew only that a GPU converted another screen, not how
+much, and two sharers' pages could put the same idle one to work at the same moment.
 
-- **What counts** (`gpu.js`). No browser says how busy a GPU is, so its work is counted in pixels
-  encoded a second: a 1080p60 conversion is twice a 1080p30 one, on any GPU. A page adds up its
-  own screen share (the world layer and the full one, whether or not anyone asks for the full one
-  now) and what it converts, for any screen. Decoding is left out: everyone who watches decodes.
-- **What a report says** (`elsewhere`, `pack`). Each watch's report gives its page's work without
-  that watch's own conversion, in four bits: steps of a third of a doubling. Of a page's two
+- **What counts** (`gpu.js`). What a page converts, for any screen, and nothing else. No browser
+  says how busy a GPU is, so that is counted in pixels encoded a second: a 1080p60 conversion is
+  twice a 1080p30 one, on any GPU. Decoding is left out: everyone who watches decodes. So is the
+  screen a person shares themselves: the first build counted it like a conversion, which moved
+  viewers off sharers' GPUs whenever a better one was there, and that was most of the 15% to 20%
+  more moves it cost. The balancing was mostly meant for converting (Sloan, the same day), and a move is
+  an interruption that must buy something.
+- **What a report says** (`elsewhere`, `pack`). Each watch's report gives what its page converts
+  beside that watch's own stream, in four bits: steps of a third of a doubling. Of a page's two
   conversions only the newer watch's counts the other, so only one of two planners ever moves its
   viewers off for it. A page from before this says only that it converts another stream (`ELSE`),
   which counts as a 1080p60 conversion.
-- **Starting one** (`coverPlaces`). A conversion starts on the GPU with the least other work, with
+- **Starting one** (`coverPlaces`). A conversion starts on the GPU that converts the least, with
   everything that matters more to a viewer weighed first ([placing viewers](#converters)). One that
   runs already still comes before starting another: two viewers on one conversion cost one GPU one
-  encoding. Someone who shares still converts where nobody better placed can.
-- **Moving one** (the late cover move in `planCover`, `relieves`). A converter whose GPU has other
-  work gives its viewers to one with less only where the busier of the two GPUs then has at
-  least a quarter less to do than the one it leaves (`RELIEF`): a move is an interruption and must
-  buy something. It takes a place with room and upload for all of the viewers (`coverPlaces`' count),
-  so that the conversion it leaves really ends, and they go one at a time. So a GPU that joins a room
-  where two sharers convert each other's screens takes one of the two conversions, not both.
+  encoding. Where nothing else tells two places apart, the one whose person shares no screen
+  converts (`sharing` in `screens.js`: the sharers whose pages this one tells its plan): that costs
+  no move. Someone who shares still converts where nobody better placed can, and before anyone
+  converts two.
+- **Moving one** (the late cover move in `planCover`, `relieves`). A converter that converts another
+  screen too gives its viewers to one that converts less only where the busier of the two GPUs then
+  has at least a quarter less to convert than the one it leaves (`RELIEF`). It takes a place with
+  room and upload for all of the viewers (`coverPlaces`' count), so that the conversion it leaves
+  really ends, and they go one at a time. So a GPU that joins a room where someone converts two
+  screens takes one of them, and one that joins a room where two sharers convert each other's takes
+  neither.
 - **At the same moment** (`WORKS` in `screens.js`, `starting`, `begins`). A report shows a new
   conversion seconds later, and two sharers' pages used to pick the same idle GPU meanwhile. Each now
   tells the others at once whose GPU it has put to work and with how much, beside what it has everyone
@@ -1582,14 +1586,15 @@ the room had nothing to encode.
   again after its wait ([the fallback](#converters)), but counts as still doing that work for eight
   minutes, so that one that never failed is asked first.
 
-Measured over 300 random simulated rooms each, the time a GPU encoded two streams, one of them a
-conversion, while another in the room encoded none fell from 68 seconds a room to 7 with two
-screens, and from 74 to 14 with three. The price is 17% and 13% more moves, and with three screens
-an upload is short for 9 seconds a room instead of 8, since the idle GPU is often behind the smaller
-upload. Where many uploads are slow (3 to 15 Mbit/s) the gain is smaller, 61% and 41%: a GPU behind
-an upload that carries no conversion stays idle. With one screen shared every choice is what it was,
-unless a GPU gave up. Not measured: how a weak GPU and a strong one differ. They are counted alike
-until one gives up.
+Measured over 300 random simulated rooms each, viewers move 1% to 5% more than before GPUs were
+weighed so, where the first build moved them 15% to 20% more; with many slow uploads (3 to 15
+Mbit/s), up to 6% more, where it was 7% to 18%. One GPU converts two screens while another in the
+room has nothing to do for 2 seconds a room with two screens shared and 6 to 7 with three; without
+the late move it would be 13 and 30. A GPU has a conversion beside other work, its person's own
+screen included, while another has nothing for 35 seconds a room with two screens and 47 with three:
+less than the 68 and 75 from before, more than the first build's 8 and 14, which is what the moves
+bought. With one screen shared every choice is what it was, unless a GPU gave up. Not measured: how a
+weak GPU and a strong one differ. They are counted alike until one gives up.
 
 ### What the stage does
 
@@ -2499,10 +2504,11 @@ project, so not linked here). None of the game's UI came across.
   as a forwarder or a converter). `gpu.test.mjs` holds
   [how a GPU's work is counted](#whose-gpu-converts), packed into a report, and when moving a
   conversion is worth it, and `gpu-rooms.test.mjs` plays rooms of two and three screens through
-  `screens-sim.mjs`: an idle GPU before a sharer's, one conversion each for two idle ones, one
-  that joins taking one of two, and, over 40 random rooms each way, how long one GPU encodes two
-  streams beside one with none. `convert.test.cjs` has a real sharer's page pass over a viewer who
-  shares a screen too for one whose GPU is idle, and tell the other sharer's page so. A viewer is
+  `screens-sim.mjs`: an idle GPU before a sharer's, one conversion each before anyone's second, one
+  that joins taking one of two and none of a sharer's one, and, over 40 random rooms each way, how
+  long one GPU converts two screens beside one with nothing to do. `convert.test.cjs` has a real
+  sharer's page pick, of two viewers that could convert as well, the one that shares no screen, and
+  tell the other sharer's page so. A viewer is
   away while a test says so (`away`), and its report keeps `OWN_FULL`. Its viewers on the relay ask the worker for a plain codec themselves, unless
   they hold that request (`held`); a converter late by its own measure (`lateOwn`) offers as
   the real `offers` answers for one, so it stops in the tick it turns late unless it converts;

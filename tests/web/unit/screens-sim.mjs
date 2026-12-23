@@ -71,7 +71,7 @@ const restage = (w) => {
 	}
 };
 // What `viewer`'s page says of itself in its report, from its watch as the engine reads it. Its
-// GPU converts for two screens at most (convert.js), and says what else it does (gpu.js).
+// GPU converts for two screens at most (convert.js), and says what else it converts (gpu.js).
 const says = (w, person, room, viewer) => {
 	const link = person.watches.get(room);
 	Object.assign(viewer, as(person, () => {
@@ -235,6 +235,12 @@ const flow = (w) => {
 			const person = room.who.get(viewer.id), link = person.watches.get(room);
 			link.bytes += rate(room, viewer) / 8;
 			const each = copies(room, viewer);
+			// A page has no slot for a third conversion: the last to ask for one is turned down
+			// (convert.js's `offers`), and the first two go on.
+			const others = [...person.watches.values()].filter((one) => one !== link && one.conv);
+			if (viewer.makes && !link.conv && others.length >= convert.MAX_CONVERTS) {
+				viewer.makes = viewer.caps = null;
+			}
 			link.conv = viewer.makes ? {...ladder().rungs[viewer.makes.rung], state: 'ready',
 				bitrate: CONV_BITS - direct.SOUND_BITS, at: sim.clock} : null;
 			sends.push({person, link, bits: sum(each), to: kids(room, viewer.id)});

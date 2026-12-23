@@ -300,7 +300,7 @@ scene('a viewer whose converter drops to the relay waits on the small picture, a
 	assert.equal(await cy.page.textContent('.tile-lowered:not([hidden])'), 'H.264');
 });
 
-scene('a viewer that shares a screen too is passed over for one whose GPU has nothing to do',
+scene('of two viewers that could convert as well, the one that shares no screen does',
 	async () => {
 		const ana = await visit({init: `(${fakeScreen})();`});
 		const code = await create(ana.page, 'Ana');
@@ -315,7 +315,7 @@ scene('a viewer that shares a screen too is passed over for one whose GPU has no
 		const dee = await visit({hash: code, viewport: wide, init: converter});
 		await join(dee.page, 'Dee');
 		await watches(dee.page, 'Ana', 'screen', 'direct');
-		// Both could convert, and Ben came first; but he starts a share of his own.
+		// Both could convert, and Ben came first; but Ben starts a share too.
 		await ben.page.click('#tool-screen');
 		await watches(dee.page, 'Ben', 'screen', 'direct');
 		const [benId, deeId, anaId] = [await me(ben.page), await me(dee.page), await me(ana.page)];
@@ -329,8 +329,7 @@ scene('a viewer that shares a screen too is passed over for one whose GPU has no
 			return [...links.get(share.link).peers.values()].map(({id, tree}) =>
 				[id, entryWork(tree[0])]);
 		});
-		assert.ok(new Map(work).get(benId) > 0, `Ben's own screen counts: ${JSON.stringify(work)}`);
-		assert.equal(new Map(work).get(deeId), 0);
+		assert.deepEqual(new Map(work), new Map([[benId, 0], [deeId, 0]]), 'neither converts yet');
 		const cy = await visit({hash: code, viewport: wide, init: `(${noAv1})();`});
 		await join(cy.page, 'Cy');
 		await cy.page.waitForFunction((id) => {
