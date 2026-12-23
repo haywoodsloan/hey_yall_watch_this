@@ -25,6 +25,9 @@ const DEFAULTS = {
 	// system default. One that is missing is kept, and the default stands in until it is back.
 	micId: '',
 	speakerId: '',
+	// Whether this page plays the sounds for someone joining and someone sharing a screen
+	// (chimes.js).
+	roomSounds: true,
 	// Whether this page never passes the streams it watches on to other viewers.
 	bandwidthSaver: false,
 	// Stronger compression (engine/ladder.js's `strong`) as this person set it, 'on' or 'off';
@@ -65,6 +68,7 @@ export const settings = (() => {
 		askName: flag(stored.askName, DEFAULTS.askName),
 		micId: text(stored.micId, DEFAULTS.micId),
 		speakerId: text(stored.speakerId, DEFAULTS.speakerId),
+		roomSounds: flag(stored.roomSounds, DEFAULTS.roomSounds),
 		bandwidthSaver: flag(stored.bandwidthSaver, DEFAULTS.bandwidthSaver),
 		strongChoice: ['on', 'off'].includes(stored.strongChoice) ? stored.strongChoice
 			: DEFAULTS.strongChoice,

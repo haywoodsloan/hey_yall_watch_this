@@ -1,8 +1,9 @@
 // The sounds a room makes when someone joins and when someone starts sharing a screen
 // (chimes.js): heard by the others, never for this person's own join or screen, not for a
 // microphone, and not again for a return, which a page reloaded back into its room always is
-// (seat-memory.js), its old place gone at once. Its own file, and so its own server: room.test.cjs has
-// no room creation to spare. Run with `npm run test:e2e`.
+// (seat-memory.js), its old place gone at once; and none of it for someone who turned the sounds
+// off in Settings. Its own file, and so its own server: room.test.cjs has no room creation to
+// spare. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
@@ -145,6 +146,45 @@ scene('someone back at once under the same name makes no sound; someone new does
 	assert.deepEqual(await tones(ana.page), JOIN);
 	assert.deepEqual(await tones(ben.page), JOIN);
 });
+
+scene('switched off in Settings, neither sound plays, also after a reload, until switched on again',
+	async () => {
+		const ana = await visit();
+		const {page} = ana;
+		const code = await create(page, 'Ana');
+		const on = () => page.getAttribute('#settings-sounds', 'aria-checked');
+		await page.click('#room-settings');
+		assert.equal(await on(), 'true', 'they play until someone says otherwise');
+		await page.click('#settings-sounds');
+		assert.equal(await on(), 'false');
+		await page.click('#settings-done');
+		await page.reload();
+		await page.waitForSelector('#room:not([hidden])');
+		await page.click('#room-settings');
+		assert.equal(await on(), 'false', 'remembered');
+		await page.click('#settings-done');
+		// The page's sound runs, so silence is the switch's doing.
+		await page.waitForFunction(() => window.__hywtTest.room().members.size === 1);
+		assert.equal(await page.evaluate(async () =>
+			(await import('/js/engine/audio.js')).audioContext().state), 'running');
+		const ben = await visit({hash: code});
+		assert.equal(await join(ben.page, 'Ben'), '');
+		await ben.page.click('#tool-screen');
+		await watches(page, 'Ben');
+		await sleep(PAST_GAP_MS);
+		assert.deepEqual(await tones(page), [], 'no sound for Ben or the screen Ben shares');
+		// It is this person's choice alone, and takes effect at once.
+		await page.click('#tool-screen');
+		await toned(ben.page, SCREEN.length);
+		assert.deepEqual(await tones(ben.page), SCREEN);
+		await page.click('#room-settings');
+		await page.click('#settings-sounds');
+		assert.equal(await on(), 'true');
+		const cat = await visit({hash: code});
+		await join(cat.page, 'Cat');
+		await toned(page, JOIN.length);
+		assert.deepEqual(await tones(page), JOIN);
+	});
 
 // Counts, from now on, the most places named `name` the page's roster held at once, held ones
 // too, in `__hywtMost`.

@@ -8,7 +8,8 @@ talk, and share a screen of their own.
   password at any time, or have a strong one generated and copied; after that the link alone
   no longer gets anyone in. Browsers are not asked to remember room passwords.
 - **Settings.** Change your name in or out of a room, pick the microphone and speakers (with
-  a test tone; Chrome, Edge, and Firefox), and turn on the bandwidth saver, which keeps your
+  a test tone; Chrome, Edge, and Firefox), turn off the sounds for someone joining or starting
+  to share a screen, and turn on the bandwidth saver, which keeps your
   page from passing streams on to other viewers or converting them for anyone. An invite link takes you straight into the room under the last name you
   used, unless you switch on "Always ask for my name before joining".
 - **Many screens at once.** Several people can share, and the stage tiles every screen as

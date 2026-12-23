@@ -242,7 +242,7 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `mic-memory.js` | Whether this tab's microphone was on in its room, for a reload into it ([below](#mic-off)). |
 | `seat-memory.js` | The place this tab held in its room, from the page leaving to the next loading, for a reload back into it ([above](#a-reload-back-into-the-room)). |
 | `browser.js` | Which browsers may share a screen: Chromium's. The rest watch, listen, and talk. |
-| `settings.js` | What is remembered in `localStorage` (besides the person, the kept messages, and the choices for others, [below](#privacy)): name, whether the people panel is out, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the bandwidth saver, stronger compression. |
+| `settings.js` | What is remembered in `localStorage` (besides the person, the kept messages, and the choices for others, [below](#privacy)): name, whether the people panel is out, self view, stream audio, quality, noise cancelling and its level, whether to ask for a name, the microphone and speakers, the join and stream sounds, the bandwidth saver, stronger compression. |
 | `devices.js` | The microphones and speakers for Settings, and the speakers the page's sound plays on ([below](#devices-and-the-bandwidth-saver)). |
 | `report.js` | The connection report Settings copies: each stream's story, kept in memory while in the room ([below](#the-connection-report)). |
 | `version.js` | Whether the site was deployed again since the page loaded (below). |
@@ -252,7 +252,7 @@ WebAssembly it allows is the microphone's noise suppressors, files of the site l
 | `ui/chat-view.js` | The Chat section: the list, the box, the way down to new messages, and the unread count ([below](#chat)). |
 | `ui/plain-box.js` | The chat's box to write in: an editable element that takes plain text, read back as it shows ([below](#chat)). |
 | `ui/markdown.js` | A message's markdown as a tree of plain objects, the words a preview shows, and which addresses are links ([below](#chat)). |
-| `ui/settings-dialog.js` | Settings: the name, the microphone and speakers, the bandwidth saver, stronger compression ([below](#settings)). |
+| `ui/settings-dialog.js` | Settings: the name, the microphone and speakers, the join and stream sounds, the bandwidth saver, stronger compression ([below](#settings)). |
 
 A page keeps the version it loaded for as long as it is open, and a room ending does not
 reload it, so a tab open across a deployment would take the old page into its next room.
@@ -1544,7 +1544,8 @@ cover the pictures and so starts away in every room.
 Leave, and from the gear in the lobby card's corner: one `<dialog>` for both, which acts on
 the room while there is one and closes when the room does. Its sections are **You** (the name,
 and "Always ask for my name before joining"), **Sound** (the microphone, and the speakers with
-a Test tone, hidden where the browser cannot choose them: Safari) and **Streaming** (the bandwidth
+a Test tone, hidden where the browser cannot choose them: Safari, and the switch for the
+[join and stream sounds](#sounds)) and **Streaming** (the bandwidth
 saver and [stronger compression](#stronger-compression)).
 Everything applies at once: a switch or a list when it changes, the name on Enter, on
 leaving its field, and on Done or a close. In a room a new name is asked of the server
@@ -1838,6 +1839,11 @@ different from each other, and not annoying to hear.
   one. They play while the page is hidden too, which is when they help most; one the
   browser's sound is held back for (a join straight from a link before any click) is let go,
   not played late.
+- **Turning them off.** "Join and stream sounds" under Sound in Settings (`roomSounds` in
+  `settings.js`), Sloan's ask of 2026-12-23: one switch for both, on until the person turns it
+  off, remembered, and theirs alone. Only the playing is held back (`onChime` in `main.js`):
+  who has just left is still noted, so switching it on again never takes a return for someone
+  new.
 
 ### Chat
 
@@ -2490,7 +2496,8 @@ project, so not linked here). None of the game's UI came across.
   sound for the others, not the sharer, nor for a microphone or a screen shared again at
   once; no sound for someone back at once under the same name, nor for a page reloaded back
   into its room (never two places of it in the roster), also after a password typed again
-  later than the page's own rule allows; and a tab duplicated while in a room joining as
+  later than the page's own rule allows; neither sound on a page that switched them off in
+  Settings, also after a reload, and both again once it switches them on; and a tab duplicated while in a room joining as
   someone new and leaving the first tab in. `seat-memory.test.mjs` holds the kept place to
   one load and a minute. `chimes.test.mjs` holds
   the two sounds apart and to their fades, and plays the timing rules.

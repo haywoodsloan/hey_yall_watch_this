@@ -6,6 +6,7 @@ import {chime} from './chimes.js';
 import {resumeAudio} from './engine/audio.js';
 import {engine} from './engine/index.js';
 import {Room, errorText} from './room.js';
+import {settings} from './settings.js';
 import {$} from './ui/dom.js';
 import {Lobby} from './ui/lobby.js';
 import {RoomView} from './ui/room-view.js';
@@ -40,7 +41,9 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	resumeAudio();
 	const next = new Room();
 	next.onNotice = (text, shown) => toast(text, false, shown);
-	next.onChime = chime;
+	next.onChime = (sound) => {
+		if (settings.get('roomSounds')) chime(sound);
+	};
 	next.onNamed = (named) => {
 		lobby.rename(named);
 		settingsDialog.named(named);

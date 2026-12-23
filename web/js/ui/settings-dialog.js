@@ -135,6 +135,13 @@ export class SettingsDialog {
 			get: () => settings.get('askName'),
 			set: (on) => settings.set('askName', on),
 		});
+		addSwitch($('settings-section-sound'), {
+			id: 'settings-sounds',
+			label: 'Join and stream sounds',
+			note: 'Play a short sound when someone joins or starts sharing their screen.',
+			get: () => settings.get('roomSounds'),
+			set: (on) => settings.set('roomSounds', on),
+		});
 		addSwitch($('settings-section-streaming'), {
 			id: 'settings-saver',
 			label: 'Bandwidth saver',
