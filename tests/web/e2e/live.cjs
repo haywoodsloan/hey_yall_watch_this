@@ -10,7 +10,7 @@
 // and talk (a steady note from a stand-in microphone), which must be heard, on the browser's
 // call audio where it can carry it; then the viewer shares a screen of its own, which must
 // arrive, and the two pages must plan both screens together (engine/screens.js). It prints what
-// it saw and exits 1 when a stream did not arrive, the TURN server did not carry the second one,
+// it saw, what each page's upload check found (engine/upload-check.js) among it, and exits 1 when a stream did not arrive, the TURN server did not carry the second one,
 // the third one was in neither, the message did not arrive, the voice was not heard, or the two
 // sharers' pages did not plan together.
 // It needs `npm install` and `npx playwright install chromium`, as the browser tests do.
@@ -114,6 +114,13 @@ const together = async (ana, ben) => {
 	}
 };
 
+// What `page`'s check of its own upload found: 'quick', Mbit/s, or null where it said nothing yet.
+const uplink = (page) => page.evaluate(async () => {
+	const {page: found} = await import('/js/engine/capacity.js');
+	if (!found.told) return null;
+	return found.upload ? Math.round(found.upload / 1e5) / 10 : 'quick';
+});
+
 const look = async (browser, url, relayOnly) => {
 	const init = `(${visitor})(${relayOnly}); (${fakeMic})();`;
 	const ana = await person(browser, url, {init});
@@ -134,6 +141,7 @@ const look = async (browser, url, relayOnly) => {
 		return {
 			servers, path: seen.path, frames: seen.frames, picture: await pictured(ben.page, 'Ana'),
 			routes: await routes(ben.page), badge, chat, voice, both,
+			uplinks: await Promise.all([ana, ben].map((one) => uplink(one.page))),
 			errors: [...ana.errors, ...ben.errors],
 		};
 	} finally {
@@ -214,6 +222,9 @@ const main = async (url) => {
 			? 'OK: a voice is heard, on call audio, direct and through the TURN server.'
 			: 'OK: a voice is heard, but not on call audio every time (see "voice" above).');
 		console.log('OK: two people share at once, and their pages plan both screens together.');
+		console.log(`Upload checks: ${[open, relayed].map((each) => each.uplinks.map((found) =>
+			(found === null ? 'nothing said' : found === 'quick' ? found : `${found} Mbit/s`))
+			.join(' and ')).join('; relayed: ')}.`);
 		console.log(compressed.skipped ? 'Stronger compression was not tried: this browser cannot '
 			+ 'encode AV1 or HEVC.' : `OK: a share with Stronger compression on arrives in ${arrived}.`);
 	} finally {
