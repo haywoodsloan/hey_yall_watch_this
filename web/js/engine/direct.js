@@ -90,9 +90,9 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // decodes for converting, and in the top four how much its GPU converts besides this stream
 // (gpu.js's `pack`; a page from before that drops them). Then the rungs its GPU would encode this
 // stream at in H.264, in HEVC, and in AV1 (a byte each, bit `at` for rung `at`: convert.js's
-// `offers`, all 0 for a viewer that does not convert). `rate`: capacity.js's `fine` of what its page's upload
-// leaves this stream, 0 unmeasured. A stored entry is [id, parent, children, flags, more, codecs,
-// plain, hevc, av1, rate], the last six 0 from a TREE report.
+// `offers`, all 0 for a viewer that does not convert). `rate`: capacity.js's `fine` of what its
+// page's upload leaves this stream, 0 unmeasured. A stored entry is [id, parent, children, flags,
+// more, codecs, plain, hevc, av1, rate], the last six 0 from a TREE report.
 export const TREE_WIDE = 14, WIDE_ENTRY = 16, TOLD = 1, BUSY = 2, STEPPED = 4, SAID = 8;
 export const ELSE = 16, TURNED = 32, QUEUED = 64, GUESS = 128;
 export const MORE_BITS = TOLD | BUSY | STEPPED | SAID | ELSE | TURNED | QUEUED | GUESS;
