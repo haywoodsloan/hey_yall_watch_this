@@ -19,7 +19,7 @@ import {RUNGS} from '../engine/ladder.js';
 import {ERROR_TEXT, cleanName} from '../net/protocol.js';
 import {settings, strongOn} from '../settings.js';
 import {$, el, icon} from './dom.js';
-import {Speaker, canSpeak, voiceChoices} from './speech.js';
+import {SYSTEM_VOICE, Speaker, canSpeak, canUseSystem, voiceChoices} from './speech.js';
 import {toast} from './toast.js';
 
 const SYSTEM_DEFAULT = 'System default';
@@ -157,8 +157,8 @@ export class SettingsDialog {
 				id: 'settings-tts-play',
 				label: 'Play /tts messages',
 				note: 'Read a message that starts with /tts aloud as it arrives; with /tts /code-aloud, '
-					+ 'its code blocks too, all of each. Messages are read on the computer\'s default '
-					+ 'output, not the speakers above.',
+					+ 'its code blocks too, all of each. The robot voice plays on the speakers above; the '
+					+ 'computer\'s voices play on its default output.',
 				get: () => settings.get('ttsPlay'),
 				set: (on) => settings.set('ttsPlay', on),
 			});
@@ -353,16 +353,16 @@ export class SettingsDialog {
 		return cleanName(me ? me.name : settings.get('name'));
 	}
 
-	// The voice a chat message is read aloud in: any voice this browser lists, which on Windows
-	// includes every voice installed on the computer. A saved voice the browser no longer lists
-	// reads as the browser's own choice.
+	// The voice a chat message is read aloud in: the robot voice, the computer's default, or any
+	// voice this browser lists, which on Windows includes every voice installed on the computer.
 	addVoicePicker(section) {
 		const select = el('select', {id: 'settings-voice'});
 		const speaker = new Speaker();
 		const fill = () => {
 			const saved = settings.get('voiceId');
-			const choices = voiceChoices();
-			select.replaceChildren(el('option', {value: '', text: 'Browser default'}),
+			const choices = canUseSystem()
+				? [{uri: SYSTEM_VOICE, label: 'Computer\'s default voice'}, ...voiceChoices()] : [];
+			select.replaceChildren(el('option', {value: '', text: 'Robot (default)'}),
 				...choices.map((choice) => el('option', {value: choice.uri, text: choice.label})));
 			select.value = choices.some((choice) => choice.uri === saved) ? saved : '';
 		};
@@ -377,7 +377,7 @@ export class SettingsDialog {
 			el('div', {className: 'field-row'}, select, test)));
 		fill();
 		// A browser may list its voices only after it starts, and says when it has.
-		if (window.speechSynthesis.addEventListener) {
+		if (canUseSystem() && window.speechSynthesis.addEventListener) {
 			window.speechSynthesis.addEventListener('voiceschanged', fill);
 		}
 	}

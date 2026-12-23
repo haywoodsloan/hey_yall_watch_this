@@ -42,8 +42,8 @@ const DEFAULTS = {
 	// how loud messages are read, 0 to 1.
 	ttsPlay: true,
 	ttsVolume: 1,
-	// The voice a chat message is read aloud in (a speech voice's URI, ui/speech.js); '' for the
-	// browser's own choice.
+	// The voice a chat message is read aloud in (ui/speech.js): '' for the robot voice, 'system'
+	// for the computer's default, else a speech voice's URI.
 	voiceId: '',
 };
 

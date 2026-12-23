@@ -1,7 +1,8 @@
 // Reading one chat message aloud, when it starts with `/tts` or its speaker button is pressed:
 // the message's
 // markdown tree (markdown.js) as a list of utterances, and the one-at-a-time player for them on
-// the browser's own `speechSynthesis` (nothing is downloaded). `utterances` is pure, with no
+// the robot voice (robot/voice.js) or one of the browser's own `speechSynthesis` voices.
+// `utterances` is pure, with no
 // page, so it imports in Node; `Speaker` touches the page only inside its methods.
 //
 // The markdown shapes the voice: bold is louder and a little lower, italic a little higher, a
@@ -10,7 +11,14 @@
 // item. A code block is skipped (`code block skipped`) unless the message's writer added
 // `/code-aloud` after `/tts`, and then it is read whole, between `code block` and `end code block`.
 //
-// speechSynthesis plays on the system's default output, not the speakers chosen in Settings.
+// The robot voice plays on the speakers chosen in Settings. speechSynthesis plays on the
+// system's default output, not on them.
+
+import {speakRobot} from './robot/voice.js';
+
+// The voice setting for the computer's own default voice; '' is the robot voice, and anything
+// else a speechSynthesis voice's URI.
+export const SYSTEM_VOICE = 'system';
 
 // How a voice sounds with no markdown: the pitch and rate are the voice's own, and the volume a
 // little under the most, so bold and headings can be louder.
@@ -136,13 +144,16 @@ export const utterances = (blocks, {readCode = false} = {}) => {
 };
 
 // The voices this browser lists, as {uri, label}, by name: what a person may choose from.
-export const voiceChoices = () => (canSpeak() ? window.speechSynthesis.getVoices() : [])
+export const voiceChoices = () => (canUseSystem() ? window.speechSynthesis.getVoices() : [])
 	.map((voice) => ({uri: voice.voiceURI, label: `${voice.name} (${voice.lang})`}))
 	.sort((a, b) => a.label.localeCompare(b.label));
 
-// Whether this browser can speak.
-export const canSpeak = () => typeof window !== 'undefined' && 'speechSynthesis' in window
+// Whether this browser has voices of its own.
+export const canUseSystem = () => typeof window !== 'undefined' && 'speechSynthesis' in window
 	&& 'SpeechSynthesisUtterance' in window;
+// Whether this browser can speak at all: the robot voice needs only the page's sound.
+export const canSpeak = () => typeof window !== 'undefined'
+	&& ('AudioContext' in window || canUseSystem());
 
 // Speaks one message at a time. `speak(list, done)` starts a list of utterances, cutting off
 // any being spoken; `done` runs once when it ends or is cut off. `stop()` ends it.
@@ -151,8 +162,10 @@ export class Speaker {
 		this.turn = 0;
 		this.done = null;
 		this.voice = null;
+		// Cuts off the robot voice while it speaks.
+		this.cut = null;
 		// A browser may list its voices only after it starts, and says when it has.
-		if (canSpeak() && window.speechSynthesis.addEventListener) {
+		if (canUseSystem() && window.speechSynthesis.addEventListener) {
 			window.speechSynthesis.addEventListener('voiceschanged', () => {
 				this.voice = null;
 			});
@@ -193,7 +206,11 @@ export class Speaker {
 			this.done = null;
 			if (run) run();
 		};
-		const voice = this.pick(uri);
+		if (!uri || !canUseSystem()) {
+			this.cut = speakRobot(list, finish, volume);
+			return;
+		}
+		const voice = this.pick(uri === SYSTEM_VOICE ? '' : uri);
 		list.forEach((item, index) => {
 			const utterance = new window.SpeechSynthesisUtterance(item.text);
 			utterance.pitch = item.pitch;
@@ -213,7 +230,9 @@ export class Speaker {
 		const run = this.done;
 		this.turn++;
 		this.done = null;
-		if (canSpeak()) window.speechSynthesis.cancel();
+		if (this.cut) this.cut();
+		this.cut = null;
+		if (canUseSystem()) window.speechSynthesis.cancel();
 		if (run) run();
 	}
 }
