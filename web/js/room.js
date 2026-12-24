@@ -102,9 +102,8 @@ export class Room {
 		this.strongHard = false;
 		this.strongTold = new WeakSet();
 		// The shares whose person has been told, by a toast or a badge, that a viewer cannot play
-		// their codec, and the forms each watch was told it fell to.
+		// their codec.
 		this.plainTold = new WeakSet();
-		this.formsTold = new WeakMap();
 		Promise.all([engine.strongSupported(), engine.strongHardware()]).then(([able, gpu]) => {
 			this.strongAvailable = able;
 			this.strongHard = able && gpu;
@@ -823,7 +822,6 @@ export class Room {
 					+ 'your screen in H.264 for now, which requires about twice as much bandwidth.');
 			}
 		}
-		this.tellForms();
 	}
 
 	// Tells this person, now and then, that they are talking with their microphone off: only
@@ -886,26 +884,6 @@ export class Room {
 				&& now.off === last.off) continue;
 			this.prefs.set(last.person, watcher.kind, now);
 			this.applied.set(watcher, {person: last.person, ...now});
-		}
-	}
-
-	// A watch whose computer could not keep up with a screen's full layer says so once for each
-	// form it fell to: half the frame rate (3), or the world layer (0), named by its picture's
-	// height. Going to H.264 (2) looks the same, so it says nothing.
-	tellForms() {
-		for (const watcher of this.streams.watchers.values()) {
-			const quality = watcher.stats && watcher.stats.quality;
-			const member = this.members.get(watcher.sharer);
-			if (!quality || !quality.behind || !member) continue;
-			const told = this.formsTold.get(watcher) || new Set();
-			this.formsTold.set(watcher, told);
-			for (const form of [3, 0]) {
-				if (!quality.behind.includes(form) || told.has(form)) continue;
-				told.add(form);
-				const how = form ? 'at half the frame rate' : `at ${quality.small || 720}p`;
-				this.onNotice(`This computer could not keep up with ${member.name}'s screen, so it `
-					+ `is showing ${how}.`);
-			}
 		}
 	}
 

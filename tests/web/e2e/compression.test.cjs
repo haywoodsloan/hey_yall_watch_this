@@ -454,6 +454,35 @@ scene('a forwarded viewer that cannot decode AV1 gets H.264 only while its branc
 		assert.equal((await sent(ana.page)).codec, 'av01');
 	});
 
+scene('a forwarded viewer that cannot keep up is shown the badge when its branch rests on 720p',
+	async () => {
+		// Cy watches Ana large through Ben, whose own tile is small: only Cy wants the large
+		// picture, so once Cy's computer gives it up Ben is sent the small one, and so is Cy.
+		const limit = 'window.__hywtMediaDirectLimit = 1;';
+		const ana = await visit({init: `(${fakeScreen})();\n${limit}`});
+		const code = await create(ana.page, 'Ana');
+		await pickQuality(ana.page, '720p · 60 fps');
+		await ana.page.click('#tool-screen');
+		const ben = await visit({hash: code, viewport: {width: 640, height: 480}, init: limit});
+		await join(ben.page, 'Ben');
+		await watches(ben.page, 'Ana', 'screen', 'direct');
+		const cy = await visit({hash: code, viewport: {width: 1920, height: 1200}, init: limit});
+		await join(cy.page, 'Cy');
+		await watches(cy.page, 'Ana', 'screen', 'forwarded');
+		await showing(cy.page, 'avc1', 30000);
+		await noting(cy.page);
+		await strain(cy.page, 0);
+		await cy.page.waitForFunction(() => {
+			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+			return watcher.live && watcher.stats.layer === 0;
+		}, null, {timeout: 30000});
+		await lowering(cy.page, '720p');
+		assert.deepEqual(await loweredNote(cy.page), ['This computer couldn\'t keep up with Ana\'s '
+			+ 'stream, so it is showing at 720p.',
+		'It will automatically try a higher quality again every few minutes.', [TRY]]);
+		assert.deepEqual(await notes(cy.page), []);
+	});
+
 const NO_AV1 = 'This browser cannot play AV1 video. While you are in a room, the streams you '
 	+ 'watch automatically use H.264 instead, which requires about twice the bandwidth.';
 // The page's answer to whether it decodes AV1, once the lobby has had it too.
@@ -592,12 +621,9 @@ scene('a viewer that cannot keep up steps to H.264, to half the frame rate, then
 				&& watcher.canvas.height === 720;
 		}, null, {timeout: 30000});
 		assert.ok(await pictured(ben.page, 'Ana'));
-		const told = await notes(ben.page);
-		assert.deepEqual(told.filter((text) => text.startsWith('This computer could not keep up')),
-			['This computer could not keep up with Ana\'s screen, so it is showing at half the '
-				+ 'frame rate.',
-			'This computer could not keep up with Ana\'s screen, so it is showing at 720p.']);
 		await lowering(ben.page, '720p');
+		// The badge said each step, so no toast did.
+		assert.deepEqual(await notes(ben.page), []);
 		assert.deepEqual(await chip(ben.page, '.person-lowered'), {...COMPACT, name: '720p'});
 		assert.deepEqual(await loweredBadges(ana.page), []);
 		// With the decoder free again Ben need not wait for the climb back (a form each rest):

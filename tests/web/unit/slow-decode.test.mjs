@@ -1257,6 +1257,12 @@ test('a viewer is told what it gets less than it could, and why', () => {
 	assert.deepEqual(seen({form: 0, forwarded: true, layered: true}),
 		{what: 'half', cause: 'behind'});
 	assert.equal(seen({form: 0, forwarded: true}), null);
+	// Sent only the world layer, since nobody in its branch wants the full one, it rests there
+	// like any other.
+	const under = {form: 0, forwarded: true, layer: 0};
+	assert.deepEqual(seen(under), small('behind'));
+	assert.deepEqual(seen({...under, strongNo: true}), small('browser'));
+	assert.deepEqual(seen({...under, strongNo: true, behind: [2, 3, 0]}), small('behind'));
 	// Half the frame rate, only on a layered full layer.
 	assert.deepEqual(seen({form: 3, layered: true}), {what: 'half', cause: 'behind'});
 	assert.equal(seen({form: 3, layer: 0, layered: true}), null);

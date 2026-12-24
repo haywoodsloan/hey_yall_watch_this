@@ -191,8 +191,7 @@ const topForm = (link) => (plainBound(link) ? 2 : 1);
 // browser cannot decode the full layer as sent: what `lowered` calls 'behind'. Only form 0 can
 // be either; below the best form, any other is behind.
 const fellBehind = (link) => !link.fullRefused && link.form !== topForm(link)
-	&& (link.form !== 0 || link.forwarded || !plainBound(link)
-		|| (link.behind || []).includes(0));
+	&& (link.form !== 0 || !plainBound(link) || (link.behind || []).includes(0));
 export const setPlainOnly = (on) => {
 	plainOnly = !!on;
 	if (!plainOnly) return;
@@ -277,7 +276,7 @@ const strongCodec = (link) => link.layer === 1 && STRONG_FAMILIES.includes(famil
 // Steps a watch's form down to `form` at `now`: the form it leaves waits before it is tried
 // again (twice as long as last time if it was a retry that failed within HELD_MS of watched
 // time, else REST_MS), and the next step up of any kind is a rest away. One that fell behind
-// (`behind`) notes the form it reached, for the person to be told, and is legitimate or unsure
+// (`behind`) notes the form it reached, for the badge to say why, and is legitimate or unsure
 // (above): it marks the form it left proven, or keeps it as the return form.
 export const stepDown = (link, form, now, behind) => {
 	const from = link.form;
@@ -406,7 +405,9 @@ export const lowered = (link) => {
 	if (link.spared && link.form >= ASK_PLAIN && !link.forwarded && link.layer !== 1) {
 		return {what: 'small', cause: 'waiting', height: smallHeight(link)};
 	}
-	if (link.form === 0 && !link.forwarded) {
+	// A forwarded watch at form 0 is still sent the full layer while its branch wants it, and
+	// shows that as at form 3 (below).
+	if (link.form === 0 && !(link.forwarded && link.layer === 1)) {
 		const cause = fellBehind(link) ? 'behind' : 'browser';
 		return {what: 'small', cause, height: smallHeight(link)};
 	}

@@ -1223,9 +1223,8 @@ sends are what they are without it.
   decoding every picture at the same rate, and no decoder queue built up while it was hidden
   or after it came back; the five seconds are a margin, not a measured catch-up time.
 
-  The viewer is told when it reaches 3 or 0 by falling behind, once a watch each, in a toast;
-  2 looks the same. For as long as its page wants the full layer and gets less of it than it
-  could, it is also shown an amber badge (`ui/lowered-badge.js`, from `lowered` in `watch.js`
+  For as long as a viewer's page wants the full layer and gets less of it than it
+  could, it is shown an amber badge (`ui/lowered-badge.js`, from `lowered` in `watch.js`
   through `quality.lowered` and `Watcher.lowered`) in the corner of the sharer's tile, left of
   any "Relayed" badge, and as a compact chip (its icon alone, its word kept as its name for a
   screen reader) in the sharer's row of the people panel, with the same note and button; the
@@ -1234,7 +1233,9 @@ sends are what they are without it.
   configuration says `plain`), "Half rate" at form 3 on a layered full layer, and the world
   layer's picture height at form 0 or with the full layer refused: "720p", or "540p" where the
   sharer chose a 540p quality (`smallHeight`, from the world layer's last configuration, 720
-  until one arrives), as is the toast. Its note says why (this browser cannot decode it, or
+  until one arrives). A forwarded watch at form 0 is named by what it is sent: the world layer, or
+  the full one its branch wants, shown as at form 3. The badge is all that says so: a toast at each
+  step said the same (removed on Sloan's word, 2026-12-24). Its note says why (this browser cannot decode it, or
   this computer could not keep up, in which case it will try again by itself) and, for H.264,
   that it costs about twice the bandwidth. When the cause is this computer, the note ends with
   a "Try again now" button (`Watcher.restore`, `engine.restore`, `restore` in `watch.js`): the
@@ -2769,12 +2770,13 @@ project, so not linked here). None of the game's UI came across.
   AV1 (on the relay and direct) turning the share to H.264 for everyone while it watches large
   and back to AV1 after, the sharer told by her badges alone, and by one toast where neither is on
   her screen, a join straight from a link told by the badge alone, and back to AV1 while its page is hidden and to H.264 once it shows, a viewer that cannot keep up stepping to H.264, to half the frame rate
-  and to 720p (at a 720p60 choice) with a notice for each it should hear and its badge on the sharer's tile and its
+  and to 720p (at a 720p60 choice) with no toast and its badge on the sharer's tile and its
   chip in her people row saying each with the same note (on the H.264 viewer only, never the
   sharer or another viewer), the sharer's own tile badge and people chip naming that viewer as
   one whose computer cannot keep up until the share is back on AV1, the tile note's "Try
   again now" reached by keyboard and the chip note's clicked to go back to AV1 at
-  once (a browser that cannot decode AV1 is offered no button), a viewer with its window out of
+  once (a browser that cannot decode AV1 is offered no button), a forwarded viewer that cannot keep up shown the same badge
+  once its branch is sent only the small picture, a viewer with its window out of
   focus still stepping down on AV1, but to 720p with the share staying AV1 (no H.264 plan,
   badge, or toast for the sharer), while a hidden one does not step down, focus coming back
   restoring that watch to AV1 at once, a step-down made in focus staying through blur and focus and through hide and

@@ -75,12 +75,12 @@ test('a share\'s quality says its codec, whether it is strong, its hint and its 
 });
 
 test('a watch\'s quality says its form, and half the frame rate while it skips pictures', () => {
-	const link = {role: 'watch', rate: 60, form: 3, layer: 1, layered: true, behind: [3], skipped: 9};
+	const link = {role: 'watch', rate: 60, form: 3, layer: 1, layered: true, skipped: 9};
 	const seen = () => {
-		const {rate, form, behind, skipped} = qualityStatus(link);
-		return {rate, form, behind, skipped};
+		const {rate, form, skipped} = qualityStatus(link);
+		return {rate, form, skipped};
 	};
-	assert.deepEqual(seen(), {rate: 30, form: 3, behind: [3], skipped: 9});
+	assert.deepEqual(seen(), {rate: 30, form: 3, skipped: 9});
 	// A forwarded watch resting at form 0 skips them too while it is sent the layer.
 	link.form = 0;
 	assert.equal(seen().rate, 30);

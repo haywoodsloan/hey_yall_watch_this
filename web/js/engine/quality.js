@@ -5,7 +5,7 @@
 import {SAFE, uploadFor} from './capacity.js';
 import {SOUND_BITS, fanout, queuedBelow, serving} from './direct.js';
 import {FULL, START, VIDEO, WIRE} from './state.js';
-import {lowered, smallHeight} from './watch.js';
+import {lowered} from './watch.js';
 
 // The ladder (ladder.js) as the worker reads it, or null for a share without a full layer.
 export const readLadder = (ladder) =>
@@ -23,12 +23,11 @@ const roomFor = (link) => {
 // (`slow`), whether stronger compression broke for this share, whether the plan is plain only
 // for a viewer that asked (`plain`), with the family of the strong codec it would have been in
 // (`instead`: 'av01' or 'hvc1'), and its temporal `layers`. A watch adds its `form`
-// (watch.js), the forms it fell to (`behind`), the pictures it skipped, what its page gets less
-// than it could (watch.js's `lowered`), whether its own form holds the share to H.264 (`holds`,
-// watch.js's `holds`, as its last `ask` found while it was live), and the height of the world
-// layer's picture it gets (`small`, watch.js's `smallHeight`), whether the full layer it gets
-// is one another viewer converted (`converted`), and what it converts itself for its own
-// viewers (`converts`, convert.js: null while it converts nothing). A share adds whether the
+// (watch.js), the pictures it skipped, what its page gets less than it could (watch.js's
+// `lowered`), whether its own form holds the share to H.264 (`holds`, watch.js's `holds`, as its
+// last `ask` found while it was live), whether the full layer it gets is one another viewer
+// converted (`converted`), and what it converts itself for its own viewers (`converts`,
+// convert.js: null while it converts nothing). A share adds whether the
 // room's converters cover everyone that does not take its codec (`absorb`, cover.js) and who
 // they cover (`covered`, ids), and what the page's measured upload carries of the full layer
 // for one viewer (`room`, bits a second; 0 while it is unmeasured).
@@ -50,9 +49,9 @@ export const qualityStatus = (link) => {
 	const halved = (link.form === 3 || !link.form) && link.layer === 1 && link.layered;
 	const conv = link.conv;
 	return Object.assign(status, {rate: halved ? Math.round((link.rate || 0) / 2) : link.rate || 0,
-		form: link.form, behind: [...(link.behind || [])], skipped: link.skipped || 0,
+		form: link.form, skipped: link.skipped || 0,
 		lowered: lowered(link), holds: link.state === 'live' && !!link.holds,
-		small: smallHeight(link), converted: !!link.convertedIn,
+		converted: !!link.convertedIn,
 		converts: conv && conv.state === 'ready' ? {rung: conv.rung, width: conv.width,
 			height: conv.height, rate: conv.framerate, codec: conv.name, layers: conv.layers,
 			viewers: conv.viewers, made: conv.made, slow: conv.slow} : null});
