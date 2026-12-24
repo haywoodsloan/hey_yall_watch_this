@@ -707,7 +707,14 @@ scene('a sharer changes the resolution and frame rate while sharing', async () =
 	const shown = (width) => ben.page.waitForFunction((wide) => {
 		const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
 		return watcher.live && watcher.stats.layer === 1 && watcher.canvas.width === wide;
-	}, width);
+	}, width).catch(async () => {
+		// Seen once in some 250 tries, on GitHub (Dec 24): what each page had says where it stuck.
+		const got = await room(ben.page, () => {
+			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+			return [watcher.live, watcher.stats.layer, watcher.canvas.width, watcher.stats.frames];
+		});
+		assert.fail(`Ben never got ${width}: Ana sends ${await sent()}, Ben shows ${got}`);
+	});
 	// The smallest quality, chosen before sharing, is what the share starts at.
 	await pickQuality(ana.page, '540p · 30 fps');
 	await ana.page.click('#tool-screen');

@@ -1517,10 +1517,11 @@ whose computer converts the layer for it, and the share stays as it is.
   from the relay to wait: that viewer may be the converter. The next one to lose the converter
   waits beside the first, under it (`waitJoin`, and second among a rescue's vetoed places): the
   sharer sends that branch the world layer, so one seat holds them all and the others stay free
-  for the converter. Those that lose it together all ask within milliseconds, so the next is
-  held until the first, just taken, has reported (`pairing` in `joins.js`; a moment, 3 seconds at
-  most). Until Dec 24 each took a seat of its own, and the converter came back below them on the
-  small picture, where it could convert nothing and the room turned to H.264. Where there is no
+  for the converter. Those that lose it together all ask within milliseconds, so once
+  the sharer has its usual three viewers the next is held until the one just taken has reported
+  (`pairing` in `joins.js`; a moment, 3 seconds at most). Until Dec 24 one took the last seat too, and
+  the converter came back below them on the small picture, where it could convert nothing and the
+  room turned to H.264. Where there is no
   such place and every seat is taken it waits on the relay, whose world layer it can play, and
   never under a viewer with only the share's codec to pass on: a second viewer put there used to
   turn the room to H.264 three seconds after the first was rescued. A viewer on the relay holds its

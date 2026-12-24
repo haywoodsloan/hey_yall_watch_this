@@ -177,7 +177,8 @@ test('39: a converter that goes to the relay comes back to the viewers it covers
 		toRelay(room, made.G1);
 		later(room, 80);
 		fine(room, {deep: 4});
-		assert.ok(room.moves.length - moves <= 3, `${names}: ${room.moves.join(' | ')}`);
+		// The viewers it covers go back under it, and nobody else is moved.
+		assert.ok(room.moves.length - moves <= 2, `${names}: ${room.moves.join(' | ')}`);
 	}
 	const savers = (name) => (/[AP]\d/.test(name) && !['P1', 'P2'].includes(name)
 		? {...KINDS[name[0]], leaf: true} : null);

@@ -492,11 +492,11 @@ test('a viewer that needs another codec waits for a converter where it can be wa
 	assert.equal(at(over, {change: had, upload: (3 * 3.16 + 2.06) * MBIT / 0.8 - 10}), 'relay');
 });
 
-test('of those that lose a converter together, one takes a seat and the next waits to go under it', () => {
+test('of those that lose a converter together, one takes a seat and the next goes under it before the last one', () => {
 	const none = {takes: false}, coming = {...none, reports: false, plays: 0, asks: 2,
 		joined: 5};
-	const at = (T, {lost = ['T'], change = () => {}, ...extra} = {}) => routed({A: none, T}, {
-		strong: true, ...extra, change: (room) => {
+	const at = (T, {lost = ['T'], seats = {A: none, B: none}, change = () => {}, ...extra} = {}) =>
+		routed({...seats, T}, {strong: true, ...extra, change: (room) => {
 			const {link, ids} = room, now = sim.clock;
 			link.cannot.set(STRANGER, AV1).set(ids.T, AV1);
 			Object.assign(link, {ableSeen: new Map([[88, now]]), here: new Set([88]),
@@ -504,14 +504,15 @@ test('of those that lose a converter together, one takes a seat and the next wai
 			change(room);
 		}});
 	assert.equal(at(coming), 'wait');
+	assert.equal(at(coming, {seats: {A: none}}), 'direct', 'while more than one is free it takes one');
+	assert.equal(at(coming, {seats: {A: none}, upload: 8 * MBIT}), 'wait', 'if the upload holds it');
+	assert.equal(at(coming, {seats: {A: none, B: none, C: none}}), 'wait', 'nor is there one here');
 	assert.deepEqual(at({...coming, takes: true, reports: true}), ['T'], 'once it has reported');
 	assert.equal(at({...coming, reports: true}), 'direct', 'or a seat, where it takes nobody');
 	assert.equal(at(coming, {lost: []}), 'direct', 'not for one that had no converter');
 	assert.equal(at({...coming, joined: CONNECT_MS - 1}), 'wait');
 	assert.equal(at({...coming, joined: CONNECT_MS}), 'direct', 'nor for one too long at it');
 	assert.equal(at(coming, {change: ({link, ids}) => { link.peers.get(ids.T).demoted = true; }}), 'direct');
-	assert.equal(at(coming, {change: ({link}) => { link.here = new Set(); }}), 'direct',
-		'nor where no converter is left to come back');
 	assert.equal(at(coming, {waited: WAIT_MS - 1}), 'wait');
 	assert.equal(at(coming, {waited: WAIT_MS}), 'direct');
 	const queue = (many) => ({link}) => {

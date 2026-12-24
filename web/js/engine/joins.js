@@ -215,10 +215,11 @@ const soonSent = (link, bits, now) => {
 // One that never had a converter waits, like one that may soon have a forwarder, while somebody
 // may yet turn out to be one (cover.js's `awaits`): a seat taken now is given up again a second
 // later, and the whole room would be in H.264 meanwhile.
-// Those that lose a converter together all ask within milliseconds: while the sharer has just
-// taken one of them and it has not reported yet (`pairing`), the next waits for that, a moment
-// later, to go under it. A seat each had left none for the converter, which came back below them
-// on the small picture and could convert nothing (Dec 24).
+// Those that lose a converter together all ask within milliseconds: where the next one would take
+// the seat past SHARER_FAN_OUT, or finds none, and the sharer has just taken one that has not
+// reported yet (`pairing`), it waits for that, a moment later, to go under it. The last seat given
+// away left none for the converter, which came back below them on the small picture and could
+// convert nothing (Dec 24). A seat below SHARER_FAN_OUT it takes: it would be moved up to it anyway.
 // Those that wait so (`link.sparing`, from direct.js's `balance`) are no surplus that keeps a
 // viewer coming back waiting: that viewer may be the converter they wait for.
 // Returns 'direct', the `via` list, 'wait' or 'relay'.
@@ -272,7 +273,8 @@ export const route = (link, from, waited, back, blind) => {
 	const bound = seen && now - seen < STAY_MS ? REJOIN_MS : WAIT_MS;
 	if (plain && !placed && !waits && !back && waited < bound && held < SIGNALS
 		&& awaits(link, view.share.codec, from)) return 'wait';
-	if (waits && waited < bound && held < SIGNALS && pairing(link, from, now)) return 'wait';
+	if (waits && !(spare && some < sharerFanOut(link)) && waited < bound && held < SIGNALS
+		&& pairing(link, from, now)) return 'wait';
 	if ((waits ? spare : roomy && seated) && !placed) return 'direct';
 	// One that waits for a converter and finds every seat taken is never put where it could play
 	// nothing, which would turn the whole room to H.264: it waits for a place, or on the relay's
