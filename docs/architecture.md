@@ -1396,11 +1396,14 @@ whose computer converts the layer for it, and the share stays as it is.
   before it takes as an ordinary request, so neither side needs a new kind of message; its
   real request follows `ACCEPTED` as ever. A direct watch asks from the moment its source
   takes it, not only once it is live: one sent a full layer it cannot decode has nothing to go
-  live on until its request brings another. A converter answers requests for a plain codec
-  itself (`absorbs`): the most it passes up for its viewers is the layer as sent, so the
-  sharer's worker never hears of them. It stops answering, and the requests climb the tree as
-  before, when it may not convert, when the layer is H.264 by the sharer's own plan or was
-  already converted above it, or when nothing worth it can be made of the picture.
+  live on until its request brings another. A request can even come before the share itself is
+  live, while its worker still waits for the relay's word or its key: the worker keeps it, and
+  sets the full layer up as the share goes live (`begin` in `encoder.worker.js`). A converter
+  answers requests for a plain codec itself (`absorbs`): the most it passes up for its viewers
+  is the layer as sent, so the sharer's worker never hears of them. It stops answering, and the
+  requests climb the tree as before, when it may not convert, when the layer is H.264 by the
+  sharer's own plan or was already converted above it, or when nothing worth it can be made of
+  the picture.
 - **Reports** (`treeBytes`, `readTree`). A source that offers `CONVERTS` is sent the wide
   report (`TREE_WIDE`, 16 bytes an entry: the narrow entry and six more): whose word the entry
   is (`SAID` the viewer's own, `TOLD` its source's for a viewer on an older page: what its
