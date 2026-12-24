@@ -229,6 +229,9 @@ export class RoomView {
 		this.people.open(room);
 		this.chat.open(room);
 		room.chat.onChange = () => this.render();
+		// The sharer's H.264 badge shows on the tile of their own screen and in their own row of
+		// the people panel.
+		room.badgeInSight = () => settings.get('selfView') || this.chatOnScreen();
 		this.root.hidden = false;
 		$('room-code').textContent = room.code;
 		$('tool-mic').disabled = !canShareMic();

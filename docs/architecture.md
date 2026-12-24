@@ -1125,10 +1125,11 @@ sends are what they are without it.
   `reconfigure`), and the same word sets it for a watch that joins a share already held to
   H.264 for someone else, so the share does not go back under it to a codec it cannot play. Falling behind never sets either: nothing a watch learns from falling
   behind lasts until a reload. The lobby tells a browser without AV1 (`#lobby-no-av1`, from
-  `engine.decodesStrong()`), and a join straight from a link, which skips the lobby's form, says
-  it in a toast in the room instead: the streams it watches come in H.264, at about twice the
+  `engine.decodesStrong()`) that the streams it watches come in H.264, at about twice the
   bitrate (measured at 720p30 on this code path, H.264 took 83% more than AV1 on moving pictures
-  and 141% more on text). Neither says the whole room turns to H.264, which is no longer
+  and 141% more on text). A join straight from a link skips the lobby's form, and the room says
+  nothing of it until a stream shows the viewer's badge, which says the same: no toast repeats a
+  badge (Sloan, 2026-12-24). The lobby does not say the whole room turns to H.264, which is no longer
   always so with [converters](#converters) (Sloan, 2026-12-20): every note about H.264, the
   sharer's included, speaks only of the people who need it. Its join says so too (`no_av1`), so the roster tells a sharer who it is;
   a browser without HEVC says `no_hevc` the same way, and is told nothing in the lobby (it
@@ -1254,15 +1255,16 @@ sends are what they are without it.
   H.264 for every viewer, and back to AV1 or HEVC by itself once the hold runs out. The plan
   says which strong codec it would have been in (`plan.instead`, 'av01' or 'hvc1'; the
   configuration's `video.instead` when it is HEVC), and the words that follow name that codec
-  (`Room.plainCodec`). The sharer is told
-  once a share (`plan.plain`), and for as long as it lasts is shown an amber "H.264" badge
+  (`Room.plainCodec`). For as long as it lasts (`plan.plain`) the sharer is shown an amber "H.264" badge
   (`ui/plain-badge.js`, from `Room.plainSent`) in the corner of their own tile, and as a
   compact chip in their own row of the people panel, whose note lists the present members whose entries carry `no_av1`
   (or `no_hevc` where the codec is HEVC: `Room.plainFor`), then those whose computers cannot keep up with it (`Room.behindFor`),
   each list under its own line (`ui/plain-help.js`), and says what it costs them ("They get your
   stream in H.264 instead, which requires about twice as much bandwidth."), or, when it names
   nobody (a viewer on an older page), says a member's computer cannot keep up with it; nobody
-  else is shown it. A watch whose own form, not a form its viewers asked for or named, makes its
+  else is shown it. A toast says it instead, once a share, only where neither badge has a place
+  on the sharer's screen as it starts (`Room.badgeInSight`): their own screen hidden, and the
+  people panel closed or, in full screen, out of sight. A watch whose own form, not a form its viewers asked for or named, makes its
   request one for H.264 (`holds` in `watch.js`, through `quality.holds`) sends its sharer a
   `behind` signal at once and every 4 seconds while it does (`Watcher.sayBehind`, from the
   watcher's tick), whatever the share's codec; the sharer's `Share` keeps when each viewer last
@@ -2765,7 +2767,8 @@ project, so not linked here). None of the game's UI came across.
   screen sending half as much in AV1 as in H.264 and switching both ways while shared, a page
   of text hinted as text and then as motion once it turns busy, a viewer that cannot decode
   AV1 (on the relay and direct) turning the share to H.264 for everyone while it watches large
-  and back to AV1 after, and back to AV1 while its page is hidden and to H.264 once it shows, a viewer that cannot keep up stepping to H.264, to half the frame rate
+  and back to AV1 after, the sharer told by her badges alone, and by one toast where neither is on
+  her screen, a join straight from a link told by the badge alone, and back to AV1 while its page is hidden and to H.264 once it shows, a viewer that cannot keep up stepping to H.264, to half the frame rate
   and to 720p (at a 720p60 choice) with a notice for each it should hear and its badge on the sharer's tile and its
   chip in her people row saying each with the same note (on the H.264 viewer only, never the
   sharer or another viewer), the sharer's own tile badge and people chip naming that viewer as

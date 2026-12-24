@@ -335,9 +335,9 @@ for (const path of ['relay', 'direct']) {
 			await join(cy.page, 'Cy');
 			await watches(cy.page, 'Ana');
 			assert.equal((await watching(ben.page, 'Ana')).path, path);
-			// Both large, both on the full layer in H.264, and the sharer told once why. Her
-			// badge shows on her own tile and as a chip in her own people row, and each note
-			// says what it means; nobody watching is shown one.
+			// Both large, both on the full layer in H.264, and the sharer told why. Her badge
+			// shows on her own tile and as a chip in her own people row, and each note says
+			// what it means; nobody watching is shown one.
 			await planned(ana.page, 'avc1', true, 30000);
 			await ana.page.waitForSelector('.tile-plain:not([hidden])');
 			await ana.page.waitForSelector('.person-plain:not([hidden])');
@@ -385,9 +385,30 @@ for (const path of ['relay', 'direct']) {
 				!document.querySelector('.plain-badge:not([hidden])'));
 			await showing(cy.page, 'av01', 30000);
 			assert.ok(await pictured(cy.page, 'Ana'));
-			assert.equal((await notes(ana.page)).filter((text) => text === PLAIN_NOTE).length, 1);
+			// Her badge was on screen all along, so no toast said the same.
+			assert.ok(!(await notes(ana.page)).includes(PLAIN_NOTE));
 		});
 }
+
+scene('a sharer with no badge of hers on screen is told of H.264 by a toast, once', async () => {
+	// Her own screen is hidden and the people panel is closed: neither badge has a place.
+	const {ana} = await sharing({viewerInit: noAv1, ready: async (page) => {
+		await noting(page);
+		await strongly(page, true);
+		await page.click('#tool-self');
+		await page.click('#room-people-toggle');
+		await page.waitForSelector('#people', {state: 'hidden'});
+	}});
+	await planned(ana.page, 'avc1', true, 30000);
+	await ana.page.waitForFunction((words) => window.__hywtNotes.includes(words), PLAIN_NOTE);
+	assert.ok(await ana.page.isHidden('.tile-plain'));
+	assert.ok(await ana.page.isHidden('.person-plain'));
+	// The panel opened again shows the chip, and the toast is not said twice.
+	await ana.page.click('#room-people-toggle');
+	await ana.page.waitForSelector('.person-plain:not([hidden])');
+	await sleep(1000);
+	assert.equal((await notes(ana.page)).filter((text) => text === PLAIN_NOTE).length, 1);
+});
 
 scene('a forwarded viewer that cannot decode AV1 gets H.264 only while its branch watches large',
 	async () => {
@@ -451,24 +472,32 @@ scene('a browser that cannot decode AV1 is told in the lobby what its watching l
 		assert.ok(await ana.page.isHidden('#lobby-no-av1'));
 	});
 
-scene('a join straight from a link says so in the room instead', async () => {
-	const ana = await visit();
+scene('a join straight from a link says nothing of AV1 until a stream shows its badge', async () => {
+	const ana = await visit({init: fakeScreen});
 	const code = await create(ana.page, 'Ana');
-	// Through the form the notice was on screen, so the room says nothing more.
+	await pickQuality(ana.page, '720p · 30 fps');
+	await strongly(ana.page, true);
 	const ben = await visit({init: noAv1});
-	await ben.page.waitForSelector('#lobby-no-av1:not([hidden])');
 	assert.equal(await join(ben.page, 'Ben', {code}), '');
-	assert.equal(await decodes(ben.page), false);
-	await sleep(300);
-	assert.ok(!(await toasts(ben.page)).includes(NO_AV1));
 	await ben.page.click('#room-leave');
 	await ben.page.waitForSelector('#lobby:not([hidden])');
-	// The same browser opening the link with its name remembered goes straight in, and is told.
-	const again = await visit({hash: code, init: noAv1,
+	// The same browser opening the link with its name remembered goes straight in, past the
+	// lobby's notice. The word on the microphone is the last a join says.
+	const again = await visit({hash: code, init: noAv1, viewport: {width: 1920, height: 1200},
 		storage: await ben.context.storageState()});
 	await again.page.waitForSelector('#room:not([hidden])');
-	await again.page.waitForFunction((words) => [...document.querySelectorAll('#toasts .toast')]
-		.some((node) => node.textContent === words), NO_AV1);
+	await again.page.waitForFunction(() => [...document.querySelectorAll('#toasts .toast')]
+		.some((node) => node.textContent === 'Your mic is currently muted.'));
+	assert.equal(await decodes(again.page), false);
+	assert.deepEqual((await toasts(again.page)).filter((text) => text.includes('AV1')), []);
+	// Ana shares in AV1: the badge says what it means for this browser, and no toast does.
+	await noting(again.page);
+	await ana.page.click('#tool-screen');
+	await watches(again.page, 'Ana');
+	await lowering(again.page, 'H.264');
+	assert.deepEqual(await loweredNote(again.page), ['This browser doesn\'t support AV1, so it '
+		+ `gets Ana's stream in H.264 instead, ${LOWERED_COST}`]);
+	assert.deepEqual((await notes(again.page)).filter((text) => text.includes('AV1')), []);
 });
 
 // The watch's form on a viewer's page, the pictures it skipped and how many it showed.
@@ -1153,8 +1182,8 @@ scene('a viewer that cannot play HEVC gets H.264 for everyone while it watches, 
 			viewport: {width: 1920, height: 1200}, init: `(${hevcPlays})();`});
 		await join(cy.page, 'Cy');
 		await watches(cy.page, 'Ana');
-		// Both large: the full layer in H.264 for both, and the sharer told once why, by a
-		// notice and by her badge, which names Ben and the codec his browser lacks.
+		// Both large: the full layer in H.264 for both, and the sharer told why by her badge,
+		// which names Ben and the codec his browser lacks.
 		await planned(ana.page, 'avc1', true, 30000);
 		assert.equal((await sent(ana.page)).instead, 'hvc1');
 		await ana.page.waitForSelector('.tile-plain:not([hidden])');
@@ -1189,9 +1218,7 @@ scene('a viewer that cannot play HEVC gets H.264 for everyone while it watches, 
 		await ana.page.waitForFunction(() => !document.querySelector('.plain-badge:not([hidden])'));
 		await showing(cy.page, 'hvc1', 30000);
 		assert.ok(await pictured(cy.page, 'Ana'));
-		assert.deepEqual((await notes(ana.page)).filter((text) => !/ joined\.$/.test(text)),
-			['Someone watching cannot play HEVC video, so they get your screen in H.264 for now, '
-				+ 'which requires about twice as much bandwidth.']);
+		assert.deepEqual((await notes(ana.page)).filter((text) => !/ joined\.$/.test(text)), []);
 	});
 
 // What a person can do so that their browser plays HEVC (web/js/browser.js's `codecFix`). A

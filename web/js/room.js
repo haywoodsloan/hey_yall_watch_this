@@ -101,8 +101,8 @@ export class Room {
 		this.strongAvailable = true;
 		this.strongHard = false;
 		this.strongTold = new WeakSet();
-		// The shares told a viewer cannot play their codec, and the forms each watch was told it
-		// fell to.
+		// The shares whose person has been told, by a toast or a badge, that a viewer cannot play
+		// their codec, and the forms each watch was told it fell to.
 		this.plainTold = new WeakSet();
 		this.formsTold = new WeakMap();
 		Promise.all([engine.strongSupported(), engine.strongHardware()]).then(([able, gpu]) => {
@@ -118,6 +118,9 @@ export class Room {
 		// Someone else joined ('join') or started sharing a screen ('screen'): a sound to play.
 		this.onChime = () => {};
 		this.onClosed = () => {};
+		// Whether the sharer's H.264 badge has a place on this person's screen now (the view's
+		// to say): it says all the toast would.
+		this.badgeInSight = () => false;
 		// The server gave this person a name other than the one they had (`name`), or did not
 		// take the one asked for (`reason`, of protocol.RENAME_ERRORS).
 		this.onNamed = () => {};
@@ -814,8 +817,11 @@ export class Room {
 		}
 		if (this.plainSent && !this.plainTold.has(screen)) {
 			this.plainTold.add(screen);
-			this.onNotice(`Someone watching cannot play ${this.plainCodec} video, so they get your `
-				+ 'screen in H.264 for now, which requires about twice as much bandwidth.');
+			// A toast only where no badge says it already (Sloan, 2026-12-24).
+			if (!this.badgeInSight()) {
+				this.onNotice(`Someone watching cannot play ${this.plainCodec} video, so they get `
+					+ 'your screen in H.264 for now, which requires about twice as much bandwidth.');
+			}
 		}
 		this.tellForms();
 	}
