@@ -496,6 +496,9 @@ const begin = () => {
 	live = true;
 	state = 'live';
 	resend();
+	// A direct viewer can ask for the full layer before the share is live (its request comes
+	// straight from its page, the relay's word and the key by other ways): it is set up now.
+	if (fullViewers > 0 && fullSetup && fullState === 'off') setupFull();
 	report();
 };
 // The room's keys for this share. The first seals at once; a newer one after SWITCH_MS,
