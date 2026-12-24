@@ -5,7 +5,7 @@
 // it, and two pages that may only use relayed routes. It needs bash and the coturn the
 // machine runs, which is not Ubuntu's package but coturn's own release, built by
 // `bash infra/azure-vm/host/setup.sh turn-build <folder>` (`turnServer` in helpers.cjs finds
-// it), and is skipped without them.
+// it), and fails without them.
 
 const assert = require('node:assert/strict');
 const {Buffer} = require('node:buffer');
@@ -25,7 +25,9 @@ const SETUP = TURN.setup;
 // coturn never relays to a loopback address, so the test needs one of the machine's own.
 const ownAddress = () => Object.values(os.networkInterfaces()).flat()
 	.find((each) => each && each.family === 'IPv4' && !each.internal)?.address || '';
-const missing = TURN.missing || (ownAddress() ? '' : 'this machine has no network address of its own');
+if (!TURN.skip && !ownAddress()) {
+	throw new Error('The TURN tests cannot run: this machine has no network address of its own');
+}
 
 const freeUdpPort = (address) => new Promise((resolve, reject) => {
 	const socket = dgram.createSocket('udp4');
@@ -81,7 +83,7 @@ const routes = (page) => page.evaluate(async () => {
 let folder, turn, server, browser;
 
 before(async () => {
-	if (missing) return;
+	if (TURN.skip) return;
 	const address = ownAddress();
 	const port = await freeUdpPort(address);
 	const secret = crypto.randomBytes(32).toString('hex');
@@ -121,7 +123,7 @@ after(async () => {
 });
 
 test('two people with no direct route share a screen and talk through the TURN server',
-	{skip: missing || false}, async () => {
+	{skip: TURN.skip}, async () => {
 		const ana = await person(browser, server.url, {init: relayOnly});
 		const ben = await person(browser, server.url, {init: relayOnly});
 		const code = await create(ana.page, 'Ana');
@@ -162,7 +164,7 @@ test('two people with no direct route share a screen and talk through the TURN s
 
 // coturn only warns about an option it does not know, and runs without it. The machine tries
 // a new coturn or configuration this way before it replaces the running one.
-test('the machine\'s coturn takes every line of its configuration', {skip: missing || false},
+test('the machine\'s coturn takes every line of its configuration', {skip: TURN.skip},
 	async () => {
 		const address = ownAddress();
 		const checked = spawnSync('bash', [SETUP, 'turn-check', TURN.program], {encoding: 'utf8', env: {
@@ -173,7 +175,7 @@ test('the machine\'s coturn takes every line of its configuration', {skip: missi
 		assert.equal(checked.status, 0, checked.stdout + checked.stderr);
 	});
 
-test('a pass that is not the room server\'s gets no relay', {skip: missing || false}, async () => {
+test('a pass that is not the room server\'s gets no relay', {skip: TURN.skip}, async () => {
 	const forged = (settings) => {
 		const Real = window.RTCPeerConnection;
 		window.RTCPeerConnection = function Forged(given) {

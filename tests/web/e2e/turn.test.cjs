@@ -1,6 +1,6 @@
 // Connections that run through a real TURN server (coturn): the page tells, and the sharer puts
-// nobody under a viewer reached only through it. Skipped without the coturn the virtual machine
-// runs (`turnServer` in helpers.cjs). Run with `npm run test:e2e`.
+// nobody under a viewer reached only through it. It needs the coturn the virtual machine runs and
+// fails without it (`turnServer` in helpers.cjs). Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
@@ -11,11 +11,10 @@ const {
 
 const PORT = 34780;
 const TURN = turnServer();
-const HAVE = !TURN.missing;
 let server, browser, turn;
 
 before(async () => {
-	if (!HAVE) return;
+	if (TURN.skip) return;
 	turn = spawn(TURN.program, ['-n', '--no-tls', '--lt-cred-mech',
 		'--listening-ip=127.0.0.1', `--listening-port=${PORT}`, '--relay-ip=127.0.0.1',
 		'--realm=hywt', '--user=hywt:hywt', '--allow-loopback-peers', '--log-file=stdout'],
@@ -30,7 +29,7 @@ after(async () => {
 });
 
 test('a watch over a connection through a TURN server is marked as relayed',
-	{skip: TURN.missing || false}, async () => {
+	{skip: TURN.skip}, async () => {
 		const ana = await person(browser, server.url);
 		const code = await create(ana.page, 'Ana');
 		const ben = await person(browser, `${server.url}#${code}`);
@@ -82,7 +81,7 @@ const costly = (page, id) => page.evaluate(async (member) => {
 }, id);
 
 test('a viewer reached only through the TURN server passes the stream to nobody',
-	{skip: !HAVE && 'turnserver is not installed'}, async () => {
+	{skip: TURN.skip}, async () => {
 		const ana = await person(browser, server.url);
 		const code = await create(ana.page, 'Ana');
 		const viewers = [];

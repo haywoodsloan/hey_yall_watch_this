@@ -1,6 +1,5 @@
 // How a direct stream starts for a viewer on a page from before the viewer spoke first on its
-// new channel. Its own file, and so its own server: room.test.cjs has no room creation to
-// spare. Run with `npm run test:e2e`.
+// new channel. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');

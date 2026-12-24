@@ -1,9 +1,7 @@
 // What one person set for another (a microphone's volume, a screen hidden and muted) holding for
 // that same person under another name and in the next room, driven through the page the way
 // people do it. A person who comes back is a page given the same browser storage (`storage`),
-// where their key pair and what they set for others live. Moved out of `chat.test.cjs` on Dec
-// 22, whose pages ran out the server's request allowance for one address (`requests` in
-// limits.py): this file has its own server. Run with `npm run test:e2e`.
+// where their key pair and what they set for others live. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');

@@ -17,9 +17,12 @@ const SETUP = path.join(ROOT, 'infra', 'azure-vm', 'host', 'setup.sh');
 
 // The TURN server the tests run: the coturn release the virtual machine builds and runs
 // (`COTURN_VERSION` in its setup script), named by HYWT_TURNSERVER or found as `turnserver`
-// on the PATH. `missing` says why a test is skipped: no bash, no coturn, or a coturn of
-// another release, whose options are not the machine's.
+// on the PATH. Without it (no bash, no coturn, or a coturn of another release, whose options
+// are not the machine's) this throws, so the file fails and says why: a run that left the TURN
+// tests out must not look like a whole one. HYWT_NO_TURN=1 leaves them out on purpose, with
+// `skip` as the reason they show.
 const turnServer = () => {
+	if (process.env.HYWT_NO_TURN) return {program: '', skip: 'HYWT_NO_TURN is set', setup: SETUP};
 	const program = process.env.HYWT_TURNSERVER || 'turnserver';
 	const said = (command, words) => {
 		const done = spawnSync(command, words, {encoding: 'utf8'});
@@ -28,20 +31,29 @@ const turnServer = () => {
 	const wanted = said('bash', [SETUP, 'turn-version']);
 	const found = said(program, ['--version']);
 	const how = 'build it with `bash infra/azure-vm/host/setup.sh turn-build <folder>` and set '
-		+ 'HYWT_TURNSERVER to <folder>/bin/turnserver';
+		+ 'HYWT_TURNSERVER to <folder>/bin/turnserver, or set HYWT_NO_TURN=1 to leave the TURN '
+		+ 'tests out';
 	const missing = !wanted ? 'bash is not installed'
 		: !found ? `coturn is not installed: ${how}`
 			: found !== wanted ? `coturn here is ${found} and the machine runs ${wanted}: ${how}` : '';
-	return {program, missing, setup: SETUP};
+	if (missing) throw new Error(`The TURN tests cannot run: ${missing}`);
+	return {program, skip: false, setup: SETUP};
 };
 
-// Starts the server; resolves with {url, stop}.
+// What the server refuses a page that went past a visitor's allowance (`limits.py`), as
+// `/healthz` counts it. No test here means to: a page refused a file or a room only looks broken.
+const REFUSED = ['requests', 'page_bytes', 'new_rooms', 'signaling', 'signal_sockets',
+	'media_sockets'];
+
+// Starts the server; resolves with {url, stop}. It is told it stands behind one proxy, as on the
+// virtual machine, so `person` can give each page an address of its own. `stop` throws if the
+// server refused a page anything in `REFUSED`, which would be why a test in the file failed.
 const startServer = (env = {}) => new Promise((resolve, reject) => {
 	const child = spawn(PYTHON, ['-m', 'hywt'], {
 		cwd: path.join(ROOT, 'server'),
 		// No STUN: the pages reach each other on this machine, and the tests stay offline.
 		env: {...process.env, HYWT_PORT: '0', HYWT_BIND_ADDRESS: '127.0.0.1', HYWT_STUN_URLS: '',
-			...env},
+			HYWT_PROXY_HOPS: '1', ...env},
 		stdio: ['ignore', 'pipe', 'inherit'],
 	});
 	let output = '';
@@ -54,13 +66,20 @@ const startServer = (env = {}) => new Promise((resolve, reject) => {
 		const match = /listening on port (\d+)/.exec(output);
 		if (!match) return;
 		clearTimeout(timer);
-		resolve({
-			url: `http://127.0.0.1:${match[1]}/`,
-			stop: () => new Promise((done) => {
-				child.once('exit', done);
+		const url = `http://127.0.0.1:${match[1]}/`;
+		resolve({url, stop: async () => {
+			const counts = await fetch(`${url}healthz`).then((answer) => answer.json(), () => ({}));
+			await new Promise((stopped) => {
+				child.once('exit', stopped);
 				child.kill();
-			}),
-		});
+			});
+			const refused = REFUSED.filter((kind) => counts[`refused_${kind}`])
+				.map((kind) => `${kind} ${counts[`refused_${kind}`]} times`);
+			if (refused.length) {
+				throw new Error(`A page went past its allowance (limits.py): refused ${
+					refused.join(', ')}`);
+			}
+		}});
 	});
 	child.once('error', reject);
 	child.once('exit', (code) => {
@@ -75,14 +94,23 @@ const launch = () => chromium.launch({args: [
 	'--autoplay-policy=no-user-gesture-required',
 ]});
 
-// One person's page. `options.init` runs before the site's scripts (to lower a limit, or take
-// WebRTC away); `options.storage` carries a browser's remembered settings to another visit;
-// `options.touch` gives the page a touch screen to tap.
+// How many people have had a page, which numbers their addresses.
+let people = 0;
+
+// One person's page. On the test server each person comes from an address of their own, as
+// friends in a room do on the site, and so has the allowances of one visitor (`limits.py`): with
+// one address for them all, a long file ran out of them and a late page loaded blank. The header
+// is the one the machine's proxy adds, and a deployed site (live.cjs) is never sent it.
+// `options.init` runs before the site's scripts (to lower a limit, or take WebRTC away);
+// `options.storage` carries a browser's remembered settings to another visit; `options.touch`
+// gives the page a touch screen to tap.
 const person = async (browser, url, options = {}) => {
 	const context = await browser.newContext({
 		viewport: options.viewport || {width: 1280, height: 800},
 		storageState: options.storage,
 		hasTouch: !!options.touch,
+		extraHTTPHeaders: new URL(url).hostname === '127.0.0.1'
+			? {'X-Forwarded-For': `10.0.${++people >> 8}.${people & 255}`} : {},
 	});
 	const page = await context.newPage();
 	const errors = [];

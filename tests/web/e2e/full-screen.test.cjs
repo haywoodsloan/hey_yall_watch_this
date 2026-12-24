@@ -1,8 +1,6 @@
 // Full screen, driven the way people use it: only the screens, the edges bringing the controls
 // and the people panel, the same view where the browser gives no full screen, and a browser that
-// cannot share a screen still watching and talking. Moved out of `room.test.cjs` on Dec 21: that
-// file's pages came to the edge of the server's request allowance for one address (`requests`
-// in limits.py), and this file has its own server. Run with `npm run test:e2e`.
+// cannot share a screen still watching and talking. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');

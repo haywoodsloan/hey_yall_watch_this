@@ -1,7 +1,6 @@
 // The microphone turned off: it stays open and sends nothing, the page says so when its person
 // talks into it anyway, the button is red while it is off, and a reload into the same room turns
-// one that was on back on. Its own file, and so its own server: room.test.cjs has no room
-// creation to spare. Run with `npm run test:e2e`.
+// one that was on back on. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');

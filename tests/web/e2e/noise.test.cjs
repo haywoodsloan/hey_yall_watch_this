@@ -1,8 +1,6 @@
 // Noise cancelling, driven the way people use it: the hiss taken out of a microphone and
 // switched while it talks, the browser's own standing in where RNNoise cannot load, the menu of
 // levels, Advanced downloaded once and kept, and Standard where Advanced cannot be downloaded.
-// Moved out of `room.test.cjs` on Dec 21: that file's pages came to the edge of the server's
-// request allowance for one address (`requests` in limits.py), and this file has its own server.
 // Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');

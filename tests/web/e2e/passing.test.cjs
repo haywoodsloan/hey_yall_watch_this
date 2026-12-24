@@ -1,10 +1,7 @@
 // Who a stream comes from as people come and go: a full sharer's viewer passing the stream on,
 // a viewer cut off from the sharer watching through another, everything two people share riding
 // one connection, someone leaving, the owner leaving, and a dropped connection taking its place
-// back. Moved out of `room.test.cjs` on Dec 22: a page loads about 80 files by then, and that
-// file's pages ran out the server's request allowance for one address (`requests` in
-// limits.py), which left a later page blank. This file has its own server. Run with
-// `npm run test:e2e`.
+// back. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');

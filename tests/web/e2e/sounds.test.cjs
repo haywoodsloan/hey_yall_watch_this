@@ -2,8 +2,7 @@
 // (chimes.js): heard by the others, never for this person's own join or screen, not for a
 // microphone, and not again for a return, which a page reloaded back into its room always is
 // (seat-memory.js), its old place gone at once; and none of it for someone who turned the sounds
-// off in Settings. Its own file, and so its own server: room.test.cjs has no room creation to
-// spare. Run with `npm run test:e2e`.
+// off in Settings. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');

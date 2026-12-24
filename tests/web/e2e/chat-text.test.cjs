@@ -2,7 +2,7 @@
 // use it: the box with Enter, Shift+Enter, a paste and its count; markdown and links drawn as the
 // allowed elements only; and how a message that arrives is told (the People button's count,
 // toasts, a hidden tab's title, "New messages", full screen). The chat between people and the
-// same person across visits are chat.test.cjs, which says why this file has a server of its own.
+// same person across visits are chat.test.cjs.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
@@ -689,7 +689,6 @@ scene('a preview of a formatted message shows its words without the markers', as
 	await toasted(page, 'Ana: ok starting the movie with subtitles');
 });
 
-// Last: it spends this address's chat allowance, which every page here shares.
 scene('a message sent too fast comes back into the box, with the reason under it', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');

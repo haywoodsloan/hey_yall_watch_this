@@ -5,10 +5,7 @@
 // else is a page without it.
 //
 // What is written and how it shows is chat-text.test.cjs, and what someone set for a person
-// holding when they return is chat-choices.test.cjs. Each file has a server of its own: every
-// page here comes from one address, whose allowance of requests (`limits.py`: 2,000 saved up, 25
-// a second back) a page in these scenes spends about 80 of, and the files' pages together ran it
-// out, leaving a later page blank. A new scene goes where there is room for its pages.
+// holding when they return is chat-choices.test.cjs.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');

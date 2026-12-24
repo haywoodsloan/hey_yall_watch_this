@@ -52,12 +52,6 @@ const micFilled = async (page, who, low, high) => {
 	}
 	return assert.fail(`${who || 'the toolbar'}'s microphone is ${fill} full, not ${low} to ${high}`);
 };
-// These scenes make about 30 rooms, near all the server lets one visitor make in the time they
-// take (`new_rooms` in limits.py: 30, then one every 20 seconds), and loaded pages past its
-// `requests` once the page grew two files (Dec 21: the noise cancelling and full screen scenes
-// moved to `noise.test.cjs` and `full-screen.test.cjs` for it) and again on Dec 22 (who a stream
-// comes from moved to `passing.test.cjs`): a scene past either is refused its room or its page.
-// A new scene goes in another file, which has its own server.
 const scene = (name, run) => test(name, async () => {
 	try {
 		await run();
@@ -154,8 +148,8 @@ scene('in a room the screen is kept on and the sound device in use, until the pe
 		});
 		await ana.page.waitForFunction(() => window.__hywtTest.room() === null);
 		assert.equal(await clock(ana.page), 'suspended');
-		// The click that joins a room starts it again. It is the room just left, which stays
-		// open for a while: one more new room would not fit this file's allowance of them.
+		// The click that joins a room starts it again, here the room just left, which stays
+		// open for a while.
 		assert.equal(await join(ana.page, 'Ana', {code}), '');
 		await ana.page.waitForFunction(() => window.__locks.held() === 1);
 		assert.deepEqual(await kept(ana.page),
