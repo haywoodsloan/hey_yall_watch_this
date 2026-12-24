@@ -2557,6 +2557,18 @@ project, so not linked here). None of the game's UI came across.
   has room, and a costly forwarder's viewers staying; with unit tests of `swaps` and `route`.
   `turned.test.mjs` tests which reports the sharer keeps without `TAKES` (`heard`) and the
   `TURNED` bit a watch sends.
+  A room played second by second hardly ever comes to the rarer rules (two places alike but for
+  one thing, a viewer on its way to someone, an upload that just holds one copy more), so each
+  of those has a test of its own, in a room written down for one tick of the planner
+  (`planned.mjs`: a tree of viewers with what each would report): the planned moves one by one
+  (`move-rules.test.mjs`), the order they come in and what the page remembers of whom and for
+  how long (`balance-rules.test.mjs`, which also holds the times and limits to the numbers given
+  here), who is named to a joiner (`join-rules.test.mjs`) and what a viewer that asks is told
+  (`ask-rules.test.mjs`), converters (`cover-rules.test.mjs`), several screens
+  (`screens-rules.test.mjs`), and what counts as a short upload, with how the upload check reads
+  its answers (`upload-rules.test.mjs`). A ranking is tried with the viewers listed both ways
+  round, so one that keeps whichever comes first fails, and a limit at the last moment before it
+  holds and the first after. A rule changed on purpose changes its row there.
   `moves.test.mjs` lays rooms out by hand (`layout`) for the calm moves: a lift made only where
   the deepest level can empty, its places dealt so every deepest viewer has one, and a viewer
   not put back where a planned move took it from by a peak move, a lift, or a late cover

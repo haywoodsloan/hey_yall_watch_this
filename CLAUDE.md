@@ -117,7 +117,9 @@ run; a red one is yours to fix.
   2026-12-23: fewer unneeded moves). A direct viewer that waits so (`room.waiting`) is no surplus
   for `SPARE_MS`. The module and `direct.js` import each other, so it reads their exports only
   inside functions. Play any change through `tests/web/unit/room-sim.mjs`
-  (`seats.test.mjs`) before a browser.
+  (`seats.test.mjs`) before a browser. A new planning rule or tie-break, here or for
+  joiners, converters, or several screens, also gets a row in the matching `*-rules.test.mjs`
+  (written with `planned.mjs`): the simulator's rooms hardly ever reach one.
 - **Several screens.** The pages sharing screens hold one plan between them (`screens.js`), with no
   leader: each says once a second what it has everyone send and whom its next move touches, and
   decides for its own screen alone. With one screen, or an older page on the other, every choice

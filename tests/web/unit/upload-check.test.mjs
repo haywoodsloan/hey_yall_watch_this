@@ -82,8 +82,8 @@ const direct = await import('../../../web/js/engine/direct.js');
 const peers = await import('../../../web/js/engine/peers.js');
 const {links} = await import('../../../web/js/engine/state.js');
 const {
-	LABEL, MOST_BYTES, SIZE, TELL, TRIES, UPLINK_MS, WAIT_MS, answerCheck, checkDue, checkTick, checkUplink,
-	checking, resetChecks, uplinkOf,
+	ALL_TRIES, FRESH_MS, LABEL, MOST_BYTES, OPTIONS, SIZE, TELL, TRIES, UPLINK_MS, WAIT_MS, answerCheck,
+	checkDue, checkTick, checkUplink, checking, resetChecks, uplinkOf,
 } = check;
 const {AGAIN, CALM_MS, CALM_TIMES, forget, page} = capacity;
 const MBIT = 1000000;
@@ -160,6 +160,15 @@ test('a long round trip does not keep a quick uplink from being found quick', ()
 	assert.ok(Math.abs(found / (6 * MBIT) - 1) < 0.1, `${found}`);
 	// So long that the pace is still on its way up when the time is out: nothing is known.
 	assert.equal(over({trip: 400}).found, null);
+});
+
+test('a check whose time is out waits for what is still on the way', () => {
+	// A round trip and ROOM_MS more: over long ones that is what the answer is read from.
+	for (const [rate, trip] of [[9, 120], [6, 160]]) {
+		const {found} = over({rate: rate * MBIT, trip});
+		assert.ok(Math.abs(found / (rate * MBIT) - 1) < 0.1, `${rate} over ${trip} ms: ${found}`);
+	}
+	for (const trip of [120, 160, 200]) assert.equal(over({rate: 20 * MBIT, trip}).found, Infinity, `${trip}`);
 });
 
 test('a message lost on the way, with no queue, says nothing of the uplink', () => {
@@ -318,4 +327,73 @@ test('a page that sends pictures and has no measure is not checked, but for a sh
 	capacity.checked(3 * MBIT);
 	clock += CALM_MS;
 	assert.equal(checkDue(false), true, 'a measure is looked at again beside them');
+});
+
+// A share whose pictures one viewer takes, beside a measure of 3 Mbit/s that has stood long enough.
+const beside = (rate) => {
+	links.set(1, {id: 1, role: 'share', peers: new Map([[4, {id: 4, open: true}]])});
+	capacity.checked(3 * MBIT);
+	pass(CALM_MS);
+	opened = [];
+	room({2: {rate}});
+	run([2]);
+};
+
+test('beside pictures, a check that finds no more than the measure is the end of it', () => {
+	beside(3 * MBIT);
+	assert.equal(opened.length, 1, 'not asked a second time');
+	assert.equal(page.upload, 3 * MBIT);
+	assert.equal(page.calm, CALM_MS * CALM_TIMES, 'and the next look waits longer');
+});
+
+test('beside pictures, one that finds more is made twice, and raises the measure', () => {
+	beside(6 * MBIT);
+	assert.equal(opened.length, 2);
+	assert.ok(Math.abs(page.upload / (6 * MBIT) - 1) < 0.15, `${page.upload}`);
+});
+
+test('a look again that nobody answers leaves the measure, and waits longer too', () => {
+	capacity.checked(3 * MBIT);
+	pass(CALM_MS);
+	room({2: {answers: 'old'}});
+	run([2]);
+	assert.equal(page.upload, 3 * MBIT);
+	assert.equal(page.calm, CALM_MS * CALM_TIMES);
+});
+
+test('all members together are asked no more than ALL_TRIES times for nothing', () => {
+	capacity.checked(3 * MBIT);
+	room(Object.fromEntries([2, 3, 4, 5, 6].map((id) => [id, {answers: 'old'}])));
+	for (const ids of [[2, 3], [2, 3], [4]]) assert.equal(run(ids), true);
+	assert.equal(run([5]), true);
+	assert.equal(opened.length, ALL_TRIES);
+	assert.equal(page.checks, true);
+	assert.equal(run([6]), false, 'though this one never was');
+	assert.equal(page.checks, false, 'the page raises its measure by trying from here on');
+	assert.equal(opened.length, ALL_TRIES);
+});
+
+test('a check that finds something starts the count of tries anew', () => {
+	room({2: {answers: 'old'}, 3: {rate: 3 * MBIT}});
+	run([2, 3]);
+	for (let i = 0; i < TRIES; i++) assert.equal(run([2]), true);
+	assert.equal(run([2]), false);
+});
+
+test('a share started within FRESH_MS of what a check found does not check again', () => {
+	room({2: {rate: 3 * MBIT}});
+	run([2]);
+	assert.equal(checkDue(true, page.limitedAt + FRESH_MS - 1), false);
+	assert.equal(checkDue(true, page.limitedAt + FRESH_MS), true);
+});
+
+test('a measure read off pictures does not keep a page that never checked from checking', () => {
+	Object.assign(page, {upload: 3 * MBIT, limitedAt: clock});
+	assert.equal(page.checks, false);
+	assert.equal(checkDue(false), true);
+});
+
+test('messages of a check are never put in order or sent again', () => {
+	// A resend would hold the ones after it back, and be read as a slow uplink.
+	assert.deepEqual(OPTIONS, {ordered: false, maxRetransmits: 0});
 });
