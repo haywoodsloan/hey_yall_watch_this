@@ -139,15 +139,25 @@ scene('a viewer whose lane gives some up asks for a keyframe and plays on, witho
 		await join(ben.page, 'Ben');
 		await watches(ben.page, 'Ana', 'screen', 'direct');
 		await carries(ben.page, 'Ana');
-		// One in fifty of what comes on Ben's lane is lost on the way.
-		await ben.page.evaluate(() => { window.__hywtMediaPicsDrop = 0.02; });
+		// One in fifty of what comes on Ben's lane is lost on the way: every fiftieth message, not
+		// one picked at random, which now and then lost none in the six seconds, or six. The lane
+		// reads this once for a message it keeps and twice for one it drops.
+		await ben.page.evaluate(() => {
+			let read = 0;
+			Object.defineProperty(window, '__hywtMediaPicsDrop', {configurable: true,
+				get: () => (++read % 50 < 2 ? 1 : 0)});
+		});
 		const then = await lane(ben.page, 'Ana');
 		const pictures = await shown(ben.page, 'Ana', 6000);
-		await ben.page.evaluate(() => { window.__hywtMediaPicsDrop = 0; });
+		await ben.page.evaluate(() => { delete window.__hywtMediaPicsDrop; });
 		const now = await lane(ben.page, 'Ana');
 		assert.ok(now.lost > then.lost, `some given up (${JSON.stringify(now)})`);
 		assert.ok(now.keysAsked > then.keysAsked, 'and keyframes asked for');
-		assert.ok(pictures > 6 * 8, `the picture plays on (${pictures} in 6 s)`);
+		assert.ok(pictures > 6 * 12, `the picture plays on (${pictures} in 6 s)`);
 		assert.equal((await watching(ben.page, 'Ana')).path, 'direct');
-		assert.ok(await shown(ben.page, 'Ana', 2000) > 30, 'and is whole again after');
+		// The last one lost may only just have been: its gap is given up after half a second
+		// (HOLE_MS), and the keyframe asked for then may wait a second for its turn (KEY_GAP_MS).
+		await sleep(2000);
+		const after = await shown(ben.page, 'Ana', 2000);
+		assert.ok(after > 30, `and is whole again after (${after} in 2 s)`);
 	});
