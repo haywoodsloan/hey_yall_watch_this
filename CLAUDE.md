@@ -88,7 +88,8 @@ run; a red one is yours to fix.
   viewer for a converter still in the room (`spared`, `link.here`); a covered viewer on the
   relay holds its own request for the same time (`link.spared`). A viewer that waits so is
   never put under one with only the share's codec to pass on: the second to lose a converter
-  goes under the first (`waitJoin`) or waits on the relay (`waits` in `route`), or the room
+  goes under the first (`waitJoin`, held a moment until that one has reported: `pairing`) or
+  waits on the relay (`waits` in `route`), or the room
   turns. Never lengthen that wait without Sloan: it is the bound on a viewer's time at the
   small picture (2026-12-20). A planned move goes through `veto`. What a GPU has to do besides a
   conversion (its person's own screen, other conversions) is counted in pixels a second by
@@ -120,6 +121,13 @@ run; a red one is yours to fix.
   (`seats.test.mjs`) before a browser. A new planning rule or tie-break, here or for
   joiners, converters, or several screens, also gets a row in the matching `*-rules.test.mjs`
   (written with `planned.mjs`): the simulator's rooms hardly ever reach one.
+- **Simulator.** The balancing's numbers come from `room-sim.mjs` and `screens-sim.mjs`, whose
+  viewers are held to real pages by `simulator.test.cjs`: change how a page asks, waits, reports,
+  or comes back, and the simulator changes with it. Viewers that lose a source together ask within
+  milliseconds, all on the same reports: never settle the simulated room between two of them (it
+  hid a converter coming back to no free seat, Dec 24). To hold a whole random room against real
+  pages, use the kit in the project's files (`balancing/sim-vs-real/`) on a quiet machine: late
+  pages make moves of their own.
 - **Several screens.** The pages sharing screens hold one plan between them (`screens.js`), with no
   leader: each says once a second what it has everyone send and whom its next move touches, and
   decides for its own screen alone. With one screen, or an older page on the other, every choice

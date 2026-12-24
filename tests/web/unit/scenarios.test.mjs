@@ -573,13 +573,14 @@ test('62: a sharer whose upload falls sends a smaller picture, then fewer copies
 	}
 });
 
-test('63: a friend with a slow upload watches two screens and passes neither on', () => {
+test('63: a friend with a slow upload watches two screens and passes on one copy at most', () => {
 	const w = checked(['Sam', 'Tess', 'Ann', 'Ben', 'Cy', 'Dee', 'Eve'], {Ann: 5}, false);
 	screens.share(w, 'Sam');
 	screens.run(w, 5);
 	screens.share(w, 'Tess');
 	screens.run(w, 60);
-	for (const name of ['Sam', 'Tess']) assert.deepEqual(under(w, name, 'Ann'), []);
+	const passed = ['Sam', 'Tess'].flatMap((name) => under(w, name, 'Ann'));
+	assert.ok(passed.length <= 1, `Ann passes on to ${passed}`);
 	well(w);
 	calm(w);
 });

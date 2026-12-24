@@ -15,6 +15,7 @@ const {AutoQuality} = await import('../../../web/js/auto-quality.js');
 const {ladder} = await import('../../../web/js/engine/ladder.js');
 const screens = await import('../../../web/js/engine/screens.js');
 const {FAST} = await import('../../../web/js/engine/upload-check.js');
+const {HOLD_MS, REFUSED_MS, Return} = await import('../../../web/js/return.js');
 export {sim};
 const M = 1e6;
 // What a converter sends a viewer: 1080p60 in H.264, with sound.
@@ -94,24 +95,19 @@ export const enter = (w, room, name) => {
 		outbox: [], directBytes: 0, bytes: 0, layer: 1, upstream: 1};
 	person.page.links.set(link.id, link);
 	person.watches.set(room, link);
+	room.who.set(person.id, person);
 	const viewer = as(room.owner, () => {
 		const made = S.join(room, name, {id: person.id, plain: !!person.plain, takes: person.takes,
 			caps: person.gpu || null, leaf: !!person.leaf, wants: wants(w, person)});
 		say(room);
 		return made;
 	});
-	Object.assign(viewer, {source: undefined, moves: 0, late: 0, relay: 0, hops: 0, dwell: 10000,
-		relayAt: 0});
-	room.who.set(viewer.id, person);
+	Object.assign(viewer, {source: undefined, moves: 0, late: 0, relay: 0, hops: 0,
+		ret: new Return(null, {})});
 	link.inBits = direct.layerBits(room.share)[viewer.wants ? 1 : 0];
-	check(w, person);
+	// Its page checks its upload from now on (`second`), before it passes anything on.
+	person.beside ??= as(person, () => cap.carrying());
 	says(w, person, room, viewer);
-	// Its source counts it at once, so one that has no room for another turns the next away.
-	const source = room.viewers.get(viewer.parent);
-	if (source) {
-		serve(w);
-		says(w, room.who.get(source.id), room, source);
-	}
 	return viewer;
 };
 // `owner` starts sharing, and everyone else in `order` asks for it, in that order.
@@ -119,7 +115,12 @@ export const share = (w, owner, order = [...w.people.keys()], options = {}) => {
 	const person = w.people.get(owner);
 	check(w, person, true);
 	const room = as(person, () => S.makeRoom({...w.options, ...options, beside: true}));
-	Object.assign(room, {owner: person, who: new Map(), done: 0, choice: room.rung,
+	const took = (source) => {
+		serve(w);
+		says(w, room.who.get(source.id), room, source);
+		say(room);
+	};
+	Object.assign(room, {owner: person, who: new Map(), took, done: 0, choice: room.rung,
 		auto: new AutoQuality(), sent: {fullFrames: 0, quality: {lost: 0}}});
 	room.share.me = person.id;
 	room.share.here = new Set([...w.people.values()].filter((one) => one !== person)
@@ -245,10 +246,10 @@ const flow = (w) => {
 			// A page has no slot for a third conversion: the last to ask for one is turned down
 			// (convert.js's `offers`), and the first two go on.
 			const others = [...person.watches.values()].filter((one) => one !== link && one.conv);
-			if (viewer.makes && !link.conv && others.length >= convert.MAX_CONVERTS) {
-				viewer.makes = viewer.caps = null;
+			if (viewer.encodes && !link.conv && others.length >= convert.MAX_CONVERTS) {
+				viewer.makes = viewer.encodes = viewer.caps = null;
 			}
-			link.conv = viewer.makes ? {...ladder().rungs[viewer.makes.rung], state: 'ready',
+			link.conv = viewer.encodes ? {...ladder().rungs[viewer.encodes.rung], state: 'ready',
 				bitrate: CONV_BITS - direct.SOUND_BITS, at: sim.clock} : null;
 			sends.push({person, link, bits: sum(each), to: kids(room, viewer.id)});
 		}
@@ -295,7 +296,7 @@ const sentBy = ({share, sent}, lost) => Object.assign(sent, {quality: {lost: sen
 const check = (w, person, sharing = false) => {
 	if (!w.options.checks) return;
 	as(person, () => {
-		const beside = cap.carrying();
+		const beside = person.checked ? cap.carrying() : person.beside ?? cap.carrying();
 		if (person.checked ? !(cap.page.checks && cap.calmed(sim.clock)) : beside && !sharing) return;
 		const found = person.up * M * (beside ? 0.8 : 1);
 		person.checked = true;
@@ -330,8 +331,43 @@ const measure = (w) => {
 		for (const viewer of room.viewers.values()) says(w, room.who.get(viewer.id), room, viewer);
 	}
 };
+// When a viewer on the relay tries the direct route again, as its page decides it: return.js's
+// own waits, run on the simulated clock. `ret.asked` is when its probe asked, while the sharer
+// holds it. A probe that is placed becomes the watch; one that nobody took, or that the sharer
+// held for HOLD_MS, waits longer.
+const comeBack = (room, viewer) => {
+	const {ret} = viewer, relayed = room.relayed.has(viewer.id);
+	if (ret.asked) {
+		if (viewer.parent >= 0) {
+			ret.asked = 0;
+			return ret.returned(sim.clock);
+		}
+		if (!relayed && sim.clock - ret.asked < HOLD_MS) return;
+		ret.asked = 0;
+		ret.failed(sim.clock);
+		if (relayed && viewer.refused) ret.at = Math.max(ret.at, sim.clock + REFUSED_MS);
+		room.waiting.delete(viewer.id);
+		room.back.delete(viewer.id);
+		room.relayed.add(viewer.id);
+		return;
+	}
+	if (!relayed) {
+		ret.on = false;
+		return;
+	}
+	if (!ret.on) {
+		ret.on = true;
+		return ret.fellBack(sim.clock);
+	}
+	if (!ret.due(sim.clock)) return;
+	ret.asked = sim.clock;
+	as(room.owner, () => {
+		S.returns(room, viewer);
+		say(room);
+	});
+};
 // Counts what each viewer went through: its changes of source (`moves`), and its seconds behind
-// (`late`) and on the relay or nowhere (`relay`). One on the relay tries again, as return.js does.
+// (`late`) and on the relay or nowhere (`relay`). One on the relay tries again (`comeBack`).
 const tally = (w) => {
 	for (const room of w.shares) {
 		for (const viewer of room.viewers.values()) {
@@ -342,27 +378,13 @@ const tally = (w) => {
 			if (Math.max(viewer.weakUntil || 0, viewer.behindUntil || 0) > sim.clock) viewer.late++;
 			viewer.hops += S.level(room, viewer);
 			if (away) viewer.relay++;
-			if (!room.relayed.has(viewer.id)) {
-				viewer.relayAt = 0;
-				continue;
-			}
-			if (!viewer.relayAt) Object.assign(viewer, {relayAt: sim.clock, dwell: 10000});
-			else if (sim.clock - viewer.relayAt >= viewer.dwell) {
-				as(room.owner, () => {
-					S.returns(room, viewer);
-					say(room);
-				});
-				if (viewer.parent < 0) room.relayed.add(viewer.id);
-				viewer.relayAt = sim.clock;
-				viewer.dwell = Math.min(viewer.dwell * 2, 60000);
-			}
+			comeBack(room, viewer);
 		}
 	}
 };
 // One second of everyone's.
 export const second = (w) => {
 	sim.clock += 1000;
-	for (const person of w.people.values()) if (person.watches.size || person.checked) check(w, person);
 	S.simulated(S.due);
 	for (const room of w.shares) {
 		const name = (id) => (id > 0 ? room.who.get(id).name : room.owner.name);
@@ -376,6 +398,9 @@ export const second = (w) => {
 		}
 		room.done = room.moves.length;
 	}
+	// A new viewer's check takes most of its first second: until then its reports offer to take
+	// viewers with no measure, and the sharers' pages plan by that.
+	for (const person of w.people.values()) if (person.watches.size || person.checked) check(w, person);
 	deliver(w);
 	serve(w);
 	flow(w);

@@ -310,8 +310,20 @@ test('each screen alone: both answer one short upload, and move the same viewer 
 	assert.equal(clashes(w), 1);
 });
 
-test('one plan: nobody is given more than one upload carries, so nobody has to move', () => {
+test('one plan: the same short upload is answered by one page, with one move', () => {
 	const w = two({Ann: 12});
+	run(w, 60);
+	assert.deepEqual(w.moved.map(({by, who, from, to}) => [by, who, from, to]),
+		[['Sam', 'Dee', 'Ann', 'Ben']], told(w));
+	assert.equal(clashes(w), 0);
+});
+
+test('one plan: nobody is given more than an upload carries once its page has checked it', () => {
+	// The second screen starts once every page has checked its upload (upload-check.js).
+	const w = world(people({Ann: 12}), {checks: true});
+	share(w, 'Sam');
+	run(w, 3);
+	share(w, 'Tess');
 	run(w, 60);
 	assert.deepEqual(cost(w).moves, 0, told(w));
 	assert.equal(cost(w).short, 0, told(w));
@@ -356,14 +368,17 @@ test('a sharer that stops, joins or leaves mid-way leaves the other screens serv
 });
 
 test('a move that comes up only now and then is made by a page that must say it first', () => {
-	// Gus's GPU converts both screens for Pat until Tess's page hears of Hal's, which is idle:
-	// a late cover move, which cover.js offers once every few seconds and not every tick.
+	// Gus's GPU converts both screens for Pat, and then Hal joins with an idle one: a late cover
+	// move, which cover.js offers once every few seconds and not every tick.
 	const w = world([{name: 'Sam'}, {name: 'Tess'}, {name: 'Ann'}, {name: 'Gus', gpu: GPU},
-		{name: 'Ben'}, {name: 'Pat', plain: true}, {name: 'Cy'}, {name: 'Hal', gpu: GPU},
+		{name: 'Ben'}, {name: 'Pat', plain: true}, {name: 'Cy'},
 	].map((one) => ({up: 20, big: true, ...one})));
 	share(w, 'Sam');
 	run(w, 2);
 	share(w, 'Tess');
+	run(w, 8);
+	assert.ok(viewerOf(w, 'Sam', 'Gus').makes && viewerOf(w, 'Tess', 'Gus').makes, told(w));
+	joins(w, {name: 'Hal', gpu: GPU, up: 20, big: true});
 	run(w, 15);
 	assert.deepEqual(w.moved.map(({by, who, from, to}) => [by, who, from, to]),
 		[['Tess', 'Pat', 'Gus', 'Hal']], told(w));

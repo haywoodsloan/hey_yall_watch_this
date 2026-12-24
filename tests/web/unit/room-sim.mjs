@@ -139,10 +139,10 @@ const relayAsks = (room) => [...room.viewers.values()].filter((viewer) => room.r
 	&& wanting(viewer) && !(viewer.takes & room.codec) && !held(viewer)).length;
 // Whether a viewer offers to convert (convert.js's `offers`): it takes the share's codec at its
 // best form and is no leaf, and while the stream reaches it late by its own measure (`lateOwn`,
-// with `weakUntil`), only as `offers` answers for one that converts (`makes`) or not.
+// with `weakUntil`), only as `offers` answers for one that converts (`encodes`) or not.
 const offers = (room, viewer) => !!viewer.caps && !viewer.leaf && !viewer.stepped
 	&& !probing(viewer) && !!(viewer.takes & room.codec)
-	&& (!late(viewer) || !viewer.lateOwn || LATE_OFFERS[viewer.makes ? 1 : 0]);
+	&& (!late(viewer) || !viewer.lateOwn || LATE_OFFERS[viewer.encodes ? 1 : 0]);
 // What a converter makes for the viewers under it that need it (convert.js's `targetFor`).
 const target = (room, viewer) => {
 	const asking = kids(room, viewer.id).filter((kid) => wantsPlain(kid)
@@ -190,13 +190,17 @@ const feed = (room) => {
 	const {share} = room;
 	const visit = (viewer, got) => {
 		viewer.got = got;
+		if (got.layer !== 'sent') viewer.encodes = null;
 		if (got.layer === 'conv') viewer.coveredAt = sim.clock;
 		const to = got.layer === 'sent' && absorbs(room, viewer) ? target(room, viewer) : null;
 		const needs = (kid) => wantsPlain(kid) && !(kid.says & room.codec);
 		const below = kids(room, viewer.id);
-		// It converts only while a viewer under it needs it (convert.js's `link.conv`, which its
-		// report's BUSY says; the ten seconds a real one holds on after the last is left out).
+		// What it converts for a viewer under it that needs it (`makes`), and what its GPU encodes
+		// (`encodes`: convert.js's `link.conv`, which its report's BUSY says), which goes on for
+		// HOLD_MS after the last such viewer while it could still make something of the stream.
 		viewer.makes = to && below.some(needs) ? to : null;
+		if (viewer.makes) Object.assign(viewer, {encodes: viewer.makes, neededAt: sim.clock});
+		else if (!to || sim.clock - viewer.neededAt >= convert.HOLD_MS) viewer.encodes = null;
 		for (const kid of below) {
 			visit(kid, to && needs(kid) ? {layer: 'conv', codec: to.codec, by: viewer.id} : got);
 		}
@@ -223,10 +227,11 @@ const closed = (viewer) => viewer.leaf || viewer.noRoom || late(viewer) || probi
 const entries = (room, viewer, parent) => {
 	const below = kids(room, viewer.id);
 	const flags = (below.length < FAN_OUT && !closed(viewer) ? TAKES : 0)
-		| (viewer.wants ? OWN_FULL : 0) | MOVABLE | DIRECT_MOVE | (late(viewer) ? WEAK : 0);
+		| (viewer.wants ? OWN_FULL : 0) | MOVABLE | (parent ? 0 : DIRECT_MOVE)
+		| (late(viewer) ? WEAK : 0);
 	const caps = offers(room, viewer) ? viewer.caps : null, enc = caps ? caps.enc : {};
 	const more = viewer.old ? (wantsPlain(viewer) && parent ? TOLD : 0)
-		: SAID | (viewer.makes ? BUSY : 0) | (viewer.stepped ? STEPPED : 0)
+		: SAID | (viewer.encodes ? BUSY : 0) | (viewer.stepped ? STEPPED : 0)
 			| (viewer.elsewhere ? ELSE : 0) | (viewer.viaTurn ? TURNED : 0)
 			| (flags & TAKES && viewer.guess ? GUESS : 0);
 	const own = [viewer.id, parent, below.length, flags, more,
@@ -245,6 +250,10 @@ const admit = (room, viewer) => {
 const leave = (room, viewer) => {
 	if (!viewer.parent) direct.dropPeer(room.share, viewer.id);
 };
+// The viewers of `viewer` lose it as their source, and ask the sharer again within a second.
+const orphan = (room, viewer) => {
+	for (const kid of kids(room, viewer.id)) kid.parent = -1;
+};
 // Asks the sharer where `viewer` goes, as direct.js's `asked` does, and puts it there: `back`,
 // coming back from the relay (return.js). One the sharer sent to the relay lately is sent there
 // again (`refusing`); one coming back that is not taken stays on the relay, or waits.
@@ -256,17 +265,24 @@ export const ask = (room, viewer, waited = 0, avoid = -1, back = false) => {
 	viewer.parent = -1;
 	room.waiting.delete(viewer.id);
 	const toRelay = () => {
+		orphan(room, viewer);
 		room.relayed.add(viewer.id);
 		room.back.delete(viewer.id);
 	};
-	if (direct.refusing(share, viewer.id)) return toRelay();
+	// Whether the sharer itself turned it away, and not a forwarder it named (return.js).
+	viewer.refused = false;
+	const refuse = () => {
+		viewer.refused = true;
+		toRelay();
+	};
+	if (direct.refusing(share, viewer.id)) return refuse();
 	const way = direct.expected(share, viewer.id) ? 'direct'
 		: route(share, viewer.id, waited, back, false);
 	if (way === 'wait') {
 		if (back) room.back.add(viewer.id);
 		return room.waiting.set(viewer.id, waited);
 	}
-	if (way === 'relay') return toRelay();
+	if (way === 'relay') return refuse();
 	room.back.delete(viewer.id);
 	if (way === 'direct') return admit(room, viewer);
 	// A page never watches through one that watches through it (direct.js's `reattach`).
@@ -277,6 +293,9 @@ export const ask = (room, viewer, waited = 0, avoid = -1, back = false) => {
 			&& kids(room, id).length < FAN_OUT) {
 			viewer.parent = id;
 			room.relayed.delete(viewer.id);
+			// Its source counts it at once, so one that has no room for another turns the next away
+			// (screens-sim.mjs knows what each upload holds).
+			if (room.took) room.took(source);
 			return;
 		}
 	}
@@ -303,7 +322,8 @@ export const returns = (room, viewer) => {
 export const join = (room, name, {plain = false, takes = plain ? 0 : AV1 | HEVC, caps = null,
 	wants = true, leaf = false, old = false, elsewhere = 0, turn = false, id = ids++} = {}) => {
 	const viewer = {id, name, takes, caps, wants, leaf, old, elsewhere, turn, stepped: false,
-		away: false, parent: -1, asked: 0, named: 0, says: 0, got: null, makes: null};
+		away: false, parent: -1, asked: 0, named: 0, says: 0, got: null, makes: null,
+		encodes: null, neededAt: -Infinity};
 	room.viewers.set(viewer.id, viewer);
 	peers.sawRoute(viewer.id, turn || !!room.sharerTurn);
 	if (~takes & STRONG_CODECS) room.share.cannot.set(viewer.id, ~takes & STRONG_CODECS);
@@ -329,10 +349,6 @@ export const layout = (room, list, under) => {
 // then: a watch that left a source takes no place under it again (streams.js's `avoid`), so one
 // named nothing else goes to the relay.
 export const drops = (room, viewer) => ask(room, viewer, 0, viewer.parent);
-// The viewers of `viewer` lose it as their source, and ask the sharer again within a second.
-const orphan = (room, viewer) => {
-	for (const kid of kids(room, viewer.id)) kid.parent = -1;
-};
 // `viewer` falls to the relay now (its source went away, or its route broke): its own viewers
 // lose it as their source.
 export const toRelay = (room, viewer) => {
@@ -392,6 +408,43 @@ export const crossing = (room) => {
 	}
 	return {turn, relay, extra};
 };
+// Everyone without a source asks the sharer at the same moment, so on the same reports: viewers
+// that lose a source together all ask within milliseconds, before one the sharer takes has
+// connected and reported. Those it holds are answered again as its page does (direct.js's
+// `upkeep`), here ROUNDS times a second, a returning viewer only once no joiner is held. False
+// when there is nobody to answer. They are answered in the order they joined, unless a test sets
+// `room.order` (a list of viewers in, the same in its own order out).
+const ROUNDS = 4;
+const asks = (room) => {
+	const joining = [...room.waiting.keys()].some((id) => !room.back.has(id));
+	const asking = [...room.viewers.values()].filter((viewer) => viewer.parent < 0
+		&& !room.relayed.has(viewer.id)
+		&& !(joining && room.back.has(viewer.id) && room.waiting.has(viewer.id)));
+	for (const viewer of room.order ? room.order(asking) : asking) {
+		const waited = room.waiting.get(viewer.id);
+		ask(room, viewer, waited === undefined ? 0 : waited + 1000 / ROUNDS, -1,
+			room.back.has(viewer.id));
+	}
+	return asking.length > 0;
+};
+// The share's worker hears how many ask for a plain codec: what the sharer's page told it, and the
+// relay's count of its own viewers (encoder.worker.js's `audience`).
+const act = (room) => {
+	for (const message of room.told.splice(0)) room.directAsks = message.plain;
+	const count = (room.directAsks || 0) + relayAsks(room);
+	if (count > 0) room.until = 0;
+	else if (room.asks > 0) room.until = sim.clock + FORM_HOLD_MS;
+	room.asks = count;
+	room.replan();
+};
+// Everyone reports, but where the sharer has just taken several viewers and holds asks, the last
+// one's first report comes a round after the others': the held asks are answered as soon as the
+// first reports say who has room, so those named first fill up before the last has anyone.
+const hear = (room) => {
+	const fresh = [...room.share.peers.values()].filter((peer) => !peer.tree);
+	settle(room);
+	if (fresh.length > 1 && room.waiting.size) fresh.at(-1).tree = null;
+};
 // One second: requests and reports, the viewers without a source asking again, the worker's
 // plan, the planner, then its moves.
 // A `relay` from the sharer (a `demote`) puts that viewer on the relay.
@@ -406,42 +459,34 @@ export const pass = (room) => {
 	const {share} = room;
 	// The members present, as the sharer's page's room knows them (engine.tick's `here`).
 	share.here = new Set(room.viewers.keys());
-	settle(room);
-	for (const viewer of [...room.viewers.values()]) {
-		if (viewer.parent >= 0 || room.relayed.has(viewer.id)) continue;
-		ask(room, viewer, room.waiting.has(viewer.id) ? room.waiting.get(viewer.id) + 1000 : 0, -1,
-			room.back.has(viewer.id));
-		settle(room);
+	// What the direct viewers ask for reaches the share's worker at once, so one that asks for a
+	// plain codec before a converter has it turns the share to H.264 within the same second.
+	const tell = () => {
+		direct.refresh(share);
+		act(room);
+	};
+	hear(room);
+	tell();
+	for (let round = 0; round < ROUNDS && asks(room); round++) {
+		hear(room);
+		tell();
 	}
+	settle(room);
 	// The most the sharer served, and for how many seconds in a row it has served past
 	// MAX_DIRECT (`over`; `overMost`, the longest run).
 	const serves = share.peers.size;
 	room.most = Math.max(room.most, serves);
 	room.over = serves > direct.MAX_DIRECT ? room.over + 1 : 0;
 	room.overMost = Math.max(room.overMost, room.over);
-	direct.refresh(share);
-	// The worker adds the relay's count of viewers asking for a plain codec to the page's
-	// (encoder.worker.js's `audience`).
-	const act = () => {
-		for (const message of room.told.splice(0)) room.directAsks = message.plain;
-		const asks = (room.directAsks || 0) + relayAsks(room);
-		if (asks > 0) room.until = 0;
-		else if (room.asks > 0) room.until = sim.clock + FORM_HOLD_MS;
-		room.asks = asks;
-		room.replan();
-	};
-	act();
+	tell();
 	direct.balance(share);
-	act();
+	act(room);
 	for (const {to, signal, payload} of share.outbox.splice(0)) {
 		const viewer = room.viewers.get(to);
 		if (!viewer) continue;
 		if (signal === 'relay') {
 			room.moves.push([viewer.name, 'relay']);
-			direct.dropPeer(share, viewer.id);
-			viewer.parent = -1;
-			room.waiting.delete(viewer.id);
-			room.relayed.add(viewer.id);
+			toRelay(room, viewer);
 			continue;
 		}
 		if (signal !== 'forward') continue;

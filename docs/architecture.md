@@ -1517,10 +1517,14 @@ whose computer converts the layer for it, and the share stays as it is.
   from the relay to wait: that viewer may be the converter. The next one to lose the converter
   waits beside the first, under it (`waitJoin`, and second among a rescue's vetoed places): the
   sharer sends that branch the world layer, so one seat holds them all and the others stay free
-  for the converter. Where there is no such place and every seat is taken it waits on the
-  relay, whose world layer it can play, and never under a viewer with only the share's codec to
-  pass on: a second viewer put there used to turn the room to H.264 three seconds after the
-  first was rescued. A viewer on the relay holds its own request for a plain codec for the same
+  for the converter. Those that lose it together all ask within milliseconds, so the next is
+  held until the first, just taken, has reported (`pairing` in `joins.js`; a moment, 3 seconds at
+  most). Until Dec 24 each took a seat of its own, and the converter came back below them on the
+  small picture, where it could convert nothing and the room turned to H.264. Where there is no
+  such place and every seat is taken it waits on the relay, whose world layer it can play, and
+  never under a viewer with only the share's codec to pass on: a second viewer put there used to
+  turn the room to H.264 three seconds after the first was rescued. A viewer on the relay holds its
+  own request for a plain codec for the same
   time (`link.spared`, from the `Watcher`'s `coveredAt`, which outlives the link), since the
   relay would pass it straight to the sharer's worker; a direct channel's request goes as ever,
   and the sharer's page answers it. When the time is up the request goes through and the room
@@ -2526,16 +2530,26 @@ project, so not linked here). None of the game's UI came across.
   `cover.test.mjs`, which plays whole rooms through `room-sim.mjs`: a simulator that runs the
   real planning (`balance`, `planCover`, `route`) over made-up viewers that join, leave, fall
   behind, and turn the saver on, a second at a time, and counts moves, codec changes, and
-  viewers left without a picture (ten viewers of two kinds settling with no move, the fallback
-  with no converter and the way back, a viewer that needs H.264 waiting as a share starts and being
-  placed once, a converter leaving, a viewer that left its converter
-  asking before the reports say so, HEVC and H.264 viewers of one AV1
-  share, an HEVC share's text phase, and a viewer whose converter goes away for a moment
-  waiting at the sharer for `SPARE_MS` and no longer: a converter or its viewer on the relay,
+  viewers left without a picture. Within a second it keeps to what real pages do: everyone without
+  a source asks at once, on the same reports, those the sharer holds are answered again four times
+  a second, the last of several just taken reports a round after the others, a slow upload is known
+  only once a newcomer has been there for a second (`checks` in `screens-sim.mjs`), and a
+  conversion runs on for ten seconds after its last viewer. A stream always takes its planned bits
+  there, where a real one swings around them. `simulator.test.cjs` holds it to that: it plays two
+  rooms in real pages and in the simulator (`simulated.mjs`), and everyone must come to watch
+  through the same person in the same codec: friends who leave, and a converter that drops to the
+  relay and comes back. The simulated viewers keep up, so a play that differs while someone in the
+  real room was late is played again, three times in all. A change to how pages ask, wait, or
+  report changes the simulator with it. The rooms of `cover.test.mjs` are ten viewers of two kinds
+  settling with no move, the fallback with no converter and the way back, a viewer that needs H.264
+  waiting as a share starts and being placed once, a converter leaving, a viewer that left its
+  converter asking before the reports say so, HEVC and H.264 viewers of one AV1 share, an HEVC
+  share's text phase, and a viewer whose converter goes away for a moment waiting at the sharer for
+  `SPARE_MS` and no longer: a converter or its viewer on the relay,
   a converter late by its own measure, one that left or gave up, all with the sharer within
   `MAX_DIRECT`; and a viewer whose page is away giving the room its codec back from a seat,
   under another viewer and on the relay, costing its converter nothing, and going on serving
-  as a forwarder or a converter). `gpu.test.mjs` holds
+  as a forwarder or a converter. `gpu.test.mjs` holds
   [how a GPU's work is counted](#whose-gpu-converts), packed into a report, and when moving a
   conversion is worth it, and `gpu-rooms.test.mjs` plays rooms of two and three screens through
   `screens-sim.mjs`: an idle GPU before a sharer's, one conversion each for two idle ones, one
@@ -2643,7 +2657,8 @@ project, so not linked here). None of the game's UI came across.
   pages say and what they make of anything else, whose move goes first, the channel opened,
   closed, and tried again, and, in rooms of two and three screens (`screens-sim.mjs`: one
   `room-sim.mjs` room a screen, the same people in each, every page measuring its one upload over
-  all of them with the engine's own code, or with `checks` also checking it beforehand), a short
+  all of them with the engine's own code, or with `checks` also checking it beforehand, and a
+  viewer on the relay trying the direct route again by `return.js`'s own waits), a short
   upload answered by one move. There a page can be
   from before the exchange (`old`), and every page can hear the others only after it has planned
   (`apart`, the worst timing). `screens-rooms.test.mjs` plays 100 random rooms each way and holds
