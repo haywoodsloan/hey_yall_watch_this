@@ -2655,18 +2655,15 @@ project, so not linked here). None of the game's UI came across.
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual
   machine's own configuration (`turn_machine.test.cjs`, which also has that coturn say whether it
-  takes every line of it; skipped without the coturn release the machine runs), four
+  takes every line of it), four
   streams between two people on one connection, a viewer cut off from the sharer watching
   through another viewer, a viewer on the relay coming back to the direct route at its first
-  try, a viewer whose page never says its hello still being let in (`opening.test.cjs`, with
-  its own server: `room.test.cjs` makes all the rooms one visitor's allowance covers in the
-  time it takes and loads pages near its request allowance, about 80 requests each, so a new
-  scene goes in another file, and who a stream comes from as people come and go has been in
-  `passing.test.cjs` since Dec 22), silence
+  try, a viewer whose page never says its hello still being let in (`opening.test.cjs`), who a
+  stream comes from as people come and go (`passing.test.cjs`), silence
   costing next to nothing, passwords
   (typed and generated, in fields a browser does not offer to save), sound on and off,
   volume, a microphone's icons filling with how loud it is for its owner and a listener,
-  in `noise.test.cjs` (its own server, since Dec 21)
+  in `noise.test.cjs`
   noise cancelling taking a microphone's hiss out and switching while it is shared (and the
   browser's own standing in where RNNoise does not load), its menu of levels, Advanced
   downloading once when chosen and coming from the browser's store on the next visit,
@@ -2674,7 +2671,7 @@ project, so not linked here). None of the game's UI came across.
   open, a page reloading to a newly deployed version between rooms, the
   grid, hiding, self view, the quality changed up and down during a share, the
   share's sound and preview set before a share and remembered, key changes when someone leaves, an owner leaving, a
-  dropped connection resuming, and in `full-screen.test.cjs` (its own server, since Dec 21)
+  dropped connection resuming, and in `full-screen.test.cjs`
   full screen with its floating panels (by pointer, touch and keyboard), and a page that gives
   Firefox's name being kept from sharing a screen while it still watches and talks. That page is still Chromium underneath, so the tests show what
   the site decides, not that Firefox itself can decode a stream or send a microphone.
@@ -2701,21 +2698,18 @@ project, so not linked here). None of the game's UI came across.
   messages, a room with a password (and a page never handed its keys reading nothing), a
   dropped connection getting what was said while it was down exactly once, and an ended
   room's kept messages going when its link is opened again.
-  `chat-choices.test.cjs` (its own server, since Dec 22) covers what one person set for
+  `chat-choices.test.cjs` covers what one person set for
   another (a microphone's volume, a screen muted and hidden) holding through that other's
   return under another name and into a new room while someone else gets the defaults.
-  `chat-text.test.cjs`, with its own server too, covers what is written and how it shows: a
+  `chat-text.test.cjs` covers what is written and how it shows: a
   link being a link and markup being text, Shift+Enter and Enter and the box growing to five
   lines, the unread bubble, the title of a hidden tab and the previews, the "New messages"
   button, a preview in full screen and the floating panel staying out while the box has
   focus, markdown shown formatted on every page, a hostile message making only the allowed
   elements and http or https links, pasted markdown going as one message and drawn again
   after a reload, the count under the box and a text past 1,000 characters kept and not
-  sent, Enter inside an open code block, a formatted message's preview, and, last because it
-  spends the address's chat allowance, a message refused as too fast coming back into the
-  box with the reason. They were one file until its pages ran out the address's requests (a
-  page in them spends about 70 of the 2,000 saved up, which come back at 25 a second) and a
-  late scene's page loaded blank; a new chat scene goes where there is room for its pages.
+  sent, Enter inside an open code block, a formatted message's preview, and a message refused
+  as too fast coming back into the box with the reason.
   `settings-plumbing.test.cjs` drives what Settings calls (a rename reaching the room once
   the server has taken it, one it does not take changing nothing, one lost with the socket
   asked again, the
@@ -2797,7 +2791,25 @@ through it is marked relayed, and a viewer reached only through it passes the st
 while the fourth viewer goes under the second or third. Both TURN tests run the coturn release
 the virtual machine runs, not Ubuntu's package (`turnServer` in `helpers.cjs`:
 `HYWT_TURNSERVER`, or `turnserver` on the PATH, built by
-`bash infra/azure-vm/host/setup.sh turn-build <folder>`), and are skipped without it.
+`bash infra/azure-vm/host/setup.sh turn-build <folder>`). Without it they fail and say why,
+rather than being skipped where nobody looks; `HYWT_NO_TURN=1` leaves them out on purpose.
+
+Each browser test file starts a server of its own, with the limits the site runs under, and each
+person in it comes from an address of their own (`person` in `helpers.cjs` sends the
+`X-Forwarded-For` the machine's proxy would), so each has [the allowances of one
+visitor](#holding-one-visitor-back), as friends in a room do. When they all came from one
+address, a long file spent it: a late page was refused a script and loaded blank, or was refused
+its room, and good code failed about every other run. A file whose server refused a page anything
+now fails and says what was refused (`stop`), and `visitors.test.cjs` tests both.
+
+### On every push
+
+GitHub runs all of it on each push, on any branch (`.github/workflows/tests.yml`): lint, the
+server's and the deploy script's tests and the page's unit tests on one machine, and the browser
+tests, which time things and need a machine to themselves, dealt out by file over five, each
+with the machine's coturn built for the TURN tests. A run with a skipped test fails. A
+deployment asks GitHub for that run of its commit first, waits for one still going, and stops
+unless it passed ([infra/azure-vm](../infra/azure-vm/README.md#deploy)).
 
 ## Limits
 

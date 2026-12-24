@@ -1,0 +1,106 @@
+# Runs every test on each push: lint, the server's and the deploy script's tests, the page's unit
+# tests, and the browser tests with the TURN server the virtual machine runs. A test that was
+# skipped fails the run, since a run that left something out must not look like a whole one.
+#
+# infra/azure-vm/deploy.py asks for this workflow by its file name and deploys a commit only once
+# its run here has passed.
+name: Tests
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Every commit on main is tested to the end, since any of them may be deployed. On another branch
+# a new push takes over from the one before it.
+concurrency:
+  group: tests-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The machine's own Python (Ubuntu 24.04), and the Node.js the tests are written on.
+  PYTHON_VERSION: '3.12'
+  NODE_VERSION: '22'
+
+defaults:
+  run:
+    # With pipefail, which the default shell leaves out.
+    shell: bash
+
+jobs:
+  checks:
+    name: Lint, server, and page unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r server/requirements.txt
+          .venv/bin/pip install -q -r server/requirements-dev.txt
+          npm ci
+      - name: Lint
+        run: |
+          .venv/bin/ruff check server infra
+          .venv/bin/ruff format --check server infra
+          npm run lint
+      - name: Server and deploy script
+        if: ${{ !cancelled() }}
+        run: |
+          .venv/bin/python -m pytest -rs | tee pytest.txt
+          if grep -E '^SKIPPED' pytest.txt; then echo '::error::Some tests were skipped.'; exit 1; fi
+      - name: Page unit tests
+        if: ${{ !cancelled() }}
+        run: |
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=tap --test-reporter-destination=unit.tap "tests/web/unit/*.test.mjs"
+          grep -qx '# skipped 0' unit.tap || { echo '::error::Some tests were skipped.'; exit 1; }
+
+  browser:
+    # The browser tests time things and need a machine to themselves, so the files are dealt out
+    # to several machines rather than run side by side on one.
+    name: Browser tests (${{ matrix.part }} of 5)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r server/requirements.txt
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Build the machine's TURN server
+        run: |
+          sudo apt-get install -y -q libssl-dev libevent-dev libsystemd-dev
+          bash infra/azure-vm/host/setup.sh turn-build "$RUNNER_TEMP/coturn"
+          echo "HYWT_TURNSERVER=$RUNNER_TEMP/coturn/bin/turnserver" >> "$GITHUB_ENV"
+      - name: Browser tests
+        run: |
+          node --test --test-concurrency=1 --test-shard=${{ matrix.part }}/5 \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=tap --test-reporter-destination=browser.tap "tests/web/e2e/*.test.cjs"
+          grep -qx '# skipped 0' browser.tap || { echo '::error::Some tests were skipped.'; exit 1; }

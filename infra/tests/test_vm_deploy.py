@@ -35,6 +35,8 @@ def load(name: str):
 
 
 deploy = load("deploy")
+# The check itself, for its own tests: the others deploy as if the tests had passed.
+ask_github = deploy.tested
 dynu = load("dynu")
 
 NOW = datetime.datetime(2026, 12, 5, 6, 7, 8, tzinfo=datetime.UTC)
@@ -91,6 +93,14 @@ class Recorder:
 
 def arguments(*words: str) -> argparse.Namespace:
     return deploy.parse(list(words))
+
+
+@pytest.fixture(autouse=True)
+def passed(monkeypatch) -> list[str]:
+    """Stands in for asking GitHub about the tests, and remembers each time it was asked."""
+    asked: list[str] = []
+    monkeypatch.setattr(deploy, "tested", lambda run: asked.append("asked"))
+    return asked
 
 
 @pytest.fixture
@@ -206,6 +216,134 @@ def test_destroy_removes_everything_and_sends_nothing() -> None:
     run = Recorder()
     assert deploy.deploy(arguments("--destroy", "--yes"), run, NOW) == ""
     assert run.started() == ["terraform init -input=false", "terraform destroy -auto-approve"]
+
+
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+RUN_PAGE = "https://github.com/someone/watch/actions/runs/1"
+
+
+class Checkout:
+    """Stands in for `run` where only git is asked, about a clone of a GitHub repository."""
+
+    def __init__(self, dirty: str = "", remote: str = "https://github.com/someone/watch") -> None:
+        self.answers = {"rev-parse": COMMIT, "status": dirty, "remote": remote}
+
+    def __call__(self, command, cwd=None, capture=False, env=None) -> str:
+        assert command[0] == "git" and capture
+        return self.answers[command[1]]
+
+
+def listed(status: str, conclusion: str | None = None, event: str = "push") -> dict:
+    return {"status": status, "conclusion": conclusion, "event": event, "html_url": RUN_PAGE}
+
+
+def github(*looks):
+    """A stand-in for GitHub: each look is the runs it lists, or a status it fails with. The
+    last one repeats. Returns the fetch, the addresses asked, and the seconds slept."""
+    asked: list[str] = []
+    slept: list[float] = []
+
+    def fetch(url: str) -> tuple[int, bytes]:
+        look = looks[min(len(asked), len(looks) - 1)]
+        asked.append(url)
+        if isinstance(look, int):
+            return look, b""
+        return 200, json.dumps({"total_count": len(look), "workflow_runs": look}).encode()
+
+    return fetch, asked, slept
+
+
+def test_a_commit_whose_tests_passed_is_deployed_after_waiting_for_them() -> None:
+    going, passed = listed("in_progress"), listed("completed", "success")
+    fetch, asked, slept = github([], [listed("queued")], 0, [going], [passed])
+    ask_github(Checkout(), fetch, slept.append)
+    assert asked == [
+        "https://api.github.com/repos/someone/watch/actions/workflows/tests.yml/runs"
+        f"?head_sha={COMMIT}"
+    ] * len(asked)
+    assert (len(asked), len(slept)) == (5, 4)
+    # A run made again, or the same commit on another branch: one that passed is enough, and is
+    # not held up by one still going.
+    for others in ([listed("completed", "failure")], [going]):
+        fetch, asked, slept = github([*others, passed])
+        ask_github(Checkout(), fetch, slept.append)
+        assert (len(asked), slept) == (1, [])
+
+
+@pytest.mark.parametrize(
+    ("looks", "said"),
+    [
+        ([[listed("completed", "failure")]], "did not pass"),
+        ([[listed("completed", "cancelled")]], "did not pass"),
+        ([[listed("in_progress")], [listed("completed", "failure")]], "did not pass"),
+        ([[]], "ran no tests"),
+        # What a pull request's run tested is not this commit.
+        ([[listed("completed", "success", "pull_request")]], "ran no tests"),
+        ([[listed("in_progress")]], "still running"),
+        ([[listed("in_progress")], 0], r"does not say .* \(0\)"),
+        ([403], r"does not say whether the tests passed \(403\)"),
+    ],
+)
+def test_a_commit_whose_tests_did_not_pass_is_not_deployed(looks, said) -> None:
+    fetch, asked, slept = github(*looks)
+    with pytest.raises(deploy.Stopped, match=said) as stopped:
+        ask_github(Checkout(), fetch, slept.append)
+    assert "--untested" in str(stopped.value)
+    # Within what GitHub answers someone not signed in, 60 looks an hour.
+    assert len(asked) <= 50 and sum(slept) <= deploy.TESTS_SECONDS
+
+
+def test_what_no_test_saw_is_not_deployed_and_github_is_not_asked() -> None:
+    fetch, asked, slept = github([listed("completed", "success")])
+    with pytest.raises(deploy.Stopped, match="not committed"):
+        ask_github(Checkout(dirty=" M web/index.html"), fetch, slept.append)
+    with pytest.raises(deploy.Stopped, match="not a clone"):
+        ask_github(Checkout(remote="https://git.example/someone/watch"), fetch, slept.append)
+
+    def no_git(command, **more):
+        raise FileNotFoundError(command[0])
+
+    with pytest.raises(deploy.Stopped, match="not a clone"):
+        ask_github(no_git, fetch, slept.append)
+    assert asked == []
+
+
+def test_the_repository_is_read_from_the_remote_however_it_is_written() -> None:
+    for remote in (
+        "https://github.com/some-one/watch.this",
+        "https://github.com/some-one/watch.this.git",
+        "https://token@github.com/some-one/watch.this.git",
+        "git@github.com:some-one/watch.this.git",
+        "ssh://git@github.com/some-one/watch.this",
+    ):
+        assert deploy.repository(remote) == "some-one/watch.this"
+    for remote in ("", "https://github.com.example/a/b", "https://example.com/github.com/a/b"):
+        assert deploy.repository(remote) == ""
+
+
+def test_nothing_is_touched_before_the_tests_are_known(answering, passed, monkeypatch) -> None:
+    deploy.deploy(arguments(), Recorder(), NOW)
+    assert passed == ["asked"]
+    # Unless told not to, and never to take the site down.
+    deploy.deploy(arguments("--untested"), Recorder(), NOW)
+    deploy.deploy(arguments("--destroy"), Recorder(), NOW)
+    assert passed == ["asked"]
+
+    def failed(run) -> None:
+        raise deploy.Stopped("The tests did not pass.")
+
+    monkeypatch.setattr(deploy, "tested", failed)
+    run = Recorder()
+    with pytest.raises(deploy.Stopped):
+        deploy.deploy(arguments("--yes"), run, NOW)
+    assert run.commands == []
+
+
+def test_the_workflow_the_deployment_asks_about_is_there_and_runs_on_every_push() -> None:
+    workflow = (deploy.ROOT / ".github" / "workflows" / deploy.TESTS).read_text("utf-8")
+    assert "\n  push:\n    branches: ['**']\n" in workflow
+    for suite in ("pytest", "tests/web/unit/*.test.mjs", "tests/web/e2e/*.test.cjs"):
+        assert suite in workflow
 
 
 def test_missing_tools_are_named_before_anything_runs() -> None:

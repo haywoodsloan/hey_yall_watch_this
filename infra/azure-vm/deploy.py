@@ -3,11 +3,18 @@
 
     python infra/azure-vm/deploy.py              # the first deployment, or a new version
     python infra/azure-vm/deploy.py --yes        # the same, without Terraform's questions
+    python infra/azure-vm/deploy.py --untested   # without waiting for the tests on GitHub
     python infra/azure-vm/deploy.py --destroy    # removes everything this made
 
 It needs the Azure CLI, signed in (`az login`), Terraform, and Node.js 18 or newer (for
 `npx`, which runs Azure's own tool for uploading the page). Python's standard library is
-enough to run it. Four steps, each safe to run again:
+enough to run it.
+
+Nothing is touched until GitHub says that every test passed for the commit being deployed
+(`.github/workflows/tests.yml` runs them on each push): a run still going is waited for, and a
+failed one, a commit that was not pushed or a change not committed stops the deployment.
+
+Then four steps, each safe to run again:
 
 1. Terraform makes or updates the machine, its network and the Static Web App.
 2. The server's code goes to the machine with its setup script (`host/setup.sh`), through
@@ -30,6 +37,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +58,13 @@ PAGE_TOOL = "@azure/static-web-apps-cli@2.1.0"
 DONE = "HYWT_OK"
 # How long a new machine's certificate may take before the server answers over HTTPS.
 ANSWER_SECONDS = 420
+# The workflow that runs every test on each push, how long its run is waited for, how long
+# GitHub may go without naming a run (a commit just pushed, or no answer), and how often it is
+# asked: it answers someone not signed in 60 times an hour.
+TESTS = "tests.yml"
+TESTS_SECONDS = 1800
+TESTS_SILENT_SECONDS = 160
+TESTS_LOOK_SECONDS = 40
 
 sys.path.insert(0, str(ROOT / "server"))
 from hywt.static import CONTENT_TYPES, SECURITY_HEADERS  # noqa: E402
@@ -226,6 +241,67 @@ def answers(
         waited += 10
 
 
+def repository(remote: str) -> str:
+    """The `owner/name` a GitHub remote's address names; nothing for any other host."""
+    found = re.fullmatch(
+        r"(?:https://(?:[^@/]+@)?|ssh://git@|git@)github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?/?",
+        remote.strip(),
+    )
+    return found.group(1) if found else ""
+
+
+def tested(
+    run: Run,
+    fetch: Callable[[str], tuple[int, bytes]] = fetch,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """Returns once every test has passed on GitHub for the commit being deployed, waiting for
+    a run that is still going; stops the deployment when they did not, or nothing says so."""
+    anyway = "Deploy with --untested to go ahead without the tests."
+    try:
+        commit = run(["git", "rev-parse", "HEAD"], capture=True)
+        dirty = run(["git", "status", "--porcelain"], capture=True)
+        place = repository(run(["git", "remote", "get-url", "origin"], capture=True))
+    except (OSError, subprocess.CalledProcessError):
+        commit = dirty = place = ""
+    if not commit or not place:
+        raise Stopped(f"This is not a clone of a GitHub repository whose tests ran. {anyway}")
+    if dirty:
+        raise Stopped(f"Some changes are not committed, so no test has seen them. {anyway}")
+    asked = f"https://api.github.com/repos/{place}/actions/workflows/{TESTS}/runs?head_sha={commit}"
+    waited = silent = 0.0
+    told = False
+    while True:
+        status, body = fetch(asked)
+        try:
+            found = json.loads(body)["workflow_runs"] if status == 200 else []
+            # A pull request's run tests its merge, not the commit itself.
+            runs = [each for each in found if each["event"] != "pull_request"]
+            over = [each for each in runs if each["status"] == "completed"]
+            passed = any(each["conclusion"] == "success" for each in over)
+            page = runs[0]["html_url"] if runs else ""
+        except (ValueError, KeyError, TypeError) as error:
+            raise Stopped(f"GitHub's answer about the tests could not be read. {anyway}") from error
+        if passed:
+            print(f"Every test passed for {commit[:12]}.", flush=True)
+            return
+        if runs and len(over) == len(runs):
+            raise Stopped(f"The tests did not pass for {commit[:12]}: {page} . {anyway}")
+        silent = 0.0 if runs else silent
+        if silent >= TESTS_SILENT_SECONDS:
+            if status == 200:
+                raise Stopped(f"GitHub ran no tests for {commit[:12]}. Is it pushed? {anyway}")
+            raise Stopped(f"GitHub does not say whether the tests passed ({status}). {anyway}")
+        if waited >= TESTS_SECONDS:
+            raise Stopped(f"The tests are still running for {commit[:12]}: {page} . {anyway}")
+        if runs and not told:
+            print(f"Waiting for the tests of {commit[:12]}: {page}", flush=True)
+            told = True
+        sleep(TESTS_LOOK_SECONDS)
+        waited += TESTS_LOOK_SECONDS
+        silent += TESTS_LOOK_SECONDS
+
+
 def terraform(action: str, args: argparse.Namespace, *more: str) -> list[str]:
     command = ["terraform", action, *more, *args.terraform]
     if args.yes:
@@ -241,6 +317,8 @@ def outputs(run: Run) -> dict:
 
 def deploy(args: argparse.Namespace, run: Run, now: datetime.datetime) -> str:
     """Runs the steps and returns the page's address."""
+    if not args.destroy and not args.untested:
+        tested(run)
     run(["terraform", "init", "-input=false"], cwd=HERE)
     if args.destroy:
         run(terraform("destroy", args), cwd=HERE)
@@ -265,6 +343,9 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
         epilog="Options after -- go to terraform apply, for example: -- -var location=westeurope",
     )
     parser.add_argument("--yes", action="store_true", help="do not ask before applying")
+    parser.add_argument(
+        "--untested", action="store_true", help="do not ask GitHub whether the tests passed"
+    )
     parser.add_argument("--destroy", action="store_true", help="remove everything deployed")
     parser.add_argument("--tag", default="", help="the release's name (default: the git commit)")
     own = list(argv)

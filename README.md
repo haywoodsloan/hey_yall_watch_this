@@ -1,5 +1,7 @@
 # Hey Y'all Watch This
 
+[![Tests](https://github.com/haywoodsloan/hey_yall_watch_this/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/haywoodsloan/hey_yall_watch_this/actions/workflows/tests.yml?query=branch%3Amain)
+
 Share your screen with friends in a private room, straight from the browser. No accounts
 and nothing to install: create a room, send the link, and everyone who opens it can watch,
 talk, and share a screen of their own.
@@ -146,7 +148,13 @@ npm run test:e2e                    # several browsers in one room, through the 
 ```
 
 The browser tests start the server themselves and drive Chromium with fake capture devices,
-so they need no screen, camera or microphone.
+so they need no screen, camera or microphone. Five of them need the TURN server the virtual
+machine runs and fail without it: build it on Linux with
+`bash infra/azure-vm/host/setup.sh turn-build <folder>` and set `HYWT_TURNSERVER` to
+`<folder>/bin/turnserver`, or leave them out with `HYWT_NO_TURN=1`.
+
+GitHub runs [all of this on every push](docs/architecture.md#on-every-push), and a deployment
+goes ahead only once it has passed.
 
 | Folder | What is in it |
 | --- | --- |

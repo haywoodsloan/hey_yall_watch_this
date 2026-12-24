@@ -16,8 +16,13 @@ before changing how streaming, keys or the protocol work; update them in the sam
 npm run lint                                    # ESLint over web/ and tests/
 npm run test:unit                               # node --test, pure modules
 npm run test:e2e                                # Chromium pages through the real server
+HYWT_NO_TURN=1 npm run test:e2e                 # the same without the 5 TURN tests, which need coturn
 cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :8080
 ```
+
+GitHub runs all of them on each push (`.github/workflows/tests.yml`, about six minutes), and
+`deploy.py` deploys a commit only once its run has passed. After a push to `main`, look at that
+run; a red one is yours to fix.
 
 ## Traps
 
@@ -285,8 +290,9 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
 - **Limits.** Everything a visitor can make the server do is counted against that visitor's
   allowance in `limits.py`. A new request, message or socket needs one too, and a new join
   or rename refusal needs its words in `ERROR_TEXT`. The visitor is the last
-  `X-Forwarded-For` entry (`HYWT_PROXY_HOPS=1` on Azure); the browser tests all come from one
-  address, so a tighter default can fail them.
+  `X-Forwarded-For` entry (`HYWT_PROXY_HOPS=1` on Azure). In the browser tests each person comes
+  from an address of their own (`person` in `helpers.cjs`), and a file whose server refused a page
+  anything fails and says so: open pages through `person`, or they share one visitor's allowances.
 - **Nothing to buy.** The site never points anyone at something that costs money (Sloan,
   2026-12-18). Edge's HEVC notice opens only Microsoft's free listing of the HEVC Video
   Extensions (`HEVC_STORE` in `browser.js`); neither the page nor its scripts name the paid

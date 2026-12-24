@@ -161,7 +161,13 @@ python infra/azure-vm/deploy.py          # asks before it changes anything
 python infra/azure-vm/deploy.py --yes
 ```
 
-It runs Terraform, sends the server's code and `host/setup.sh` to the machine, uploads the
+It first asks GitHub whether every test passed for the commit being deployed (they run on each
+push, [about six minutes](../../docs/architecture.md#on-every-push)) and waits for a run still
+going. It changes nothing and says why if they failed, if the commit was not pushed, or if there
+are changes not committed. `--untested` skips that, for a copy whose tests GitHub does not run:
+in a fork, switch them on under its Actions tab.
+
+Then it runs Terraform, sends the server's code and `host/setup.sh` to the machine, uploads the
 page (with the server's address written into it), waits until both answer, and prints the
 page's address. The first run takes about ten minutes, because the machine installs its
 packages, builds coturn and Caddy gets its certificate; later runs take two or three.
