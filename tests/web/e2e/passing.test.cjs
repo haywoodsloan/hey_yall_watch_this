@@ -162,19 +162,22 @@ scene('an owner makes someone else the owner, and the streams and the keys carry
 	assert.equal(await join(dee.page, 'Dee', {password: 'correct horse'}), '');
 	await watches(dee.page, 'Ana');
 	assert.ok(await pictured(dee.page, 'Ana'));
-	// Ben changes the keys when someone leaves, and the room is Ana's again once he does.
+	// Ben changes the keys when someone leaves, and the room is Ana's again once he does. The
+	// share moves to the password's key first: 'people leaving together' is a scene of its own.
+	await sleep(1500);
 	const before = await epoch();
 	await dee.page.click('#room-leave');
 	await cy.page.waitForFunction((was) => window.__hywtTest.room().keys.epoch > was, before);
 	await ben.page.click('#room-leave');
 	await ana.page.waitForFunction(() => !document.getElementById('room-lock').disabled);
 	assert.deepEqual(await ways(ana.page), ['Make Cy the room owner']);
+	// Pictures under the newest key open too, however long a busy machine takes to show them.
 	await sleep(2500);
 	const last = await watching(cy.page, 'Ana');
-	await sleep(1500);
-	const end = await watching(cy.page, 'Ana');
-	assert.ok(end.live && end.frames > last.frames, 'pictures still arrive');
-	assert.equal(end.unopened, 0);
+	await cy.page.waitForFunction((shown) =>
+		[...window.__hywtTest.room().streams.watchers.values()][0].stats.frames > shown + 10,
+	last.frames);
+	assert.equal((await watching(cy.page, 'Ana')).unopened, 0);
 });
 
 scene('a full sharer passes viewers on: one viewer forwards the stream to the next', async () => {

@@ -221,7 +221,10 @@ export class RoomView {
 			this.setOwner();
 		});
 		$('owner-cancel').addEventListener('click', () => $('owner-dialog').close());
-		$('owner-dialog').addEventListener('close', () => { this.heir = 0; });
+		// The browser says so a moment after, when the question may be open again.
+		$('owner-dialog').addEventListener('close', () => {
+			if (!$('owner-dialog').open) this.heir = 0;
+		});
 		new ResizeObserver(() => this.layout(true)).observe($('stage'));
 		document.addEventListener('fullscreenchange', () => this.layout(true));
 		// Any click in the room starts the sound, where the browser held it back.
