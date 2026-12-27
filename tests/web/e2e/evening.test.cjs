@@ -140,8 +140,12 @@ const evening = async (number) => {
 		}},
 		mic: {often: 3, can: () => true, choose: (one) => {
 			one.mic = !one.mic;
-			return [`${one.name} turns the mic ${one.mic ? 'on' : 'off'}`,
-				() => byHand(one, () => one.page.click('#tool-mic'))];
+			const on = one.mic;
+			// Until the button says so, a reload may well come before the microphone was on.
+			return [`${one.name} turns the mic ${on ? 'on' : 'off'}`, () => byHand(one, async () => {
+				await one.page.click('#tool-mic');
+				await one.page.waitForSelector(`#tool-mic[aria-pressed="${on}"]`);
+			})];
 		}},
 		say: {often: 3, can: () => true, choose: (one) => {
 			const line = `Line ${++lines} from ${one.name}`;
