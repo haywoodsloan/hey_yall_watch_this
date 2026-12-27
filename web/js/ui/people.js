@@ -1,7 +1,8 @@
 // The people panel: everyone in the room, what each one shares, and this person's own controls
 // over it: a screen's picture on or off, and each sound's mute and volume. A row's head ends in
 // its warnings, compact icons with notes (Relayed, the viewer's lowered screen, and the sharer's
-// own H.264), then its tags (started the room, sharing a screen, and microphone on).
+// own H.264), then its tags (owns the room, sharing a screen, and microphone on), and for the
+// room's owner, a star on everyone else's that makes them the owner instead.
 
 import {el, icon, iconButton, relabel, set} from './dom.js';
 import {loweredBadge} from './lowered-badge.js';
@@ -11,7 +12,7 @@ import {relayBadge} from './relay.js';
 import {volumeControl} from './volume.js';
 
 class Person {
-	constructor(room, id, changed) {
+	constructor(room, id, changed, handOver) {
 		this.room = room;
 		this.id = id;
 		this.changed = changed;
@@ -35,9 +36,15 @@ class Person {
 		// The warnings have their own box: `update` rebuilds the tags'.
 		this.warnings = el('div', {className: 'person-warnings'}, this.relay.node,
 			this.lowered.node, this.plain.node);
+		// Asks this person, while they own the room, whether to make this member the owner.
+		this.hand = iconButton('star', '', () => handOver(this.id));
+		this.hand.classList.add('person-hand');
+		this.hand.hidden = true;
+		this.hand.setAttribute('aria-haspopup', 'dialog');
 		this.root = el('li', {className: 'person'},
 			el('div', {className: 'person-head'}, this.avatar, this.name,
-				el('div', {className: 'person-end'}, this.warnings, this.tags)), this.note);
+				el('div', {className: 'person-end'}, this.warnings, this.tags, this.hand)),
+			this.note);
 		this.screen = null;
 		this.mic = null;
 		// The microphone tag's meter, while this member's microphone is on.
@@ -100,11 +107,17 @@ class Person {
 				this.tags.append(node);
 				return node;
 			};
-			if (owner) tag('star', 'owner', 'Started this room and can set its password');
+			if (owner) tag('star', 'owner', 'Room owner: sets the password and can pick a new owner');
 			if (screen) tag('screen', 'live', 'Sharing a screen');
 			// The microphone's icon fills with how loud it is (`People.frame`).
 			this.meter = mic ? micMeter(tag('mic', 'live', 'Microphone on').firstChild) : null;
 		}
+		const hands = room.canHandOver && !me && !member.away;
+		if (hands) relabel(this.hand, 'star', `Make ${member.name} the room owner`);
+		// A browser may leave the focus in a button that is gone, and full screen would hold this
+		// panel out for it.
+		else if (document.activeElement === this.hand) this.hand.blur();
+		set(this.hand, 'hidden', !hands);
 		if (!me) {
 			this.sync('screen', 'screen', 'Screen', screen);
 			this.sync('mic', 'mic', 'Mic', mic);
@@ -122,9 +135,11 @@ class Person {
 }
 
 export class People {
-	constructor(list, changed) {
+	// `handOver(id)` runs when this person, the owner, picks member `id` as the new one.
+	constructor(list, changed, handOver) {
 		this.list = list;
 		this.changed = changed;
+		this.handOver = handOver;
 		this.room = null;
 		this.rows = new Map();
 	}
@@ -160,7 +175,7 @@ export class People {
 		for (const member of members) {
 			let row = this.rows.get(member.id);
 			if (!row) {
-				row = new Person(room, member.id, this.changed);
+				row = new Person(room, member.id, this.changed, this.handOver);
 				this.rows.set(member.id, row);
 			}
 			if (row.root !== before) this.list.insertBefore(row.root, before);

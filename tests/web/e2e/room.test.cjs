@@ -449,6 +449,52 @@ scene('a password set by the owner is needed to join, and its streams open', asy
 	await watches(cy.page, 'Ana');
 });
 
+scene('the owner is asked before the room gets a new owner', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	const cy = await visit({hash: code});
+	await join(cy.page, 'Cy');
+	const page = ana.page, star = page.locator('[aria-label="Make Ben the room owner"]');
+	const title = () => page.textContent('#owner-title');
+	const gone = () => page.waitForSelector('#owner-dialog', {state: 'hidden'});
+	// The question names who it is about, and starts on Cancel: Enter there changes nothing.
+	await star.focus();
+	await page.keyboard.press('Enter');
+	assert.equal(await title(), 'Make Ben the room owner?');
+	assert.equal(await page.textContent('#owner-text'), 'Ben will control the room\'s password '
+		+ 'instead of you. You can\'t undo this yourself.');
+	assert.equal(await page.evaluate(() => document.activeElement.id), 'owner-cancel');
+	await page.keyboard.press('Enter');
+	await gone();
+	assert.ok(await star.evaluate((node) => node === document.activeElement), 'back on the star');
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('Escape');
+	await gone();
+	// A second click of a double click lands beside the question.
+	await star.dblclick();
+	assert.ok(await page.isVisible('#owner-dialog'));
+	// It follows a change of name, and goes with the person it is about.
+	await ben.page.evaluate(() => window.__hywtTest.room().rename('Benny'));
+	await page.waitForFunction(() =>
+		document.getElementById('owner-title').textContent === 'Make Benny the room owner?');
+	await ben.page.click('#room-leave');
+	await gone();
+	assert.equal(await cy.page.locator('.toast', {hasText: 'owner'}).count(), 0);
+	assert.ok(await page.evaluate(() => window.__hywtTest.room().isOwner));
+	// Someone whose connection dropped cannot be made the owner until they are back.
+	await page.click('[aria-label="Make Cy the room owner"]');
+	await cy.page.evaluate(() => {
+		const {net} = window.__hywtTest.room();
+		net.url = 'ws://127.0.0.1:9/ws';
+		net.socket.close();
+	});
+	await gone();
+	await page.locator('.toast', {hasText: 'That person is not here right now'}).waitFor();
+	assert.equal(await page.locator('.person-hand:not([hidden])').count(), 0);
+});
+
 scene('a room password is typed as dots into a field no browser offers to save', async () => {
 	const ana = await visit();
 	// A browser offers to save what goes into type="password", so the page has none.

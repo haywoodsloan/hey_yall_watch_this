@@ -9,12 +9,15 @@ import {RoomKeys} from '../../../web/js/room-keys.js';
 
 const ROOM = 'HYWT22';
 
-// A room of pages. `owner()` is the lowest id present, as the server names it.
+// A room of pages. `owner()` is the one the last owner chose while present, else the lowest id
+// present, as the server names it.
 const hub = () => {
 	const pages = new Map();
 	const sent = [];
 	const present = () => [...pages.values()].filter((page) => !page.gone);
-	const owner = () => Math.min(...present().map((page) => page.id));
+	let chosen = 0;
+	const owner = () => (present().some((page) => page.id === chosen) ? chosen
+		: Math.min(...present().map((page) => page.id)));
 	const settle = async () => {
 		for (let round = 0; round < 6; round++) {
 			await Promise.all([...pages.values()].map((page) => page.keys.chain));
@@ -33,7 +36,9 @@ const hub = () => {
 				sent.push({from: id, ...message});
 				if (message.type === 'key') {
 					const to = pages.get(message.to);
-					if (to && !to.gone) to.keys.received({id, pub: page.pub}, message.box);
+					if (to && !to.gone) {
+						to.keys.received({id, pub: page.pub}, message.box, others(to));
+					}
 				} else if (message.type === 'key_request') {
 					const to = pages.get(owner());
 					if (to) to.keys.requested({id, pub: page.pub});
@@ -58,6 +63,17 @@ const hub = () => {
 		async away(id) {
 			pages.get(id).gone = true;
 			for (const each of present()) each.keys.roster(owner(), others(each), [], false);
+			await settle();
+		},
+		// The server takes the owner's word that `id` owns the room now, and tells everyone.
+		// `meanwhile` is what the old owner does before it hears so.
+		async hand(id, meanwhile = async () => {}) {
+			const old = pages.get(owner());
+			chosen = id;
+			const tell = (each) => each.keys.roster(owner(), others(each), [], false);
+			for (const each of present()) if (each !== old) tell(each);
+			await meanwhile(old);
+			tell(old);
 			await settle();
 		},
 		async back(id) {
@@ -191,6 +207,89 @@ test('an owner whose connection dropped takes back what changed while it was awa
 	const dee = await room.join(4);
 	assert.equal(current(dee), current(ana));
 	assert.ok(cy.keys.current && current(cy) !== current(ana));
+});
+
+test('an owner hands the room on, and the new owner carries it on', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+	const before = current(ana), {version} = cy.keys;
+	await room.hand(3);
+	// Nothing anyone shares has to change its key for it.
+	for (const page of [ana, ben, cy]) assert.equal(current(page), before);
+	assert.equal(ben.keys.version, version);
+	assert.equal(cy.keys.version, version);
+	// Cy lets the next person in, and changes the keys when someone leaves.
+	const sent = room.sent.length;
+	const dee = await room.join(4);
+	assert.equal(current(dee), current(cy));
+	await room.leave(2);
+	assert.notEqual(current(cy), before);
+	assert.equal(current(ana), current(cy));
+	assert.equal(current(dee), current(cy));
+	assert.ok(room.sent.slice(sent).every((message) => message.type !== 'key'
+		|| message.from === 3), 'only the new owner hands out keys');
+	// And sets the password, which the old owner's page then holds too.
+	const {kex} = await passwordKeys('new password', ROOM);
+	cy.keys.repassword(kex, room.others(cy));
+	await room.settle();
+	assert.deepEqual(ana.keys.kex, kex);
+	assert.equal(current(await room.join(5, kex)), current(ana));
+	// It can come back the same way.
+	await room.hand(1);
+	await room.leave(3);
+	assert.equal(current(dee), current(ana));
+});
+
+test('keys the old owner changed as it handed the room on reach everyone', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+	const dee = await room.join(4);
+	const before = current(ana);
+	// Someone left just before: Ana hears of it, and changes the keys, only after everyone else
+	// has heard that Ben owns the room. Cy and Dee no longer take keys from Ana.
+	await room.hand(2, async (old) => {
+		old.keys.roster(1, room.others(old), [], true);
+		await room.settle();
+	});
+	assert.notEqual(current(ana), before);
+	for (const page of [ben, cy, dee]) assert.equal(current(page), current(ana));
+	// Ben passes on only what comes from the owner before.
+	const sent = room.sent.length;
+	cy.keys.owner = 3;
+	cy.keys.rotate();
+	await cy.keys.give({id: 2, pub: ben.pub});
+	await room.settle();
+	assert.equal(room.sent.slice(sent).filter((message) => message.from === 2).length, 0);
+});
+
+test('a box counts by who owned the room when it came', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+	// Ana changes the keys and hands the room on: her box for Cy is not open yet when Cy hears.
+	ana.keys.rotate();
+	let opened;
+	const busy = new Promise((resolve) => { opened = resolve; });
+	for (const page of [ben, cy]) page.keys.queue(() => busy);
+	for (const page of [ben, cy]) await ana.keys.give({id: page.id, pub: page.pub});
+	const handed = room.hand(2);
+	opened();
+	await handed;
+	assert.equal(current(cy), current(ana));
+	assert.equal(current(ben), current(ana));
+});
+
+test('a member still without keys asks a new owner at once', async () => {
+	const room = hub();
+	await room.join(1);
+	const ben = await room.join(2), cy = await room.join(3);
+	cy.keys.begin(ROOM, 3, 1, null);
+	const now = performance.now();
+	cy.keys.tick(now);
+	assert.ok(!cy.keys.ready, 'it waits for the owner\'s box first');
+	await room.hand(2);
+	cy.keys.tick(now);
+	await room.settle();
+	assert.equal(current(cy), current(ben));
 });
 
 test('a member takes keys only from the owner, and an owner only newer ones', async () => {

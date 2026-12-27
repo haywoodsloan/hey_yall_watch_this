@@ -76,6 +76,7 @@ Python on the `websockets` library, one process, one port.
 | `create {v, name, pub, no_av1?, no_hevc?}` | Start a room. `pub` is the member's ECDH public key; `no_av1: true` says this browser cannot decode AV1 and `no_hevc: true` that it cannot decode HEVC, and the member's roster entry carries each. |
 | `join {v, room, name, pub, auth?, resume?, replaces?, no_av1?, no_hevc?}` | Join one; `auth` proves the password, `resume` takes a held place back (keeping the entry's `no_av1` and `no_hevc`), `replaces` names the place the page before this one held ([a reload](#a-reload-back-into-the-room)), never beside `resume`, `no_av1` and `no_hevc` as for `create`. |
 | `set_password {auth \| null}` | Owner only: set, change or remove the password. |
+| `set_owner {to}` | Owner only: make another present member the owner ([below](#the-rooms-owner)). Answered `error` with `not_owner`, `owner_away` (that member is away or gone), or `owner_too_often` where it cannot be, and nothing changes; naming oneself does nothing. |
 | `rename {name}` | Take another display name; the same name again does nothing. One that cannot be a name, or one name too many in a short while, is answered `error` with `invalid_name` or `too_many_renames`, and nothing changes. |
 | `key {to, box}` / `key_request` | A sealed key box for one member; a member asking the owner for one. |
 | `chat {box}` | A sealed message for the room, base64url, at most 8192 characters (`MAX_CHAT_BOX_LENGTH`). One past the sender's [chat allowance](#holding-one-visitor-back) is answered `error` with `chat_too_fast`, and nothing is sent. |
@@ -87,9 +88,9 @@ Python on the `websockets` library, one process, one port.
 
 The server answers with `welcome` (the roster, the streams being shared, STUN servers, a
 day's pass to the TURN server where there is one (`turn.py`), a resume token, and `replaces:
-true`, that it takes a join's `replaces`), and broadcasts `member_joined` (with `back: true`
+true` and `set_owner: true`, that it takes a join's `replaces` and a `set_owner`), and broadcasts `member_joined` (with `back: true`
 for someone back, below), `member_left`, `member_away`, `member_renamed` (to the sender too), `room` (owner
-and whether it is locked), `stream` (someone started or stopped sharing) and `chat` (to
+and whether it is locked, with `given: true` where the owner made someone else the owner), `stream` (someone started or stopped sharing) and `chat` (to
 everyone present, the sender too, so every page shows the same order). It passes `key`,
 `key_request` and `card` to one member, with who sent it. A malformed `chat` or `card` is
 answered `error` with `invalid_message`, and the member stays. The server opens neither.
@@ -123,6 +124,27 @@ own: Chrome runs a repeating timer of a page hidden for a minute only once a min
 the page plays sound or holds a live track or an open data channel, and a minimised member
 watching nothing directly was marked away and joined again every 24 seconds (measured,
 2026-12-20).
+
+#### The room's owner
+
+One present member owns the room: it sets the password and hands out the [keys](#encryption).
+That is the member with the lowest id, usually whoever created it, until the owner makes someone
+else the owner (Sloan, 2026-12-27: the owner can set a new one, and is asked first). The server
+keeps that choice (`Room.chosen`) while the member has its place:
+
+- While the chosen owner's connection is down, the present member with the lowest id stands in,
+  and the owner has the room back on its return. A stand-in is the owner meanwhile, and may hand
+  the room on for good.
+- Once it leaves, reloads its page (which makes it a new member), or is away past the grace, the
+  choice is forgotten and the present member with the lowest id owns the room.
+
+On the page (`Room.setOwner`, `ui/people.js`) the owner has an empty star on the row of everyone
+else who is present, beside the filled one that marks the owner. It opens a question
+(`#owner-dialog`, `askOwner` in `ui/room-view.js`) that starts on Cancel, follows a change of
+name, and closes by itself once that person leaves or drops, or once the room is no longer this
+page's to hand on. Then the server's `room` with `given` has every page say who made whom the
+owner; a change of owner that nobody asked for is not said. A page offers none of this where the
+server's welcome has no `set_owner`.
 
 #### A reload back into the room
 
@@ -2272,7 +2294,8 @@ people panel has each stream's volume and hide controls. The floating panel is 6
 tall (less on a short screen, and ending above the toolbar while that is out), so the chat
 has room under the people. A message from someone else while the panel is out of sight
 shows as a toast over the pictures ([Chat](#chat)). Esc, the browser's own way out,
-**Exit full screen** in the toolbar or two clicks on a picture all leave. A tile's own
+**Exit full screen** in the toolbar or two clicks on a picture all leave. Where the layout only
+fills the window, Esc with a dialog open closes the dialog alone. A tile's own
 full-screen button still shows that one screen alone.
 
 ### Browsers that cannot share a screen
@@ -2306,7 +2329,7 @@ own DTLS-SRTP is a second layer under it, not the only one.
 - **Room secrets.** The room holds up to three 32-byte secrets, each with an id. The key
   for one stream is derived from a secret with HKDF, bound to that stream's kind and
   sharer, so bytes replayed onto another stream never open.
-- **Who hands them out.** The owner (the present member with the lowest id). It makes the
+- **Who hands them out.** The [owner](#the-rooms-owner). It makes the
   first secret and sends each joiner a **key box**: the secrets sealed under a key from an
   ECDH exchange (P-256, a fresh key pair per visit) between owner and joiner, salted with
   `kex` from the password.
@@ -2316,6 +2339,14 @@ own DTLS-SRTP is a second layer under it, not the only one.
 - **When the owner changes.** The next owner carries on with the secrets it holds. If the
   owner's connection only dropped, whoever stood in hands back what changed when it
   returns.
+- **When the owner makes someone else the owner.** The secrets stay as they are, so no stream
+  changes its key. The page asks the server only once every box it was still sealing has gone
+  out (`setOwner` waits its turn in `RoomKeys.queue`), and a member takes a box from whoever
+  owned the room when it came, so everyone holds the same secrets as the room changes hands. Of a
+  change the old owner makes after that, because someone left before the server's word reached
+  it, the others take nothing from it: the new owner does, as the box is newer, and passes it on
+  to them. The old owner sets no password while it waits for the server's answer (`handing`):
+  the server would refuse it, and the keys would change all the same.
 - **Repair.** A viewer whose keys do not open a stream asks the owner again; an owner in
   that spot starts everyone over with a new secret.
 
@@ -2413,7 +2444,7 @@ carries on. An allowance saves up to a burst and comes back steadily:
 | Signaling: a message's bytes plus every byte sent on because of it | 4 MB | 8 KB a second | Closed: "too many messages" |
 | Joins that fail (no such room, wrong password, lost place) | 20 | One in 10 seconds | Refused: `slow_down` |
 | Rooms created | 30 | One in 20 seconds | Refused: `slow_down` |
-| Changes of name, each told to the whole room | 30 | One in 10 seconds | Not taken: `too_many_renames` |
+| Changes of name, or of the room's owner, each told to the whole room | 30 | One in 10 seconds | Not taken: `too_many_renames`, `owner_too_often` |
 | A chat message's bytes times everyone it is sent to | 1 MB | 4 KB a second | Not passed on: `chat_too_fast` |
 | Relayed stream data received | 15 GB | 5 GB a day | Not relayed until 5% is back |
 | Stream data received through TURN | 15 GB | All of it, three days after the first byte | Dropped; the page goes on over the relay |
@@ -2704,7 +2735,8 @@ project, so not linked here). None of the game's UI came across.
   moving to Standard where it cannot download or keep up, a room everyone left staying
   open, a page reloading to a newly deployed version between rooms, the
   grid, hiding, self view, the quality changed up and down during a share, the
-  share's sound and preview set before a share and remembered, key changes when someone leaves, an owner leaving, a
+  share's sound and preview set before a share and remembered, key changes when someone leaves, an owner leaving
+  or making someone else the owner (and the question before it), a
   dropped connection resuming, and in `full-screen.test.cjs`
   full screen with its floating panels (by pointer, touch and keyboard), and a page that gives
   Firefox's name being kept from sharing a screen while it still watches and talks. That page is still Chromium underneath, so the tests show what

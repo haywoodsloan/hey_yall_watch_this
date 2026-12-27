@@ -25,7 +25,7 @@ import {engine} from './engine/index.js';
 import {RUNGS, codecName} from './engine/ladder.js';
 import {micWasOn, rememberMic} from './mic-memory.js';
 import {MutedTalk} from './muted-talk.js';
-import {CHAT_ERRORS, ERROR_TEXT, RENAME_ERRORS, cleanName} from './net/protocol.js';
+import {CHAT_ERRORS, ERROR_TEXT, OWNER_ERRORS, RENAME_ERRORS, cleanName} from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
 import {PersonPrefs} from './person-prefs.js';
 import {RoomKeys} from './room-keys.js';
@@ -68,6 +68,10 @@ export class Room {
 		this.code = '';
 		this.me = 0;
 		this.owner = 0;
+		// Whether this server lets the owner hand the room on (`setOwner`), and whether it has
+		// been asked to and not answered yet.
+		this.handsOver = false;
+		this.handing = false;
 		this.locked = false;
 		this.ice = [];
 		this.mediaUrl = MEDIA_URL;
@@ -215,6 +219,11 @@ export class Room {
 		return this.me !== 0 && this.owner === this.me;
 	}
 
+	// Whether this person can make someone else the owner now (`setOwner`).
+	get canHandOver() {
+		return this.isOwner && this.handsOver && !this.handing && this.connection === 'open';
+	}
+
 	// Whether this page's own screen goes out as H.264 instead of its stronger codec now,
 	// because someone watching needs it (engine/quality.js): the sharer's badge
 	// (ui/plain-badge.js).
@@ -319,6 +328,8 @@ export class Room {
 		this.code = welcome.room;
 		this.me = welcome.id;
 		this.owner = welcome.owner;
+		this.handsOver = welcome.set_owner === true;
+		this.handing = false;
 		this.locked = !!welcome.locked;
 		this.ice = Array.isArray(welcome.ice) ? welcome.ice : [];
 		this.maxMembers = welcome.max_members || 0;
@@ -428,6 +439,10 @@ export class Room {
 			// The name asked for was not taken: this person keeps the one they have.
 			this.renaming = null;
 			this.onRenameRefused(message.reason);
+		} else if (type === 'error' && OWNER_ERRORS.includes(message.reason)) {
+			this.handing = false;
+			this.onNotice(ERROR_TEXT[message.reason]);
+			this.onChange();
 		} else if (type === 'error' && CHAT_ERRORS.includes(message.reason)) {
 			this.chat.refused(message.reason);
 		} else if (type === 'member_away') {
@@ -436,9 +451,12 @@ export class Room {
 			this.cards.away(message.id, !!message.away);
 			this.onChange();
 		} else if (type === 'room') {
+			const was = this.owner;
 			this.owner = message.owner;
 			this.locked = !!message.locked;
+			if (this.owner !== this.me) this.handing = false;
 			this.syncKeys([], false);
+			if (message.given === true && this.owner !== was) this.handedOver(was);
 			this.onChange();
 		} else if (type === 'stream') {
 			this.streams.announce(message.sharer, message.kind, !!message.on);
@@ -448,7 +466,7 @@ export class Room {
 			this.applyPrefs();
 			this.onChange();
 		} else if (type === 'key') {
-			this.keys.received(this.members.get(message.from), message.box);
+			this.keys.received(this.members.get(message.from), message.box, this.others());
 		} else if (type === 'chat') {
 			this.chat.received(message.from, message.box);
 		} else if (type === 'card') {
@@ -514,10 +532,39 @@ export class Room {
 		return true;
 	}
 
-	// Sets the room's password, or with null or '' removes it. The owner's to do.
+	// Makes member `id` the room's owner in place of this person. False where that cannot be
+	// asked for now; true once asked. It happens when the server says so (`room`), to everyone
+	// at once. Asking waits its turn behind the keys this page still has to send, so the others
+	// have them all while they still take them from it (room-keys.js).
+	async setOwner(id) {
+		const may = () => {
+			const member = this.members.get(id);
+			return this.canHandOver && !!member && !member.away && id !== this.me;
+		};
+		if (!may()) return false;
+		await this.keys.queue(() => {
+			if (may()) this.handing = this.net.send({type: 'set_owner', to: id});
+		});
+		return this.handing;
+	}
+
+	// The owner, `was`, made someone else the owner: everyone is told, each in their own words.
+	handedOver(was) {
+		const from = this.nameOf(was), to = this.nameOf(this.owner);
+		this.onNotice(this.owner === this.me
+			? `${from} made you the room owner. You can set its password now.`
+			: was === this.me ? `${to} is the room owner now.`
+				: `${from} made ${to} the room owner.`);
+	}
+
+	// Sets the room's password, or with null or '' removes it. The owner's to do, and not while
+	// the room is changing hands: a password the server no longer takes from this page would
+	// change the keys all the same.
 	async setPassword(password) {
-		if (!this.isOwner) return false;
+		const may = () => this.isOwner && !this.handing;
+		if (!may()) return false;
 		const secret = password ? await passwordKeys(password, this.code) : null;
+		if (!may()) return false;
 		if (!this.net.send({type: 'set_password', auth: secret ? secret.auth : null})) return false;
 		this.net.hello.auth = secret ? secret.auth : undefined;
 		this.keys.repassword(secret ? secret.kex : null, this.others());

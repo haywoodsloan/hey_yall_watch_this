@@ -216,6 +216,40 @@ scene('with no full screen to give, the same view fills the window and a tap bri
 	assert.ok(await page.isVisible('.topbar'));
 });
 
+scene('the owner is asked about a new owner in full screen too, and stays in it', async () => {
+	// No full screen of the browser's own, so Escape reaches the page.
+	const ana = await visit({
+		init: () => { Object.getPrototypeOf(HTMLElement.prototype).requestFullscreen = undefined; }});
+	const page = ana.page, code = await create(page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	await page.click('#tool-full');
+	await page.waitForSelector('.room.immersive');
+	const star = '[aria-label="Make Ben the room owner"]';
+	const ask = async () => {
+		await page.mouse.move(400, 300);
+		await page.mouse.move(1200, 300);
+		await fades(page, '#people', 1);
+		await page.click(star);
+		await page.waitForSelector('#owner-dialog');
+	};
+	await ask();
+	// Escape is the question's, not full screen's.
+	await page.keyboard.press('Escape');
+	await page.waitForSelector('#owner-dialog', {state: 'hidden'});
+	assert.ok(await page.isVisible('.room.immersive'));
+	// By the keyboard, whose focus is back on the star, which holds the panel out.
+	await page.keyboard.press('Enter');
+	await page.waitForSelector('#owner-dialog');
+	await page.keyboard.press('Tab');
+	await page.keyboard.press('Enter');
+	await page.locator('.toast', {hasText: 'Ben is the room owner now.'}).waitFor();
+	assert.ok(await page.isVisible('.room.immersive'));
+	// The star is gone, and the panel goes with the pointer.
+	await page.mouse.move(400, 300);
+	await fades(page, '#people', 0);
+});
+
 scene('a browser that is not Chromium cannot share a screen, and still watches and talks', async () => {
 	const tools = ['#tool-screen', '#tool-quality', '#tool-audio', '#tool-self'];
 	const reason = 'Screen sharing is only available on Chrome, Edge, or other Chromium based '

@@ -33,6 +33,7 @@ MIRRORED = (
     "RESUME_GRACE_MS",
     "LEAVE_CLOSE_CODE",
     "RENAME_ERRORS",
+    "OWNER_ERRORS",
     "CHAT_ERRORS",
 )
 
@@ -58,12 +59,13 @@ def test_the_page_mirrors_the_servers_protocol_constants() -> None:
         assert page[name] == getattr(protocol, name), name
 
 
-def test_every_reason_a_join_or_a_rename_can_be_refused_for_has_words_for_the_person() -> None:
+def test_every_reason_the_server_can_refuse_someone_for_has_words_for_the_person() -> None:
     text = (WEB / "net" / "protocol.js").read_text()
     table = text[text.index("export const ERROR_TEXT = {") :]
     worded = set(re.findall(r"^\t([a-z_]+): ", table, re.M))
     assert set(protocol.JOIN_ERRORS) <= worded
     assert set(protocol.RENAME_ERRORS) <= worded
+    assert set(protocol.OWNER_ERRORS) <= worded
     assert set(protocol.CHAT_ERRORS) <= worded
     assert {"rate", "unreachable"} <= worded
 

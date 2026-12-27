@@ -8,6 +8,7 @@ import {audioContext, resumeAudio} from '../engine/audio.js';
 import {advancedStatus, advancedStored} from '../engine/deepfilter.js';
 import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
+import {ERROR_TEXT} from '../net/protocol.js';
 import {settings} from '../settings.js';
 import {streamKey} from '../streams.js';
 import {ChatView, previewText, unreadWords} from './chat-view.js';
@@ -100,7 +101,9 @@ export class RoomView {
 		this.laidOut = '';
 		this.busy = new Set();
 		this.peopleOver = false;
-		this.people = new People($('people-list'), () => this.render());
+		this.people = new People($('people-list'), () => this.render(), (id) => this.askOwner(id));
+		// The member the owner is asked about making the new owner, while that is open.
+		this.heir = 0;
 		// The toolbar's microphone fills with how loud this person's own is.
 		this.mic = micMeter($('tool-mic-icon').parentNode);
 		this.immersive = new Immersive(this.root, {tools: $('toolbar'), people: $('people')}, () => {
@@ -213,6 +216,12 @@ export class RoomView {
 			this.generated = '';
 			$('password-toasts').replaceChildren();
 		});
+		$('owner-form').addEventListener('submit', (event) => {
+			event.preventDefault();
+			this.setOwner();
+		});
+		$('owner-cancel').addEventListener('click', () => $('owner-dialog').close());
+		$('owner-dialog').addEventListener('close', () => { this.heir = 0; });
 		new ResizeObserver(() => this.layout(true)).observe($('stage'));
 		document.addEventListener('fullscreenchange', () => this.layout(true));
 		// Any click in the room starts the sound, where the browser held it back.
@@ -251,6 +260,7 @@ export class RoomView {
 		this.clearTiles();
 		this.busy.clear();
 		if ($('password-dialog').open) $('password-dialog').close();
+		if ($('owner-dialog').open) $('owner-dialog').close();
 		// Settings acts on the room it was opened in: with the room gone, it closes too.
 		if ($('settings-dialog').open) $('settings-dialog').close();
 		this.immersive.exit();
@@ -272,6 +282,7 @@ export class RoomView {
 		const room = this.room;
 		if (!room) return;
 		this.renderTop(room);
+		this.renderOwner(room);
 		this.renderTools(room);
 		this.renderStage(room);
 		this.people.render();
@@ -354,6 +365,8 @@ export class RoomView {
 
 	renderTop(room) {
 		const lock = $('room-lock'), owner = room.isOwner;
+		// The password is no longer this person's to set.
+		if (!owner && $('password-dialog').open) $('password-dialog').close();
 		set(lock, 'hidden', !owner && !room.locked);
 		set(lock, 'disabled', !owner);
 		lock.classList.toggle('locked', room.locked);
@@ -371,6 +384,23 @@ export class RoomView {
 		swap($('room-people-icon'), open ? 'panel-hide' : 'panel-show');
 		const count = room.members.size;
 		set($('room-people-count'), 'textContent', count > 1 ? `People · ${count}` : 'Just you');
+	}
+
+	// The question whether to make someone the owner, while it is open: about them under the name
+	// they have now, and gone once they are, or once the room is not this person's to hand on.
+	renderOwner(room) {
+		const dialog = $('owner-dialog');
+		if (!dialog.open) return;
+		const member = room.members.get(this.heir);
+		if (!member || member.away || !room.canHandOver) {
+			dialog.close();
+			if (member && member.away) toast(ERROR_TEXT.owner_away);
+			return;
+		}
+		const name = member.name;
+		set($('owner-title'), 'textContent', `Make ${name} the room owner?`);
+		set($('owner-text'), 'textContent', `${name} will control the room's password instead `
+			+ 'of you. You can\'t undo this yourself.');
 	}
 
 	renderTools(room) {
@@ -601,6 +631,36 @@ export class RoomView {
 			// No clipboard here (an insecure page, or the browser said no): show it to copy.
 			window.prompt('Copy this invite link:', link);
 		}
+	}
+
+	// Asks whether to make member `id` the room's owner. Cancel has the focus, so a stray Enter
+	// changes nothing.
+	askOwner(id) {
+		const room = this.room, dialog = $('owner-dialog');
+		if (!room || !room.canHandOver || dialog.open) return;
+		this.heir = id;
+		$('owner-error').hidden = true;
+		$('owner-save').disabled = false;
+		dialog.showModal();
+		this.renderOwner(room);
+		$('owner-cancel').focus();
+	}
+
+	// Yes: the room is told by the server (`room.handedOver`), and the question goes.
+	async setOwner() {
+		const room = this.room, id = this.heir, save = $('owner-save');
+		if (!room || !id || save.disabled) return;
+		save.disabled = true;
+		const asked = await room.setOwner(id);
+		if (this.room !== room || this.heir !== id) return;
+		save.disabled = false;
+		if (asked) {
+			$('owner-dialog').close();
+			this.render();
+			return;
+		}
+		$('owner-error').textContent = 'The server could not be reached. Try again in a moment.';
+		$('owner-error').hidden = false;
 	}
 
 	openPassword() {

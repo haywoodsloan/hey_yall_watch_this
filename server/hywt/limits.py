@@ -20,6 +20,7 @@ a month would draw about 240 GB, some $21 at $0.087 a GB, most of it relayed vid
 | FAILED_JOINS | Joins that named no room, a wrong password or a lost place | `slow_down` |
 | NEW_ROOMS | Rooms created | `slow_down` |
 | RENAMES | Changes of a member's name, each told to its whole room | `too_many_renames` |
+| | and of the room's owner, told likewise | `owner_too_often` |
 | CHAT | A chat message's bytes times everyone it is sent to | `chat_too_fast` |
 | RELAY | Stream bytes the relay sends the visitor | not relayed until some comes back |
 | RELAY_ALL | Stream bytes the relay sends anyone (off unless configured) | nobody is relayed |
@@ -114,8 +115,8 @@ class Policy:
     failed_joins: Allowance | None = Allowance(20, 1 / 10)
     # Loose, since a room is cheap to make: what one visitor may hold at once is `rooms`.
     new_rooms: Allowance | None = Allowance(30, 1 / 20)
-    # Each one is a line on the screen of everyone in the room. A person changes their name a
-    # few times at most; a classroom is one address.
+    # Each one is a line on the screen of everyone in the room. A person changes their name, or
+    # hands the room to a new owner, a few times at most; a classroom is one address.
     renames: Allowance | None = Allowance(30, 1 / 10)
     # A chat message is sent to everyone in the room, so it costs its bytes times all of them:
     # a room of 16 takes a short message a second from one address for good and about 300 at

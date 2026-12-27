@@ -644,6 +644,123 @@ class RosterTest(RoomsTestCase):
         self.assertEqual(ann.last("member_away")["id"], 2)
 
 
+class OwnerTest(RoomsTestCase):
+    """The owner hands the room to someone else in it."""
+
+    def hand(self, member: Member, to: object, **extra: Any) -> Member:
+        return member.send({"type": "set_owner", "to": to, **extra})
+
+    def test_the_owner_makes_another_member_the_owner_and_everyone_is_told(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        cy = self.join(name="Cy")
+        self.assertTrue(ann.last("welcome")["set_owner"])
+        self.hand(ann, cy.id)
+        told = {"type": "room", "owner": 3, "locked": False, "given": True}
+        for member in (ann, bo, cy):
+            self.assertEqual(member.socket.messages_of("room"), [told])
+        # The password is Cy's to set now, and no longer Ann's. That message gives nothing.
+        ann.send({"type": "set_password", "auth": AUTH})
+        self.assertEqual(ann.last("error")["reason"], "not_owner")
+        self.assertFalse(self.rooms.room("HYWT22").locked())
+        cy.send({"type": "set_password", "auth": AUTH})
+        self.assertEqual(bo.last("room"), {"type": "room", "owner": 3, "locked": True})
+        # Someone who joins is told who owns the room, and whoever lacks the keys asks Cy.
+        dee = self.join(name="Dee", auth=AUTH)
+        self.assertEqual(dee.last("welcome")["owner"], 3)
+        dee.send({"type": "key_request"})
+        self.assertEqual(cy.last("key_request"), {"type": "key_request", "from": 4})
+        self.assertEqual(ann.count("key_request"), 0)
+
+    def test_only_the_owner_hands_the_room_on(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        self.hand(bo, 2)
+        self.assertEqual(bo.last("error")["reason"], "not_owner")
+        for wrong in ("2", 0, -1, 1.5, True, None, [2]):
+            ann.clear()
+            self.hand(ann, wrong)
+            self.assertEqual(ann.last("error")["reason"], "invalid_message", repr(wrong))
+        ann.clear()
+        self.hand(ann, 2, extra=1)
+        ann.send({"type": "set_owner"})
+        self.assertEqual(ann.count("error"), 2)
+        # To oneself there is nothing to do or say.
+        ann.clear()
+        self.hand(ann, 1)
+        self.assertEqual(ann.socket.messages(), [])
+        self.assertEqual(bo.count("room"), 0)
+        self.assertEqual(self.rooms.room("HYWT22").owner(), 1)
+
+    def test_someone_away_or_gone_cannot_be_made_the_owner(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        cy = self.join(name="Cy")
+        bo.drop()
+        cy.send({"type": "leave"})
+        for to in (2, 3, 9):
+            ann.clear()
+            self.hand(ann, to)
+            self.assertEqual(ann.socket.messages(), [{"type": "error", "reason": "owner_away"}])
+        self.assertEqual(self.rooms.room("HYWT22").owner(), 1)
+
+    def test_a_chosen_owner_that_drops_is_stood_in_for_and_takes_the_room_back(self) -> None:
+        ann = self.create()
+        self.join()
+        cy = self.join(name="Cy")
+        self.hand(ann, 3)
+        token = cy.last("welcome")["resume"]
+        cy.drop()
+        # The change nobody asked for is not said to be given.
+        self.assertEqual(ann.last("room"), {"type": "room", "owner": 1, "locked": False})
+        back = self.join(name="Cy", resume=token)
+        self.assertEqual(back.last("welcome")["owner"], 3)
+        self.assertEqual(ann.last("room"), {"type": "room", "owner": 3, "locked": False})
+
+    def test_a_chosen_owner_that_leaves_or_reloads_passes_the_room_to_the_oldest(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        cy = self.join(name="Cy")
+        self.hand(ann, 3)
+        cy.send({"type": "leave"})
+        self.assertEqual((ann.last("room")["owner"], bo.last("room")["owner"]), (1, 1))
+        # A reload is a new member, with a socket the server may not have seen die.
+        self.hand(ann, 2)
+        self.join(replaces=bo.last("welcome")["resume"])
+        self.assertEqual(ann.last("room"), {"type": "room", "owner": 1, "locked": False})
+        # And one whose place was held until the grace ran out.
+        dee = self.join(name="Dee")
+        self.hand(ann, dee.id)
+        dee.drop()
+        self.clock.now_ms += protocol.RESUME_GRACE_MS
+        ann.send({"type": "ping"})
+        self.rooms.tick()
+        self.assertEqual(self.rooms.room("HYWT22").chosen, 0)
+        self.assertEqual(self.rooms.room("HYWT22").owner(), 1)
+
+    def test_a_stand_in_may_hand_the_room_on(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        cy = self.join(name="Cy")
+        token = ann.last("welcome")["resume"]
+        ann.drop()
+        self.hand(bo, 3)
+        self.assertEqual(cy.last("room")["owner"], 3)
+        back = self.join(name="Ann", resume=token)
+        self.assertEqual(back.last("welcome")["owner"], 3)
+        self.assertEqual(self.rooms.room("HYWT22").owner(), 3)
+
+    def test_an_emptied_room_forgets_its_chosen_owner(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        self.hand(ann, 2)
+        ann.send({"type": "leave"})
+        bo.send({"type": "leave"})
+        self.assertEqual(self.rooms.room("HYWT22").chosen, 0)
+        again = self.join()
+        self.assertEqual(again.last("welcome")["owner"], again.id)
+
+
 class KeysTest(RoomsTestCase):
     def test_a_key_box_reaches_only_its_member_with_its_sender(self) -> None:
         ann = self.create()
@@ -1178,6 +1295,23 @@ class VisitorLimitsTest(unittest.TestCase):
                 (middle, high) if self.limits.has(kind, visitor, middle) else (low, middle - 1)
             )
         return low
+
+    def test_owner_changes_count_with_the_renames(self) -> None:
+        self.serve(renames=Allowance(2, 1 / 60))
+        ann = self.create(b"ann")
+        bo = self.join(b"bo")
+        ann.send({"type": "rename", "name": "Ann2"})
+        ann.send({"type": "set_owner", "to": 2})
+        self.assertEqual(ann.last("room")["owner"], 2)
+        bo.send({"type": "set_owner", "to": 1})
+        # Ann's are used up, and the room stays hers.
+        ann.clear()
+        ann.send({"type": "set_owner", "to": 2})
+        self.assertEqual(ann.socket.messages(), [{"type": "error", "reason": "owner_too_often"}])
+        self.assertEqual(self.rooms.room("HYWT22").owner(), 1)
+        self.clock.now_ms += 60_000
+        ann.send({"type": "set_owner", "to": 2})
+        self.assertEqual(ann.last("room")["owner"], 2)
 
     def test_a_rename_costs_its_sender_every_copy_told(self) -> None:
         self.serve(signaling=Allowance(100_000, 0))

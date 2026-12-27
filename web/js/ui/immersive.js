@@ -53,7 +53,9 @@ export class Immersive {
 		document.addEventListener('fullscreenchange', () => this.fullscreenChanged());
 		document.addEventListener('keydown', (event) => {
 			this.keyboard = true;
-			if (this.on && !this.native && event.key === 'Escape') this.exit();
+			// With a dialog open, Escape is the dialog's.
+			if (this.on && !this.native && event.key === 'Escape'
+				&& !document.querySelector('dialog[open]')) this.exit();
 		});
 		document.addEventListener('pointerdown', (event) => {
 			this.keyboard = false;

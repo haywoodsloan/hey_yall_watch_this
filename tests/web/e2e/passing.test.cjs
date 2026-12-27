@@ -1,7 +1,7 @@
 // Who a stream comes from as people come and go: a full sharer's viewer passing the stream on,
 // a viewer cut off from the sharer watching through another, everything two people share riding
-// one connection, someone leaving, the owner leaving, and a dropped connection taking its place
-// back. Run with `npm run test:e2e`.
+// one connection, someone leaving, the owner leaving or making someone else the owner, and a
+// dropped connection taking its place back. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
@@ -80,6 +80,70 @@ scene('when the owner leaves, the next person owns the room and lets others in',
 	assert.equal(await join(cy.page, 'Cy'), '');
 	await watches(cy.page, 'Ben');
 	assert.ok(await pictured(cy.page, 'Ben'));
+});
+
+scene('an owner makes someone else the owner, and the streams and the keys carry on', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	const cy = await visit({hash: code});
+	await join(cy.page, 'Cy');
+	await ana.page.click('#tool-screen');
+	await watches(ben.page, 'Ana');
+	await watches(cy.page, 'Ana');
+	// Only the owner has the way to do it, on everyone's row but their own.
+	const ways = (page) => page.locator('.person-hand:not([hidden])').evaluateAll((buttons) =>
+		buttons.map((button) => button.title));
+	assert.deepEqual(await ways(ana.page), ['Make Ben the room owner', 'Make Cy the room owner']);
+	assert.deepEqual(await ways(ben.page), []);
+	const epoch = () => room(cy.page, () => window.__hywtTest.room().keys.epoch);
+	const [then, held] = [await watching(cy.page, 'Ana'), await epoch()];
+	await ana.page.click('[aria-label="Make Ben the room owner"]');
+	await ana.page.click('#owner-save');
+	const says = (page, text) => page.locator('#toasts .toast', {hasText: text}).waitFor();
+	await Promise.all([says(ana.page, 'Ben is the room owner now.'),
+		says(ben.page, 'Ana made you the room owner. You can set its password now.'),
+		says(cy.page, 'Ana made Ben the room owner.')]);
+	assert.ok(!(await ana.page.isVisible('#owner-dialog')));
+	assert.ok(!(await ana.page.isVisible('#room-lock')), 'the password is no longer Ana\'s');
+	assert.ok(await ben.page.isVisible('#room-lock'));
+	assert.deepEqual(await ways(ana.page), []);
+	assert.deepEqual(await ways(ben.page), ['Make Ana the room owner', 'Make Cy the room owner']);
+	for (const {page} of [ana, ben, cy]) {
+		assert.deepEqual(await page.locator('.person', {has: page.locator('.owner')})
+			.locator('.person-name').allTextContents(), [page === ben.page ? 'Ben (you)' : 'Ben']);
+	}
+	// Nobody's picture stopped for it, and no key changed.
+	await sleep(1500);
+	const now = await watching(cy.page, 'Ana');
+	assert.ok(now.live && now.frames > then.frames, 'pictures still arrive');
+	assert.equal(now.unopened, 0);
+	assert.equal(await epoch(), held);
+	// Ben sets the password, and lets in whoever knows it, to a stream that opens.
+	await ben.page.click('#room-lock');
+	await ben.page.fill('#password-input', 'correct horse');
+	await ben.page.click('#password-save');
+	await ana.page.waitForFunction(() =>
+		document.getElementById('room-lock-text').textContent === 'Password protected');
+	const dee = await visit({hash: code});
+	assert.equal(await join(dee.page, 'Dee'), 'password');
+	assert.equal(await join(dee.page, 'Dee', {password: 'correct horse'}), '');
+	await watches(dee.page, 'Ana');
+	assert.ok(await pictured(dee.page, 'Ana'));
+	// Ben changes the keys when someone leaves, and the room is Ana's again once he does.
+	const before = await epoch();
+	await dee.page.click('#room-leave');
+	await cy.page.waitForFunction((was) => window.__hywtTest.room().keys.epoch > was, before);
+	await ben.page.click('#room-leave');
+	await ana.page.waitForFunction(() => !document.getElementById('room-lock').disabled);
+	assert.deepEqual(await ways(ana.page), ['Make Cy the room owner']);
+	await sleep(2500);
+	const last = await watching(cy.page, 'Ana');
+	await sleep(1500);
+	const end = await watching(cy.page, 'Ana');
+	assert.ok(end.live && end.frames > last.frames, 'pictures still arrive');
+	assert.equal(end.unopened, 0);
 });
 
 scene('a full sharer passes viewers on: one viewer forwards the stream to the next', async () => {

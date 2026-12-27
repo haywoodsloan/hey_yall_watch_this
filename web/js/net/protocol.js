@@ -26,6 +26,7 @@ export const SOCKET_TIMEOUT_MS = 10000;
 export const RESUME_GRACE_MS = 30000;
 export const LEAVE_CLOSE_CODE = 4001;
 export const RENAME_ERRORS = ['invalid_name', 'too_many_renames'];
+export const OWNER_ERRORS = ['not_owner', 'owner_away', 'owner_too_often'];
 export const CHAT_ERRORS = ['chat_too_fast'];
 
 // A room code as typed or pasted: spaces and dashes dropped, letters upper-cased. A whole
@@ -66,6 +67,9 @@ export const ERROR_TEXT = {
 	slow_down: 'Too many tries from your network. Wait a few minutes and try again.',
 	invalid_name: 'The server did not take that name. Try another.',
 	too_many_renames: 'Too many name changes. Wait a minute and try again.',
+	not_owner: 'Someone else is the room owner now, so nothing was changed.',
+	owner_away: 'That person is not here right now, so you are still the room owner.',
+	owner_too_often: 'Too many owner changes. Wait a minute and try again.',
 	chat_too_fast: 'You are sending messages too fast. Wait a moment and try again.',
 	rate: 'The server closed the connection: too many messages.',
 	unreachable: 'The server could not be reached.',

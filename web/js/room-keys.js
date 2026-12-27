@@ -1,16 +1,22 @@
 // The room's media secrets on this page: who hands them out, when they change, and the keys
 // each stream derives from them.
 //
-// The room's owner (the server names the present member with the lowest id) is the one who
-// hands out secrets. It makes the first, sends every member who joins a join box, and makes a
-// new one whenever a member leaves or the password changes, so someone who left cannot open
-// what is shared afterwards. It keeps the newest KEPT_SECRETS so a stream sealed a moment ago
-// still opens, and a share moves to a new secret a moment after it arrives (the engine's
-// SWITCH_MS) so every viewer holds it first.
+// The room's owner (the server names one present member: whom the last owner chose, else the
+// one with the lowest id) is the one who hands out secrets. It makes the first, sends every
+// member who joins a join box, and makes a new one whenever a member leaves or the password
+// changes, so someone who left cannot open what is shared afterwards. It keeps the newest
+// KEPT_SECRETS so a stream sealed a moment ago still opens, and a share moves to a new secret a
+// moment after it arrives (the engine's SWITCH_MS) so every viewer holds it first.
 //
-// Every change raises the secrets' `epoch`. A member takes whatever the owner sends. An owner
-// takes a box only from a member that stood in for it while its connection was down, and only
-// a newer epoch: that member hands the secrets over when the owner returns (`roster`).
+// Every change raises the secrets' `epoch`. A member takes whatever the owner sends, and a box
+// counts by who owned the room when it came. An owner takes a box from someone else only at a
+// newer epoch: from a member that stood in for it while its connection was down, which hands the
+// secrets over when the owner returns (`roster`), or from the owner before.
+//
+// An owner that hands the room to someone else has the server told only once everything it was
+// still sealing has gone out (`queue`), so everyone holds the same secrets as the room changes
+// hands. What it changes after that, before the server's word reaches it (someone left just
+// then), the others no longer take from it: the new owner takes it, being newer, and passes it on.
 //
 // A member without secrets asks the owner (`key_request`) until it has them, and one whose
 // secrets do not open a stream asks again (`repair`); an owner in that spot starts the room
@@ -32,6 +38,8 @@ export class RoomKeys {
 		this.room = '';
 		this.me = 0;
 		this.owner = 0;
+		// Who owned the room before the owner there is now.
+		this.before = 0;
 		this.kex = OPEN_KEX;
 		// id -> 32 bytes, oldest first; `current` seals.
 		this.secrets = new Map();
@@ -51,6 +59,7 @@ export class RoomKeys {
 		this.room = room;
 		this.me = me;
 		this.owner = owner;
+		this.before = 0;
 		this.kex = kex || OPEN_KEX;
 		this.secrets = new Map();
 		this.current = 0;
@@ -109,10 +118,14 @@ export class RoomKeys {
 	roster(owner, members, joined, left) {
 		const was = this.owner;
 		this.owner = owner;
+		if (was !== owner) this.before = was;
 		if (owner !== this.me) {
+			// Whatever the last owner sent a member without secrets no longer counts.
+			if (was !== owner && !this.ready) this.requestedAt = -Infinity;
 			if (was !== this.me) return;
-			// The owner is back: it gets what changed while this member stood in, as a join
-			// box and sealed under the oldest secret kept, whichever it can still open.
+			// The owner is back, or this member made someone else the owner: it gets what
+			// changed while this one owned the room, as a join box and sealed under the oldest
+			// secret kept, whichever it can still open.
 			const back = members.find((member) => member.id === owner);
 			this.queue(async () => {
 				const [oldest] = this.secrets.keys();
@@ -160,17 +173,16 @@ export class RoomKeys {
 		this.queue(() => this.give(member));
 	}
 
-	// A box arrived from `sender` ({id, pub}).
-	received(sender, text) {
+	// A box arrived from `sender` ({id, pub}); `members` are the others in the room now.
+	received(sender, text, members = []) {
 		if (!sender || sender.id === this.me) return;
+		const owner = this.owner, owned = owner === this.me;
 		this.queue(async () => {
 			const payload = await openBox(this.identity, sender.pub, this.room, sender.id,
 				this.me, this.kex, this.secrets, text);
 			if (!payload || !Array.isArray(payload.keys)) return;
 			const epoch = Number.isInteger(payload.epoch) ? payload.epoch : 0;
-			const trusted = sender.id === this.owner
-				|| (this.owner === this.me && epoch > this.epoch);
-			if (!trusted) return;
+			if (sender.id !== owner && !(owned && epoch > this.epoch)) return;
 			const secrets = new Map();
 			for (const entry of payload.keys.slice(-KEPT_SECRETS)) {
 				if (!Array.isArray(entry)) continue;
@@ -191,6 +203,12 @@ export class RoomKeys {
 			this.current = payload.current;
 			this.epoch = epoch;
 			this.changed();
+			// The others heard that the room changed hands before this came, and took it from
+			// nobody.
+			if (!owned || sender.id !== this.before) return;
+			for (const member of members) {
+				if (member.id !== sender.id) await this.give(member);
+			}
 		});
 	}
 

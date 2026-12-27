@@ -616,8 +616,14 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 /* A tag's icon sits in the middle of the row, level with the warnings, not on a line of text. */
 .person-tags > span { display: flex; }
 .person-tags .icon { width: 15px; height: 15px; }
+/* Filled in, apart from the empty star that makes someone else the owner. */
 .person-tags .owner { color: var(--accent); }
+.person-tags .owner .icon { fill: currentColor; }
 .person-tags .live { color: var(--on); }
+/* The owner's way to make this member the owner: muted beside the owner's own star, and no taller
+   than the avatar, so a row is as high with it as without. */
+.person-end .person-hand { width: 28px; height: 28px; margin-right: -6px; }
+.person-hand .icon { width: 15px; height: 15px; }
 .person-note { margin: 2px 0 0 40px; color: var(--muted); font-size: 12px; }
 .person-row {
 	display: flex;
@@ -1088,8 +1094,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 .dialog::backdrop { background: rgba(0, 0, 0, .6); }
 .dialog form { display: grid; gap: 14px; }
-.dialog h2 { font-size: 20px; }
-.dialog-text { color: var(--muted); font-size: 14px; }
+.dialog h2 { font-size: 20px; overflow-wrap: anywhere; }
+.dialog-text { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .dialog-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 
 .toasts {

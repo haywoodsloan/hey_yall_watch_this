@@ -10,8 +10,10 @@ once): whoever joins it then finds its password as it was. An empty room holds n
 counts against no visitor's rooms, and a full server ends the one empty longest to make space
 for a new room. Each member has an id
 unique in its room, a display name and an ECDH public key the others use to hand it the room's
-media keys (the server only passes those sealed boxes along). The owner is the present member
-with the lowest id, usually the creator: it sets the password and hands out the keys.
+media keys (the server only passes those sealed boxes along). The owner sets the password and
+hands out the keys: the member the last owner chose (``set_owner``) while it is present, else
+the present member with the lowest id, usually the creator. A chosen owner whose socket dropped
+owns the room again once it is back, and one that goes for good is forgotten.
 
 Members also pass each other chat messages, sealed for the room, and cards, sealed for one
 member, that say who each is across names and visits; the server opens neither. A room keeps
@@ -38,8 +40,8 @@ the others make no join sound for it.
 Each connection belongs to a visitor (``visitors.py``), and what it does is counted against
 that visitor's allowances (``limits.py``): a message costs its own bytes plus every byte the
 server sends on because of it, so nobody can use the room's broadcasts to multiply what they
-send; rooms created, joins that fail, changes of name and chat messages (their bytes times
-everyone they are sent to) are counted too.
+send; rooms created, joins that fail, changes of name or owner, and chat messages (their bytes
+times everyone they are sent to) are counted too.
 """
 
 from __future__ import annotations
@@ -145,6 +147,8 @@ class Room:
     creator: bytes = b""
     members: dict[int, Member] = field(default_factory=dict)
     next_id: int = 1
+    # The member the owner made the owner, away or not, or 0 while nobody was chosen.
+    chosen: int = 0
     # SHA-256 of the password's verifier, or None for an open room.
     auth_digest: bytes | None = None
     wrong_passwords: deque[int] = field(default_factory=deque)
@@ -193,8 +197,11 @@ class Room:
         self.chat_bytes -= self.chat.popleft().size
 
     def owner(self) -> int:
-        """The present member with the lowest id, else the lowest held one, else 0."""
+        """The chosen member while present, else the present member with the lowest id, else the
+        lowest held one, else 0."""
         present = [member.id for member in self.members.values() if not member.away]
+        if self.chosen in present:
+            return self.chosen
         return min(present or self.members, default=0)
 
     def locked(self) -> bool:
@@ -585,6 +592,8 @@ class Rooms:
                 "max_members": self.max_members,
                 # This server takes a join's `replaces`: the page keeps its token for a reload.
                 "replaces": True,
+                # It takes `set_owner` too: the page offers the owner to hand the room on.
+                "set_owner": True,
             },
         )
 
@@ -603,6 +612,32 @@ class Rooms:
         room.auth_digest = None if auth is None else _auth_digest(str(auth))
         room.wrong_passwords.clear()
         self._broadcast(room, self._room_message(room))
+
+    def _set_owner(self, room: Room, member: Member, message: Message) -> None:
+        """The owner makes another present member the owner; everyone, the two of them too, is
+        told that the room was `given`, which no other change of owner says. One that cannot be
+        is answered with why (`protocol.OWNER_ERRORS`)."""
+        to = message.get("to")
+        if not protocol.only_keys(message, ["type", "to"]) or not protocol.valid_integer(
+            to, 1, protocol.MAX_MEMBER_ID
+        ):
+            self._error(member.connection_id, "invalid_message")
+            return
+        if member.id != room.owner():
+            self._error(member.connection_id, "not_owner")
+            return
+        chosen = room.members.get(int(to))  # type: ignore[arg-type]
+        if chosen is member:
+            return
+        if chosen is None or chosen.away:
+            self._error(member.connection_id, "owner_away")
+            return
+        connection = self._connections.get(member.connection_id)
+        if connection is None or not self.limits.take(RENAMES, connection.visitor):
+            self._error(member.connection_id, "owner_too_often")
+            return
+        room.chosen = chosen.id
+        self._broadcast(room, {**self._room_message(room), "given": True})
 
     def _rename(self, room: Room, member: Member, message: Message) -> None:
         """A member takes another display name; everyone, the member too, is told. A name
@@ -757,6 +792,8 @@ class Rooms:
     def _remove(self, room: Room, member: Member) -> None:
         owner_before = room.owner()
         room.members.pop(member.id, None)
+        if room.chosen == member.id:
+            room.chosen = 0
         room.went(member.resume, self.clock())
         self._drop_media(room, member.id)
         if not room.members:
@@ -842,6 +879,7 @@ def _valid_auth(value: object) -> bool:
 
 _HANDLERS: dict[str, Callable[[Rooms, Room, Member, Message], None]] = {
     "set_password": Rooms._set_password,
+    "set_owner": Rooms._set_owner,
     "rename": Rooms._rename,
     "key": Rooms._key,
     "key_request": Rooms._key_request,

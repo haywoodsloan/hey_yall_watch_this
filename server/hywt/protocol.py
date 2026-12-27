@@ -56,6 +56,8 @@ JOIN_ERRORS: tuple[str, ...] = (
 )
 # Why a rename was refused. The member stays in the room under the name it had.
 RENAME_ERRORS: tuple[str, ...] = ("invalid_name", "too_many_renames")
+# Why the room was not handed to a new owner. The member stays in the room, which keeps its owner.
+OWNER_ERRORS: tuple[str, ...] = ("not_owner", "owner_away", "owner_too_often")
 # Why a chat message was not passed on. The member stays in the room.
 CHAT_ERRORS: tuple[str, ...] = ("chat_too_fast",)
 
