@@ -350,6 +350,8 @@ test('before the microphone is allowed, the lists hold the default and say how t
 		await page.goto(server.url);
 		await page.click('#lobby-settings');
 		await page.waitForSelector('#settings-devices-note:not([hidden])');
+		assert.equal(await page.$eval('#settings-sound', (title) => title.nextElementSibling.id),
+			'settings-devices-note', 'right under the heading');
 		assert.deepEqual(await options(page, 'settings-mic'), ['System default']);
 		assert.deepEqual(await options(page, 'settings-speaker'), ['System default']);
 		await page.click('#settings-devices-allow');

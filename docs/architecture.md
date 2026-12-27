@@ -1762,8 +1762,8 @@ typed left to change, or in a toast when the dialog has already closed. A rename
 as the socket dropped is asked again on the way back. Outside a room a name is only
 remembered. An empty name is not taken, and one the
 server cannot be told keeps the dialog open with the reason. The lists show the device in use,
-and before the browser names its devices, System default alone with an **Allow** button. What
-the devices and the saver do underneath is in
+and before the browser names its devices, System default alone; a note right under the Sound
+heading says why, with an **Allow** button. What the devices and the saver do underneath is in
 [Devices and the bandwidth saver](#devices-and-the-bandwidth-saver).
 
 **Joining straight from a link.** With a name remembered and "Always ask" off, an invite link

@@ -1189,6 +1189,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 
 /* A switch (`addSwitch`): the button, then its name and a dimmer line on what it does. */
 .switch-row { display: flex; align-items: flex-start; gap: 12px; }
+/* Under a field, clear of its box. */
+.field + .switch-row { margin-top: 8px; }
 .switch-text { display: grid; gap: 2px; min-width: 0; }
 .switch-label { font-weight: 550; cursor: pointer; }
 .switch-note { color: var(--muted); font-size: 13px; line-height: 1.4; text-wrap: pretty; }
