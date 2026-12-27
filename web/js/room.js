@@ -25,7 +25,9 @@ import {engine} from './engine/index.js';
 import {RUNGS, codecName} from './engine/ladder.js';
 import {micWasOn, rememberMic} from './mic-memory.js';
 import {MutedTalk} from './muted-talk.js';
-import {CHAT_ERRORS, ERROR_TEXT, OWNER_ERRORS, RENAME_ERRORS, cleanName} from './net/protocol.js';
+import {
+	CHAT_ERRORS, ERROR_TEXT, KICK_ERRORS, OWNER_ERRORS, RENAME_ERRORS, cleanName, wasRemoved,
+} from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
 import {PersonPrefs} from './person-prefs.js';
 import {RoomKeys} from './room-keys.js';
@@ -72,6 +74,8 @@ export class Room {
 		// been asked to and not answered yet.
 		this.handsOver = false;
 		this.handing = false;
+		// Whether this server lets the owner remove someone (`kick`).
+		this.kicks = false;
 		this.locked = false;
 		this.ice = [];
 		this.mediaUrl = MEDIA_URL;
@@ -224,6 +228,11 @@ export class Room {
 		return this.isOwner && this.handsOver && !this.handing && this.connection === 'open';
 	}
 
+	// Whether this person can remove someone from the room now (`kick`).
+	get canKick() {
+		return this.isOwner && this.kicks && !this.handing && this.connection === 'open';
+	}
+
 	// Whether this page's own screen goes out as H.264 instead of its stronger codec now,
 	// because someone watching needs it (engine/quality.js): the sharer's badge
 	// (ui/plain-badge.js).
@@ -310,7 +319,9 @@ export class Room {
 
 	netState(state, why) {
 		if (state === 'closed') {
-			if (why === 'room_not_found' && this.code) this.store.forget(this.code);
+			const removed = wasRemoved(why);
+			if ((why === 'room_not_found' || removed) && this.code) this.store.forget(this.code);
+			if (removed) rememberMic('');
 			this.connection = 'closed';
 			this.shutdown();
 			this.onClosed(why);
@@ -329,6 +340,7 @@ export class Room {
 		this.me = welcome.id;
 		this.owner = welcome.owner;
 		this.handsOver = welcome.set_owner === true;
+		this.kicks = welcome.kick === true;
 		this.handing = false;
 		this.locked = !!welcome.locked;
 		this.ice = Array.isArray(welcome.ice) ? welcome.ice : [];
@@ -418,7 +430,11 @@ export class Room {
 			this.chat.left(member);
 			this.cards.left(message.id);
 			this.syncKeys([], true);
-			if (member) {
+			if (member && message.kicked === true) {
+				// Not a coming and going: the same name back makes a sound like anyone's join.
+				this.onNotice(message.by === this.me ? `You removed ${member.name} from the room.`
+					: `${this.nameOf(message.by)} removed ${member.name} from the room.`);
+			} else if (member) {
 				this.onNotice(`${member.name} left.`);
 				this.chimeFor('join', member.name, false);
 			}
@@ -443,6 +459,8 @@ export class Room {
 			this.handing = false;
 			this.onNotice(ERROR_TEXT[message.reason]);
 			this.onChange();
+		} else if (type === 'error' && KICK_ERRORS.includes(message.reason)) {
+			this.onNotice(ERROR_TEXT[message.reason]);
 		} else if (type === 'error' && CHAT_ERRORS.includes(message.reason)) {
 			this.chat.refused(message.reason);
 		} else if (type === 'member_away') {
@@ -546,6 +564,14 @@ export class Room {
 			if (may()) this.handing = this.net.send({type: 'set_owner', to: id});
 		});
 		return this.handing;
+	}
+
+	// Removes member `id` from the room. False where that cannot be asked for now; true once
+	// asked. The server sends them out at once and tells everyone else (`member_left`).
+	kick(id) {
+		const member = this.members.get(id);
+		if (!this.canKick || !member || member.away || id === this.me) return false;
+		return this.net.send({type: 'kick', to: id});
 	}
 
 	// The owner, `was`, made someone else the owner: everyone is told, each in their own words.

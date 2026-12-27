@@ -620,10 +620,11 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .person-tags .owner { color: var(--accent); }
 .person-tags .owner .icon { fill: currentColor; }
 .person-tags .live { color: var(--on); }
-/* The owner's way to make this member the owner: muted beside the owner's own star, and no taller
-   than the avatar, so a row is as high with it as without. */
-.person-end .person-hand { width: 28px; height: 28px; margin-right: -6px; }
-.person-hand .icon { width: 15px; height: 15px; }
+/* The owner's ways to make this member the owner and to remove them: muted beside the owner's own
+   star, and no taller than the avatar, so a row is as high with them as without. */
+.person-end .person-hand, .person-end .person-kick { width: 28px; height: 28px; margin-right: -6px; }
+.person-hand .icon, .person-kick .icon { width: 15px; height: 15px; }
+.person-end .person-kick:hover { color: var(--danger); }
 .person-note { margin: 2px 0 0 40px; color: var(--muted); font-size: 12px; }
 .person-row {
 	display: flex;

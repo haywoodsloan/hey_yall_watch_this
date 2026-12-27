@@ -15,6 +15,12 @@ hands out the keys: the member the last owner chose (``set_owner``) while it is 
 the present member with the lowest id, usually the creator. A chosen owner whose socket dropped
 owns the room again once it is back, and one that goes for good is forgotten.
 
+The owner may also remove another present member (``kick``): it is told so and is out at once,
+with nothing held for it. The room then turns its visitor away for as long as the room lasts,
+unless someone still present is that visitor too (a household is one visitor), since the server
+could not tell those two apart. Only a password they do not know keeps someone out who comes
+from another network.
+
 Members also pass each other chat messages, sealed for the room, and cards, sealed for one
 member, that say who each is across names and visits; the server opens neither. A room keeps
 its last chat messages, still sealed, for CHAT_HELD_MS (at most CHAT_HELD_MESSAGES and
@@ -40,8 +46,8 @@ the others make no join sound for it.
 Each connection belongs to a visitor (``visitors.py``), and what it does is counted against
 that visitor's allowances (``limits.py``): a message costs its own bytes plus every byte the
 server sends on because of it, so nobody can use the room's broadcasts to multiply what they
-send; rooms created, joins that fail, changes of name or owner, and chat messages (their bytes
-times everyone they are sent to) are counted too.
+send; rooms created, joins that fail, changes of name or owner, removals, and chat messages
+(their bytes times everyone they are sent to) are counted too.
 """
 
 from __future__ import annotations
@@ -59,6 +65,7 @@ from .media_relay import MediaRelay
 from .media_signal import MediaSignals
 from .peer_signal import PeerSignals
 from .turn import Turn
+from .visitors import UNKNOWN
 
 Clock = Callable[[], int]
 Message = dict[str, Any]
@@ -68,6 +75,7 @@ CLOSE_TIMEOUT: int = 4000  # Nothing heard for SOCKET_TIMEOUT_MS.
 CLOSE_REFUSED: int = 4002  # A join or create the server refused.
 CLOSE_INVALID: int = 4003  # A malformed message, or too many of them.
 CLOSE_REPLACED: int = 4005  # The member resumed on a newer socket.
+CLOSE_KICKED: int = 4006  # The owner removed the member.
 CLOSE_STOPPING: int = 1001
 
 # Close codes that mean the member chose to go: its place is not held.
@@ -80,6 +88,8 @@ SPARE_SOCKETS: int = 64
 # a room with a password, typed again); a room remembers at most RETURNS_KEPT places that went.
 RETURN_MS: int = 60_000
 RETURNS_KEPT: int = 32
+# The visitors a room turns away at most: past this the one removed longest ago may return.
+BARRED_KEPT: int = 64
 
 
 class SignalSocket(Protocol):
@@ -160,6 +170,9 @@ class Room:
     # The resume tokens of places that went lately, oldest first, with when (ms): a join naming
     # one within RETURN_MS is someone back.
     gone: dict[str, int] = field(default_factory=dict)
+    # The visitors of members the owner removed, oldest first: no join of theirs enters, for as
+    # long as the room lasts.
+    barred: dict[bytes, None] = field(default_factory=dict)
 
     def went(self, token: str, now_ms: int) -> None:
         """Notes a place that went, and lets go of those that went too long ago."""
@@ -176,6 +189,13 @@ class Room:
                 del self.gone[old]
                 return now_ms - when < RETURN_MS
         return False
+
+    def bar(self, visitor: bytes) -> None:
+        """Turns `visitor` away from now on."""
+        self.barred.pop(visitor, None)
+        self.barred[visitor] = None
+        while len(self.barred) > BARRED_KEPT:
+            del self.barred[next(iter(self.barred))]
 
     def hold_chat(self, now_ms: int, message: Message, size: int) -> None:
         """Keeps a message just passed on, and lets go of the oldest past the limits."""
@@ -460,6 +480,11 @@ class Rooms:
         if resume:
             self._resume(connection_id, room, message)
             return
+        if visitor in room.barred:
+            # Before the password, so someone removed cannot use up the room's wrong ones.
+            self.limits.use(FAILED_JOINS, visitor, 1)
+            self._refuse(connection_id, "removed")
+            return
         refusal = self._check_password(room, auth)
         if refusal:
             if refusal == "wrong_password":
@@ -594,6 +619,8 @@ class Rooms:
                 "replaces": True,
                 # It takes `set_owner` too: the page offers the owner to hand the room on.
                 "set_owner": True,
+                # And `kick`: the page offers the owner to remove someone.
+                "kick": True,
             },
         )
 
@@ -638,6 +665,45 @@ class Rooms:
             return
         room.chosen = chosen.id
         self._broadcast(room, {**self._room_message(room), "given": True})
+
+    def _kick(self, room: Room, member: Member, message: Message) -> None:
+        """The owner removes another present member: it is told why its socket closes, so its
+        page does not come back by itself, and the others are told who removed it. Someone who
+        is already gone needs no removing; anyone else who cannot be is answered with why
+        (`protocol.KICK_ERRORS`)."""
+        to = message.get("to")
+        if not protocol.only_keys(message, ["type", "to"]) or not protocol.valid_integer(
+            to, 1, protocol.MAX_MEMBER_ID
+        ):
+            self._error(member.connection_id, "invalid_message")
+            return
+        if member.id != room.owner():
+            self._error(member.connection_id, "not_owner")
+            return
+        removed = room.members.get(int(to))  # type: ignore[arg-type]
+        if removed is None or removed is member:
+            return
+        target = self._connections.get(removed.connection_id)
+        if target is None:
+            self._error(member.connection_id, "kick_away")
+            return
+        connection = self._connections.get(member.connection_id)
+        if connection is None or not self.limits.take(RENAMES, connection.visitor):
+            self._error(member.connection_id, "kick_too_often")
+            return
+        if target.visitor not in (b"", UNKNOWN) and not any(
+            other is not removed
+            and other.connection_id in self._connections
+            and self._connections[other.connection_id].visitor == target.visitor
+            for other in room.members.values()
+        ):
+            room.bar(target.visitor)
+        self._send(
+            removed.connection_id, {"type": "error", "reason": protocol.KICKED, "fatal": True}
+        )
+        if self._connections.pop(removed.connection_id, None) is not None:
+            target.socket.close(CLOSE_KICKED)
+        self._remove(room, removed, by=member.id)
 
     def _rename(self, room: Room, member: Member, message: Message) -> None:
         """A member takes another display name; everyone, the member too, is told. A name
@@ -789,12 +855,15 @@ class Rooms:
         self._broadcast(room, {"type": "member_away", "id": member.id, "away": True})
         self._announce_room(room, owner_before)
 
-    def _remove(self, room: Room, member: Member) -> None:
+    def _remove(self, room: Room, member: Member, by: int = 0) -> None:
+        """Ends a member's place for good. `by` is the owner that removed it, or 0 where it left
+        or was away too long: someone removed is nobody the room knows if they join again."""
         owner_before = room.owner()
         room.members.pop(member.id, None)
         if room.chosen == member.id:
             room.chosen = 0
-        room.went(member.resume, self.clock())
+        if not by:
+            room.went(member.resume, self.clock())
         self._drop_media(room, member.id)
         if not room.members:
             # Kept for a while for its people to come back to; nothing in it to relay.
@@ -805,7 +874,10 @@ class Rooms:
             self.signals.close_room(room.code)
             self.peers.close_room(room.code)
             return
-        self._broadcast(room, {"type": "member_left", "id": member.id})
+        left: Message = {"type": "member_left", "id": member.id}
+        if by:
+            left |= {"kicked": True, "by": by}
+        self._broadcast(room, left)
         self._announce_room(room, owner_before)
 
     def _end_an_empty_room(self) -> bool:
@@ -880,6 +952,7 @@ def _valid_auth(value: object) -> bool:
 _HANDLERS: dict[str, Callable[[Rooms, Room, Member, Message], None]] = {
     "set_password": Rooms._set_password,
     "set_owner": Rooms._set_owner,
+    "kick": Rooms._kick,
     "rename": Rooms._rename,
     "key": Rooms._key,
     "key_request": Rooms._key_request,

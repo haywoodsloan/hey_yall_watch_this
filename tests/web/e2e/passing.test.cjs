@@ -1,7 +1,7 @@
 // Who a stream comes from as people come and go: a full sharer's viewer passing the stream on,
 // a viewer cut off from the sharer watching through another, everything two people share riding
-// one connection, someone leaving, the owner leaving or making someone else the owner, and a
-// dropped connection taking its place back. Run with `npm run test:e2e`.
+// one connection, someone leaving, the owner leaving, making someone else the owner, or
+// removing someone, and a dropped connection taking its place back. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
@@ -39,6 +39,9 @@ after(async () => {
 	if (browser) await browser.close();
 	if (server) await server.stop();
 });
+
+// Resolves once a page has said `text` in a toast.
+const says = (page, text) => page.locator('#toasts .toast', {hasText: text}).waitFor();
 
 // The red "Relayed" badges a page shows now, by their text.
 const relayBadges = (page, selector = '.relay-badge') =>
@@ -132,7 +135,6 @@ scene('an owner makes someone else the owner, and the streams and the keys carry
 	const [then, held] = [await watching(cy.page, 'Ana'), await epoch()];
 	await ana.page.click('[aria-label="Make Ben the room owner"]');
 	await ana.page.click('#owner-save');
-	const says = (page, text) => page.locator('#toasts .toast', {hasText: text}).waitFor();
 	await Promise.all([says(ana.page, 'Ben is the room owner now.'),
 		says(ben.page, 'Ana made you the room owner. You can set its password now.'),
 		says(cy.page, 'Ana made Ben the room owner.')]);
@@ -178,6 +180,111 @@ scene('an owner makes someone else the owner, and the streams and the keys carry
 		[...window.__hywtTest.room().streams.watchers.values()][0].stats.frames > shown + 10,
 	last.frames);
 	assert.equal((await watching(cy.page, 'Ana')).unopened, 0);
+});
+
+// The owner's page removes `name`, saying yes to the question.
+const remove = async (page, name) => {
+	await page.click(`[aria-label="Remove ${name} from the room"]`);
+	await page.click('#kick-save');
+};
+
+scene('an owner removes someone, who cannot come back, and the streams and keys carry on', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	const cy = await visit({hash: code});
+	await join(cy.page, 'Cy');
+	await ana.page.click('#tool-screen');
+	await watches(ben.page, 'Ana');
+	await watches(cy.page, 'Ana');
+	// Ben talks and writes, so there is something of his to end.
+	await ben.page.click('#tool-mic');
+	await watches(cy.page, 'Ben', 'mic');
+	await ben.page.evaluate(() => {
+		const room = window.__hywtTest.room();
+		window.kept = {mic: room.mic, room};
+		room.chat.send('hello');
+	});
+	await cy.page.locator('#chat-list', {hasText: 'hello'}).waitFor();
+	const stored = () => ben.page.evaluate((key) => localStorage.getItem(key),
+		`hywt.chat.v1.${code}`);
+	await ben.page.waitForFunction((key) => localStorage.getItem(key), `hywt.chat.v1.${code}`);
+	const epoch = () => room(cy.page, () => window.__hywtTest.room().keys.epoch);
+	const held = await epoch();
+	const benId = await room(ben.page, () => window.__hywtTest.room().me);
+	const connected = (page) => page.evaluate(async (id) => {
+		const {engine} = await import('/js/engine/index.js');
+		return [...engine.peers.connected()].includes(id);
+	}, benId);
+	assert.ok(await connected(ana.page));
+	await remove(ana.page, 'Ben');
+	await Promise.all([says(ana.page, 'You removed Ben from the room.'),
+		says(cy.page, 'Ana removed Ben from the room.')]);
+	assert.ok(!(await ana.page.isVisible('#kick-dialog')));
+	// Ben is back on the front page and told why, with nothing of the room left there.
+	await ben.page.waitForSelector('#lobby:not([hidden])');
+	assert.equal(await ben.page.textContent('#lobby-error'),
+		'The room owner removed you from the room.');
+	assert.equal(await ben.page.evaluate(() => location.hash), '');
+	assert.equal(await ben.page.inputValue('#lobby-code'), '');
+	assert.equal(await stored(), null);
+	assert.deepEqual(await ben.page.evaluate(() => {
+		const {mic, room} = window.kept;
+		return {stopped: mic.stopped, mic: room.mic, watchers: room.streams.watchers.size,
+			state: room.net.state};
+	}), {stopped: true, mic: null, watchers: 0, state: 'closed'});
+	// Nobody keeps a connection to him, and what is shared from now on is under a new key.
+	for (const {page} of [ana, cy]) {
+		assert.deepEqual(await page.locator('.person-name').allTextContents(),
+			page === ana.page ? ['Ana (you)', 'Cy'] : ['Cy (you)', 'Ana']);
+		assert.ok(!(await connected(page)));
+	}
+	await cy.page.waitForFunction((was) => window.__hywtTest.room().keys.epoch > was, held);
+	// His page does not come back by itself, and by the link it is turned away, reloaded or not.
+	await sleep(1500);
+	assert.ok(await ben.page.isVisible('#lobby'));
+	const refused = 'The room owner removed you, or someone on your network, from that room, so you '
+		+ 'cannot join it again.';
+	assert.equal(await join(ben.page, 'Ben', {code}), refused);
+	await ben.page.goto(`${server.url}#${code}`);
+	await ben.page.reload();
+	await ben.page.locator('#lobby-error', {hasText: refused}).waitFor();
+	assert.deepEqual(await ana.page.locator('.person-name').allTextContents(), ['Ana (you)', 'Cy']);
+	// Cy still gets pictures, under the new key too.
+	const then = await watching(cy.page, 'Ana');
+	await cy.page.waitForFunction((shown) =>
+		[...window.__hywtTest.room().streams.watchers.values()][0].stats.frames > shown + 10,
+	then.frames);
+	assert.equal((await watching(cy.page, 'Ana')).unopened, 0);
+	// Anyone else may still join.
+	const dee = await visit({hash: code});
+	assert.equal(await join(dee.page, 'Dee'), '');
+});
+
+scene('someone removed who shares a network with a person still there can come back', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const home = {hash: code, address: '10.9.9.9'};
+	const ben = await visit(home), cy = await visit(home);
+	await join(ben.page, 'Ben');
+	await join(cy.page, 'Cy');
+	await remove(ana.page, 'Ben');
+	await ben.page.locator('#lobby-error', {hasText: 'removed you from the room'}).waitFor();
+	// Cy, whom the server cannot tell from Ben, may reload; and so Ben may join.
+	await cy.page.reload();
+	await cy.page.waitForSelector('#room:not([hidden])');
+	assert.equal(await join(ben.page, 'Ben', {code}), '');
+	// Once Cy has left, Ben has the network to himself, and is out for good.
+	await cy.page.click('#room-leave');
+	await ana.page.locator('.person', {hasText: 'Cy'}).waitFor({state: 'detached'});
+	// His page never hears why its connection ended, comes back for its place, and learns it then.
+	await room(ben.page, () => { window.__hywtTest.room().net.socket.onmessage = null; });
+	await remove(ana.page, 'Ben');
+	await ben.page.locator('#lobby-error', {hasText: 'cannot join it again'}).waitFor();
+	assert.equal(await ben.page.evaluate(() => location.hash), '');
+	assert.equal(await ben.page.inputValue('#lobby-code'), '');
+	assert.match(await join(ben.page, 'Ben', {code}), /cannot join it again/);
 });
 
 scene('a full sharer passes viewers on: one viewer forwards the stream to the next', async () => {

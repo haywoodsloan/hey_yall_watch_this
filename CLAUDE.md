@@ -297,6 +297,11 @@ run; a red one is yours to fix.
   add a diagnostic setting, flow log or log workspace under `infra/`, and keep Caddy and
   coturn writing nothing (`infra/azure-vm/host/setup.sh`): each would record every
   visitor's address.
+- **Removing someone.** The owner's kick ends a place through `_remove(by=)` in `rooms.py`, never
+  `_refuse` or a bare close, which hold the place for a resume. The page stays out only because it
+  is told a fatal error first (`KICKED`). The room then turns that visitor away, unless someone
+  present shares it: a household or an office is one visitor, so barring it would lock out people
+  who are in the room at their next reload.
 - **Limits.** Everything a visitor can make the server do is counted against that visitor's
   allowance in `limits.py`. A new request, message or socket needs one too, and a new join
   or rename refusal needs its words in `ERROR_TEXT`. The visitor is the last

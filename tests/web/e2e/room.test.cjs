@@ -495,6 +495,59 @@ scene('the owner is asked before the room gets a new owner', async () => {
 	assert.equal(await page.locator('.person-hand:not([hidden])').count(), 0);
 });
 
+scene('the owner is asked before someone is removed from the room', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	const cy = await visit({hash: code});
+	await join(cy.page, 'Cy');
+	const page = ana.page, way = page.locator('[aria-label="Remove Ben from the room"]');
+	const gone = () => page.waitForSelector('#kick-dialog', {state: 'hidden'});
+	const ways = (where) => where.locator('.person-kick:not([hidden])').evaluateAll((buttons) =>
+		buttons.map((button) => button.title));
+	// Only the owner has the way to do it, on everyone's row but their own.
+	assert.deepEqual(await ways(page), ['Remove Ben from the room', 'Remove Cy from the room']);
+	assert.deepEqual(await ways(ben.page), []);
+	// The question names who it is about, and starts on Cancel: Enter there changes nothing.
+	await way.focus();
+	await page.keyboard.press('Enter');
+	assert.equal(await page.textContent('#kick-title'), 'Remove Ben from the room?');
+	assert.equal(await page.textContent('#kick-text'), 'Ben will be sent out right away and '
+		+ 'can\'t come back from the same network, unless someone else here is on it too. You '
+		+ 'can\'t undo this. To keep them out for sure, set a password they don\'t know.');
+	assert.equal(await page.evaluate(() => document.activeElement.id), 'kick-cancel');
+	await page.keyboard.press('Enter');
+	await gone();
+	assert.ok(await way.evaluate((node) => node === document.activeElement), 'back on the button');
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('Escape');
+	await gone();
+	// Closed and opened again at once, it still knows whom it is about.
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Enter');
+	await page.waitForTimeout(100);
+	assert.ok(await page.isVisible('#kick-dialog'));
+	// It follows a change of name, and goes with the person it is about.
+	await ben.page.evaluate(() => window.__hywtTest.room().rename('Benny'));
+	await page.waitForFunction(() =>
+		document.getElementById('kick-title').textContent === 'Remove Benny from the room?');
+	await ben.page.click('#room-leave');
+	await gone();
+	assert.equal(await cy.page.locator('.toast', {hasText: 'removed'}).count(), 0);
+	// Someone whose connection dropped cannot be removed: they are back, or gone, within seconds.
+	await page.click('[aria-label="Remove Cy from the room"]');
+	await cy.page.evaluate(() => {
+		const {net} = window.__hywtTest.room();
+		net.url = 'ws://127.0.0.1:9/ws';
+		net.socket.close();
+	});
+	await gone();
+	await page.locator('.toast', {hasText: 'so nobody was removed'}).waitFor();
+	assert.deepEqual(await ways(page), []);
+});
+
 scene('a room password is typed as dots into a field no browser offers to save', async () => {
 	const ana = await visit();
 	// A browser offers to save what goes into type="password", so the page has none.

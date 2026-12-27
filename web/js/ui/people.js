@@ -2,7 +2,8 @@
 // over it: a screen's picture on or off, and each sound's mute and volume. A row's head ends in
 // its warnings, compact icons with notes (Relayed, the viewer's lowered screen, and the sharer's
 // own H.264), then its tags (owns the room, sharing a screen, and microphone on), and for the
-// room's owner, a star on everyone else's that makes them the owner instead.
+// room's owner, two buttons on everyone else's: a star that makes them the owner instead, and one
+// that removes them from the room.
 
 import {el, icon, iconButton, relabel, set} from './dom.js';
 import {loweredBadge} from './lowered-badge.js';
@@ -12,7 +13,7 @@ import {relayBadge} from './relay.js';
 import {volumeControl} from './volume.js';
 
 class Person {
-	constructor(room, id, changed, handOver) {
+	constructor(room, id, changed, handOver, kick) {
 		this.room = room;
 		this.id = id;
 		this.changed = changed;
@@ -37,19 +38,37 @@ class Person {
 		this.warnings = el('div', {className: 'person-warnings'}, this.relay.node,
 			this.lowered.node, this.plain.node);
 		// Asks this person, while they own the room, whether to make this member the owner.
-		this.hand = iconButton('star', '', () => handOver(this.id));
-		this.hand.classList.add('person-hand');
-		this.hand.hidden = true;
-		this.hand.setAttribute('aria-haspopup', 'dialog');
+		this.hand = this.ownerButton('star', 'person-hand', handOver);
+		// And whether to remove them from the room.
+		this.kick = this.ownerButton('remove', 'person-kick', kick);
 		this.root = el('li', {className: 'person'},
 			el('div', {className: 'person-head'}, this.avatar, this.name,
-				el('div', {className: 'person-end'}, this.warnings, this.tags, this.hand)),
+				el('div', {className: 'person-end'}, this.warnings, this.tags, this.hand,
+					this.kick)),
 			this.note);
 		this.screen = null;
 		this.mic = null;
 		// The microphone tag's meter, while this member's microphone is on.
 		this.meter = null;
 		this.tagged = '';
+	}
+
+	// A button of the room owner's on this member's row, which opens a question about them.
+	ownerButton(name, className, ask) {
+		const button = iconButton(name, '', () => ask(this.id));
+		button.classList.add(className);
+		button.hidden = true;
+		button.setAttribute('aria-haspopup', 'dialog');
+		return button;
+	}
+
+	// Shows one of those while `shown`, saying what it does.
+	showOwnerButton(button, name, label, shown) {
+		if (shown) relabel(button, name, label);
+		// A browser may leave the focus in a button that is gone, and full screen would hold this
+		// panel out for it.
+		else if (document.activeElement === button) button.blur();
+		set(button, 'hidden', !shown);
 	}
 
 	// A row of controls for one of this member's streams, made when the stream starts.
@@ -112,12 +131,11 @@ class Person {
 			// The microphone's icon fills with how loud it is (`People.frame`).
 			this.meter = mic ? micMeter(tag('mic', 'live', 'Microphone on').firstChild) : null;
 		}
-		const hands = room.canHandOver && !me && !member.away;
-		if (hands) relabel(this.hand, 'star', `Make ${member.name} the room owner`);
-		// A browser may leave the focus in a button that is gone, and full screen would hold this
-		// panel out for it.
-		else if (document.activeElement === this.hand) this.hand.blur();
-		set(this.hand, 'hidden', !hands);
+		const here = !me && !member.away;
+		this.showOwnerButton(this.hand, 'star', `Make ${member.name} the room owner`,
+			room.canHandOver && here);
+		this.showOwnerButton(this.kick, 'remove', `Remove ${member.name} from the room`,
+			room.canKick && here);
 		if (!me) {
 			this.sync('screen', 'screen', 'Screen', screen);
 			this.sync('mic', 'mic', 'Mic', mic);
@@ -135,11 +153,13 @@ class Person {
 }
 
 export class People {
-	// `handOver(id)` runs when this person, the owner, picks member `id` as the new one.
-	constructor(list, changed, handOver) {
+	// `handOver(id)` runs when this person, the owner, picks member `id` as the new one, and
+	// `kick(id)` when they pick member `id` to remove.
+	constructor(list, changed, handOver, kick) {
 		this.list = list;
 		this.changed = changed;
 		this.handOver = handOver;
+		this.kick = kick;
 		this.room = null;
 		this.rows = new Map();
 	}
@@ -175,7 +195,7 @@ export class People {
 		for (const member of members) {
 			let row = this.rows.get(member.id);
 			if (!row) {
-				row = new Person(room, member.id, this.changed, this.handOver);
+				row = new Person(room, member.id, this.changed, this.handOver, this.kick);
 				this.rows.set(member.id, row);
 			}
 			if (row.root !== before) this.list.insertBefore(row.root, before);

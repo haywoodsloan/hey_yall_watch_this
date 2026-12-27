@@ -250,6 +250,28 @@ scene('the owner is asked about a new owner in full screen too, and stays in it'
 	await fades(page, '#people', 0);
 });
 
+scene('the owner removes someone in full screen too, and stays in it', async () => {
+	const ana = await visit();
+	const page = ana.page, code = await create(page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	await page.click('#tool-full');
+	await page.waitForSelector('.room.immersive');
+	await page.mouse.move(400, 300);
+	await page.mouse.move(1200, 300);
+	await fades(page, '#people', 1);
+	await page.focus('[aria-label="Remove Ben from the room"]');
+	await page.keyboard.press('Enter');
+	await page.waitForSelector('#kick-dialog');
+	await page.keyboard.press('Tab');
+	await page.keyboard.press('Enter');
+	await page.locator('.toast', {hasText: 'You removed Ben from the room.'}).waitFor();
+	assert.ok(await page.isVisible('.room.immersive'));
+	// The row that had the focus is gone, and the panel goes with the pointer.
+	await page.mouse.move(400, 300);
+	await fades(page, '#people', 0);
+});
+
 scene('a browser that is not Chromium cannot share a screen, and still watches and talks', async () => {
 	const tools = ['#tool-screen', '#tool-quality', '#tool-audio', '#tool-self'];
 	const reason = 'Screen sharing is only available on Chrome, Edge, or other Chromium based '

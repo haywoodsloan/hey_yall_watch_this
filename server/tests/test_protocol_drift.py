@@ -34,6 +34,8 @@ MIRRORED = (
     "LEAVE_CLOSE_CODE",
     "RENAME_ERRORS",
     "OWNER_ERRORS",
+    "KICK_ERRORS",
+    "KICKED",
     "CHAT_ERRORS",
 )
 
@@ -66,8 +68,9 @@ def test_every_reason_the_server_can_refuse_someone_for_has_words_for_the_person
     assert set(protocol.JOIN_ERRORS) <= worded
     assert set(protocol.RENAME_ERRORS) <= worded
     assert set(protocol.OWNER_ERRORS) <= worded
+    assert set(protocol.KICK_ERRORS) <= worded
     assert set(protocol.CHAT_ERRORS) <= worded
-    assert {"rate", "unreachable"} <= worded
+    assert {"rate", "unreachable", protocol.KICKED} <= worded
 
 
 def test_the_server_takes_every_name_the_page_would_send_and_no_other() -> None:

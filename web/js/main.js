@@ -4,6 +4,7 @@
 import {awakeTick, stayAwake} from './awake.js';
 import {chime} from './chimes.js';
 import {resumeAudio} from './engine/audio.js';
+import {wasRemoved} from './net/protocol.js';
 import {Room, errorText} from './room.js';
 import {settings} from './settings.js';
 import {$} from './ui/dom.js';
@@ -58,8 +59,12 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 		stayAwake(false);
 		view.close();
 		document.title = TITLE;
-		// Leaving on purpose forgets the room; losing it keeps its code to join again.
-		if (why === 'left') history.replaceState(null, '', location.pathname + location.search);
+		// Leaving on purpose, or being removed, forgets the room; losing it keeps its code to join
+		// again.
+		if (why === 'left' || wasRemoved(why)) {
+			history.replaceState(null, '', location.pathname + location.search);
+		}
+		if (wasRemoved(why)) lobby.forget();
 		const message = why === 'left' ? '' : errorText(why);
 		// Between rooms the page becomes the version now deployed, if there is a newer one. A
 		// deployment that restarts the server ends every room, so this is usually why.

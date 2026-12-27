@@ -101,9 +101,12 @@ export class RoomView {
 		this.laidOut = '';
 		this.busy = new Set();
 		this.peopleOver = false;
-		this.people = new People($('people-list'), () => this.render(), (id) => this.askOwner(id));
-		// The member the owner is asked about making the new owner, while that is open.
+		this.people = new People($('people-list'), () => this.render(), (id) => this.askOwner(id),
+			(id) => this.askKick(id));
+		// The member the owner is asked about making the new owner, while that is open, and the
+		// one they are asked about removing.
 		this.heir = 0;
+		this.outcast = 0;
 		// The toolbar's microphone fills with how loud this person's own is.
 		this.mic = micMeter($('tool-mic-icon').parentNode);
 		this.immersive = new Immersive(this.root, {tools: $('toolbar'), people: $('people')}, () => {
@@ -225,6 +228,14 @@ export class RoomView {
 		$('owner-dialog').addEventListener('close', () => {
 			if (!$('owner-dialog').open) this.heir = 0;
 		});
+		$('kick-form').addEventListener('submit', (event) => {
+			event.preventDefault();
+			this.kick();
+		});
+		$('kick-cancel').addEventListener('click', () => $('kick-dialog').close());
+		$('kick-dialog').addEventListener('close', () => {
+			if (!$('kick-dialog').open) this.outcast = 0;
+		});
 		new ResizeObserver(() => this.layout(true)).observe($('stage'));
 		document.addEventListener('fullscreenchange', () => this.layout(true));
 		// Any click in the room starts the sound, where the browser held it back.
@@ -264,6 +275,7 @@ export class RoomView {
 		this.busy.clear();
 		if ($('password-dialog').open) $('password-dialog').close();
 		if ($('owner-dialog').open) $('owner-dialog').close();
+		if ($('kick-dialog').open) $('kick-dialog').close();
 		// Settings acts on the room it was opened in: with the room gone, it closes too.
 		if ($('settings-dialog').open) $('settings-dialog').close();
 		this.immersive.exit();
@@ -286,6 +298,7 @@ export class RoomView {
 		if (!room) return;
 		this.renderTop(room);
 		this.renderOwner(room);
+		this.renderKick(room);
 		this.renderTools(room);
 		this.renderStage(room);
 		this.people.render();
@@ -404,6 +417,24 @@ export class RoomView {
 		set($('owner-title'), 'textContent', `Make ${name} the room owner?`);
 		set($('owner-text'), 'textContent', `${name} will control the room's password instead `
 			+ 'of you. You can\'t undo this yourself.');
+	}
+
+	// The question whether to remove someone, while it is open: about them under the name they have
+	// now, and gone once they are, or once removing them is not this person's to do.
+	renderKick(room) {
+		const dialog = $('kick-dialog');
+		if (!dialog.open) return;
+		const member = room.members.get(this.outcast);
+		if (!member || member.away || !room.canKick) {
+			dialog.close();
+			if (member && member.away) toast(ERROR_TEXT.kick_away);
+			return;
+		}
+		const name = member.name;
+		set($('kick-title'), 'textContent', `Remove ${name} from the room?`);
+		set($('kick-text'), 'textContent', `${name} will be sent out right away and can't come back `
+			+ 'from the same network, unless someone else here is on it too. You can\'t undo this. '
+			+ 'To keep them out for sure, set a password they don\'t know.');
 	}
 
 	renderTools(room) {
@@ -664,6 +695,29 @@ export class RoomView {
 		}
 		$('owner-error').textContent = 'The server could not be reached. Try again in a moment.';
 		$('owner-error').hidden = false;
+	}
+
+	// Asks whether to remove member `id` from the room, starting on Cancel as `askOwner` does.
+	askKick(id) {
+		const room = this.room, dialog = $('kick-dialog');
+		if (!room || !room.canKick || dialog.open) return;
+		this.outcast = id;
+		$('kick-error').hidden = true;
+		dialog.showModal();
+		this.renderKick(room);
+		$('kick-cancel').focus();
+	}
+
+	// Yes: the question goes, and the server's word that they are out is said to everyone.
+	kick() {
+		const room = this.room;
+		if (!room || !this.outcast) return;
+		if (room.kick(this.outcast)) {
+			$('kick-dialog').close();
+			return;
+		}
+		$('kick-error').textContent = 'The server could not be reached. Try again in a moment.';
+		$('kick-error').hidden = false;
 	}
 
 	openPassword() {
