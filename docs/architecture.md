@@ -2335,7 +2335,10 @@ own DTLS-SRTP is a second layer under it, not the only one.
   `kex` from the password.
 - **When they change.** Whenever someone leaves or the password changes, the owner makes a
   new secret and sends it to everyone who remains, sealed under a secret they already hold.
-  Shares switch to it a moment later. Someone who left cannot open what is shared next.
+  Shares switch to it 1.5 seconds later (`SWITCH_MS`). Where people leaving together change it
+  more often than that, and the key a share still seals with is no longer among the three, the
+  share takes the oldest of them meanwhile, not the newest, which may not have reached everyone.
+  Someone who left cannot open what is shared next.
 - **When the owner changes.** The next owner carries on with the secrets it holds. If the
   owner's connection only dropped, whoever stood in hands back what changed when it
   returns.

@@ -501,8 +501,10 @@ const begin = () => {
 	if (fullViewers > 0 && fullSetup && fullState === 'off') setupFull();
 	report();
 };
-// The room's keys for this share. The first seals at once; a newer one after SWITCH_MS,
-// or at once when the key sealing now is gone.
+// The room's keys for this share, oldest first. The first seals at once; a newer one after
+// SWITCH_MS. When the key sealing now is gone from the list (people leaving together change the
+// keys more often than it holds), the oldest there takes over meanwhile, as the one the viewers
+// have held longest: the newest may not have reached them yet.
 const rekey = (list, current) => {
 	kit.set(list);
 	if (current === using) {
@@ -513,14 +515,22 @@ const rekey = (list, current) => {
 	if (current === pending || !kit.has(current)) return;
 	clearTimeout(switching);
 	pending = current;
-	const move = () => {
-		pending = 0;
-		using = current;
+	const move = (id) => {
+		using = id;
 		if (live) resend();
 		else begin();
 	};
-	if (using && kit.has(using)) switching = setTimeout(move, SWITCH_MS);
-	else move();
+	const last = () => {
+		pending = 0;
+		move(current);
+	};
+	if (!using) return last();
+	if (!kit.has(using)) {
+		const oldest = list.map(([id]) => id).find((id) => kit.has(id));
+		if (oldest === current) return last();
+		move(oldest);
+	}
+	switching = setTimeout(last, SWITCH_MS);
 };
 // A full layer no rung can run says so with a configuration without video, so its viewers
 // go back to the world layer.

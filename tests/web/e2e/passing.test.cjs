@@ -67,6 +67,37 @@ scene('when someone leaves, the keys change and the stream carries on', async ()
 	assert.equal(now.unopened, 0);
 });
 
+scene('people leaving together cost those who stay no picture', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	await ana.page.click('#tool-screen');
+	await watches(ben.page, 'Ana');
+	// Each new key takes a while to reach Ben, as over a slower network.
+	await ben.page.evaluate(() => {
+		const {net} = window.__hywtTest.room(), take = net.onMessage;
+		net.onMessage = (message) => (message.type === 'key' ? setTimeout(() => take(message), 200)
+			: take(message));
+	});
+	// What the owner's page does as three people leave: more keys than are kept, all before the
+	// share has moved to the first.
+	const epoch = () => room(ben.page, () => window.__hywtTest.room().keys.epoch);
+	const [before, then] = [await epoch(), await watching(ben.page, 'Ana')];
+	await ana.page.evaluate(async () => {
+		const room = window.__hywtTest.room();
+		for (let i = 0; i < 3; i++) {
+			room.keys.roster(room.me, room.others(), [], true);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		}
+	});
+	await sleep(2500);
+	const now = await watching(ben.page, 'Ana');
+	assert.equal(await epoch(), before + 3);
+	assert.ok(now.live && now.frames > then.frames, 'pictures still arrive');
+	assert.equal(now.unopened, then.unopened);
+});
+
 scene('when the owner leaves, the next person owns the room and lets others in', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
