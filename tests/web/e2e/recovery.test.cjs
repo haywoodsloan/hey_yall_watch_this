@@ -192,7 +192,8 @@ scene('a viewer on the relay that lost its place on a still screen asks for a ke
 	const ana = await visit({init: stillTabWithSound});
 	const code = await create(ana.page, 'Ana');
 	await ana.page.click('#tool-screen');
-	const ben = await visit({hash: code, init: () => { delete window.RTCPeerConnection; }});
+	const ben = await visit({hash: code, init: () => { delete window.RTCPeerConnection; },
+		rough: ['freeze']});
 	await join(ben.page, 'Ben');
 	await ben.page.waitForFunction(() => {
 		const room = window.__hywtTest.room();

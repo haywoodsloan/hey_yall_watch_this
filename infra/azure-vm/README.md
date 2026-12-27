@@ -167,7 +167,11 @@ going. It changes nothing and says why if they failed, if the commit was not pus
 are changes not committed. `--untested` skips that, for a copy whose tests GitHub does not run:
 in a fork, switch them on under its Actions tab.
 
-Then it runs Terraform, sends the server's code and `host/setup.sh` to the machine, uploads the
+Then it says so if the last night's
+[random evenings](../../docs/architecture.md#busy-evenings) went wrong, and goes on: what they
+find may be on the site already.
+
+After that it runs Terraform, sends the server's code and `host/setup.sh` to the machine, uploads the
 page (with the server's address written into it), waits until both answer, and prints the
 page's address. The first run takes about ten minutes, because the machine installs its
 packages, builds coturn and Caddy gets its certificate; later runs take two or three.

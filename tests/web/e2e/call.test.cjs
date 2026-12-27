@@ -90,11 +90,11 @@ const sounds = (page, name) => page.evaluate((who) => {
 	const watcher = member && room.streams.watchers.get(`${member.id}:mic`);
 	return watcher && watcher.stats ? watcher.stats.audio : 0;
 }, name);
-// Ben talks (a steady note, noise cancelling off) to Ana.
-const talk = async (ana, ben) => {
-	await ben.page.click('#tool-noise');
-	await ben.page.click('#tool-mic');
-	await watches(ana.page, 'Ben', 'mic');
+// Someone talks (Ben, a steady note, noise cancelling off) to someone else.
+const talk = async (listener, speaker, name = 'Ben') => {
+	await speaker.page.click('#tool-noise');
+	await speaker.page.click('#tool-mic');
+	await watches(listener.page, name, 'mic');
 };
 
 scene('between two current pages a voice comes on call audio, heard and measured', async () => {
@@ -147,6 +147,41 @@ scene('between two current pages a voice comes on call audio, heard and measured
 	assert.ok(await loudness(ana.page) > 0.01);
 });
 
+scene('people leaving cost those who stay none of a voice', async () => {
+	const ana = await visit({init: talker});
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	const cy = await visit({hash: code});
+	await join(cy.page, 'Cy');
+	await talk(ben, ana, 'Ana');
+	assert.equal(await onCall(ben.page, 'Ana'), true);
+	// Each new key takes a while to reach Ben, as over a slower network.
+	await ben.page.evaluate(() => {
+		const {net} = window.__hywtTest.room(), take = net.onMessage;
+		net.onMessage = (message) => (message.type === 'key' ? setTimeout(() => take(message), 200)
+			: take(message));
+	});
+	const epoch = () => ben.page.evaluate(() => window.__hywtTest.room().keys.epoch);
+	const [before, heard] = [await epoch(), await sounds(ben.page, 'Ana')];
+	// One leaves, and then three together: more keys than are kept, before the voice has moved to
+	// the first.
+	await cy.page.click('#room-leave');
+	await sleep(2500);
+	await ana.page.evaluate(async () => {
+		const room = window.__hywtTest.room();
+		for (let i = 0; i < 3; i++) {
+			room.keys.roster(room.me, room.others(), [], true);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		}
+	});
+	await sleep(2500);
+	assert.equal(await epoch(), before + 4);
+	assert.equal(await onCall(ben.page, 'Ana'), true);
+	assert.ok(await sounds(ben.page, 'Ana') - heard > 250, 'the voice went on');
+	// That none of it was lost on the way is the recorder's to say (recorder.cjs).
+});
+
 scene('a page from before call audio hears a voice on the stream, and is heard so', async () => {
 	const ana = await visit({init: noCall});
 	const code = await create(ana.page, 'Ana');
@@ -168,7 +203,7 @@ scene('a page from before call audio hears a voice on the stream, and is heard s
 });
 
 scene('a listener whose call opens nothing goes back to the stream by itself', async () => {
-	const ana = await visit({init: keyless});
+	const ana = await visit({init: keyless, rough: ['unopened']});
 	const code = await create(ana.page, 'Ana');
 	const ben = await visit({hash: code, init: talker});
 	await join(ben.page, 'Ben');

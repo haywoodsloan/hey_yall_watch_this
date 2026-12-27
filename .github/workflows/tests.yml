@@ -1,6 +1,8 @@
 # Runs every test on each push: lint, the server's and the deploy script's tests, the page's unit
-# tests, and the browser tests with the TURN server the virtual machine runs. A test that was
+# tests, the browser tests with the TURN server the virtual machine runs, the network tests (real
+# outages and slow uploads), and the checks of real Firefox and a hidden page. A test that was
 # skipped fails the run, since a run that left something out must not look like a whole one.
+# nightly.yml plays random rooms besides.
 #
 # infra/azure-vm/deploy.py asks for this workflow by its file name and deploys a commit only once
 # its run here has passed.
@@ -104,3 +106,63 @@ jobs:
             --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=tap --test-reporter-destination=browser.tap "tests/web/e2e/*.test.cjs"
           grep -qx '# skipped 0' browser.tap || { echo '::error::Some tests were skipped.'; exit 1; }
+
+  network:
+    # One home network at a time (tests/web/net/net.cjs), which takes root to build.
+    name: Network tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r server/requirements.txt
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Network tests
+        run: |
+          sudo -E env "PATH=$PATH" node --test --test-concurrency=1 \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=tap --test-reporter-destination=network.tap "tests/web/net/*.test.cjs"
+          grep -qx '# skipped 0' network.tap || { echo '::error::Some tests were skipped.'; exit 1; }
+
+  others:
+    name: Real Firefox and a hidden page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r server/requirements.txt
+          npm ci
+          npx playwright install --with-deps chromium firefox
+      - name: Give the machine a sound device
+        # Firefox's sound never starts without one. This one plays to nowhere.
+        run: |
+          sudo apt-get install -y -q pulseaudio
+          pulseaudio -D --exit-idle-time=-1
+          pactl unload-module module-suspend-on-idle || true
+          pactl load-module module-null-sink
+      - name: Real Firefox and a hidden page
+        run: |
+          node --test --test-concurrency=1 \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=tap --test-reporter-destination=others.tap "tests/web/browsers/*.test.cjs"
+          grep -qx '# skipped 0' others.tap || { echo '::error::Some tests were skipped.'; exit 1; }

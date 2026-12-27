@@ -466,7 +466,8 @@ scene('a forwarded viewer that cannot keep up is shown the badge when its branch
 		const ben = await visit({hash: code, viewport: {width: 640, height: 480}, init: limit});
 		await join(ben.page, 'Ben');
 		await watches(ben.page, 'Ana', 'screen', 'direct');
-		const cy = await visit({hash: code, viewport: {width: 1920, height: 1200}, init: limit});
+		const cy = await visit({hash: code, viewport: {width: 1920, height: 1200}, init: limit,
+			rough: ['freeze']});
 		await join(cy.page, 'Cy');
 		await watches(cy.page, 'Ana', 'screen', 'forwarded');
 		await showing(cy.page, 'avc1', 30000);

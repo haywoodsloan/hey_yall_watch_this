@@ -1,0 +1,235 @@
+// A busy evening: up to six people in one room, coming, leaving, closing their tabs, reloading,
+// sharing screens, talking, chatting, and handing the room over, often two or three of them in the
+// same moment, all through the real pages' own buttons, each as far from the server as a friend
+// might be (10 to 150 ms). After each moment everyone still there must see everyone, get every
+// screen, hear every voice, and have read every message; and the recorder (recorder.cjs) holds
+// every page to what a person would put up with on the way there.
+//
+// The other tests here have two or three people and one thing happening. What went wrong for
+// friends, and in the room owner's tests on their first night, was two things happening at once.
+//
+// Which moments an evening has comes from its number, so the same evening can be played again.
+// Every push plays EVENINGS. HYWT_EVENING=<number> plays that one, and HYWT_EVENINGS=<count>
+// that many new ones, as the nightly run does. A failure says the number and what had happened.
+
+const assert = require('node:assert/strict');
+const {after, before, test} = require('node:test');
+const {
+	WAIT_MS, create, fakeMic, fakeTabWithSound, join, launch, person, pickQuality, sleep, startServer,
+} = require('./helpers.cjs');
+const {tell} = require('./recorder.cjs');
+
+// The last one is a night's find: someone leaves just as a newcomer is sent to them for a screen.
+const EVENINGS = [1, 2, 3, 986425929];
+const MOMENTS = 14, MOST = 6, MOST_SCREENS = 2;
+const NAMES = ['Ana', 'Ben', 'Cy', 'Dee', 'Eve', 'Fay', 'Gus', 'Hal', 'Ivy', 'Jo', 'Kit', 'Lou',
+	'Max', 'Nia', 'Oz', 'Pam', 'Quin', 'Rae', 'Sam', 'Tia', 'Uma', 'Vic', 'Wes', 'Xan', 'Yao', 'Zoe'];
+
+let server, browser;
+before(async () => {
+	server = await startServer();
+	browser = await launch();
+});
+after(async () => {
+	if (browser) await browser.close();
+	if (server) await server.stop();
+});
+
+// The same numbers from 0 to 1 every time for the same `seed` (mulberry32).
+const dice = (seed) => () => {
+	seed = (seed + 0x6d2b79f5) | 0;
+	let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+	mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+	return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+};
+
+// Friends are not on one machine: what the server says reaches this page `late` ms after it was
+// sent, always in turn. Word of what happened in the room so comes to each page at another moment.
+const lag = (late) => {
+	const Made = window.WebSocket;
+	window.WebSocket = class extends Made {
+		set onmessage(take) { this.held('onmessage', take); }
+		set onclose(take) { this.held('onclose', take); }
+		held(name, take) {
+			super[name] = take && ((event) => setTimeout(() => take.call(this, event), late));
+		}
+	};
+};
+const init = `(${fakeTabWithSound})();(${fakeMic})();`;
+
+// What one page still lacks of the room as it should be ('' for nothing): `wanted` is everyone in
+// it, as {name, screen, mic}, and `lines` what was said while this page was there. A stream counts
+// once more of it came than there was when this was first asked, so one that stopped does not pass
+// for its past.
+const lacking = (page, wanted, lines) => page.evaluate(([everyone, said]) => {
+	const room = window.__hywtTest.room();
+	if (!room) return 'no room';
+	const others = [...room.members.values()].filter((each) => each.id !== room.me);
+	const names = others.filter((each) => !each.away).map((each) => each.name);
+	const mine = [...room.members.values()].find((each) => each.id === room.me).name;
+	const missing = everyone.filter(({name}) => name !== mine && !names.includes(name));
+	if (missing.length) return `${missing.map(({name}) => name)} not in the room`;
+	if (names.length > everyone.length - 1) return `someone who left still there: ${names}`;
+	window.__before = window.__before || {};
+	for (const {name, ...on} of everyone) {
+		if (name === mine) continue;
+		const id = others.find((each) => each.name === name && !each.away).id;
+		for (const kind of ['screen', 'mic']) {
+			const watcher = room.streams.watchers.get(`${id}:${kind}`);
+			if (!on[kind]) continue;
+			if (!watcher || !watcher.live) return `${name}'s ${kind} not live`;
+			const count = kind === 'mic' ? watcher.stats.audio : watcher.stats.frames;
+			const key = `${id}:${kind}:${watcher.link}`;
+			if (!(key in window.__before)) window.__before[key] = count;
+			if (count < window.__before[key] + 5) return `${name}'s ${kind} stands still`;
+		}
+	}
+	const read = [...document.querySelectorAll('#chat-list .chat-text')].map((node) => node.textContent);
+	const unread = said.filter((line) => !read.includes(line));
+	if (unread.length) return `the message "${unread[0]}" never came`;
+	window.__before = null;
+	return '';
+}, [wanted, lines]);
+
+const evening = async (number) => {
+	const next = dice(number), pick = (list) => list[Math.floor(next() * list.length)];
+	const names = [...NAMES], everyone = [];
+	let code = '', lines = 0;
+	tell(`Evening ${number}, again with HYWT_EVENING=${number}:`);
+
+	const distance = () => 10 + Math.floor(next() * 140);
+	const arrive = async (name, late) => {
+		const {page, close} = await person(browser, code ? `${server.url}#${code}` : server.url,
+			{init: `${init}(${lag})(${late});`});
+		const one = {name, page, close, screen: false, mic: false, lines: [], turn: Promise.resolve()};
+		if (code) await join(page, name);
+		else code = await create(page, name);
+		// So that a shared screen costs this machine little.
+		await pickQuality(page, '540p · 30 fps');
+		everyone.push(one);
+	};
+	const gone = (one) => everyone.splice(everyone.indexOf(one), 1);
+	// A person does one thing at a time: a click meant for Share must not land on the question that
+	// handing the room over puts in front of it.
+	const byHand = (one, act) => (one.turn = one.turn.then(act, act));
+	// What may happen to `one`, or to the room, each with how often it does. Each says what it does
+	// and gives back the doing, so that several can be chosen first and then done together.
+	const events = {
+		join: {often: 5, can: () => everyone.length < MOST, choose: () => {
+			const name = names.shift(), late = distance();
+			names.push(name);
+			return [`${name} joins`, () => arrive(name, late)];
+		}},
+		leave: {often: 4, can: (one, left) => left > 2, choose: (one) => {
+			gone(one);
+			return [`${one.name} leaves`, () => byHand(one, async () => {
+				await one.page.click('#room-leave');
+				await one.page.waitForSelector('#room', {state: 'hidden'});
+				await one.close();
+			})];
+		}},
+		tab: {often: 1, can: (one, left) => left > 2, choose: (one) => {
+			gone(one);
+			return [`${one.name} closes the tab`, () => one.close()];
+		}},
+		screen: {often: 4, can: (one) => one.screen
+			|| everyone.filter((each) => each.screen).length < MOST_SCREENS, choose: (one) => {
+			one.screen = !one.screen;
+			return [`${one.name} ${one.screen ? 'shares' : 'stops sharing'}`,
+				() => byHand(one, () => one.page.click('#tool-screen'))];
+		}},
+		mic: {often: 3, can: () => true, choose: (one) => {
+			one.mic = !one.mic;
+			return [`${one.name} turns the mic ${one.mic ? 'on' : 'off'}`,
+				() => byHand(one, () => one.page.click('#tool-mic'))];
+		}},
+		say: {often: 3, can: () => true, choose: (one) => {
+			const line = `Line ${++lines} from ${one.name}`;
+			for (const each of everyone) each.lines.push(line);
+			return [`${one.name} says line ${lines}`, () => byHand(one, async () => {
+				await one.page.waitForSelector('#chat-input:not([aria-disabled])');
+				await one.page.fill('#chat-input', line);
+				await one.page.press('#chat-input', 'Enter');
+				await one.page.waitForFunction((text) => [...document.querySelectorAll('#chat-list .chat-text')]
+					.some((node) => node.textContent === text), line);
+			})];
+		}},
+		reload: {often: 2, can: () => true, choose: (one) => {
+			// A screen shared before a reload is not shared after it; a microphone is.
+			one.screen = false;
+			one.away = true;
+			return [`${one.name} reloads`, () => byHand(one, async () => {
+				await one.page.reload();
+				await one.page.waitForSelector('#room:not([hidden])');
+			})];
+		}},
+		owner: {often: 2, can: (one, left) => left > 1, choose: (one) => [`the room goes to ${one.name}`,
+			async () => {
+				for (const owner of everyone) {
+					const {page} = owner;
+					const hand = page.locator(`[aria-label="Make ${one.name} the room owner"]:not([hidden])`);
+					if (!(await hand.count())) continue;
+					// Whoever owned it may be leaving at this moment, or `one` may.
+					await byHand(owner, () => hand.click({timeout: 1000})
+						.then(() => page.click('#owner-save', {timeout: 1000}))
+						.catch(() => page.keyboard.press('Escape').catch(() => {})));
+					return;
+				}
+			}]},
+	};
+	const whole = async () => {
+		const wanted = everyone.map(({name, screen, mic}) => ({name, screen, mic}));
+		const until = Date.now() + WAIT_MS;
+		await Promise.all(everyone.map(async ({name, page, lines: said}) => {
+			for (;;) {
+				const lacks = await lacking(page, wanted, said);
+				if (!lacks) return;
+				assert.ok(Date.now() < until, `${name}, ${WAIT_MS / 1000} s later: ${lacks}`);
+				await sleep(100);
+			}
+		}));
+	};
+
+	try {
+		for (const name of names.splice(0, 3)) await arrive(name, distance());
+		await everyone[0].page.click('#tool-screen');
+		everyone[0].screen = true;
+		tell('Ana, Ben and Cy, Ana sharing');
+		await whole();
+		for (let moment = 0; moment < MOMENTS; moment++) {
+			// One thing, or two or three within 0.3 seconds, to different people.
+			const things = [], busy = new Set();
+			for (let count = pick([1, 1, 2, 2, 3]); count > 0; count--) {
+				const one = pick(everyone.filter((each) => !busy.has(each)));
+				if (!one) break;
+				const may = Object.values(events).filter(({can}) => can(one, everyone.length));
+				const bag = may.flatMap((event) => new Array(event.often).fill(event));
+				busy.add(one);
+				const [words, act] = pick(bag).choose(one);
+				things.push({words, act, wait: Math.round(next() * 300)});
+			}
+			// What is said while a page is loading, nobody promised it.
+			for (const one of everyone.filter(({away}) => away)) Object.assign(one, {lines: [], away: false});
+			tell(things.map(({words, wait}) => `${words} (${wait} ms)`).join(', '));
+			await Promise.all(things.map(async ({act, wait}) => {
+				await sleep(wait);
+				await act();
+			}));
+			// Now and then the next thing does not wait until all is well again.
+			if (next() < 0.7) await whole();
+		}
+		await whole();
+		await sleep(2000);
+		await whole();
+	} finally {
+		await Promise.all(everyone.map((one) => one.close()));
+	}
+};
+
+const {HYWT_EVENING: one, HYWT_EVENINGS: count} = process.env;
+const numbers = one ? one.split(",").map(Number)
+	: count ? Array.from({length: Number(count)}, () => Math.floor(Math.random() * 1e9)) : EVENINGS;
+for (const number of numbers) {
+	test(`evening ${number}: everyone there sees and hears everyone, whatever happens at once`,
+		() => evening(number));
+}

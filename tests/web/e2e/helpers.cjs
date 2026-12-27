@@ -8,6 +8,7 @@
 const {spawn, spawnSync} = require('node:child_process');
 const path = require('node:path');
 const {chromium} = require('playwright');
+const {attach} = require('./recorder.cjs');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const PYTHON = process.env.HYWT_PYTHON || path.join(ROOT, '.venv',
@@ -47,16 +48,21 @@ const REFUSED = ['requests', 'page_bytes', 'new_rooms', 'signaling', 'signal_soc
 
 // Starts the server; resolves with {url, stop}. It is told it stands behind one proxy, as on the
 // virtual machine, so `person` can give each page an address of its own. `stop` throws if the
-// server refused a page anything in `REFUSED`, which would be why a test in the file failed.
+// server refused a page anything in `REFUSED`, which would be why a test in the file failed, or
+// logged an error of its own, which the pages may have hidden by trying again.
 const startServer = (env = {}) => new Promise((resolve, reject) => {
 	const child = spawn(PYTHON, ['-m', 'hywt'], {
 		cwd: path.join(ROOT, 'server'),
 		// No STUN: the pages reach each other on this machine, and the tests stay offline.
 		env: {...process.env, HYWT_PORT: '0', HYWT_BIND_ADDRESS: '127.0.0.1', HYWT_STUN_URLS: '',
 			HYWT_PROXY_HOPS: '1', ...env},
-		stdio: ['ignore', 'pipe', 'inherit'],
+		stdio: ['ignore', 'pipe', 'pipe'],
 	});
-	let output = '';
+	let output = '', logged = '';
+	child.stderr.on('data', (chunk) => {
+		logged += chunk;
+		process.stderr.write(chunk);
+	});
 	const timer = setTimeout(() => {
 		child.kill();
 		reject(new Error(`The server did not start: ${output}`));
@@ -79,6 +85,8 @@ const startServer = (env = {}) => new Promise((resolve, reject) => {
 				throw new Error(`A page went past its allowance (limits.py): refused ${
 					refused.join(', ')}`);
 			}
+			const errors = logged.split('\n').filter((line) => /^(ERROR|CRITICAL)\b/.test(line));
+			if (errors.length) throw new Error(`The server logged ${errors.join(' | ')}`);
 		}});
 	});
 	child.once('error', reject);
@@ -87,6 +95,21 @@ const startServer = (env = {}) => new Promise((resolve, reject) => {
 		reject(new Error(`The server exited with ${code}: ${output}`));
 	});
 });
+
+// Closes everything a test file opened, in this order, and then throws what went wrong first. One
+// that fails must not leave the next open: a server or a browser still there keeps the file's
+// process, and with it the whole run, waiting for good. What was never opened may be undefined.
+const closeAll = async (...things) => {
+	let failed = null;
+	for (const thing of things) {
+		try {
+			if (thing) await (thing.close ? thing.close() : thing.stop());
+		} catch (error) {
+			failed = failed || error;
+		}
+	}
+	if (failed) throw failed;
+};
 
 const launch = () => chromium.launch({args: [
 	'--use-fake-ui-for-media-stream',
@@ -104,19 +127,21 @@ let people = 0;
 // `options.init` runs before the site's scripts (to lower a limit, or take WebRTC away);
 // `options.storage` carries a browser's remembered settings to another visit; `options.touch`
 // gives the page a touch screen to tap; `options.address` puts people on one network, as in a
-// household, by giving them the same one.
+// household, by giving them the same one; `options.rough` names what the page is put through on
+// purpose, which would otherwise fail the test (recorder.cjs, which watches every page).
 const person = async (browser, url, options = {}) => {
 	const context = await browser.newContext({
 		viewport: options.viewport || {width: 1280, height: 800},
 		storageState: options.storage,
 		hasTouch: !!options.touch,
-		extraHTTPHeaders: new URL(url).hostname === '127.0.0.1'
+		extraHTTPHeaders: /^(127|10)\./.test(new URL(url).hostname)
 			? {'X-Forwarded-For': options.address || `10.0.${++people >> 8}.${people & 255}`} : {},
 	});
 	const page = await context.newPage();
 	const errors = [];
 	page.on('pageerror', (error) => errors.push(String(error && error.stack || error)));
 	await page.addInitScript(() => { window.__hywtTest = {}; });
+	await attach(context, page, options);
 	if (options.init) await page.addInitScript(options.init);
 	await page.goto(url);
 	page.setDefaultTimeout(WAIT_MS);
@@ -226,6 +251,41 @@ const fakeTabWithSound = () => {
 		level.gain.value = 0.25;
 		// A test turns the sound down to nothing and back up here.
 		window.__hywtTone = level.gain;
+		tone.connect(level).connect(out);
+		tone.start();
+		return new MediaStream([canvas.captureStream(30).getVideoTracks()[0],
+			out.stream.getAudioTracks()[0]]);
+	};
+};
+
+// Stands in for the browser's picker with a picture whose detail keeps changing, as a game's or a
+// video's does, so the encoder spends about all the bits it plans to, and a steady tone for its
+// sound. The person takes two seconds to pick it.
+const fakeGame = () => {
+	navigator.mediaDevices.getDisplayMedia = async () => {
+		await new Promise((picked) => setTimeout(picked, 2000));
+		const canvas = document.createElement('canvas'), small = document.createElement('canvas');
+		canvas.width = 1280;
+		canvas.height = 720;
+		small.width = 160;
+		small.height = 90;
+		const pen = canvas.getContext('2d'), dots = small.getContext('2d');
+		const image = dots.createImageData(160, 90);
+		for (let i = 0; i < image.data.length; i++) image.data[i] = i % 4 === 3 ? 255 : Math.random() * 255;
+		pen.imageSmoothingEnabled = false;
+		// Each picture renews one block in 25: many more, and no plan for the bits holds.
+		setInterval(() => {
+			for (let n = 0; n < 576; n++) {
+				const i = Math.floor(Math.random() * 160 * 90) * 4;
+				for (let of = 0; of < 3; of++) image.data[i + of] = Math.random() * 255;
+			}
+			dots.putImageData(image, 0, 0);
+			pen.drawImage(small, 0, 0, canvas.width, canvas.height);
+		}, 33);
+		const sound = new AudioContext();
+		const tone = sound.createOscillator(), level = sound.createGain();
+		const out = sound.createMediaStreamDestination();
+		level.gain.value = 0.25;
 		tone.connect(level).connect(out);
 		tone.start();
 		return new MediaStream([canvas.captureStream(30).getVideoTracks()[0],
@@ -385,6 +445,6 @@ const pickQuality = async (page, label) => {
 const room = (page, read) => page.evaluate(read);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-module.exports = {WAIT_MS, asFirefox, create, fakeMic, fakeNoisyMic, fakeTabWithSound,
+module.exports = {WAIT_MS, asFirefox, closeAll, create, fakeGame, fakeMic, fakeNoisyMic, fakeTabWithSound,
 	firefoxSpeakers, join, launch, loudness, person, pickQuality, pictured, pooled, room, sleep,
 	startServer, turnServer, watches, watching};

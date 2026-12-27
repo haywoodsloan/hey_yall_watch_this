@@ -671,6 +671,8 @@ scene('Enter inside an open code block adds a line, and after its closing fence 
 	await showsFormatted(ben.page, 'pre');
 	assert.deepEqual((await lastMessage(ben.page)).pre, ['def f():\n    return 1']);
 	assert.equal(await page.$eval('#chat-input', (box) => box.value), '');
+	// Ana's page shows it once the server's echo is back, which may be after Ben has it.
+	await showsFormatted(page, 'pre');
 	assert.equal(await page.locator('#chat-list .chat-text').count(), 1);
 });
 

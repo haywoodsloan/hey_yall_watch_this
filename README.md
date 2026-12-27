@@ -147,13 +147,17 @@ npx playwright install chromium
 npm run lint
 npm run test:unit                   # key exchange, chat sealing, layout, quality and timing maths
 npm run test:e2e                    # several browsers in one room, through the real server, chat included
+sudo -E env "PATH=$PATH" npm run test:net   # real outages and slow uploads (Linux)
+npm run test:browsers               # a friend on real Firefox, and a page hidden for two minutes
 ```
 
 The browser tests start the server themselves and drive Chromium with fake capture devices,
 so they need no screen, camera or microphone. Five of them need the TURN server the virtual
 machine runs and fail without it: build it on Linux with
 `bash infra/azure-vm/host/setup.sh turn-build <folder>` and set `HYWT_TURNSERVER` to
-`<folder>/bin/turnserver`, or leave them out with `HYWT_NO_TURN=1`.
+`<folder>/bin/turnserver`, or leave them out with `HYWT_NO_TURN=1`. The Firefox test needs
+`npx playwright install firefox` and a sound device. Every page of every one of them is also
+[watched](docs/architecture.md#what-every-page-is-held-to) for freezes, lost pieces, and errors.
 
 GitHub runs [all of this on every push](docs/architecture.md#on-every-push), and a deployment
 goes ahead only once it has passed.
@@ -163,7 +167,7 @@ goes ahead only once it has passed.
 | `web/` | The site, exactly as served: `index.html`, `css/`, and ES modules under `js/`. |
 | `web/js/engine/` | The streaming engine: encoding, playback, direct links, forwarding. |
 | `server/hywt/` | The Python server: rooms, passwords, signaling, the media relay. |
-| `tests/web/` | Unit tests (`unit/`) and browser tests (`e2e/`) for the site. |
+| `tests/web/` | Unit tests (`unit/`), browser tests (`e2e/`), network tests (`net/`), and tests in real Firefox and a hidden page (`browsers/`) for the site. |
 | `infra/azure-vm/` | Terraform, the machine's setup and the deploy script for an Azure virtual machine and Static Web App. |
 | `docs/` | [How it works](docs/architecture.md). |
 

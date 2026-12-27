@@ -52,7 +52,7 @@ scene('each page reports its streams: the route, the picture, and the sound', as
 	await join(ben.page, 'Ben');
 	await watches(ben.page, 'Ana', 'screen', 'direct');
 	// Cy reaches nobody but through the server, so watches on the relay.
-	const cy = await visit({hash: code});
+	const cy = await visit({hash: code, rough: ['start']});
 	const ids = await Promise.all([ana, ben].map((each) =>
 		room(each.page, () => window.__hywtTest.room().me)));
 	await cy.page.evaluate((blocked) => { window.__hywtMediaNoRoute = blocked; }, ids);

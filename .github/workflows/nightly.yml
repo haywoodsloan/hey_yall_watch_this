@@ -1,0 +1,47 @@
+# Plays random busy evenings each night: rooms where people join, leave, reload, share, and talk at
+# once (tests/web/e2e/evening.test.cjs), new ones every time, so each night looks where no test
+# has yet. A failure names the evening, which plays again with HYWT_EVENING=<number>.
+#
+# It holds nothing up: what it finds may be as old as the site. infra/azure-vm/deploy.py asks for
+# this workflow by its file name and says so when its last run went wrong.
+name: Random evenings
+
+on:
+  schedule:
+    # 3:17 AM Eastern in winter. Not on the hour, when GitHub starts late or not at all.
+    - cron: '17 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  evenings:
+    name: Random evenings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r server/requirements.txt
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Random evenings
+        run: HYWT_EVENINGS=40 node --test tests/web/e2e/evening.test.cjs

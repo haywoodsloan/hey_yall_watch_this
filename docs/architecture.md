@@ -987,6 +987,11 @@ browser has not yet said that it stopped.
     until then a viewer that pings (`synced`, every two seconds at most) and has said nothing
     for `HUSH_MS` (3 s) is taken to be cut off, not slow, and its time behind counts again only
     from when it is heard again (`backAt`): a slow viewer's own messages still come up.
+  - *A forwarder that is gone.* A watch sent to a forwarder that left the room, or that the
+    server holds away before it answered, asks the next one at once (`forwarderGone` in
+    `streams.js`), not after `FORWARD_TIMEOUT_MS` (4 s). Someone who left just as a newcomer was
+    named to them cost that newcomer the whole wait: 7 of the 5,161 streams of 200 busy evenings
+    (Dec 27).
   - *The room connection lost.* Nothing new starts while the page is offline (`online` in
     `streams.js`), and a direct watch's connect wait (`DIRECT_TIMEOUT_MS`, the forwarded one's
     too) counts only while it is online (`offAt`): no route can form meanwhile, and the wait
@@ -2367,10 +2372,16 @@ own DTLS-SRTP is a second layer under it, not the only one.
   `kex` from the password.
 - **When they change.** Whenever someone leaves or is removed, or the password changes, the owner makes a
   new secret and sends it to everyone who remains, sealed under a secret they already hold.
-  Shares switch to it 1.5 seconds later (`SWITCH_MS`). Where people leaving together change it
-  more often than that, and the key a share still seals with is no longer among the three, the
+  Shares, voices on the call among them, switch to it 1.5 seconds later (`SWITCH_MS`,
+  `keyTurn` in `seal.js`). Where people leaving together change it
+  more often than that, and the key a share still seals with is no longer among the three, or
+  where a share starts within those 1.5 seconds, the
   share takes the oldest of them meanwhile, not the newest, which may not have reached everyone.
-  Someone who left cannot open what is shared next.
+  Someone who left cannot open what is shared next. The word of a change does not reach everyone
+  in the same moment either, so a page that watches or listens goes on opening what comes under a
+  key that is no longer among the three for 30 seconds (`LINGER_MS`), as long as the room holds
+  a sharer that lost its connection to the server and has not heard. A page never seals what it
+  shares with such a key.
 - **When the owner changes.** The next owner carries on with the secrets it holds. If the
   owner's connection only dropped, whoever stood in hands back what changed when it
   returns.
@@ -2551,7 +2562,7 @@ project, so not linked here). None of the game's UI came across.
 ## Testing
 
 - `server/tests` drive rooms, chat and cards (passed on, held for a resume, and counted),
-  the relay, the limits and the real listener (247 tests with `infra/tests`), and
+  the relay, the limits and the real listener, `infra/tests` the deploy script, and
   `test_protocol_drift.py` fails when the page's copy of the protocol
   constants or the media wire differs from the server's, or the two would not take the
   same names (`tests/names.json`, which the page's unit tests read too). `test_privacy.py`
@@ -2608,8 +2619,8 @@ project, so not linked here). None of the game's UI came across.
   there, where a real one swings around them. `simulator.test.cjs` holds it to that: it plays two
   rooms in real pages and in the simulator (`simulated.mjs`), and everyone must come to watch
   through the same person in the same codec: friends who leave, and a converter that drops to the
-  relay and comes back. The simulated viewers keep up, so a play that differs while someone in the
-  real room was late is played again, three times in all. A change to how pages ask, wait, or
+  relay and comes back. The simulated viewers keep up and measure alike, which real pages on a
+  busy machine now and then do not, so a play that differs is played again, three times in all. A change to how pages ask, wait, or
   report changes the simulator with it. The rooms of `cover.test.mjs` are ten viewers of two kinds
   settling with no move, the fallback with no converter and the way back, a viewer that needs H.264
   waiting as a share starts and being placed once, a converter leaving, a viewer that left its
@@ -2679,8 +2690,9 @@ project, so not linked here). None of the game's UI came across.
   `capacity.test.mjs` also plays the [early measure](#the-engine-webjsengine) of a new viewer's
   copy, `leave.test.mjs` a forwarder letting a viewer go past what waits on its channel, and
   `return.test.mjs` a way back from the relay tried out of sight. What a narrow home upload does
-  to the first seconds of a share, and to friends passing it on, is only played by the queue kit
-  in the project's files (`delay/`), which needs root.
+  to the first seconds of a share is played on a real one by the
+  [network tests](#a-real-network), and to friends passing it on only by the queue kit in the
+  project's files (`delay/`), which needs root.
   `interrupts.test.mjs` plays [cuts and breaks](#the-engine-webjsengine) at the source and
   the watch: a cut's burst of reports, keyframe asks and pings let go (a malformed report
   or a flood still not), a viewer behind through a cut kept until `SLOW_MS` after its route
@@ -2694,8 +2706,7 @@ project, so not linked here). None of the game's UI came across.
   viewer all kept, the new socket taking the relay viewer over), a relink whose ticket the
   relay refuses (the old socket carries on), and a watch asked for while the room is down
   (direct within five seconds of the room coming back, never the relay). Real outages, with
-  a person's traffic dropped in the network, are only played by the kit in the project's
-  files (`interrupts/`), which needs root.
+  a person's traffic dropped in the network, are played by the [network tests](#a-real-network).
   `sound-lane.test.mjs` plays the [sound lane](#the-engine-webjsengine): its messages, the
   source sending a viewer's sound only on a lane it spoke on (with the one before it while
   that viewer loses some, and none while the lane is backed up), the viewer taking each sound
@@ -2746,11 +2757,15 @@ project, so not linked here). None of the game's UI came across.
   listener let go stopping the sender unless a newer share took it, the listener hearing the
   call through its measure and volume and counting it, going back to the stream after
   `CALL_WAIT_MS`, a call that comes before the sound clock runs waiting for it, and the
-  worker's sealing (nothing sent without a key, another voice's key opening nothing). `call.test.cjs`, with its own server, plays it in real pages: a voice on
+  worker's sealing (nothing sent without a key, another voice's key opening nothing, a new key
+  waiting its turn, and padding counted as no sound). `key-turn.test.mjs` holds which key a share
+  seals with as the room's keys change, and how long a watch opens what comes under one the room
+  let go. `call.test.cjs`, with its own server, plays it in real pages: a voice on
   call audio heard, silent when quiet, gone with the microphone and back on the call; a page
   from before it hearing and being heard on the stream either way round; a listener whose
-  call opens nothing (its worker kept from the keys) going back to the stream by itself; and a
-  page whose sound starts 5 s after a voice called it hearing that voice on the call.
+  call opens nothing (its worker kept from the keys) going back to the stream by itself; a
+  page whose sound starts 5 s after a voice called it hearing that voice on the call; and people
+  leaving costing those who stay nothing of a voice.
 - `tests/web/e2e` open several Chromium pages in one room through the real server, with
   Chromium's fake screen and microphone: direct, forwarded and relayed watching, a stream
   between two pages that may only use TURN, through a real coturn running the virtual
@@ -2879,7 +2894,68 @@ project, so not linked here). None of the game's UI came across.
 
 The tree's reactions to a weak uplink, a slow viewer or a lost route are tested with
 stand-ins for the channels and the clock, and the browser tests run on one machine where
-nothing is ever slow: none of it has been tried yet on a real slow or lossy network.
+nothing is ever slow. Only the [network tests](#a-real-network) put a real network between the
+pages, and only one person's.
+
+### What every page is held to
+
+A test asserts what its author thought of, and most of what went wrong for friends was beside
+it: a picture that stood still, a voice with holes, on a page nobody was asking about. So
+`recorder.cjs` watches every page of every browser test (`person` attaches it), and the test
+fails, whatever it was about, where a person would have noticed something:
+
+| Rule | A page fails when |
+| --- | --- |
+| `start` | a screen or voice took more than 3.5 seconds from when it was wanted to its first picture or sound |
+| `freeze` | a picture that was moving stood still for more than 3 seconds, by the page's own [report](#the-connection-report) |
+| `unopened` | any piece of a screen or a voice that had begun could not be opened |
+| `errors` | the page or a worker wrote an error, threw one, or crashed |
+| `files` | the server answered a file with 400 or more |
+
+The limits come from nine rounds of the suite and 360 busy evenings on GitHub's machines, where
+the longest stop nobody had planned was 2.6 seconds and the slowest start of a stream whose way
+did not fail 2.5. A way that fails costs 4 seconds or 8, so `start` lies below both. A test that
+does harm on purpose says so: `person(browser, url, {rough: ['freeze']})` takes one rule off that
+one page. The server is held to the same: one that logged an error fails its file (`stop`).
+`HYWT_SEEN_OUT=<file>` keeps what every page went through, a line of JSON for each, which is what
+to read before changing a limit.
+
+### Busy evenings
+
+`evening.test.cjs` plays what friends do rather than one thing at a time: up to six people in a
+room who join, leave, close the tab, reload, share, talk, chat, and hand the room over, often two
+or three of them within 300 ms, all through the page's own buttons. What the server says reaches
+each page 10 to 150 ms late, each its own, so word of a change comes to them at different moments,
+as it does to friends in different towns. Each person does one thing at a time, as with one mouse.
+After each such moment everyone still there must see everyone, get every screen and voice again,
+and have read every message, and the recorder holds every page to its rules on the way. What
+happens comes from the evening's number: every push plays the same four, and `nightly.yml` plays
+40 new ones each night. A failure names the evening and what had happened in it, and
+`HYWT_EVENING=<number>` plays it again. One that found a problem joins those every push plays.
+
+### A real network
+
+`tests/web/net` puts one person's browser in a home of its own: a Linux network namespace behind
+another that is the router (`net.cjs`). The test takes the network away with `iptables`, loses a
+share of what passes, or gives the router's way out a queue that drops what does not fit, as a
+slow upload does. `cuts.test.cjs` takes a sharer's network away for 8 seconds and a viewer's for
+14, and loses three packets in ten of a talker's; `narrow.test.cjs` shares a game on uploads of 3
+and 8 Mbit/s. Each limit there lies between what the page did before the change it is about and
+what it has done since; both figures are beside it. It takes root, `ip`, `tc`, and `iptables`,
+and fails without them.
+
+### Real browsers
+
+`tests/web/browsers` has what a page driven by Playwright's Chromium cannot show.
+`firefox.test.cjs` has a friend in the real Firefox join a room where someone already talks and
+shares, hear and see them within seconds, talk back, and chat. `hidden.test.cjs` leaves a page
+behind another tab for over two minutes, in a browser started without Playwright's switches,
+which would keep its timers running: someone who only sits in the room is never marked away,
+and a share keeps its pace.
+
+What still takes a real computer, and is only ever checked by hand: a GPU's encoder and decoder
+(so HEVC, and a conversion on a GPU), Windows' slow sound clock, a system staying awake, a
+screen capture's own rate, and Safari.
 
 Globals that exist only for those tests include `__hywtTest` (the page exposes its room),
 `__hywtMediaDirectLimit` and `__hywtMediaForwardLimit` (lower the fan-out so a small room
@@ -2908,11 +2984,14 @@ now fails and says what was refused (`stop`), and `visitors.test.cjs` tests both
 ### On every push
 
 GitHub runs all of it on each push, on any branch (`.github/workflows/tests.yml`): lint, the
-server's and the deploy script's tests and the page's unit tests on one machine, and the browser
+server's and the deploy script's tests and the page's unit tests on one machine, the browser
 tests, which time things and need a machine to themselves, dealt out by file over five, each
-with the machine's coturn built for the TURN tests. A run with a skipped test fails. A
+with the machine's coturn built for the TURN tests, the network tests on another, and Firefox
+and the hidden page on the last. A run with a skipped test fails. A
 deployment asks GitHub for that run of its commit first, waits for one still going, and stops
-unless it passed ([infra/azure-vm](../infra/azure-vm/README.md#deploy)).
+unless it passed ([infra/azure-vm](../infra/azure-vm/README.md#deploy)). It also says when the last
+night's [evenings](#busy-evenings) went wrong, which stops nothing: what they find may be on the
+site already.
 
 ## Limits
 

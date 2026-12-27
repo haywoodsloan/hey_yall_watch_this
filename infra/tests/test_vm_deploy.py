@@ -37,6 +37,7 @@ def load(name: str):
 deploy = load("deploy")
 # The check itself, for its own tests: the others deploy as if the tests had passed.
 ask_github = deploy.tested
+nightly = deploy.nightly
 dynu = load("dynu")
 
 NOW = datetime.datetime(2026, 12, 5, 6, 7, 8, tzinfo=datetime.UTC)
@@ -100,6 +101,7 @@ def passed(monkeypatch) -> list[str]:
     """Stands in for asking GitHub about the tests, and remembers each time it was asked."""
     asked: list[str] = []
     monkeypatch.setattr(deploy, "tested", lambda run: asked.append("asked"))
+    monkeypatch.setattr(deploy, "nightly", lambda run, now: "")
     return asked
 
 
@@ -344,6 +346,51 @@ def test_the_workflow_the_deployment_asks_about_is_there_and_runs_on_every_push(
     assert "\n  push:\n    branches: ['**']\n" in workflow
     for suite in ("pytest", "tests/web/unit/*.test.mjs", "tests/web/e2e/*.test.cjs"):
         assert suite in workflow
+    for suite in ("tests/web/net/*.test.cjs", "tests/web/browsers/*.test.cjs"):
+        assert suite in workflow
+    nightly = (deploy.ROOT / ".github" / "workflows" / deploy.NIGHTLY).read_text("utf-8")
+    assert "\n  schedule:\n" in nightly and "tests/web/e2e/evening.test.cjs" in nightly
+
+
+def night(conclusion: str, days: float = 0) -> dict:
+    ended = NOW - datetime.timedelta(days=days)
+    return {
+        "conclusion": conclusion,
+        "html_url": RUN_PAGE,
+        "updated_at": ended.isoformat().replace("+00:00", "Z"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("look", "said"),
+    [
+        ([night("success", 0.5)], ""),
+        ([night("failure")], f"Look at this: the last random evenings did not pass: {RUN_PAGE}"),
+        (
+            [night("success", 4)],
+            f"Look at this: no random evenings since December 01: {RUN_PAGE}",
+        ),
+        # Nothing it cannot know holds a deployment up.
+        ([], ""),
+        ([{}], ""),
+        (403, ""),
+    ],
+)
+def test_a_night_that_went_wrong_is_said_and_stops_nothing(look, said) -> None:
+    fetch, asked, _ = github(look)
+    assert nightly(Checkout(), NOW, fetch) == said
+    assert asked == [
+        "https://api.github.com/repos/someone/watch/actions/workflows/nightly.yml/runs"
+        "?branch=main&status=completed&per_page=1"
+    ]
+
+
+def test_the_deployment_says_what_the_night_found_and_goes_on(
+    answering, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(deploy, "nightly", lambda run, now: "Look at this")
+    assert deploy.deploy(arguments(), Recorder(), NOW) == "https://watch.example.org"
+    assert "Look at this" in capsys.readouterr().out
 
 
 def test_missing_tools_are_named_before_anything_runs() -> None:

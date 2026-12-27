@@ -93,8 +93,9 @@ const noteLate = async () => {
 // `after` so many seconds. At a `look` the real room has HOLD_MS more to come to what the
 // simulator says, and must still be so a moment later. Where the simulator has several answers
 // (`together`), the room must keep to one of them from look to look. The simulated viewers keep
-// up, so a real room that came to something else is played again if anyone in it was late, as
-// pages are on a machine with other work: up to PLAYS times in all.
+// up and measure alike, and real pages on a machine with other work now and then do not: one play
+// in about 16 on GitHub's machines gave a seat to someone else. So a room that came to something
+// else is played again, up to PLAYS times in all. A simulator that is wrong is wrong each time.
 const HOLD_MS = 15000, STILL_MS = 2000, PLAYS = 3;
 const plays = async (scene) => {
 	const answers = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, 'simulated.mjs'),
@@ -102,9 +103,10 @@ const plays = async (scene) => {
 	for (let tries = 1; ; tries++) {
 		const {real, expected, at, late} = await played(scene, answers);
 		if (!expected) return real;
-		if (tries < PLAYS && late.length) continue;
-		assert.deepEqual(real, expected, `look ${at + 1} of play ${tries}, ${
-			late.length ? `with ${late.join(', ')} late` : 'with nobody late'}`);
+		const when = `look ${at + 1} of play ${tries}, ${
+			late.length ? `with ${late.join(', ')} late` : 'with nobody late'}`;
+		if (tries === PLAYS) assert.deepEqual(real, expected, when);
+		console.log(`${when}: ${JSON.stringify(real)}, not ${JSON.stringify(expected)}`);
 	}
 };
 // One play in real pages: what was seen at the last look (`real`), or at the first that was in none

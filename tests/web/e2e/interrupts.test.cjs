@@ -277,7 +277,7 @@ scene('a watch that asked while the room connection was down asks again once it 
 		const ana = await visit({init: `(${fakeTabWithSound})()`});
 		const code = await create(ana.page, 'Ana');
 		await ana.page.click('#tool-screen');
-		const ben = await visit({hash: code});
+		const ben = await visit({hash: code, rough: ['freeze']});
 		await join(ben.page, 'Ben');
 		await watches(ben.page, 'Ana', 'screen', 'direct');
 		// Ben's room connection goes down and stays down: every new socket is closed at once.

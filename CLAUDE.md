@@ -17,12 +17,16 @@ npm run lint                                    # ESLint over web/ and tests/
 npm run test:unit                               # node --test, pure modules
 npm run test:e2e                                # Chromium pages through the real server
 HYWT_NO_TURN=1 npm run test:e2e                 # the same without the 5 TURN tests, which need coturn
+sudo -E env "PATH=$PATH" npm run test:net       # real outages and slow uploads (Linux, root)
+npm run test:browsers                           # real Firefox (needs a sound device), a hidden page
+HYWT_EVENING=4 node --test tests/web/e2e/evening.test.cjs   # one busy evening again, by its number
 cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :8080
 ```
 
 GitHub runs all of them on each push (`.github/workflows/tests.yml`, about six minutes), and
 `deploy.py` deploys a commit only once its run has passed. After a push to `main`, look at that
-run; a red one is yours to fix.
+run; a red one is yours to fix. `nightly.yml` plays 40 random evenings a night: when `deploy.py`
+says the last ones went wrong, play the evening it names again and find out why.
 
 ## Traps
 
@@ -324,6 +328,18 @@ run; a red one is yours to fix.
   its last line can wrap around Send: read and set its text through `value` (`plainOf`),
   never `textContent` or `innerText` (a browser keeps a line break as a line feed, a `<br>`,
   or a `<div>`), and a test reads it with `$eval`: Playwright's `inputValue` takes fields only.
+- **Recorder.** Every page of every browser test is held to `recorder.cjs`'s rules (a freeze, a
+  late start, a piece that could not be opened, an error, a missing file), so a test can fail for
+  something it never asserted. That is a finding: look for the cause first, as each of them was so
+  far. Only a test that does that harm on purpose takes the rule off, for that one page
+  (`rough: ['freeze']`), and a limit changes only on figures from many runs (`HYWT_SEEN_OUT`).
+  A new way to share, watch, or join also goes into `evening.test.cjs`'s moments. Prove a new
+  test by putting the bug back and seeing it fail.
+- **Room keys.** Word of a new key reaches the pages of a room at different moments. What a page
+  shares goes through `keyTurn` (never a new key at once, not even for a share that starts just
+  then, and never one that left the list), and what it watches through `sealKit(LINGER_MS)` (a key
+  that left the list still opens for a while). Each of those was a bug that only showed when people
+  left, reloaded, or shared within a second or two of each other.
 - **Browser test waits.** `page.waitForFunction` takes a returned promise for a yes, so its
   function must not be `async`: load what it needs in a `page.evaluate` first. The headless
   browser gives every page load new device ids; a test of remembered devices runs Chromium on

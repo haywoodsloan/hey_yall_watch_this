@@ -243,7 +243,8 @@ scene('a converter goes on converting while its own page shows nothing', async (
 	await ana.page.click('#tool-screen');
 	// Ben's decoders lend out four pictures at a time and stop until one comes back, as a
 	// GPU's do: a picture his page never shows is one it never gives back.
-	const ben = await visit({hash: code, viewport: large, init: `(${pooled})(4);\n${converter}`});
+	const ben = await visit({hash: code, viewport: large, init: `(${pooled})(4);\n${converter}`,
+		rough: ['freeze']});
 	await join(ben.page, 'Ben');
 	await watches(ben.page, 'Ana', 'screen', 'direct');
 	await showing(ben.page, 'av01');

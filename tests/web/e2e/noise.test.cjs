@@ -148,7 +148,7 @@ scene('noise cancelling takes the hiss out of a microphone, and switches while i
 scene('where noise cancelling cannot load, the browser\'s own stands in', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
-	const ben = await visit({hash: code, init: fakeNoisyMic});
+	const ben = await visit({hash: code, init: fakeNoisyMic, rough: ['files']});
 	await ben.page.route('**/rnnoise.wasm', (route) => route.fulfill({status: 404}));
 	await join(ben.page, 'Ben');
 	await ben.page.click('#tool-mic');
@@ -314,7 +314,7 @@ scene('noise cancelling asks how hard when turned on; Advanced downloads once an
 scene('where Advanced cannot be downloaded, Standard stays on', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
-	const ben = await visit({hash: code, init: fakeNoisyMic});
+	const ben = await visit({hash: code, init: fakeNoisyMic, rough: ['files']});
 	await ben.page.route('**/vendor/deepfilternet/*', (route) => route.fulfill({status: 404}));
 	await join(ben.page, 'Ben');
 	const {page} = ben;

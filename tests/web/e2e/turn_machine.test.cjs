@@ -186,8 +186,8 @@ test('a pass that is not the room server\'s gets no relay', {skip: TURN.skip}, a
 		window.RTCPeerConnection.prototype = Real.prototype;
 		void settings;
 	};
-	const ana = await person(browser, server.url, {init: forged});
-	const ben = await person(browser, server.url, {init: forged});
+	const ana = await person(browser, server.url, {init: forged, rough: ['start']});
+	const ben = await person(browser, server.url, {init: forged, rough: ['start']});
 	const code = await create(ana.page, 'Ana');
 	assert.equal(await join(ben.page, 'Ben', {code}), '');
 	await ana.page.click('#tool-screen');

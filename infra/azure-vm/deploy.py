@@ -12,7 +12,9 @@ enough to run it.
 
 Nothing is touched until GitHub says that every test passed for the commit being deployed
 (`.github/workflows/tests.yml` runs them on each push): a run still going is waited for, and a
-failed one, a commit that was not pushed or a change not committed stops the deployment.
+failed one, a commit that was not pushed or a change not committed stops the deployment. The
+random evenings GitHub plays each night (`nightly.yml`) stop nothing: a line says so when the last
+ones went wrong, since they may show a problem that is on the site already.
 
 Then four steps, each safe to run again:
 
@@ -65,6 +67,10 @@ TESTS = "tests.yml"
 TESTS_SECONDS = 1800
 TESTS_SILENT_SECONDS = 160
 TESTS_LOOK_SECONDS = 40
+# The workflow that plays random evenings each night, and how old its last run may be: GitHub
+# stops a schedule by itself after 60 days without a push.
+NIGHTLY = "nightly.yml"
+NIGHTLY_DAYS = 3
 
 sys.path.insert(0, str(ROOT / "server"))
 from hywt.static import CONTENT_TYPES, SECURITY_HEADERS  # noqa: E402
@@ -302,6 +308,30 @@ def tested(
         silent += TESTS_LOOK_SECONDS
 
 
+def nightly(
+    run: Run, now: datetime.datetime, fetch: Callable[[str], tuple[int, bytes]] = fetch
+) -> str:
+    """What to say about the last night's random evenings: nothing when they went well, or when
+    GitHub does not say."""
+    try:
+        place = repository(run(["git", "remote", "get-url", "origin"], capture=True))
+        status, body = fetch(
+            f"https://api.github.com/repos/{place}/actions/workflows/{NIGHTLY}/runs"
+            "?branch=main&status=completed&per_page=1"
+        )
+        last = json.loads(body)["workflow_runs"][0] if status == 200 else None
+        if not last:
+            return ""
+        page, ended = last["html_url"], datetime.datetime.fromisoformat(last["updated_at"])
+        if last["conclusion"] != "success":
+            return f"Look at this: the last random evenings did not pass: {page}"
+        if now - ended > datetime.timedelta(days=NIGHTLY_DAYS):
+            return f"Look at this: no random evenings since {ended:%B %d}: {page}"
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, IndexError, TypeError):
+        pass
+    return ""
+
+
 def terraform(action: str, args: argparse.Namespace, *more: str) -> list[str]:
     command = ["terraform", action, *more, *args.terraform]
     if args.yes:
@@ -319,6 +349,8 @@ def deploy(args: argparse.Namespace, run: Run, now: datetime.datetime) -> str:
     """Runs the steps and returns the page's address."""
     if not args.destroy and not args.untested:
         tested(run)
+        if warning := nightly(run, now):
+            print(warning, flush=True)
     run(["terraform", "init", "-input=false"], cwd=HERE)
     if args.destroy:
         run(terraform("destroy", args), cwd=HERE)
