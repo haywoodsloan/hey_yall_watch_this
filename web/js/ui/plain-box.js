@@ -42,9 +42,12 @@ export const plainOf = (node, whole = true) => {
 };
 
 export class PlainBox {
-	constructor(element, {most}) {
+	// `rework(text, data, before, after)` may give a paste another form ('' leaves it): `data`
+	// is the clipboard's, and `before` and `after` what the box holds on either side.
+	constructor(element, {most, rework = () => ''}) {
 		this.element = element;
 		this.most = most;
+		this.rework = rework;
 		// Plain text only where the browser offers it (all current ones do); elsewhere, rich
 		// editing with every way to format turned away below.
 		this.mode = 'plaintext-only';
@@ -118,6 +121,15 @@ export class PlainBox {
 		selection.collapseToEnd();
 	}
 
+	// Writes `text` in place of everything before the caret, as typing would: it can be undone.
+	complete(text) {
+		const selection = document.getSelection();
+		if (this.caret < 0) return;
+		const {endContainer, endOffset} = selection.getRangeAt(0);
+		selection.setBaseAndExtent(this.element, 0, endContainer, endOffset);
+		document.execCommand('insertText', false, text);
+	}
+
 	// How many characters the selection holds (none when it is outside the box).
 	selected() {
 		const selection = document.getSelection();
@@ -140,13 +152,28 @@ export class PlainBox {
 		}
 	}
 
-	// A paste goes in as plain text, cut to what fits under `most`.
+	// A paste goes in as plain text, cut to what fits under `most`. Where `rework` gives it
+	// another form, that is a second edit, so one undo brings back what was pasted.
 	paste(event) {
 		const data = event.clipboardData;
 		if (!data) return;
 		event.preventDefault();
-		const room = Math.max(0, this.most - this.value.length + this.selected());
+		const value = this.value, selected = this.selected(), caret = this.caret;
+		const room = Math.max(0, this.most - value.length + selected);
 		const text = data.getData('text/plain').replace(/\r\n?/g, '\n').slice(0, room);
-		if (text) document.execCommand('insertText', false, text);
+		if (!text) return;
+		const other = caret < 0 ? ''
+			: this.rework(text, data, value.slice(0, caret), value.slice(caret + selected));
+		const selection = document.getSelection();
+		// Marks where the paste starts: a range stays put while text goes in at its end.
+		const start = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+		if (start) start.collapse(true);
+		document.execCommand('insertText', false, text);
+		if (!other || !start || other.length > room) return;
+		selection.setBaseAndExtent(start.startContainer, start.startOffset,
+			selection.focusNode, selection.focusOffset);
+		// Only over exactly what was pasted, however the browser keeps it.
+		if (this.selected() === text.length) document.execCommand('insertText', false, other);
+		else selection.collapseToEnd();
 	}
 }

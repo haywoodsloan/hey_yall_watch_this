@@ -26,6 +26,8 @@
 import {MAX_CHAT_LENGTH, chatLength} from '../chat.js';
 import {ERROR_TEXT} from '../net/protocol.js';
 import {settings} from '../settings.js';
+import {EDITOR_DATA, fenced} from './code-paste.js';
+import {CommandList} from './commands.js';
 import {$, el, iconButton, relabel, set} from './dom.js';
 import {linkTitle, openFence, parseMarkdown, plainText} from './markdown.js';
 import {PlainBox} from './plain-box.js';
@@ -138,7 +140,10 @@ export class ChatView {
 		this.room = null;
 		this.list = $('chat-list');
 		this.input = $('chat-input');
-		this.plain = new PlainBox(this.input, {most: BOX_MOST});
+		this.plain = new PlainBox(this.input, {most: BOX_MOST,
+			// Pasted code goes in with a fence around it (code-paste.js).
+			rework: (text, data, before, after) => fenced(text,
+				{editor: data.getData(EDITOR_DATA), before, after})});
 		this.send = $('chat-send');
 		// The frame around the box and Send; inside it, what scrolls: two floats, then the text,
 		// whose last lines wrap around the second (`fit`).
@@ -152,6 +157,8 @@ export class ChatView {
 		// the column above Send, and can be dragged.
 		this.thumb = el('div', {className: 'chat-thumb', 'aria-hidden': 'true'});
 		this.frame.append(this.thumb);
+		// The slash commands that fit what is typed, over the box.
+		this.commands = new CommandList(this.plain, this.frame);
 		this.frameWidth = 0;
 		// When a key was last pressed in the box.
 		this.keyAt = -Infinity;
@@ -239,6 +246,8 @@ export class ChatView {
 			this.submit();
 		});
 		this.input.addEventListener('keydown', (event) => {
+			// The list of commands, while it is open, has Enter and the arrows first.
+			if (this.commands.key(event)) return;
 			if (event.key !== 'Enter' || event.shiftKey || event.isComposing
 				|| event.keyCode === 229) return;
 			// Inside a code block still open, Enter adds a line, as it would in the code.
@@ -250,6 +259,7 @@ export class ChatView {
 			this.fit();
 			this.measure();
 			this.clearError();
+			this.commands.update();
 		});
 		// A press on Send leaves the focus in the box, where the next message is written.
 		this.send.addEventListener('mousedown', (event) => event.preventDefault());
@@ -436,6 +446,7 @@ export class ChatView {
 			this.stuck = true;
 		}
 		this.plain.focus();
+		this.commands.update();
 	}
 
 	// One message arrived live. Another person's counts as unread while the newest message is
