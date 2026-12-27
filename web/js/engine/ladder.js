@@ -7,8 +7,9 @@
 // unless it is planned in AV1 (encoder.worker.js's `resolve`).
 //
 // Bitrates follow one law through 540p30 at 1.2 Mbit/s and 1080p60 at 6 Mbit/s: bits a second
-// grow with the pixel rate to the power 0.774. A picture smaller than its rung's box is sent at
-// its own size, never scaled up. Each rung lists its codecs in the order the encoder tries
+// grow with the pixel rate to the power 0.774. They are what a room is planned by; while everyone's
+// connection carries it the full layer is given up to twice as many (boost.js). A picture smaller
+// than its rung's box is sent at its own size, never scaled up. Each rung lists its codecs in the order the encoder tries
 // them: H.264 constrained baseline at the level its size and rate need (then a level below),
 // VP8, then VP9. The share's worker takes the first rung from the choice down that the browser
 // can encode.

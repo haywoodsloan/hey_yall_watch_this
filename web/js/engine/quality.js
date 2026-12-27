@@ -2,6 +2,7 @@
 // another rung is share.js's `requalify`, beside the capture it holds.
 // Ported from Untitled Friends Game (scripts/media/web_media_quality.gd).
 
+import {boostOf} from './boost.js';
 import {SAFE, uploadFor} from './capacity.js';
 import {SOUND_BITS, fanout, queuedBelow, serving} from './direct.js';
 import {FULL, START, VIDEO, WIRE} from './state.js';
@@ -30,7 +31,8 @@ const roomFor = (link) => {
 // convert.js: null while it converts nothing). A share adds whether the
 // room's converters cover everyone that does not take its codec (`absorb`, cover.js) and who
 // they cover (`covered`, ids), and what the page's measured upload carries of the full layer
-// for one viewer (`room`, bits a second; 0 while it is unmeasured).
+// for one viewer (`room`, bits a second; 0 while it is unmeasured), and how many times its
+// planned bits the full layer is given (`boost`, boost.js).
 export const qualityStatus = (link) => {
 	const sharing = link.role === 'share', plan = sharing ? link.plan : null;
 	const lost = sharing ? (link.fullLost || 0) + (link.directLost || 0) : 0;
@@ -40,7 +42,8 @@ export const qualityStatus = (link) => {
 			alias: !!plan.alias, lost, codec: plan.codec || '', strong: !!plan.strong,
 			hint: plan.hint || '', slow, broken, plain: !!plan.plain,
 			instead: plan.plain ? plan.instead || 'av01' : '', layers: plan.layers || 1,
-			absorb: !!link.absorb, covered: [...(link.covered || [])], room: roomFor(link)};
+			absorb: !!link.absorb, covered: [...(link.covered || [])], room: roomFor(link),
+			boost: boostOf(link)};
 	}
 	const status = {rung: -1, width: 0, height: 0, rate: 0, alias: false, lost, codec: '',
 		strong: false, hint: '', slow, broken, plain: false, instead: '', layers: 1};

@@ -105,6 +105,13 @@ let fullFrames = 0, fullSinceKey = 0, fullWantKey = true, fullAsked = 0, fullGen
 // the relay socket backed up: auto-quality.js's strain. `fullSlow` counts those the encoder's
 // queue alone turned away, which say this computer is the trouble rather than its upload.
 let fullLost = 0, fullSlow = 0;
+// The full layer's own encoded bytes, and how many times its planned bits the page has it given
+// (`boost`, boost.js), which the encoder runs at as `boosted` (`reboost`). An encoder that fails
+// within BOOST_MS of a change of its bits is taken for one that cannot change them: the share
+// keeps to its plans' own bits from then on (`boostBroken`).
+let fullBytes = 0, fullConfig = null, boost = 1, boosted = 1, boostedAt = -Infinity;
+let boostBroken = false;
+const BOOST_MS = 2000;
 // Stronger compression: whether the page asked for it, and whether a strong plan's encoder (AV1
 // or HEVC) failed this share, which then plans in H.264 for the rest of its life. `sense` says
 // whether the picture
@@ -166,7 +173,7 @@ const plan = () => (fullSetup && fullState !== 'broken' ? {rung: fullSetup.rung,
 const report = () => postMessage({type: 'status', state, error, code, viewers, frames,
 	lost: lostAt > 0 || doubtAt > 0, dialing: !!next,
 	audio: packets, bytes: sent, codec, full: fullState === 'ready' && fullViewers > 0,
-	fullFrames, fullLost, fullSlow, strongBroken, plan: plan(),
+	fullFrames, fullLost, fullSlow, fullBytes, strongBroken, plan: plan(),
 	world: videoSetup ? {width: videoSetup.width, height: videoSetup.height} : null});
 const finish = (last, reason) => {
 	if (state === 'ended' || state === 'failed') return;
@@ -244,6 +251,7 @@ const audience = (relay, relayAsks, direct, directAsks) => {
 		sent += worldConfig.byteLength;
 	}
 	viewers = relay;
+	reboost();
 	relayCounts = relayAsks;
 	peers = direct;
 	peerCounts = directAsks;
@@ -260,6 +268,19 @@ const chunk = (kind, key, stamp, encoded, layer) => {
 	new DataView(plain.buffer).setFloat64(0, stamp, true);
 	encoded.copyTo(plain.subarray(8));
 	post(kind, layer | (key ? KEY : 0), plain);
+};
+// Gives the running full-layer encoder its plan's bits times `boost`, or just its plan's while
+// anyone watches through the relay. An encoder changes its bitrate in place: no keyframe, and
+// nothing to tell anyone, as the configuration still says what the layer is planned at.
+const reboost = () => {
+	const times = viewers > 0 || boostBroken ? 1 : boost;
+	if (times === boosted || !fullEncoder || fullEncoder.state !== 'configured') return;
+	boosted = times;
+	boostedAt = performance.now();
+	try {
+		fullEncoder.configure(Object.assign({}, fullConfig,
+			{bitrate: Math.round(fullConfig.bitrate * times)}));
+	} catch (e) { /* an encoder closed meanwhile: the next one starts at its plan's bits */ }
 };
 // A layer's bitrate and frame rate: the world layer's for its size (ladder.js's `worldBits`),
 // or the full layer's plan's (as the world layer's when it repeats that layer). Both layers
@@ -577,6 +598,7 @@ const fallBack = () => (fullSetup ? choose(fullSetup.rung + 1) : breakFull());
 // The full layer's encoder failed while it ran: the same plan again while `mendable`, else the
 // plan gives way.
 const broke = (setup) => {
+	if (performance.now() - boostedAt < BOOST_MS) boostBroken = true;
 	if (!mendable(1) || setup !== fullSetup) return giveWay(setup);
 	fullSetup = null;
 	requality(setup);
@@ -631,6 +653,7 @@ const setupFull = async () => {
 		(encoded, metadata) => {
 			if (gen !== fullGen) return;
 			fullFrames++;
+			fullBytes += encoded.byteLength;
 			// A layered plan's pictures above the base layer are ones no other refers to.
 			const key = encoded.type === 'key', svc = metadata && metadata.svc;
 			const droppable = setup.layers === 2 && !key && !!svc && svc.temporalLayerId > 0;
@@ -644,9 +667,12 @@ const setupFull = async () => {
 	}
 	if (!encoder) return giveWay(setup);
 	fullEncoder = encoder;
+	fullConfig = encoderConfig(name, config);
 	fullName = name;
 	fullState = 'ready';
 	fullWantKey = true;
+	boosted = 1;
+	reboost();
 	sendConfig(fullName, setup, FULL);
 	report();
 };
@@ -984,6 +1010,9 @@ onmessage = async (event) => {
 		// Stronger compression turned on or off: the full layer is planned again.
 		strong = !!message.on;
 		choose(asked);
+	} else if (message.type === 'boost') {
+		boost = message.times >= 1 && message.times <= 4 ? message.times : 1;
+		reboost();
 	} else if (message.type === 'video') {
 		takeVideo(message.bitmap, message.timestamp);
 	} else if (message.type === 'full') {

@@ -11,6 +11,7 @@ import {
 } from './capacity.js';
 import {CALL, callTick, callTrack, hangUp, hear, quiet, speak} from './call.js';
 import {AV1, H264, HEVC, STRONG_CODECS} from './codecs.js';
+import {boost, boostOf, unboost} from './boost.js';
 import {
 	CONVERTED, absorbs, convertBits, convertTick, converted, needs, offers, probe, stopConvert,
 	wantsPlain,
@@ -205,7 +206,7 @@ export const BEHIND_S = 1.5, LIVE_PART = 8, STALL_MS = 2000, STALL_BYTES = 16384
 export const HELD_SOUNDS = 128;
 export {rtc};
 export const behindBytes = (link, index) => {
-	const bits = link.role === 'share' ? layerBits(link)[index]
+	const bits = link.role === 'share' ? layerBits(link)[index] * (index ? boostOf(link) : 1)
 		: index === CONVERTED ? Math.max(WORLD_BITS, convertBits(link))
 			: index ? Math.max(WORLD_BITS, link.inPeak || 0) : WORLD_BITS;
 	return Math.min(4 * DROP, Math.max(DROP / 2, bits / 8 * BEHIND_S));
@@ -654,13 +655,23 @@ export const accepting = (link) => !link.leaf && link.reached && link.state === 
 export const PLAN_MS = 3000;
 const plannedIn = (link) => (performance.now() - link.lookAt < PLAN_MS
 	? Math.max(WORLD_BITS, link.planIn ? link.planIn + SOUND_BITS : 0) : 0);
+// What a watch's source sends it, in bits a second, as a place under it is weighed: no more than
+// PAST_PLAN times what its stream was planned at, about the most an encoder runs over. A share is
+// given more than its plan (boost.js) only where everyone's uploads carry that, and the sharer's
+// page takes it back as soon as anyone passes the stream on to one viewer more, so what it is
+// given now says nothing of who has room. `pastPlan` is how many times that a link sends now.
+export const PAST_PLAN = 1.2;
+const comesIn = (link) => Math.min(link.inBits || 0,
+	link.planIn ? (link.planIn + SOUND_BITS) * PAST_PLAN : Infinity);
+export const pastPlan = (link) => (link.role === 'share' ? boostOf(link)
+	: link.inBits > 0 ? link.inBits / comesIn(link) : 1);
 // The most a watch sends any one viewer, in bits a second: what its source sends it, or what
 // it converts that to where that is more.
-export const sendsEach = (link) => Math.max(link.inBits || 0, plannedIn(link), convertBits(link));
+export const sendsEach = (link) => Math.max(comesIn(link), plannedIn(link), convertBits(link));
 // What a watch sends `peers`, all of its viewers unless given: what its source sends it to each,
 // and what it converts that to, twice as much in H.264, only to those it converts for.
 export const sendsAll = (link, peers = link.peers.values()) => {
-	const each = Math.max(link.inBits || 0, plannedIn(link));
+	const each = Math.max(comesIn(link), plannedIn(link));
 	return [...peers].reduce((sum, peer) =>
 		sum + (converted(link, peer) ? convertBits(link) : each), 0);
 };
@@ -808,6 +819,7 @@ export const fromViewer = (link, peer, data) => {
 	peer.named = form & ~ASK_IF;
 	peer.asked = form & ASK_IF ? 0 : peer.named;
 	if (peer.asked === peer.want || link.role !== 'share') return;
+	if (!peer.want) unboost(link);
 	peer.want = peer.asked;
 	refresh(link);
 };
@@ -838,6 +850,7 @@ export const pendingAt = (link, id, now, parents) => {
 	return count;
 };
 export const claim = (link, id, viewer, now) => {
+	unboost(link);
 	const named = link.named.get(id) || {viewers: new Map()};
 	for (const [old, until] of [...named.viewers]) if (now >= until) named.viewers.delete(old);
 	named.viewers.set(viewer, now + PENDING_MS);
@@ -918,6 +931,7 @@ export const balance = (link) => {
 	}
 	const parents = new Map([...nodes.values()].map((node) => [node.id, node.parent]));
 	const room = {link, nodes, branches, deepest, bits, sharer, seen, moved, now, parents};
+	boost(link, nodes, now);
 	// Who holds a seat idle, who is late, and whether a swap seat has gone on too long: one that
 	// has goes to the relay, and the tick plans no move on reports that still show it.
 	track(room);
@@ -1229,6 +1243,7 @@ export const asked = (link, from, blind, held) => {
 	// A pair this side knows cannot connect is as far away as one the viewer says so of.
 	const far = !!blind || !reachable(from);
 	if (sharing) {
+		unboost(link);
 		const back = !!(link.returning && link.returning.has(from));
 		const waited = held ? performance.now() - held.at : 0;
 		const way = !link.voice && checking() && waited < CHECK_MS ? 'wait'

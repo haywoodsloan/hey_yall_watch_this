@@ -57,6 +57,9 @@ talk, and share a screen of their own.
 - **Quality you can change.** Pick the resolution and frame rate, from 540p at 30 frames a
   second to 1440p at 60, before sharing or while a share is running. Each is marked with
   whether your graphics card (GPU) or your processor (CPU) would do the encoding.
+  While everyone's connection has room, a game or video climbs to twice the data its quality is
+  planned at, in every codec, for a sharper picture, and drops back within a second or two when
+  a connection does not keep up.
 - **Stronger compression.** A sharer can send the large picture in AV1 instead of H.264: about
   as sharp on half the data. Where the graphics card encodes HEVC and not AV1, games and video
   go out in HEVC instead, which saves as much. It is on by default where the GPU has an AV1 or

@@ -220,6 +220,18 @@ says the last ones went wrong, play the evening it names again and find out why.
   relay for it (`short` in `fanout`) nor counts as a weak branch (`survey`); the relay would
   carry the same bytes over the same upload. `__hywtMediaRise` adds to a watch's delay for the
   tests (`delay.test.cjs`, `rise.test.mjs`).
+- **Bits past the plan.** The full layer's encoder is given up to twice its rung's bits
+  (`boost.js`; Sloan, 2026-12-27: lean toward quality in every codec), but the room is planned by
+  the rung's own (`plan.bitrate`, the configuration's `bitrate`): never raise the ladder instead,
+  or viewers go further down the tree and small uploads to lower rungs. Never past the plan while
+  anyone is on the relay or a TURN route (paid by the byte, and counted against that visitor), and
+  back to it at the first sign of trouble. A new sign that a viewer's picture suffers joins
+  `troubled`; a new way to add a viewer calls `unboost` before its copy goes; anything that weighs
+  a place by what a stream takes now uses `comesIn` or `pastPlan`, never `inBits` alone. The
+  encoder's bitrate changes in place (`reboost`): no new encoder and no keyframe. Weigh what an
+  encoder uses by the picture (`usedOf`), never by the second: a source that draws 30 a second at
+  a 60 rung uses half its rate. Play a change through `boost.test.mjs`, `boost.test.cjs`, and a
+  narrow upload in the router kit (`quality-dec27/` in the project's files).
 - **Upload measure.** What a page sends is read off the wire (`wireRate` in `peers.js`), never off
   what its channels drain, which swings from a third to one and a half times of it on a full uplink;
   the channels are only the stand-in for a browser without the count. A shortage right after a

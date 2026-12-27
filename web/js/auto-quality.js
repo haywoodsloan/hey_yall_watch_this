@@ -89,6 +89,7 @@ export class AutoQuality {
 		this.quiet = 0;
 		this.calm = CALM_SECONDS;
 		this.climbed = false;
+		this.boost = 1;
 	}
 
 	// The rung for the share's link after `delta` seconds: `choice`, or below it while the
@@ -105,6 +106,14 @@ export class AutoQuality {
 		if (!stats.fullFrames && !lowest(rung) && !within(rung, stats)) {
 			return this.drop(rung, stats, 'connection');
 		}
+		// The share was given more bits than its plan and just had them taken back for a queue
+		// (engine/boost.js): the pictures lost while that drains are not the plan's.
+		const boost = stats.quality.boost || 1;
+		if (boost < this.boost) {
+			this.calmed();
+			this.settle = Math.max(this.settle, SETTLE_SECONDS);
+		}
+		this.boost = boost;
 		this.settle -= delta;
 		if (this.settle > 0) {
 			this.startLook(stats);

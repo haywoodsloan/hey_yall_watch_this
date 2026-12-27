@@ -165,7 +165,8 @@ export const share = (item, url, ticket, options) => {
 		if (data.type !== 'status') return;
 		const settled = link.state === 'failed' || link.state === 'ended';
 		for (const name of ['state', 'error', 'code', 'viewers', 'frames', 'audio', 'bytes',
-			'codec', 'fullFrames', 'fullLost', 'fullSlow', 'strongBroken', 'lost', 'dialing']) {
+			'codec', 'fullFrames', 'fullLost', 'fullSlow', 'fullBytes', 'strongBroken', 'lost',
+			'dialing']) {
 			if (!settled || (name !== 'state' && name !== 'error')) link[name] = data[name];
 		}
 		link.layer = data.full ? 1 : 0;

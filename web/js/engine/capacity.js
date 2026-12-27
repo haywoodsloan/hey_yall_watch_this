@@ -3,8 +3,8 @@
 
 import {
 	DIRECT_MOVE, FAN_OUT, MAX_DEPTH, MOVABLE, MOVE_GAP_MS, SETTLE_MS, TAKES, TREE_MS, WORLD_BITS,
-	branchNeeds, layerBits, letGo, pendingAt, queuedBelow, sendsAll, sendsEach, serving, sharerFanOut,
-	subtree,
+	branchNeeds, layerBits, letGo, pastPlan, pendingAt, queuedBelow, sendsAll, sendsEach, serving,
+	sharerFanOut, subtree,
 } from './direct.js';
 import {wireRate} from './peers.js';
 import {links} from './state.js';
@@ -31,15 +31,15 @@ export const page = {upload: 0, held: 0, limitedAt: -Infinity, fadedAt: -Infinit
 	lifting: false, calm: 0, shedAt: -Infinity, failedAt: -Infinity, runAt: -Infinity,
 	seenAt: -Infinity, solidAt: -Infinity, shortAt: -Infinity, found: 0, told: false, checks: false};
 // A limited window fades what was held before by FADE, so an uplink that got worse is believed
-// within seconds. A link's need, as the page's other links see it, is its highest rate
-// lately, fading OUT_FADE a window; a viewer let go takes its copy out of that at once
-// (`eased`). A measure lifts LIFT a second once CALM_MS have gone by without a limited window,
-// up to one copy more than the page was seen to send (`ceiling`) and never past TOP (the
-// highest bucket), so an uplink that was weak only for a while gets its viewers back one at a
-// time, each proving the next; one limited again after lifting waits CALM_TIMES as long the next
-// time, up to MAX_CALM_MS: one that failed the first try is most likely that small for good, and
-// each try is a viewer's picture (Dec 22: doubling tried a small uplink four times in ten
-// minutes, this tries it twice).
+// within seconds. A link's need, as the page's other links see it, is its highest rate lately,
+// without what it is given past its plan (`pastPlan`), fading OUT_FADE a window; a viewer let go
+// takes its copy out of that at once (`eased`). A measure lifts LIFT a second once CALM_MS have
+// gone by without a limited window, up to one copy more than the page was seen to send
+// (`ceiling`) and never past TOP (the highest bucket), so an uplink that was weak only for a
+// while gets its viewers back one at a time, each proving the next; one limited again after
+// lifting waits CALM_TIMES as long the next time, up to MAX_CALM_MS: one that failed the first
+// try is most likely that small for good, and each try is a viewer's picture (Dec 22: doubling
+// tried a small uplink four times in ten minutes, this tries it twice).
 export const FADE = 0.9, OUT_FADE = 0.9, LIFT = 0.03, TOP = 64000000;
 export const CALM_MS = 30000, CALM_TIMES = 4, MAX_CALM_MS = 480000;
 page.calm = CALM_MS;
@@ -213,7 +213,9 @@ export const meter = (link) => {
 	link.inBits = (got - last.got) * 8 / seconds;
 	link.inPeak = Math.max(link.inBits, (link.inPeak || 0) * OUT_FADE);
 	link.outBits = rate;
-	if (!(link.easedAt > last.at)) link.out = Math.max(rate, (link.out || 0) * OUT_FADE);
+	if (!(link.easedAt > last.at)) {
+		link.out = Math.max(rate / pastPlan(link), (link.out || 0) * OUT_FADE);
+	}
 	lift(now);
 	if (!open.length) return;
 	const total = sending(now);

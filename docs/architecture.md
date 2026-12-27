@@ -409,7 +409,8 @@ browser has not yet said that it stopped.
   60 rung, which plans more bits than the rung above it (1080p60's 6 Mbit/s to 1440p30's 5.5)
   and keyframes half as often on a screen captured at 30. The worker reports each plan's bits a second, and
   the upload planning (`layerBits` in `direct.js`) counts those, so a strong plan counts as
-  half its rung.
+  half its rung. Those are the bits a share is planned at; its encoder is given up to twice as
+  many where everyone's connection carries them ("More bits than the plan", below).
 
   The world layer follows the capture's box: when a new choice moves it (the worker's
   `quality` message with a box that changed, or the first frame of the new track it is handed),
@@ -632,6 +633,36 @@ browser has not yet said that it stopped.
   before, 27 a second half a second behind after. (That kit limited the sharer's own computer,
   which holds its programs back; a home router drops what does not fit instead. The numbers
   below are from a kit with the limit on a router of its own.)
+- **More bits than the plan** (`boost.js`). A rung's bits are what a room is planned by (who goes
+  under whom, what an upload holds, which rung a slow one drops to), and they are low for a fast
+  game: 6 Mbit/s at 1080p60 in H.264, the least YouTube asks of a live stream, and half that in
+  AV1. So the plan stays at them, and the full layer's encoder is given up to twice as many
+  (`MOST`) on top, in every codec alike, wherever everyone's connection carries it. The sharer's
+  page raises what it gives by 15% every three seconds (`STEP`, `STEP_MS`) once nothing has gone
+  wrong for five (`CALM_MS`), so a share reaches twice its plan about twenty seconds after its
+  viewers came, and takes all of it back at the first sign of trouble: a viewer late or
+  `QUEUED`, one that now needs H.264 or skipped pictures, or pictures the encoder had no room
+  for (`troubled`). One more viewer on the sharer or on any forwarder takes it back too
+  (`grown`), as what they carried before says nothing of the copy more, and already as that
+  viewer asks (`unboost`): taken back only at the next look, a friend joining two others on a
+  14 Mbit/s upload stopped everyone's picture for 0.7 s. After trouble the step
+  below is the most for 20 seconds, then four times as long each time it comes again (`cap`,
+  `wait`), and a measured upload is never given more than it holds (`most`). A picture that does
+  not use its bits stays where it is (`USED`, weighed by the picture, as an encoder deals them
+  out): a still desktop takes about 1 Mbit/s whatever it is given, and proves nothing about the
+  uploads. Nothing past the plan goes out while anyone gets the stream through the site's server
+  (the relay or TURN: `barred`, and the worker by itself), so what the server carries costs what
+  it did; nor while the picture is stepped down. The world layer, a full layer that repeats it,
+  and a converted copy keep to their own bits. The worker changes the running encoder's bitrate
+  in place (`reboost`), with no keyframe, no new encoder, and the same configuration to the
+  viewers, whose `bitrate` stays the plan's: a forwarder weighs its places by that (`comesIn`,
+  `pastPlan` in `direct.js`), not by what it is sent for the moment. A rung is not stepped down
+  for pictures lost while the queue of a step too far drains (`boost` in `auto-quality.js`).
+  Measured on real games on an RTX 5070 Ti at 1080p60 (VMAF, 0 to 100, the average of four
+  clips): H.264 71 at its plan and 84 at twice; HEVC 63 and 75; AV1 61 and 71 (three of the
+  clips). In rooms of real pages behind a router: three friends on a 22 Mbit/s upload reach
+  twice the plan at 20 seconds and stay; on 17 it is tried twice, each try taken back within two
+  seconds, and stays at one and a half times from 52 seconds on, with no freeze in either.
 - **One upload per person** (`capacity.js`). Everything a page sends leaves by one uplink:
   its own screen and voice, and each stream it passes on. So the upload is measured once,
   for the page, as what all its links sent together in a second when the viewers of one of
@@ -1069,7 +1100,7 @@ shows a warning that the CPU will do the work. Where the browser can encode neit
 a GPU, HEVC the switch is off and out of use, and says why. `room.setStrongCompression(on)`
 records a choice, and switches a screen shared at the time. While it is on, a shared screen's
 full layer goes out in AV1 (main profile, at the level its rung's size and rate need, `av1` in
-`ladder.js`) at half the rung's bits, with a keyframe every two seconds like every other plan;
+`ladder.js`) at half the rung's bits, and never past half of what H.264 would be given, with a keyframe every two seconds like every other plan;
 on a computer whose GPU encodes HEVC and not AV1, its moving pictures go out in HEVC instead
 ([below](#stronger-compression), "HEVC"). AV1 keeps a picture about as sharp as H.264 on
 half the data, and costs a software encoder about three times the work: a 1080p60 share took
@@ -2723,6 +2754,11 @@ project, so not linked here). None of the game's UI came across.
   queue becoming the base) and a source's reading of a viewer's word; `delay.test.cjs` a viewer
   whose stream comes 400 ms later than usual (`__hywtMediaRise`) making the sharer step down
   within seconds, and the word ending with the delay.
+  `boost.test.mjs` plays the bits given [past the plan](#the-engine-webjsengine): the climb and
+  what holds it back (a relayed viewer, a stepped-down picture, a still one, a measured upload),
+  the way back for each kind of trouble, and the longer wait after each; `boost.test.cjs` a
+  share of a busy picture climbing to twice its plan in real pages, back at it within seconds of
+  a viewer's queue, and never past it with a viewer on the relay.
   `upload-check.test.mjs` plays the [upload check](#the-engine-webjsengine) over a stand-in for a
   network with a queue, a round trip, and lost messages: uplinks of 2 to 10 Mbit/s read within a
   tenth and with a queue under 120 ms, a quick one only found quick, a lost message or a page
