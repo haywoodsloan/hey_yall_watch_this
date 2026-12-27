@@ -126,8 +126,7 @@ let people = 0;
 // is the one the machine's proxy adds, and a deployed site (live.cjs) is never sent it.
 // `options.init` runs before the site's scripts (to lower a limit, or take WebRTC away);
 // `options.storage` carries a browser's remembered settings to another visit; `options.touch`
-// gives the page a touch screen to tap; `options.address` puts people on one network, as in a
-// household, by giving them the same one; `options.rough` names what the page is put through on
+// gives the page a touch screen to tap; `options.rough` names what the page is put through on
 // purpose, which would otherwise fail the test (recorder.cjs, which watches every page).
 const person = async (browser, url, options = {}) => {
 	const context = await browser.newContext({
@@ -135,7 +134,7 @@ const person = async (browser, url, options = {}) => {
 		storageState: options.storage,
 		hasTouch: !!options.touch,
 		extraHTTPHeaders: /^(127|10)\./.test(new URL(url).hostname)
-			? {'X-Forwarded-For': options.address || `10.0.${++people >> 8}.${people & 255}`} : {},
+			? {'X-Forwarded-For': `10.0.${++people >> 8}.${people & 255}`} : {},
 	});
 	const page = await context.newPage();
 	const errors = [];

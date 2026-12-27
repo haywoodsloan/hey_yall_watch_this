@@ -108,11 +108,6 @@ export class Lobby {
 		(this.name.value ? (this.invited ? this.join : this.code) : this.name).focus();
 	}
 
-	// Empties the room code: the room it names is not one to go back to.
-	forget() {
-		this.code.value = '';
-	}
-
 	// The name changed in Settings.
 	rename(name) {
 		this.name.value = name;

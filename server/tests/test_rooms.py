@@ -10,7 +10,6 @@ from hywt import media_relay, peer_signal, protocol, rooms
 from hywt.limits import CHAT, FAILED_JOINS, RENAMES, SIGNALING, UNLIMITED, Allowance, Limits
 from hywt.media_signal import MAX_SIGNALS_PER_PAIR, SIGNAL_REFILL_MS
 from hywt.rooms import Rooms
-from hywt.visitors import UNKNOWN
 
 from .support import Clock, FakeSocket
 
@@ -763,28 +762,16 @@ class OwnerTest(RoomsTestCase):
 
 
 class KickTest(RoomsTestCase):
-    """The owner removes someone from the room."""
-
-    def enter(self, name: str, visitor: bytes, room: str = "HYWT22", **extra: Any) -> Member:
-        """Joins `room` from `visitor`'s network, or creates one where `room` is ""."""
-        hello: dict[str, Any] = {"type": "join", "room": room} if room else {"type": "create"}
-        hello |= {"v": protocol.VERSION, "name": name, "pub": pub(name[0]), **extra}
-        return Member(self.rooms, visitor).send(hello)
+    """The owner kicks someone from the room."""
 
     def three(self) -> tuple[Member, Member, Member]:
-        """Ann, who owns the room, Bo, and Cy, each on a network of their own."""
-        return self.enter("Ann", b"ann", ""), self.enter("Bo", b"bo"), self.enter("Cy", b"cy")
+        """Ann, who owns the room, Bo, and Cy."""
+        return self.create(), self.join(), self.join(name="Cy")
 
     def kick(self, member: Member, to: object, **extra: Any) -> Member:
         return member.send({"type": "kick", "to": to, **extra})
 
-    def refusal(self, member: Member) -> dict[str, Any]:
-        """The one thing the server said to a socket it turned away."""
-        (message,) = member.socket.messages()
-        self.assertEqual(member.socket.sent_close_code, rooms.CLOSE_REFUSED)
-        return message
-
-    def test_the_owner_removes_a_member_and_everyone_is_told_who_did(self) -> None:
+    def test_the_owner_kicks_a_member_and_everyone_is_told_who_did(self) -> None:
         ann, bo, cy = self.three()
         self.assertTrue(ann.last("welcome")["kick"])
         relay = self.share(bo)
@@ -812,7 +799,7 @@ class KickTest(RoomsTestCase):
         self.assertEqual(ann.socket.messages(), [])
         self.assertEqual(list(self.rooms.room("HYWT22").members), [1, 3])
 
-    def test_only_the_owner_removes_someone(self) -> None:
+    def test_only_the_owner_kicks_someone(self) -> None:
         ann, bo, _cy = self.three()
         self.kick(bo, 3)
         self.assertEqual(bo.last("error"), {"type": "error", "reason": "not_owner"})
@@ -824,13 +811,13 @@ class KickTest(RoomsTestCase):
         self.kick(ann, 2, extra=1)
         ann.send({"type": "kick"})
         self.assertEqual(ann.count("error"), 2)
-        # The owner cannot remove themselves: that is leaving.
+        # The owner cannot kick themselves: that is leaving.
         ann.clear()
         self.kick(ann, 1)
         self.assertEqual(ann.socket.messages(), [])
         self.assertEqual(list(self.rooms.room("HYWT22").members), [1, 2, 3])
 
-    def test_someone_away_cannot_be_removed_and_someone_gone_need_not_be(self) -> None:
+    def test_someone_away_cannot_be_kicked_and_someone_gone_need_not_be(self) -> None:
         ann, bo, cy = self.three()
         bo.drop()
         cy.send({"type": "leave"})
@@ -842,9 +829,8 @@ class KickTest(RoomsTestCase):
             self.kick(ann, gone)
         self.assertEqual(ann.socket.messages(), [])
         self.assertEqual(list(self.rooms.room("HYWT22").members), [1, 2])
-        self.assertEqual(self.rooms.room("HYWT22").barred, {})
 
-    def test_a_stand_in_removes_others_but_not_the_owner_who_is_away(self) -> None:
+    def test_a_stand_in_kicks_others_but_not_the_owner_who_is_away(self) -> None:
         ann, bo, _cy = self.three()
         token = ann.last("welcome")["resume"]
         ann.drop()
@@ -852,11 +838,11 @@ class KickTest(RoomsTestCase):
         self.assertEqual(bo.last("error")["reason"], "kick_away")
         self.kick(bo, 3)
         self.assertEqual(bo.last("member_left")["by"], 2)
-        back = self.enter("Ann", b"ann", resume=token)
+        back = self.join(name="Ann", resume=token)
         self.assertEqual(back.last("welcome")["owner"], 1)
         self.assertEqual([entry["id"] for entry in back.last("welcome")["members"]], [1, 2])
 
-    def test_a_new_owner_may_remove_the_one_before_who_no_longer_may(self) -> None:
+    def test_a_new_owner_may_kick_the_one_before_who_no_longer_may(self) -> None:
         ann, bo, _cy = self.three()
         ann.send({"type": "set_owner", "to": 2})
         # Sent before the word that the room changed hands reached Ann.
@@ -866,77 +852,29 @@ class KickTest(RoomsTestCase):
         self.assertEqual(ann.last("error")["reason"], "kicked")
         self.assertEqual(self.rooms.room("HYWT22").owner(), 2)
 
-    def test_someone_removed_is_turned_away_from_the_room(self) -> None:
+    def test_someone_kicked_may_join_again_as_anyone_may(self) -> None:
         ann, bo, _cy = self.three()
         token = bo.last("welcome")["resume"]
         self.kick(ann, 2)
-        refused = {"type": "error", "reason": "removed", "fatal": True}
-        self.assertEqual(self.refusal(self.enter("Bo", b"bo")), refused)
-        self.assertEqual(self.refusal(self.enter("Rob", b"bo", "hywt22")), refused)
-        self.assertEqual(self.refusal(self.enter("Bo", b"bo", replaces=token)), refused)
-        # A page that never heard why asks for its place first, and then to join afresh.
-        lost = self.refusal(self.enter("Bo", b"bo", resume=token))
-        self.assertEqual(lost["reason"], "resume_expired")
-        # Everyone else may join, and any other room is open to them.
-        self.assertEqual(self.enter("Dee", b"dee").last("welcome")["id"], 4)
-        self.assertEqual(self.enter("Bo", b"bo", "").last("welcome")["room"], "HYWT33")
-
-    def test_a_removal_holds_while_the_room_waits_empty_and_goes_with_it(self) -> None:
-        ann, _bo, cy = self.three()
-        self.kick(ann, 2)
-        cy.send({"type": "leave"})
-        ann.send({"type": "leave"})
-        self.assertEqual(self.refusal(self.enter("Bo", b"bo"))["reason"], "removed")
-        self.clock.now_ms += protocol.EMPTY_ROOM_MS
-        self.rooms.tick()
-        self.assertEqual(self.refusal(self.enter("Bo", b"bo"))["reason"], "room_not_found")
-
-    def test_a_removed_visitor_uses_up_none_of_the_rooms_wrong_passwords(self) -> None:
-        ann, _bo, _cy = self.three()
-        self.kick(ann, 2)
-        ann.send({"type": "set_password", "auth": AUTH})
-        for _ in range(protocol.MAX_WRONG_PASSWORDS + 1):
-            refused = self.enter("Bo", b"bo", auth=WRONG)
-            self.assertEqual(self.refusal(refused)["reason"], "removed")
-        self.assertEqual(self.enter("Dee", b"dee", auth=AUTH).last("welcome")["id"], 4)
-
-    def test_nobody_is_turned_away_while_someone_here_shares_their_network(self) -> None:
-        # The owner's own network, another member's, and none the server could read.
-        for shared, owner, other in ((b"ann", b"ann", b"cy"), (b"cy", b"ann", b"cy")):
-            with self.subTest(shared=shared):
-                self.setUp()
-                ann = self.enter("Ann", owner, "")
-                bo = self.enter("Bo", shared)
-                self.enter("Cy", other)
-                self.kick(ann, 2)
-                self.assertEqual(self.rooms.room("HYWT22").barred, {})
-                again = self.enter("Bo", shared, replaces=bo.last("welcome")["resume"])
-                self.assertEqual(again.last("welcome")["id"], 4)
-                # Someone new to the room, not the same person back from a reload.
-                self.assertNotIn("back", ann.last("member_joined"))
-        self.setUp()
-        ann = self.enter("Ann", b"ann", "")
-        self.enter("Bo", UNKNOWN)
-        self.kick(ann, 2)
-        self.assertEqual(self.rooms.room("HYWT22").barred, {})
-
-    def test_the_last_of_a_network_removed_shuts_it_out(self) -> None:
-        ann = self.enter("Ann", b"ann", "")
-        self.enter("Bo", b"home")
-        self.enter("Cy", b"home")
-        self.kick(ann, 2)
-        self.assertEqual(self.enter("Bo", b"home").last("welcome")["id"], 4)
+        # Their place is gone, so a page that never heard why cannot take it back.
+        lost = self.join(name="Bo", resume=token)
+        self.assertEqual(
+            lost.socket.messages(), [{"type": "error", "reason": "resume_expired", "fatal": True}]
+        )
+        self.assertEqual(self.join(name="Bo").last("welcome")["id"], 4)
         self.kick(ann, 4)
-        self.kick(ann, 3)
-        self.assertEqual(self.refusal(self.enter("Bo", b"home"))["reason"], "removed")
+        self.assertEqual(self.join(name="Bo").last("welcome")["id"], 5)
 
-    def test_a_room_remembers_only_so_many_it_turns_away(self) -> None:
-        ann = self.enter("Ann", b"ann", "")
-        for number in range(rooms.BARRED_KEPT + 1):
-            self.kick(ann, self.enter("Bo", b"bo%d" % number).id)
-        self.assertEqual(len(self.rooms.room("HYWT22").barred), rooms.BARRED_KEPT)
-        self.assertEqual(self.refusal(self.enter("Bo", b"bo1"))["reason"], "removed")
-        self.assertEqual(self.enter("Bo", b"bo0").count("welcome"), 1)
+    def test_a_password_they_do_not_know_keeps_someone_kicked_out(self) -> None:
+        ann, _bo, _cy = self.three()
+        ann.send({"type": "set_password", "auth": AUTH})
+        self.kick(ann, 2)
+        ann.send({"type": "set_password", "auth": WRONG})
+        for auth, reason in (({}, "password_required"), ({"auth": AUTH}, "wrong_password")):
+            refused = self.join(name="Bo", **auth)
+            self.assertEqual(refused.last("error")["reason"], reason)
+            self.assertEqual(refused.count("welcome"), 0)
+        self.assertEqual(list(self.rooms.room("HYWT22").members), [1, 3])
 
     def test_someone_whose_socket_is_dead_is_out_all_the_same(self) -> None:
         ann, bo, cy = self.three()
@@ -1499,10 +1437,8 @@ class VisitorLimitsTest(unittest.TestCase):
         ann.send({"type": "set_owner", "to": 2})
         self.assertEqual(ann.last("room")["owner"], 2)
 
-    def test_removals_count_with_the_renames_and_the_joins_they_refuse_with_the_failed(
-        self,
-    ) -> None:
-        self.serve(renames=Allowance(2, 1 / 60), failed_joins=Allowance(2, 1 / 60))
+    def test_kicks_count_with_the_renames(self) -> None:
+        self.serve(renames=Allowance(2, 1 / 60))
         ann = self.create(b"ann")
         self.join(b"bo")
         self.join(b"cy")
@@ -1512,8 +1448,9 @@ class VisitorLimitsTest(unittest.TestCase):
         ann.send({"type": "kick", "to": 3})
         self.assertEqual(ann.socket.messages(), [{"type": "error", "reason": "kick_too_often"}])
         self.assertEqual(list(self.rooms.room("HYWT22").members), [1, 3])
-        reasons = [self.join(b"bo").last("error")["reason"] for _ in range(3)]
-        self.assertEqual(reasons, ["removed", "removed", "slow_down"])
+        self.clock.now_ms += 60_000
+        ann.send({"type": "kick", "to": 3})
+        self.assertEqual(list(self.rooms.room("HYWT22").members), [1])
 
     def test_a_rename_costs_its_sender_every_copy_told(self) -> None:
         self.serve(signaling=Allowance(100_000, 0))

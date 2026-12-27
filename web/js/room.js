@@ -26,7 +26,7 @@ import {RUNGS, codecName} from './engine/ladder.js';
 import {micWasOn, rememberMic} from './mic-memory.js';
 import {MutedTalk} from './muted-talk.js';
 import {
-	CHAT_ERRORS, ERROR_TEXT, KICK_ERRORS, OWNER_ERRORS, RENAME_ERRORS, cleanName, wasRemoved,
+	CHAT_ERRORS, ERROR_TEXT, KICKED, KICK_ERRORS, OWNER_ERRORS, RENAME_ERRORS, cleanName,
 } from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
 import {PersonPrefs} from './person-prefs.js';
@@ -74,7 +74,7 @@ export class Room {
 		// been asked to and not answered yet.
 		this.handsOver = false;
 		this.handing = false;
-		// Whether this server lets the owner remove someone (`kick`).
+		// Whether this server lets the owner kick someone (`kick`).
 		this.kicks = false;
 		this.locked = false;
 		this.ice = [];
@@ -228,7 +228,7 @@ export class Room {
 		return this.isOwner && this.handsOver && !this.handing && this.connection === 'open';
 	}
 
-	// Whether this person can remove someone from the room now (`kick`).
+	// Whether this person can kick someone from the room now (`kick`).
 	get canKick() {
 		return this.isOwner && this.kicks && !this.handing && this.connection === 'open';
 	}
@@ -319,9 +319,9 @@ export class Room {
 
 	netState(state, why) {
 		if (state === 'closed') {
-			const removed = wasRemoved(why);
-			if ((why === 'room_not_found' || removed) && this.code) this.store.forget(this.code);
-			if (removed) rememberMic('');
+			if (why === 'room_not_found' && this.code) this.store.forget(this.code);
+			// As for someone who left: a microphone is off when they come back.
+			if (why === KICKED) rememberMic('');
 			this.connection = 'closed';
 			this.shutdown();
 			this.onClosed(why);
@@ -432,8 +432,8 @@ export class Room {
 			this.syncKeys([], true);
 			if (member && message.kicked === true) {
 				// Not a coming and going: the same name back makes a sound like anyone's join.
-				this.onNotice(message.by === this.me ? `You removed ${member.name} from the room.`
-					: `${this.nameOf(message.by)} removed ${member.name} from the room.`);
+				this.onNotice(message.by === this.me ? `You kicked ${member.name} from the room.`
+					: `${this.nameOf(message.by)} kicked ${member.name} from the room.`);
 			} else if (member) {
 				this.onNotice(`${member.name} left.`);
 				this.chimeFor('join', member.name, false);
@@ -566,7 +566,7 @@ export class Room {
 		return this.handing;
 	}
 
-	// Removes member `id` from the room. False where that cannot be asked for now; true once
+	// Kicks member `id` from the room. False where that cannot be asked for now; true once
 	// asked. The server sends them out at once and tells everyone else (`member_left`).
 	kick(id) {
 		const member = this.members.get(id);

@@ -250,7 +250,7 @@ scene('the owner is asked about a new owner in full screen too, and stays in it'
 	await fades(page, '#people', 0);
 });
 
-scene('the owner removes someone in full screen too, and stays in it', async () => {
+scene('the owner kicks someone in full screen too, and stays in it', async () => {
 	const ana = await visit();
 	const page = ana.page, code = await create(page, 'Ana');
 	const ben = await visit({hash: code});
@@ -260,12 +260,12 @@ scene('the owner removes someone in full screen too, and stays in it', async () 
 	await page.mouse.move(400, 300);
 	await page.mouse.move(1200, 300);
 	await fades(page, '#people', 1);
-	await page.focus('[aria-label="Remove Ben from the room"]');
+	await page.focus('[aria-label="Kick Ben from the room"]');
 	await page.keyboard.press('Enter');
 	await page.waitForSelector('#kick-dialog');
 	await page.keyboard.press('Tab');
 	await page.keyboard.press('Enter');
-	await page.locator('.toast', {hasText: 'You removed Ben from the room.'}).waitFor();
+	await page.locator('.toast', {hasText: 'You kicked Ben from the room.'}).waitFor();
 	assert.ok(await page.isVisible('.room.immersive'));
 	// The row that had the focus is gone, and the panel goes with the pointer.
 	await page.mouse.move(400, 300);

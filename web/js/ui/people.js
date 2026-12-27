@@ -1,9 +1,9 @@
 // The people panel: everyone in the room, what each one shares, and this person's own controls
 // over it: a screen's picture on or off, and each sound's mute and volume. A row's head ends in
 // its warnings, compact icons with notes (Relayed, the viewer's lowered screen, and the sharer's
-// own H.264), then its tags (owns the room, sharing a screen, and microphone on), and for the
-// room's owner, two buttons on everyone else's: a star that makes them the owner instead, and one
-// that removes them from the room.
+// own H.264), then its tags (sharing a screen, microphone on, and last, at the row's right end,
+// owns the room), and for the room's owner, two buttons on everyone else's: a star that makes
+// them the owner instead, and one that kicks them from the room.
 
 import {el, icon, iconButton, relabel, set} from './dom.js';
 import {loweredBadge} from './lowered-badge.js';
@@ -39,8 +39,8 @@ class Person {
 			this.lowered.node, this.plain.node);
 		// Asks this person, while they own the room, whether to make this member the owner.
 		this.hand = this.ownerButton('star', 'person-hand', handOver);
-		// And whether to remove them from the room.
-		this.kick = this.ownerButton('remove', 'person-kick', kick);
+		// And whether to kick them from the room.
+		this.kick = this.ownerButton('kick', 'person-kick', kick);
 		this.root = el('li', {className: 'person'},
 			el('div', {className: 'person-head'}, this.avatar, this.name,
 				el('div', {className: 'person-end'}, this.warnings, this.tags, this.hand,
@@ -126,15 +126,16 @@ class Person {
 				this.tags.append(node);
 				return node;
 			};
-			if (owner) tag('star', 'owner', 'Room owner: sets the password and can pick a new owner');
 			if (screen) tag('screen', 'live', 'Sharing a screen');
 			// The microphone's icon fills with how loud it is (`People.frame`).
 			this.meter = mic ? micMeter(tag('mic', 'live', 'Microphone on').firstChild) : null;
+			// Last, so it is always the row's right-most icon (Sloan, 2026-12-27).
+			if (owner) tag('star', 'owner', 'Room owner: sets the password and can pick a new owner');
 		}
 		const here = !me && !member.away;
 		this.showOwnerButton(this.hand, 'star', `Make ${member.name} the room owner`,
 			room.canHandOver && here);
-		this.showOwnerButton(this.kick, 'remove', `Remove ${member.name} from the room`,
+		this.showOwnerButton(this.kick, 'kick', `Kick ${member.name} from the room`,
 			room.canKick && here);
 		if (!me) {
 			this.sync('screen', 'screen', 'Screen', screen);
@@ -154,7 +155,7 @@ class Person {
 
 export class People {
 	// `handOver(id)` runs when this person, the owner, picks member `id` as the new one, and
-	// `kick(id)` when they pick member `id` to remove.
+	// `kick(id)` when they pick member `id` to kick.
 	constructor(list, changed, handOver, kick) {
 		this.list = list;
 		this.changed = changed;

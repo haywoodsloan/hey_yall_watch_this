@@ -77,7 +77,7 @@ Python on the `websockets` library, one process, one port.
 | `join {v, room, name, pub, auth?, resume?, replaces?, no_av1?, no_hevc?}` | Join one; `auth` proves the password, `resume` takes a held place back (keeping the entry's `no_av1` and `no_hevc`), `replaces` names the place the page before this one held ([a reload](#a-reload-back-into-the-room)), never beside `resume`, `no_av1` and `no_hevc` as for `create`. |
 | `set_password {auth \| null}` | Owner only: set, change or remove the password. |
 | `set_owner {to}` | Owner only: make another present member the owner ([below](#the-rooms-owner)). Answered `error` with `not_owner`, `owner_away` (that member is away or gone), or `owner_too_often` where it cannot be, and nothing changes; naming oneself does nothing. |
-| `kick {to}` | Owner only: remove another present member ([below](#removing-someone)). Answered `error` with `not_owner`, `kick_away` (that member is away), or `kick_too_often` where it cannot be, and nothing changes; naming oneself or someone already gone does nothing. |
+| `kick {to}` | Owner only: kick another present member ([below](#kicking-someone)). Answered `error` with `not_owner`, `kick_away` (that member is away), or `kick_too_often` where it cannot be, and nothing changes; naming oneself or someone already gone does nothing. |
 | `rename {name}` | Take another display name; the same name again does nothing. One that cannot be a name, or one name too many in a short while, is answered `error` with `invalid_name` or `too_many_renames`, and nothing changes. |
 | `key {to, box}` / `key_request` | A sealed key box for one member; a member asking the owner for one. |
 | `chat {box}` | A sealed message for the room, base64url, at most 8192 characters (`MAX_CHAT_BOX_LENGTH`). One past the sender's [chat allowance](#holding-one-visitor-back) is answered `error` with `chat_too_fast`, and nothing is sent. |
@@ -90,7 +90,7 @@ Python on the `websockets` library, one process, one port.
 The server answers with `welcome` (the roster, the streams being shared, STUN servers, a
 day's pass to the TURN server where there is one (`turn.py`), a resume token, and `replaces:
 true`, `set_owner: true`, and `kick: true`, that it takes a join's `replaces`, a `set_owner`, and a `kick`), and broadcasts `member_joined` (with `back: true`
-for someone back, below), `member_left` (with `kicked: true` and `by`, the owner's id, for someone the owner removed), `member_away`, `member_renamed` (to the sender too), `room` (owner
+for someone back, below), `member_left` (with `kicked: true` and `by`, the owner's id, for someone the owner kicked), `member_away`, `member_renamed` (to the sender too), `room` (owner
 and whether it is locked, with `given: true` where the owner made someone else the owner), `stream` (someone started or stopped sharing) and `chat` (to
 everyone present, the sender too, so every page shows the same order). It passes `key`,
 `key_request` and `card` to one member, with who sent it. A malformed `chat` or `card` is
@@ -147,36 +147,30 @@ page's to hand on. Then the server's `room` with `given` has every page say who 
 owner; a change of owner that nobody asked for is not said. A page offers none of this where the
 server's welcome has no `set_owner`.
 
-#### Removing someone
+#### Kicking someone
 
-The owner can remove anyone else who is present (Sloan, 2026-12-27: the owner can kick a member,
+The owner can kick anyone else who is present (Sloan, 2026-12-27: the owner can kick a member,
 and is asked first). A second button on their row, after the star, opens a question
 (`#kick-dialog`, `askKick` in `ui/room-view.js`) that behaves as the one above does. On a yes
 (`Room.kick`) the server (`_kick` in `rooms.py`):
 
 - **Sends them out.** It tells them `kicked`, a fatal error, and closes their socket (4006,
   `CLOSE_KICKED`). A page told a fatal error never comes back by itself, one from before this
-  either. Their place goes at once, with nothing held for a resume or a
-  [reload](#a-reload-back-into-the-room), and so do their relay tickets, sockets, and streams.
-- **Tells the others.** `member_left` says who removed them, and every page says so in a toast.
+  either. Their place goes at once, with nothing held for a resume, and so do their relay
+  tickets, sockets, and streams.
+- **Tells the others.** `member_left` says who kicked them, and every page says so in a toast.
   From then on it is as if they had left: each page closes its connection to them, their viewers
   find another source, and the owner's page changes the [keys](#encryption), so they open nothing
-  shared afterwards.
-- **Turns them away.** Every later join from their network is refused with `removed`, before
-  the password is looked at, for as long as the room lasts, the 30 seconds it waits empty
-  included (`Room.barred`, the newest 64). There is no undo but a new room.
+  shared afterwards unless they join again.
 
-The server knows no one but by their network (`visitors.py`), so this is as much as it can do by
-itself. Someone removed who comes from another network (a phone's data, a VPN) gets in, unless the
-room has a password they do not know, which the question says. And where someone still present is
-on the same network, the owner too, nobody is turned away: a household is one visitor, and its
-other members could not come back from a reload. The page's lasting person ID would tell them
-apart, but the server is never to see it, and a page could give another.
+Nothing else keeps them out: they may join again as anyone may, and only a password they do not
+know stops them. The question says so, and the server keeps no list of people who were kicked
+(Sloan, 2026-12-27, who had one that turned their network away taken out again).
 
-The page of someone removed closes the microphone and whatever it shared, and forgets the room:
-its stored messages, the code in the address bar, and the one in the form. Someone whose
-connection is down cannot be removed, since they are back or gone within the grace; so someone
-standing in for the owner cannot remove them.
+The page of someone kicked closes the microphone and whatever it shared, and takes the room's
+code out of the address bar, so a reload does not bring them back. Someone whose connection is
+down cannot be kicked, since they are back or gone within the grace; so someone standing in for
+the owner cannot kick them.
 
 #### A reload back into the room
 
@@ -1724,8 +1718,8 @@ both spend the server's bandwidth. Only
 the viewer on the relayed end sees it: labelled on the screen's tile, and as a compact red chip
 (its icon alone, its word kept as its name for a screen reader) beside the sharer's name in the
 people panel, which is where a relayed microphone shows. The sharer is shown nothing. A row's
-chips sit together at its right end, before the tags for who started the room, a shared
-screen, and a microphone that is on.
+chips sit together at its right end, before the tags for a shared screen and a microphone that
+is on, and last, always the row's right-most icon, the owner's star (Sloan, 2026-12-27).
 It is the viewer's connection to the sharer that could not be made, and each page knows
 only its own links.
 
@@ -2370,7 +2364,7 @@ own DTLS-SRTP is a second layer under it, not the only one.
   first secret and sends each joiner a **key box**: the secrets sealed under a key from an
   ECDH exchange (P-256, a fresh key pair per visit) between owner and joiner, salted with
   `kex` from the password.
-- **When they change.** Whenever someone leaves or is removed, or the password changes, the owner makes a
+- **When they change.** Whenever someone leaves or is kicked, or the password changes, the owner makes a
   new secret and sends it to everyone who remains, sealed under a secret they already hold.
   Shares, voices on the call among them, switch to it 1.5 seconds later (`SWITCH_MS`,
   `keyTurn` in `seal.js`). Where people leaving together change it
@@ -2427,7 +2421,7 @@ The server is built to know as little as it can and to write down less.
 | --- | --- | --- |
 | Pictures and sound | Never opened: they pass sealed, and direct streams do not pass at all | Never |
 | A room's password | Never. A SHA-256 of its verifier, while the room exists | Never |
-| Network addresses | Never kept. A keyed hash of each, for the limits below, and of those a room's owner removed, while the room exists | Never |
+| Network addresses | Never kept. A keyed hash of each, for the limits below | Never |
 | Names, room codes, key boxes, WebRTC descriptions | While the room exists | Never |
 | Chat messages | Never opened: they pass sealed, and a room keeps its last ones sealed for 40 seconds for a member that resumes | Never |
 | A person's lasting ID | Never seen: it passes sealed between members | Never |
@@ -2488,9 +2482,9 @@ carries on. An allowance saves up to a burst and comes back steadily:
 | Requests and WebSocket handshakes | 2000 | 25 a second | `429` |
 | The site's files (a `304` is free) | 128 MB | 32 KB a second | `429` |
 | Signaling: a message's bytes plus every byte sent on because of it | 4 MB | 8 KB a second | Closed: "too many messages" |
-| Joins that fail (no such room, wrong password, lost place, removed by the owner) | 20 | One in 10 seconds | Refused: `slow_down` |
+| Joins that fail (no such room, wrong password, lost place) | 20 | One in 10 seconds | Refused: `slow_down` |
 | Rooms created | 30 | One in 20 seconds | Refused: `slow_down` |
-| Changes of name, or of the room's owner, and people removed, each told to the whole room | 30 | One in 10 seconds | Not taken: `too_many_renames`, `owner_too_often`, `kick_too_often` |
+| Changes of name, or of the room's owner, and people kicked, each told to the whole room | 30 | One in 10 seconds | Not taken: `too_many_renames`, `owner_too_often`, `kick_too_often` |
 | A chat message's bytes times everyone it is sent to | 1 MB | 4 KB a second | Not passed on: `chat_too_fast` |
 | Relayed stream data received | 15 GB | 5 GB a day | Not relayed until 5% is back |
 | Stream data received through TURN | 15 GB | All of it, three days after the first byte | Dropped; the page goes on over the relay |
@@ -2786,7 +2780,7 @@ project, so not linked here). None of the game's UI came across.
   open, a page reloading to a newly deployed version between rooms, the
   grid, hiding, self view, the quality changed up and down during a share, the
   share's sound and preview set before a share and remembered, key changes when someone leaves, an owner leaving
-  or making someone else the owner or removing someone (and the question before each), a
+  or making someone else the owner or kicking someone (and the question before each), a
   dropped connection resuming, and in `full-screen.test.cjs`
   full screen with its floating panels (by pointer, touch and keyboard), and a page that gives
   Firefox's name being kept from sharing a screen while it still watches and talks. That page is still Chromium underneath, so the tests show what

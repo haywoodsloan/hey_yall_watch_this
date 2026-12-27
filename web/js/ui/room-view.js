@@ -104,7 +104,7 @@ export class RoomView {
 		this.people = new People($('people-list'), () => this.render(), (id) => this.askOwner(id),
 			(id) => this.askKick(id));
 		// The member the owner is asked about making the new owner, while that is open, and the
-		// one they are asked about removing.
+		// one they are asked about kicking.
 		this.heir = 0;
 		this.outcast = 0;
 		// The toolbar's microphone fills with how loud this person's own is.
@@ -413,14 +413,13 @@ export class RoomView {
 			if (member && member.away) toast(ERROR_TEXT.owner_away);
 			return;
 		}
-		const name = member.name;
-		set($('owner-title'), 'textContent', `Make ${name} the room owner?`);
-		set($('owner-text'), 'textContent', `${name} will control the room's password instead `
-			+ 'of you. You can\'t undo this yourself.');
+		set($('owner-title'), 'textContent', `Make ${member.name} the room owner?`);
+		set($('owner-text'), 'textContent', 'They will be able to set the room\'s password and kick '
+			+ 'other room members.');
 	}
 
-	// The question whether to remove someone, while it is open: about them under the name they have
-	// now, and gone once they are, or once removing them is not this person's to do.
+	// The question whether to kick someone, while it is open: about them under the name they have
+	// now, and gone once they are, or once kicking them is not this person's to do.
 	renderKick(room) {
 		const dialog = $('kick-dialog');
 		if (!dialog.open) return;
@@ -430,11 +429,9 @@ export class RoomView {
 			if (member && member.away) toast(ERROR_TEXT.kick_away);
 			return;
 		}
-		const name = member.name;
-		set($('kick-title'), 'textContent', `Remove ${name} from the room?`);
-		set($('kick-text'), 'textContent', `${name} will be sent out right away and can't come back `
-			+ 'from the same network, unless someone else here is on it too. You can\'t undo this. '
-			+ 'To keep them out for sure, set a password they don\'t know.');
+		set($('kick-title'), 'textContent', `Kick ${member.name} from the room?`);
+		set($('kick-text'), 'textContent', 'They will be removed from the room, but you should set or '
+			+ 'update the room\'s password to prevent them from joining again.');
 	}
 
 	renderTools(room) {
@@ -697,7 +694,7 @@ export class RoomView {
 		$('owner-error').hidden = false;
 	}
 
-	// Asks whether to remove member `id` from the room, starting on Cancel as `askOwner` does.
+	// Asks whether to kick member `id` from the room, starting on Cancel as `askOwner` does.
 	askKick(id) {
 		const room = this.room, dialog = $('kick-dialog');
 		if (!room || !room.canKick || dialog.open) return;

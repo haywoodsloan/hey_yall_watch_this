@@ -17,12 +17,11 @@ a month would draw about 240 GB, some $21 at $0.087 a GB, most of it relayed vid
 | REQUESTS | HTTP requests and WebSocket handshakes | 429 |
 | PAGE_BYTES | The site's files sent (a 304 costs nothing) | 429 |
 | SIGNALING | A signaling message's bytes plus every byte sent on because of it | closed, `rate` |
-| FAILED_JOINS | Joins that named no room, a wrong password or a lost place, | `slow_down` |
-| | or a room whose owner removed the visitor | |
+| FAILED_JOINS | Joins that named no room, a wrong password or a lost place | `slow_down` |
 | NEW_ROOMS | Rooms created | `slow_down` |
 | RENAMES | Changes of a member's name, each told to its whole room | `too_many_renames` |
 | | and of the room's owner, told likewise | `owner_too_often` |
-| | and members the owner removed, told likewise | `kick_too_often` |
+| | and members the owner kicked, told likewise | `kick_too_often` |
 | CHAT | A chat message's bytes times everyone it is sent to | `chat_too_fast` |
 | RELAY | Stream bytes the relay sends the visitor | not relayed until some comes back |
 | RELAY_ALL | Stream bytes the relay sends anyone (off unless configured) | nobody is relayed |
@@ -118,7 +117,7 @@ class Policy:
     # Loose, since a room is cheap to make: what one visitor may hold at once is `rooms`.
     new_rooms: Allowance | None = Allowance(30, 1 / 20)
     # Each one is a line on the screen of everyone in the room. A person changes their name, or
-    # hands the room to a new owner, or removes someone, a few times at most; a classroom is one
+    # hands the room to a new owner, or kicks someone, a few times at most; a classroom is one
     # address.
     renames: Allowance | None = Allowance(30, 1 / 10)
     # A chat message is sent to everyone in the room, so it costs its bytes times all of them:

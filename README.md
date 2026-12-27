@@ -9,7 +9,7 @@ talk, and share a screen of their own.
 - **Rooms.** Create one or join by code or invite link. Whoever started the room owns it, and
   can set a password at any time, or have a strong one generated and copied; after that the link
   alone no longer gets anyone in. Browsers are not asked to remember room passwords. The owner
-  can make someone else the owner instead, with the star beside their name, or remove someone
+  can make someone else the owner instead, with the star beside their name, or kick someone
   from the room, with the button after it.
 - **Settings.** Change your name in or out of a room, pick the microphone and speakers (with
   a test tone; Chrome, Edge, and Firefox), turn off the sounds for someone joining or starting

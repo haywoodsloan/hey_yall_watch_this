@@ -620,7 +620,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .person-tags .owner { color: var(--accent); }
 .person-tags .owner .icon { fill: currentColor; }
 .person-tags .live { color: var(--on); }
-/* The owner's ways to make this member the owner and to remove them: muted beside the owner's own
+/* The owner's ways to make this member the owner and to kick them: muted beside the owner's own
    star, and no taller than the avatar, so a row is as high with them as without. */
 .person-end .person-hand, .person-end .person-kick { width: 28px; height: 28px; margin-right: -6px; }
 .person-hand .icon, .person-kick .icon { width: 15px; height: 15px; }

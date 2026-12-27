@@ -28,11 +28,8 @@ export const LEAVE_CLOSE_CODE = 4001;
 export const RENAME_ERRORS = ['invalid_name', 'too_many_renames'];
 export const OWNER_ERRORS = ['not_owner', 'owner_away', 'owner_too_often'];
 export const KICK_ERRORS = ['kick_away', 'kick_too_often'];
-// Said to a member the owner removes, as its socket closes.
+// Said to a member the owner kicks, as its socket closes.
 export const KICKED = 'kicked';
-// Whether a membership ended because the owner removed this person: they were told so, or, where
-// that was lost with the connection, their page was turned away as it came back.
-export const wasRemoved = (why) => why === KICKED || why === 'removed';
 export const CHAT_ERRORS = ['chat_too_fast'];
 
 // A room code as typed or pasted: spaces and dashes dropped, letters upper-cased. A whole
@@ -71,16 +68,14 @@ export const ERROR_TEXT = {
 	try_later: 'Too many wrong passwords for this room. Wait a minute and try again.',
 	resume_expired: 'You were away too long and lost your place in the room.',
 	slow_down: 'Too many tries from your network. Wait a few minutes and try again.',
-	kicked: 'The room owner removed you from the room.',
-	removed: 'The room owner removed you, or someone on your network, from that room, so you '
-		+ 'cannot join it again.',
+	kicked: 'The room owner kicked you from the room.',
 	invalid_name: 'The server did not take that name. Try another.',
 	too_many_renames: 'Too many name changes. Wait a minute and try again.',
 	not_owner: 'Someone else is the room owner now, so nothing was changed.',
 	owner_away: 'That person is not here right now, so you are still the room owner.',
 	owner_too_often: 'Too many owner changes. Wait a minute and try again.',
-	kick_away: 'That person is not here right now, so nobody was removed.',
-	kick_too_often: 'Too many people removed. Wait a minute and try again.',
+	kick_away: 'That person is not here right now, so nobody was kicked.',
+	kick_too_often: 'Too many people kicked. Wait a minute and try again.',
 	chat_too_fast: 'You are sending messages too fast. Wait a moment and try again.',
 	rate: 'The server closed the connection: too many messages.',
 	unreachable: 'The server could not be reached.',
