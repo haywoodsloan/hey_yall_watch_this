@@ -658,11 +658,11 @@ browser has not yet said that it stopped.
   viewers, whose `bitrate` stays the plan's: a forwarder weighs its places by that (`comesIn`,
   `pastPlan` in `direct.js`), not by what it is sent for the moment. A rung is not stepped down
   for pictures lost while the queue of a step too far drains (`boost` in `auto-quality.js`).
-  Measured on real games on an RTX 5070 Ti at 1080p60 (VMAF, 0 to 100, the average of four
-  clips): H.264 71 at its plan and 84 at twice; HEVC 63 and 75; AV1 61 and 71 (three of the
-  clips). In rooms of real pages behind a router: three friends on a 22 Mbit/s upload reach
-  twice the plan at 20 seconds and stay; on 17 it is tried twice, each try taken back within two
-  seconds, and stays at one and a half times from 52 seconds on, with no freeze in either.
+  Measured on real games on an RTX 5070 Ti at 1080p60 (VMAF, 0 to 100, the average of four clips):
+  H.264 71 at its plan and 84 at twice; HEVC 63 and 75; AV1 65 and 75. In rooms of real pages
+  behind a router: three friends on a 22 Mbit/s upload reach twice the plan at 20 seconds and
+  stay; on 17 it is tried twice, each try taken back within two seconds, and stays at one and a
+  half times from 52 seconds on, with no freeze in either.
 - **One upload per person** (`capacity.js`). Everything a page sends leaves by one uplink:
   its own screen and voice, and each stream it passes on. So the upload is measured once,
   for the page, as what all its links sent together in a second when the viewers of one of
