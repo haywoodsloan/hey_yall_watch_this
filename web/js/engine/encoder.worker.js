@@ -7,7 +7,7 @@ import {ContentSense, flatBlocks} from './content.js';
 import {
 	WORLD_CODECS, familyOf, highOf, layerable, repeatsWorld, smallSource, worldBits, worldBox,
 } from './ladder.js';
-import {sealKit} from './seal.js';
+import {keyTurn, sealKit} from './seal.js';
 
 const kit = sealKit();
 const WIRE = 2, ACCEPTED = 0, CONFIG = 1, VIDEO = 2, AUDIO = 3, VIEWERS = 4;
@@ -28,8 +28,6 @@ const MAX = 16384, KEY_EVERY = 60, BACKLOG = 1 << 20, OVERFLOW = 6 << 20;
 // never saw the rest gives the same sound when it resumes. (Opus's own `usedtx` saves as
 // much, but Chromium's encoder then stamps what follows as if no time had passed.)
 const QUIET_BYTES = 3, QUIET_KEEP = 2, QUIET_EVERY = 20;
-// A newer room key seals 1.5 s after it arrives, once every viewer should hold it.
-const SWITCH_MS = 1500;
 const WORLD_RATE = 30;
 const ENDING_CODES = [1000, 1001, 4106, 4107];
 // A relay socket lost while the share runs (closed with no code the relay sends itself, 4101 to
@@ -95,9 +93,8 @@ let epoch = null, accepted = false;
 // then hold every picture back.
 let onDemand = false;
 const unwatched = () => onDemand && viewers === 0 && peers === 0;
-// The key id sealing now (0 before the first), one waiting out SWITCH_MS, and the bytes
-// sealing meanwhile; `chain` keeps bodies in encoding order.
-let using = 0, pending = 0, switching = 0, sealing = 0, chain = Promise.resolve();
+// The bytes sealing now; `chain` keeps bodies in encoding order.
+let sealing = 0, chain = Promise.resolve();
 // The full layer's encoder runs while a viewer wants it: 'off' until then, 'setting',
 // 'ready', or 'broken' once no rung can run, which leaves the world layer sharing.
 // `fullSetup` is the plan `resolve` chose from the ladder (ladder.js), null
@@ -177,7 +174,7 @@ const finish = (last, reason) => {
 	error = reason;
 	live = false;
 	clearInterval(timer);
-	clearTimeout(switching);
+	turn.stop();
 	for (const form of Object.values(holds)) clearTimeout(form.timer);
 	if (trackReader) trackReader.cancel().catch(() => {});
 	if (held) held.close();
@@ -204,7 +201,7 @@ const backlog = () => (lostAt ? 0 : ws.bufferedAmount) + sealing;
 // already hold (each one again would make their decoders anew).
 const post = (kind, flags, plain, only = false) => {
 	if (kind !== CONFIG && viewers === 0 && peers === 0) return;
-	const id = using, aad = new Uint8Array([WIRE, kind, flags & (KEY | FULL)]);
+	const id = turn.using, aad = new Uint8Array([WIRE, kind, flags & (KEY | FULL)]);
 	sealing += plain.length;
 	chain = chain.then(() => kit.seal(id, aad, plain)).then((body) => {
 		sealing -= plain.length;
@@ -492,7 +489,7 @@ const resend = (only = false) => {
 };
 // The share goes live once the relay admitted it and it holds a key to seal with.
 const begin = () => {
-	if (live || !accepted || !using || state !== 'connecting') return;
+	if (live || !accepted || !turn.using || state !== 'connecting') return;
 	live = true;
 	state = 'live';
 	resend();
@@ -501,37 +498,9 @@ const begin = () => {
 	if (fullViewers > 0 && fullSetup && fullState === 'off') setupFull();
 	report();
 };
-// The room's keys for this share, oldest first. The first seals at once; a newer one after
-// SWITCH_MS. When the key sealing now is gone from the list (people leaving together change the
-// keys more often than it holds), the oldest there takes over meanwhile, as the one the viewers
-// have held longest: the newest may not have reached them yet.
-const rekey = (list, current) => {
-	kit.set(list);
-	if (current === using) {
-		clearTimeout(switching);
-		pending = 0;
-		return;
-	}
-	if (current === pending || !kit.has(current)) return;
-	clearTimeout(switching);
-	pending = current;
-	const move = (id) => {
-		using = id;
-		if (live) resend();
-		else begin();
-	};
-	const last = () => {
-		pending = 0;
-		move(current);
-	};
-	if (!using) return last();
-	if (!kit.has(using)) {
-		const oldest = list.map(([id]) => id).find((id) => kit.has(id));
-		if (oldest === current) return last();
-		move(oldest);
-	}
-	switching = setTimeout(last, SWITCH_MS);
-};
+// Which of the room's keys seals now. After a change every layer is configured again, with a
+// keyframe, so a viewer never needs a picture from before it.
+const turn = keyTurn(kit, () => (live ? resend() : begin()));
 // A full layer no rung can run says so with a configuration without video, so its viewers
 // go back to the world layer.
 const breakFull = () => {
@@ -1040,7 +1009,7 @@ onmessage = async (event) => {
 			input.close();
 		};
 	} else if (message.type === 'keys') {
-		rekey(message.list, message.current);
+		turn.take(message.list, message.current, message.fresh);
 	} else if (message.type === 'key') {
 		askedKey(!!message.full);
 	} else if (message.type === 'relink') {

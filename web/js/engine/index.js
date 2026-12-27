@@ -23,6 +23,7 @@ import {DEFAULT, RUNGS, highOf, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
 import {riseOf} from './rise.js';
 import {LABEL as SCREENS_LABEL, attachScreens, screensTick, shared} from './screens.js';
+import {SWITCH_MS} from './seal.js';
 import {clock, mute, regrab, relink, requalify, share, stopShare, strengthen} from './share.js';
 import {CONFIG, drop, links, supported} from './state.js';
 import {syncKeys, syncStatus, syncTick} from './timing.js';
@@ -362,14 +363,15 @@ export const engine = {
 		return gpuDecoded;
 	},
 	// The room's keys for this link, derived for its stream, as [[id, base64 key], ...]: a
-	// share seals with `current`, and a watch opens whatever it holds, a stashed configuration
-	// first.
-	keys(id, current, list) {
+	// share seals with `current`, which this page has had since `since` (performance.now()), and a
+	// watch opens whatever it holds, a stashed configuration first.
+	keys(id, current, list, since = -Infinity) {
 		const link = links.get(id);
 		if (!link) return;
 		if (link.role === 'share') {
-			if (link.worker) link.worker.postMessage({type: 'keys', list, current});
-			if (link.voice) callKeys(SAY, list, current);
+			const fresh = performance.now() - since < SWITCH_MS;
+			if (link.worker) link.worker.postMessage({type: 'keys', list, current, fresh});
+			if (link.voice) callKeys(SAY, list, current, fresh);
 			syncKeys(link, list, current);
 			return;
 		}

@@ -8,7 +8,7 @@ import {askKey, replayed} from './direct.js';
 import {laneCarries} from './lane.js';
 import {STRONG_FAMILIES, familyOf} from './ladder.js';
 import {riseHeard, riseState} from './rise.js';
-import {sealKit} from './seal.js';
+import {LINGER_MS, sealKit} from './seal.js';
 import {
 	AAD_BITS, ACCEPTED, ASK_FULL, ASK_IF, ASK_MS, ASK_PLAIN, ASK_STEPPED, ASK_TAKES, AUDIO, BAND,
 	BUDGET,
@@ -1052,7 +1052,7 @@ export const receiveWhole = (link, bytes, lost = 0) => {
 export const watcher = (options) => {
 	const link = create('watch');
 	Object.assign(link, {ws: null, queue: [], parts: null, partKind: 0, partFlags: 0,
-		kit: sealKit(), stash: [null, null], opening: Promise.resolve(),
+		kit: sealKit(LINGER_MS), stash: [null, null], opening: Promise.resolve(),
 		needKey: true, videoDecoder: null, audioDecoder: null, anchor: null, next: null,
 		gain: null, gauge: null, canvas: null, context: null, clock: '', uploaded: 0, caps: 0,
 		asked: 0, askedAt: -1e9, noFull: false, fullRefused: false, slowAt: [],

@@ -1,6 +1,6 @@
 // What a share and a watch ask the server around a network cut (Dec 21): a share whose relay
 // socket was lost asks for one new ticket at a time, and a direct watch's connect wait counts only
-// while its page's room connection is up.
+// while its page's room connection is up. And what a watch does whose forwarder is gone (Dec 27).
 
 import assert from 'node:assert/strict';
 import {afterEach, beforeEach, test} from 'node:test';
@@ -10,14 +10,17 @@ let clock = 100000;
 performance.now = () => clock;
 
 const {engine} = await import('../../../web/js/engine/index.js');
-const {DIRECT_TIMEOUT_MS, RELINK_MS, Share, TICKET_TIMEOUT_MS, Watcher} =
+const {DIRECT_TIMEOUT_MS, FORWARD_TIMEOUT_MS, RELINK_MS, Share, TICKET_TIMEOUT_MS, Watcher} =
 	await import('../../../web/js/streams.js');
 
 const real = {...engine};
 let stats = null, up = true;
-const asks = [], relinks = [], stops = [];
+const asks = [], relinks = [], stops = [], tried = [];
+// Who is in the room, and which of them the server holds away.
+let there = [], away = [];
 const env = {
-	me: 2, mediaUrl: 'wss://relay', online: () => up, away: () => false, sharing: () => true,
+	me: 2, mediaUrl: 'wss://relay', online: () => up, sharing: () => true,
+	away: (id) => away.includes(id), here: () => there.filter((id) => !away.includes(id)),
 	requestTicket: (...ask) => {
 		asks.push(ask);
 		return true;
@@ -27,14 +30,24 @@ const env = {
 
 beforeEach(() => {
 	Object.assign(engine, {
-		supported: true, rtc: true, share: () => 7, direct: () => 9, canvas: () => {},
+		supported: true, rtc: true, share: () => 7, canvas: () => {},
+		direct: (peer) => {
+			tried.push(peer);
+			return 9;
+		},
+		reattach: (link, peer) => {
+			tried.push(peer);
+			return true;
+		},
 		tick: () => stats, mute: () => {}, signals: () => [], keys: () => {},
 		relink: (link, url, ticket) => relinks.push(ticket), stop: (link) => stops.push(link),
 		peers: {reachable: () => true, relayed: () => false},
 	});
 	stats = null;
 	up = true;
-	asks.length = relinks.length = stops.length = 0;
+	there = [1, 3, 4, 5];
+	away = [];
+	asks.length = relinks.length = stops.length = tried.length = 0;
 });
 afterEach(() => Object.assign(engine, real));
 
@@ -112,3 +125,65 @@ test('a direct watch waits out its room connection being down before it gives up
 		watch.update(clock);
 		assert.deepEqual(stops, [9], 'connecting DIRECT_TIMEOUT_MS with its connection up');
 	});
+
+// A watch of member 1's screen that was sent to 3 for it, or else to 4.
+const forwarded = (answered) => {
+	const watch = new Watcher(env, 1, 'screen');
+	watch.linkDirect(1, clock, false);
+	watch.onForward({via: [3, 4]});
+	stats = {state: 'connecting', answered, orphan: '', frames: 0, audio: 0};
+	watch.update(clock);
+	assert.deepEqual(tried, [1, 3]);
+	return watch;
+};
+
+test('a watch whose forwarder leaves before the stream comes asks the next one at once', () => {
+	for (const answered of [false, true]) {
+		tried.length = 0;
+		there = [1, 3, 4, 5];
+		const watch = forwarded(answered);
+		there = [1, 4, 5];
+		clock += 50;
+		watch.update(clock);
+		assert.deepEqual(tried, [1, 3, 4], 'not after FORWARD_TIMEOUT_MS');
+		there = [1, 5];
+		clock += 50;
+		watch.update(clock);
+		assert.equal(watch.relayOnly, true, 'and the relay once none is left');
+	}
+});
+
+test('a forwarder whose own connection to the room drops is waited for only if it had answered',
+	() => {
+		const watch = forwarded(true);
+		away = [3];
+		clock += 50;
+		watch.update(clock);
+		assert.deepEqual(tried, [1, 3], 'their two pages need the room no more');
+		tried.length = 0;
+		away = [];
+		const other = forwarded(false);
+		away = [3];
+		clock += 50;
+		other.update(clock);
+		assert.deepEqual(tried, [1, 3, 4], 'it never heard the ask');
+		clock += FORWARD_TIMEOUT_MS + 50;
+		other.update(clock);
+		assert.equal(other.relayOnly, true);
+	});
+
+test('a watch that is moving to a forwarder who leaves moves on at once', () => {
+	const watch = forwarded(true);
+	stats = {state: 'live', answered: true, orphan: '', frames: 9, audio: 0};
+	watch.update(clock);
+	watch.moving = true;
+	watch.movedTo(4, true, clock);
+	stats = {...stats, orphan: 'moving', answered: false};
+	tried.length = 0;
+	watch.update(clock);
+	assert.deepEqual(tried, [], 'it is there: wait');
+	there = [1, 3, 5];
+	clock += 50;
+	watch.update(clock);
+	assert.deepEqual(tried, [1], 'the sharer is asked for another');
+});

@@ -338,3 +338,21 @@ test('a stream that will not open is repaired: members ask again, the owner star
 	assert.notEqual(current(ana), before);
 	assert.equal(current(ben), current(ana));
 });
+
+test('a page says since when it has had the key it seals with', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const since = async (page) => {
+		await derived(page, 'screen', 1);
+		return page.keys.keysFor('screen', 1).since;
+	};
+	const [first, given] = [await since(ana), await since(ben)];
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	// Someone joining changes no key: the same one sent again is no newer.
+	const cy = await room.join(3);
+	assert.equal(await since(ana), first);
+	assert.equal(await since(ben), given);
+	const left = performance.now();
+	await room.leave(cy.id);
+	assert.ok(await since(ana) >= left && await since(ben) >= left);
+});

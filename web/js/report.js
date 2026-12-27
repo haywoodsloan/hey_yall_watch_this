@@ -84,6 +84,8 @@ export class Journal {
 		if (this.liveOn) this.route = this.liveOn;
 		if (link !== this.link) this.bank();
 		this.link = link;
+		// Also between links: someone who stopped sharing and shared again never froze.
+		if (!seen) this.shownAt = null;
 		if (!stats) return;
 		this.stats = stats;
 		const counts = {};
@@ -116,7 +118,6 @@ export class Journal {
 	// the freeze.
 	watchPicture(now, wall, stats, seen) {
 		const frames = stats.frames || 0;
-		if (!seen) this.shownAt = null;
 		if (!seen || stats.state !== 'live') {
 			this.frames = frames;
 			return;

@@ -357,6 +357,15 @@ export class Watcher {
 		return online(this.env) && !(this.env.away && this.env.away(source));
 	}
 
+	// Whether the forwarder this watch asked is not there to serve it: it left the room, or its
+	// page's connection to the room dropped before it answered. Someone who closes their tab just
+	// as they are named to a newcomer would otherwise cost them the whole wait for a route.
+	forwarderGone() {
+		const {env, peer, stats} = this;
+		return this.forwarded && !!env.here && !env.here().includes(peer)
+			&& !(stats.answered && env.away(peer));
+	}
+
 	// Starts a direct watch of the sharer, unless this share is watched through the relay.
 	watchDirect(now) {
 		if (this.relayOnly || !engine.rtc) return false;
@@ -372,6 +381,8 @@ export class Watcher {
 			stream: streamKey(this.sharer, this.kind)}), true, now);
 		this.peer = peer;
 		this.forwarded = forwarded;
+		// Whether the last source could be reached says nothing about this one.
+		this.downAt = this.reaches() ? -Infinity : now;
 		return true;
 	}
 
@@ -444,15 +455,17 @@ export class Watcher {
 	}
 
 	// A source that closed the channel ended its stream: connect to the sharer again shortly.
-	// A forwarded route that fails, or is slower than FORWARD_TIMEOUT_MS to form, goes to the
-	// next forwarder; any other failure, or a route slower than DIRECT_TIMEOUT_MS, to the relay
-	// now. Those waits count only while this page's room connection is up: a route can form
-	// only then. A live watch that lost its source moves (`reparent`), as does one whose new
-	// source stays silent past REATTACH_TIMEOUT_MS; its source's first message ends the move.
+	// A forwarded route that fails, is slower than FORWARD_TIMEOUT_MS to form, or whose forwarder
+	// is gone (`forwarderGone`) goes to the next forwarder; any other failure, or a route slower
+	// than DIRECT_TIMEOUT_MS, to the relay now. Those waits count only while this page's room
+	// connection is up: a route can form only then. A live watch that lost its source moves
+	// (`reparent`), as does one whose new source stays silent past REATTACH_TIMEOUT_MS or is gone;
+	// its source's first message ends the move.
 	checkDirect(now) {
 		const forwarded = this.forwarded, stats = this.stats;
 		if (open(stats)) {
-			const stuck = stats.orphan === 'moving' && now - this.since > REATTACH_TIMEOUT_MS;
+			const stuck = stats.orphan === 'moving'
+				&& (now - this.since > REATTACH_TIMEOUT_MS || this.forwarderGone());
 			if (ORPHANED.includes(stats.orphan) || stuck) return this.reparent(now);
 			if (stats.orphan === '' && this.moving) {
 				this.moving = false;
@@ -469,7 +482,7 @@ export class Watcher {
 				this.endWatch();
 				this.retryAt = now;
 			} else if (stats.state === 'connecting' && online(this.env)
-				&& now - Math.max(this.since, this.offAt) > limit) {
+				&& (now - Math.max(this.since, this.offAt) > limit || this.forwarderGone())) {
 				this.endWatch();
 				this.afterDirect(forwarded, now);
 			}
@@ -786,7 +799,7 @@ export class Share {
 		if (keys) {
 			const stamp = `${this.link}|${keys.version}`;
 			if (stamp !== this.keysFor) {
-				engine.keys(this.link, keys.current, keys.list);
+				engine.keys(this.link, keys.current, keys.list, keys.since);
 				this.keysFor = stamp;
 			}
 		}

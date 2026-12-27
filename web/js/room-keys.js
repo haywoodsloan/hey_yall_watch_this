@@ -41,9 +41,10 @@ export class RoomKeys {
 		// Who owned the room before the owner there is now.
 		this.before = 0;
 		this.kex = OPEN_KEX;
-		// id -> 32 bytes, oldest first; `current` seals.
+		// id -> 32 bytes, oldest first; `current` seals, and this page has had it since `since`.
 		this.secrets = new Map();
 		this.current = 0;
+		this.since = 0;
 		this.epoch = 0;
 		// Bumped whenever the secrets change, so links know to take their keys again.
 		this.version = 0;
@@ -89,6 +90,7 @@ export class RoomKeys {
 			this.secrets.delete(this.secrets.keys().next().value);
 		}
 		this.current = id;
+		this.since = performance.now();
 		this.epoch++;
 		this.changed();
 	}
@@ -200,6 +202,7 @@ export class RoomKeys {
 				if (kex.length === SECRET_BYTES) this.kex = kex;
 			} catch (e) { /* the kex it joined with stands */ }
 			this.secrets = secrets;
+			if (this.current !== payload.current) this.since = performance.now();
 			this.current = payload.current;
 			this.epoch = epoch;
 			this.changed();
@@ -235,14 +238,15 @@ export class RoomKeys {
 		});
 	}
 
-	// The keys for `sharer`'s `kind` stream as the engine takes them: {version, current,
+	// The keys for `sharer`'s `kind` stream as the engine takes them: {version, current, since,
 	// list}, or null until they are derived (a later call has them).
 	keysFor(kind, sharer) {
 		if (!this.ready) return null;
 		const name = `${kind}|${sharer}`, version = this.version;
 		const cached = this.derived.get(name);
 		if (cached && cached.version === version) return cached.ready ? cached : null;
-		const entry = {version, current: this.current, list: [], ready: false};
+		const entry = {version, current: this.current, since: this.since, list: [],
+			ready: false};
 		this.derived.set(name, entry);
 		Promise.all([...this.secrets].map(async ([id, secret]) =>
 			[id, toBase64(await mediaKey(secret, kind, sharer))])).then((list) => {

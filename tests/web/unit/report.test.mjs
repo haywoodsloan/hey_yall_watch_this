@@ -27,7 +27,7 @@ test('a picture that stops for longer than FREEZE_MS is a freeze, a move include
 	const journal = new Journal();
 	play(journal, {from: 0, to: 2000});
 	// The watch moves: no link for 1.5 s, a new one connecting, then live on a forwarder.
-	for (let now = 2050; now < 3550; now += 50) journal.note(now, now, {route: 'direct'});
+	for (let now = 2050; now < 3550; now += 50) journal.note(now, now, {route: 'direct', seen: true});
 	journal.note(3550, 3550, {link: 2, route: 'forwarded', seen: true,
 		stats: {...live(0), state: 'connecting'}});
 	play(journal, {from: 3600, to: 5000, link: 2, route: 'forwarded'});
@@ -48,6 +48,16 @@ test('pictures a short while apart, or missed while the page was hidden, are no 
 	play(journal, {from: 7050, to: 8000, frames: shown});
 	assert.equal(journal.freezes, 0);
 	assert.ok(FREEZE_MS > 500);
+});
+
+test('someone who stops sharing and shares again never froze', () => {
+	const journal = new Journal();
+	play(journal, {from: 0, to: 2000});
+	// The link ends before the room says that the share did.
+	for (let now = 2050; now < 2200; now += 50) journal.note(now, now, {route: 'direct', seen: true});
+	for (let now = 2200; now < 6000; now += 50) journal.note(now, now, {route: 'direct'});
+	play(journal, {from: 6000, to: 8000, link: 2});
+	assert.equal(journal.freezes, 0);
 });
 
 test('what each link counted is summed over the links a watch had', () => {

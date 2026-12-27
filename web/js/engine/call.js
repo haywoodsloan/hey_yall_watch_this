@@ -90,9 +90,10 @@ export const answerVoice = (pc, id) => {
 // Whether a negotiated transceiver carries a voice both ways: both pages offered or accepted it.
 export const callable = (transceiver) => !!transceiver
 	&& transceiver.currentDirection === 'sendrecv';
-// The keys a voice is sealed with (`SAY`, with the one it seals with now) or opened with.
-export const callKeys = (tag, list, current) => {
-	const held = {list: Array.isArray(list) ? list : [], current: current || 0};
+// The keys a voice is sealed with (`SAY`, with the newest one's id, and whether that is `fresh`)
+// or opened with.
+export const callKeys = (tag, list, current, fresh) => {
+	const held = {list: Array.isArray(list) ? list : [], current, fresh};
 	keys.set(tag, held);
 	if (worker) worker.postMessage({type: 'keys', tag, ...held});
 };

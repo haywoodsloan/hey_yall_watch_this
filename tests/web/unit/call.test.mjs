@@ -355,7 +355,7 @@ test('a listener hears the call through its volume and measure, and not the stre
 	// The keys for that voice reach the worker under its tag.
 	engine.keys(id, 0, [[7, 'a2V5']]);
 	assert.deepEqual(workers.at(-1).posted.at(-1), {type: 'keys', tag: call.heardFrom(3),
-		list: [[7, 'a2V5']], current: 0});
+		list: [[7, 'a2V5']], current: undefined, fresh: undefined});
 	// The source ends the call; the voice comes on the stream again.
 	direct.arrived(link, new Uint8Array([WIRE, CALL, 0, 0]));
 	assert.equal(link.call, null);
@@ -468,11 +468,12 @@ test('the sealing worker never sends a packet it cannot seal, and drops one it c
 		const scope = {postMessage: (message) => sent.push(message)};
 		const source = await import('node:fs').then((fs) => fs.readFileSync(
 			new URL('../../../web/js/engine/call.worker.js', import.meta.url), 'utf8'));
-		const {sealKit} = await import('../../../web/js/engine/seal.js');
+		const seal = await import('../../../web/js/engine/seal.js');
 		// The worker's own code, run with `self` and `postMessage` stood in for.
 		const body = source.replace(/^import .*$/m, '');
-		new Function('self', 'postMessage', 'sealKit', 'TransformStream', body)(scope,
-			scope.postMessage, sealKit, TransformStream);
+		const {LINGER_MS, keyTurn, sealKit} = seal;
+		new Function('self', 'postMessage', 'LINGER_MS', 'keyTurn', 'sealKit', 'TransformStream',
+			body)(scope, scope.postMessage, LINGER_MS, keyTurn, sealKit, TransformStream);
 		const run = async (side, tag, frames) => {
 			const out = [];
 			const readable = new ReadableStream({start(controller) {
@@ -502,6 +503,15 @@ test('the sealing worker never sends a packet it cannot seal, and drops one it c
 		clock += 200;
 		await run('receive', 'from:1', [frame([1, 2])]);
 		assert.deepEqual(sent.at(-1), {type: 'count', tag: 'from:1', opened: 2, unopened: 2});
+		// Padding, which holds no sound, is not a sound that could not be opened.
+		clock += 200;
+		assert.deepEqual(await run('receive', 'from:1', [frame([]), sealed[0]]), []);
+		assert.deepEqual(sent.at(-1), {type: 'count', tag: 'from:1', opened: 2, unopened: 3});
 		// Another voice's key does not open it.
 		assert.deepEqual(await run('receive', 'from:2', sealed), []);
+		// A new key seals nothing until everyone has had time to get it.
+		const next = Buffer.alloc(32, 8).toString('base64');
+		scope.onmessage({data: {type: 'keys', tag: 'say', list: [[3, key], [4, next]], current: 4}});
+		const [after] = await run('send', 'say', [frame([1, 2, 3])]);
+		assert.deepEqual([...new Uint8Array(after.data).subarray(0, 4)], [3, 0, 0, 0]);
 	});
