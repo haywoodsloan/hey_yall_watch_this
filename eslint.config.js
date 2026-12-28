@@ -39,6 +39,11 @@ export default [
 		rules,
 	},
 	{
+		// Loaded in the head as a classic, blocking script, before any module.
+		files: ['web/js/theme.js'],
+		languageOptions: {sourceType: 'script'},
+	},
+	{
 		files: ['web/**/*.worker.js'],
 		languageOptions: {globals: {...browser, ...worker}},
 	},
