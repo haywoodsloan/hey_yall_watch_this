@@ -9,11 +9,13 @@ import {advancedStatus, advancedStored} from '../engine/deepfilter.js';
 import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
 import {ERROR_TEXT} from '../net/protocol.js';
+import {noSignals} from '../pad.js';
 import {settings} from '../settings.js';
 import {streamKey} from '../streams.js';
 import {ChatView, previewText, unreadWords} from './chat-view.js';
 import {$, el, icon, set, swap} from './dom.js';
 import {bestGrid} from './grid.js';
+import {HandQueue} from './hand-queue.js';
 import {Immersive} from './immersive.js';
 import {micMeter} from './mic-meter.js';
 import {Menu} from './menu.js';
@@ -21,6 +23,7 @@ import {People} from './people.js';
 import {stageEmpty} from './stage-empty.js';
 import {ScreenTile, SelfTile} from './tiles.js';
 import {tip} from './tip.js';
+import {TopicBar} from './topic-bar.js';
 import {JOIN_SHOWN_MS, toast} from './toast.js';
 
 // The space between tiles (app.css's --gap), and in full screen, where they nearly touch.
@@ -113,6 +116,12 @@ export class RoomView {
 			this.render();
 			this.layout(true);
 		}, () => this.render());
+		// Where a focused Lower that goes away sends the focus: Raise hand, shown in full screen.
+		this.hands = new HandQueue(() => {
+			$('tool-hand').focus();
+			this.immersive.hold('tools');
+		});
+		this.topic = new TopicBar();
 		this.chat = new ChatView({changed: () => this.render(), preview: (message) => {
 			if (document.visibilityState !== 'visible' || this.chatOnScreen() || !this.room) return;
 			toast(previewText(this.room.chat.nameOf(message), message.text));
@@ -172,6 +181,16 @@ export class RoomView {
 			this.render();
 		});
 		$('tool-full').addEventListener('click', () => this.toggleFull());
+		$('tool-hand').addEventListener('click', () => {
+			const room = this.room;
+			if (!room) return;
+			if (room.handUp) room.lowerHand(room.me);
+			else room.raiseHand();
+		});
+		// A held key acts once.
+		$('tool-hand').addEventListener('keydown', (event) => {
+			if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+		});
 		// Quality: a menu of the qualities a screen can be shared at, the one in use checked, each
 		// marked with what encodes it on this computer, the GPU or the CPU, once the browser has
 		// said (engine.encodePlaces). The mark is for the codec a share starts in: AV1 with
@@ -255,6 +274,8 @@ export class RoomView {
 		this.peopleOver = false;
 		this.clearTiles();
 		this.people.open(room);
+		this.hands.open(room);
+		this.topic.open(room);
 		this.chat.open(room);
 		room.chat.onChange = () => this.render();
 		// The sharer's H.264 badge shows on the tile of their own screen and in their own row of
@@ -274,6 +295,8 @@ export class RoomView {
 
 	close() {
 		this.chat.close();
+		this.hands.close();
+		this.topic.close();
 		this.room = null;
 		this.micWaits = false;
 		this.clearTiles();
@@ -306,6 +329,8 @@ export class RoomView {
 		this.renderKick(room);
 		this.renderTools(room);
 		this.renderStage(room);
+		this.hands.render();
+		this.topic.render();
 		this.people.render();
 		this.chat.render(this.chatOnScreen());
 		this.renderUnread(room);
@@ -322,14 +347,22 @@ export class RoomView {
 	}
 
 	// Messages from other people not seen yet: on the People button while the panel is away,
-	// and before the page's title while the tab is hidden.
+	// and before the page's title while the tab is hidden. The raised hands are counted on that
+	// button too, whether the panel is out or not, and both are in its name. On a narrow window,
+	// where its words are hidden, it is always named.
 	renderUnread(room) {
 		const unread = this.chat.unread, away = !this.panelOpen();
 		const bubble = $('room-chat-unread'), toggle = $('room-people-toggle');
 		set(bubble, 'hidden', !(unread && away));
 		set(bubble, 'textContent', unread ? unreadWords(unread) : '');
-		const label = unread && away ? `${$('room-people-count').textContent}, ${unread} unread `
-			+ `${unread === 1 ? 'message' : 'messages'}` : '';
+		const hands = room.queue().length;
+		set($('room-hands'), 'hidden', !hands);
+		set($('room-hands'), 'textContent', hands ? `\u270b ${hands}` : '');
+		const words = [];
+		if (hands) words.push(`${hands} ${hands === 1 ? 'hand' : 'hands'} raised`);
+		if (unread && away) words.push(`${unread} unread ${unread === 1 ? 'message' : 'messages'}`);
+		const label = words.length || NARROW.matches
+			? [$('room-people-count').textContent, ...words].join(', ') : '';
 		if ((toggle.getAttribute('aria-label') || '') !== label) {
 			if (label) toggle.setAttribute('aria-label', label);
 			else toggle.removeAttribute('aria-label');
@@ -467,6 +500,7 @@ export class RoomView {
 		noise.classList.toggle('two-lines', quiet);
 		set($('tool-noise-level'), 'textContent', noiseLevelText());
 		this.renderQuality(room);
+		this.renderHand(room);
 		const self = settings.get('selfView');
 		$('tool-self').setAttribute('aria-pressed', String(self));
 		swap($('tool-self-icon'), self ? 'eye' : 'eye-off');
@@ -477,6 +511,19 @@ export class RoomView {
 			: 'Fill the screen with what is being shared');
 		const ctx = audioContext();
 		set($('stage-sound'), 'hidden', !ctx || ctx.state === 'running');
+	}
+
+	// Raise hand reads Lower hand, and stands out, while this person's hand is up.
+	renderHand(room) {
+		const button = $('tool-hand'), up = room.handUp;
+		set(button, 'hidden', noSignals());
+		button.classList.toggle('raised', up);
+		const words = up ? 'Lower hand' : 'Raise hand';
+		set($('tool-hand-text'), 'textContent', words);
+		if (button.title !== words) {
+			button.title = words;
+			button.setAttribute('aria-label', words);
+		}
 	}
 
 	// The quality in use, on the button and checked in its menu, and what encodes each quality

@@ -239,6 +239,15 @@ export class Immersive {
 		if (this.on && (was || this.held[name])) this.want(name, false);
 	}
 
+	// Holds a panel out for focus the page itself moves into it, however the last input came.
+	hold(name) {
+		if (!this.on) return;
+		this.held[name] = true;
+		clearTimeout(this.timers[name]);
+		this.timers[name] = 0;
+		this.show(name, true);
+	}
+
 	// Whether the pointer is on a panel, or in the gap between it and the screen's edge.
 	beside(name) {
 		const box = this.panels[name].getBoundingClientRect(), [x, y] = this.at;

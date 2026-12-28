@@ -22,9 +22,12 @@ import {audioContext, loudness, resumeAudio} from './engine/audio.js';
 import {loadAdvanced} from './engine/deepfilter.js';
 import {canDenoise} from './engine/denoise.js';
 import {engine} from './engine/index.js';
+import {HandToasts} from './hand.js';
 import {RUNGS, codecName} from './engine/ladder.js';
 import {micWasOn, rememberMic} from './mic-memory.js';
-import {HERE, cleanStatus, recallStatus, rememberStatus} from './status.js';
+import {noSignals} from './pad.js';
+import {HERE, cleanStatus, noteText, recallStatus, rememberStatus} from './status.js';
+import {StatusNote} from './status-note.js';
 import {MutedTalk} from './muted-talk.js';
 import {
 	CHAT_ERRORS, ERROR_TEXT, KICKED, KICK_ERRORS, OWNER_ERRORS, RENAME_ERRORS, cleanName,
@@ -100,6 +103,11 @@ export class Room {
 		this.mutedTalk = new MutedTalk();
 		// Which joins and screens make a sound (chimes.js).
 		this.chimes = new Chimes();
+		// The status waiting to be posted as a note, what the owner was told of raised hands,
+		// and the `kex` the cards last knew.
+		this.statusNote = new StatusNote();
+		this.handToasts = new HandToasts();
+		this.kexSeen = '';
 		this.leftPending = false;
 		this.joinedPending = [];
 		this.rosterAt = 0;
@@ -198,9 +206,18 @@ export class Room {
 		this.cards = new Cards({person: this.person, queue,
 			get identity() { return self.identity; },
 			get kex() { return self.keys.kex; },
+			get owner() { return self.owner; },
+			get connected() { return self.net.connected; },
 			send: (message) => this.net.send(message)});
 		this.cards.onChange = (id, person) => this.personKnown(id, person);
 		this.cards.onStatus = () => this.onChange();
+		this.cards.onHand = () => this.onChange();
+		this.cards.onRaise = (id, at) => this.raised(id, at);
+		this.cards.onLowered = (id) => this.onNotice(`${this.nameOf(id)} lowered your hand.`);
+		this.cards.onTopic = () => {
+			this.nameTopic();
+			this.onChange();
+		};
 		this.chat = new Chat({person: this.person, keys: this.keys, store: this.store, queue,
 			get me() { return self.me; },
 			get connected() { return self.net.connected; },
@@ -208,7 +225,13 @@ export class Room {
 			member: (id) => this.members.get(id),
 			members: () => [...this.members.values()],
 			personOf: (id) => this.cards.personOf(id)});
-		this.keys.onChange = () => this.chat.keysChanged();
+		this.keys.onChange = () => {
+			this.chat.keysChanged();
+			const kex = String(this.keys.kex);
+			if (kex === this.kexSeen) return;
+			this.kexSeen = kex;
+			this.cards.kexChanged();
+		};
 		this.chat.onHeard = () => {
 			if (settings.get('chatSound')) this.chimeFor('chat', '', true);
 		};
@@ -309,12 +332,71 @@ export class Room {
 		return id === this.me ? this.cards.status : this.cards.statusOf(id);
 	}
 
-	// This person sets their status by hand: the room's cards say it, and a reload keeps it.
-	setStatus(status) {
+	// This person sets their status, picked from the list ('pick') or typed as a command
+	// ('command'): the room's cards say it, a reload keeps it, and once it stays a while a chat
+	// note says so, unless they pick with notes off.
+	setStatus(status, source = 'pick') {
 		status = cleanStatus(status);
+		const was = this.cards.status;
+		if (status === was) return;
 		this.cards.setStatus(status);
 		rememberStatus(this.code, status);
+		if (!noSignals()) {
+			this.statusNote.change(was, status, performance.now(),
+				source === 'command' || settings.get('statusNotes'));
+		}
 		this.onChange();
+	}
+
+	// Whether this person's hand is up.
+	get handUp() {
+		return !!(this.cards && this.cards.hand);
+	}
+
+	// The speaker queue: [{id, n, at}], longest wait first.
+	queue() {
+		return this.cards ? this.cards.queueOf() : [];
+	}
+
+	raiseHand() {
+		this.cards.raiseHand();
+		this.onChange();
+	}
+
+	// Lowers member `id`'s hand: this person's own, or anyone's for the owner.
+	lowerHand(id) {
+		if (id === this.me) this.cards.lowerOwn();
+		else if (this.canLower) this.cards.lowerHand(id);
+		this.onChange();
+	}
+
+	// Whether this person can lower others' hands now.
+	get canLower() {
+		return this.isOwner && this.connection === 'open';
+	}
+
+	// A member raised their hand: the owner is told.
+	raised(id, at) {
+		if (this.isOwner && this.handToasts.due(id, at, performance.now())) {
+			this.onNotice(`\u270b ${this.nameOf(id)} raised a hand \u00b7 only the owner sees this`);
+		}
+	}
+
+	// The topic this page holds ({rev, by, name, text}), or null.
+	get topic() {
+		return this.cards ? this.cards.topic : null;
+	}
+
+	saveTopic(text) {
+		const changed = this.cards.saveTopic(text, this.nameOf(this.me));
+		if (changed) this.onChange();
+		return changed;
+	}
+
+	// The topic's writer goes by the name they have now, and keeps the last one once gone.
+	nameTopic() {
+		const member = this.topic && this.members.get(this.topic.by);
+		if (member) this.cards.renamed(member.id, member.name);
 	}
 
 	// Whether member `id` shares `kind` now: what this page captures, or what the server says
@@ -361,7 +443,7 @@ export class Room {
 	// after the place was lost.
 	welcomed(welcome, kex) {
 		const resumed = !!welcome.resumed && welcome.id === this.me && this.code === welcome.room;
-		const before = new Set(this.members.keys()), old = this.members;
+		const before = new Set(this.members.keys()), old = this.members, owned = this.isOwner;
 		this.code = welcome.room;
 		this.me = welcome.id;
 		this.owner = welcome.owner;
@@ -381,6 +463,7 @@ export class Room {
 			this.cards.begin(this.code, this.me);
 			// A reload into this room keeps what this person said they were doing.
 			this.cards.status = recallStatus(this.code);
+			this.handToasts.begin(performance.now());
 			this.chat.begin(this.code, this.creating);
 			this.creating = false;
 			this.streams.reset(welcome.streams || []);
@@ -389,6 +472,7 @@ export class Room {
 			this.joinedPending = [];
 			this.syncKeys(this.others(), false);
 		} else {
+			if (this.isOwner && !owned) this.handToasts.begin(performance.now());
 			const gone = [...before].filter((id) => !this.members.has(id));
 			for (const id of gone) {
 				this.streams.memberLeft(id);
@@ -404,7 +488,8 @@ export class Room {
 		}
 		// Cards go to everyone here, who may have missed this page's, and messages still
 		// waiting for their echo go again.
-		this.cards.welcomed(this.others());
+		this.cards.welcomed(this.others(), resumed);
+		this.nameTopic();
 		this.chat.welcomed();
 		this.applyPrefs();
 		// The roster's name for this person is the one that counts. A rename asked for as the
@@ -480,6 +565,7 @@ export class Room {
 				this.onNotice(`${old} is now ${member.name}.`);
 			}
 			this.chat.namesChanged();
+			this.nameTopic();
 			this.onChange();
 		} else if (type === 'error' && RENAME_ERRORS.includes(message.reason)) {
 			// The name asked for was not taken: this person keeps the one they have.
@@ -503,6 +589,8 @@ export class Room {
 			this.owner = message.owner;
 			this.locked = !!message.locked;
 			if (this.owner !== this.me) this.handing = false;
+			// Hands already up as this person takes over say nothing.
+			else if (was !== this.me) this.handToasts.begin(performance.now());
 			this.syncKeys([], false);
 			if (message.given === true && this.owner !== was) this.handedOver(was);
 			this.onChange();
@@ -897,6 +985,8 @@ export class Room {
 			this.cards.tick(now);
 		}
 		this.chat.tick();
+		const note = this.statusNote.tick(now, this.chat.ready);
+		if (note) this.chat.send(noteText(note), {note: true});
 		this.streams.tick(now);
 		this.hearMutedTalk(now);
 		if (++this.ticks % PREFS_TICKS === 0) this.savePrefs();

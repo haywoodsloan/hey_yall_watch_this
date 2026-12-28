@@ -9,6 +9,10 @@
 // only ever goes to an http or https address and opens in a new tab. The line that marks an
 // absence (chat-store.js) separates what was kept from what arrives now.
 //
+// A status command (commands.js) sets the status and empties the box instead of sending. A
+// status note (`note` on a message) is drawn as one run of italic text and is quiet: no unread
+// count, toast, read-aloud, or New messages button, and it never moves a list scrolled up.
+//
 // The box counts what is in it once that nears MAX_CHAT_LENGTH, and past it says so and sends
 // nothing, rather than cutting what was pasted. Enter sends, except inside a code block that is
 // still open, where it adds a line.
@@ -25,9 +29,10 @@
 
 import {MAX_CHAT_LENGTH, chatLength} from '../chat.js';
 import {ERROR_TEXT} from '../net/protocol.js';
+import {noSignals} from '../pad.js';
 import {settings} from '../settings.js';
 import {EDITOR_DATA, fenced} from './code-paste.js';
-import {CommandList} from './commands.js';
+import {COMMANDS, CommandList, statusCommand} from './commands.js';
 import {$, el, iconButton, relabel, set} from './dom.js';
 import {linkTitle, openFence, parseMarkdown, plainText} from './markdown.js';
 import {PlainBox} from './plain-box.js';
@@ -158,7 +163,8 @@ export class ChatView {
 		this.thumb = el('div', {className: 'chat-thumb', 'aria-hidden': 'true'});
 		this.frame.append(this.thumb);
 		// The slash commands that fit what is typed, over the box.
-		this.commands = new CommandList(this.plain, this.frame);
+		this.commands = new CommandList(this.plain, this.frame,
+			noSignals() ? COMMANDS.filter((each) => !each.status) : COMMANDS);
 		this.frameWidth = 0;
 		// When a key was last pressed in the box.
 		this.keyAt = -Infinity;
@@ -372,7 +378,9 @@ export class ChatView {
 		const starts = messages.map((message, index) => startsGroup(messages[index - 1], message));
 		const kept = this.items.length <= messages.length && this.items.every((item, index) =>
 			item.message === messages[index] && item.start === starts[index]);
+		let held = null;
 		if (!kept) {
+			if (!this.stuck) held = this.places();
 			this.items = [];
 			this.groups = [];
 			this.list.replaceChildren();
@@ -388,21 +396,50 @@ export class ChatView {
 		}
 		set($('chat-empty'), 'hidden', messages.length > 0);
 		if (this.stuck) this.toEnd();
-		else if (kept && added > 0) set(this.newer, 'hidden', false);
+		else if (held) this.holdPlace(held);
+		else if (kept && messages.slice(messages.length - added).some((each) => !each.note)) {
+			set(this.newer, 'hidden', false);
+		}
+	}
+
+	// Where the messages from the first one in sight on stand, below the list's top edge, before
+	// it is drawn again (the oldest message goes once the list is full).
+	places() {
+		if (!this.list.offsetParent) return null;
+		const top = this.list.getBoundingClientRect().top;
+		return this.items.filter(({node}) => node.getBoundingClientRect().bottom > top)
+			.map(({message, node}) => ({message, offset: node.getBoundingClientRect().top - top}));
+	}
+
+	// Scrolls so the first of them still here stands where it did.
+	holdPlace(places) {
+		for (const {message, offset} of places) {
+			const item = this.items.find((each) => each.message === message);
+			if (!item) continue;
+			this.list.scrollTop += item.node.getBoundingClientRect().top
+				- this.list.getBoundingClientRect().top - offset;
+			return;
+		}
 	}
 
 	add(message, start, now) {
-		this.items.push({message, start});
+		const item = {message, start, node: null};
+		this.items.push(item);
 		if (message.gap) {
-			this.list.append(el('div', {className: 'chat-gap'},
-				el('span', {text: 'Messages sent while you were away are not shown.'})));
+			item.node = el('div', {className: 'chat-gap'},
+				el('span', {text: 'Messages sent while you were away are not shown.'}));
+			this.list.append(item.node);
 			return;
 		}
-		const body = el('div', {className: 'chat-text'}, ...messageNodes(ttsCommand(message.text).body));
+		// A note is plain text, whatever it holds.
+		const body = message.note
+			? el('div', {className: 'chat-text chat-note', text: message.text})
+			: el('div', {className: 'chat-text'}, ...messageNodes(ttsCommand(message.text).body));
 		// The speaker button sits beside the message's text, not in it: the text holds only
 		// what the message's markdown makes.
 		const text = el('div', {className: 'chat-line'}, body);
-		if (canSpeak()) text.append(this.speak(message));
+		item.node = text;
+		if (canSpeak() && !message.note) text.append(this.speak(message));
 		if (start) {
 			const name = el('span', {className: 'chat-name'});
 			const time = el('time', {className: 'chat-time', text: timeWords(message.at, now)});
@@ -437,23 +474,41 @@ export class ChatView {
 	submit() {
 		const room = this.room;
 		if (!room) return;
-		const result = room.chat.send(this.plain.value);
-		if (result === '') {
-			this.plain.value = '';
-			this.fit();
-			this.measure();
-			this.clearError();
+		const command = noSignals() ? null : statusCommand(this.plain.value);
+		if (command) {
+			this.run(command);
+		} else if (room.chat.send(this.plain.value) === '') {
+			this.empty();
 			this.stuck = true;
 		}
 		this.plain.focus();
 		this.commands.update();
 	}
 
+	// A status command: a refused one stays in the box, with why. A list scrolled up stays
+	// where it is.
+	run({status, error}) {
+		if (error) {
+			set(this.error, 'textContent', error);
+			set(this.error, 'hidden', false);
+			return;
+		}
+		this.room.setStatus(status, 'command');
+		this.empty();
+	}
+
+	empty() {
+		this.plain.value = '';
+		this.fit();
+		this.measure();
+		this.clearError();
+	}
+
 	// One message arrived live. Another person's counts as unread while the newest message is
 	// not in view, and may show as a toast.
 	arrived(message) {
 		const chat = this.room && this.room.chat;
-		if (!chat) return;
+		if (!chat || message.note) return;
 		this.announce(message);
 		if (chat.mine(message)) {
 			this.stuck = true;

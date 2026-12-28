@@ -38,6 +38,9 @@ const DEFAULTS = {
 	codecHelp: true,
 	// Whether a message from someone else makes a sound (chimes.js); off until asked for.
 	chatSound: false,
+	// Whether a status picked from the list also posts a note in chat (status.js); a typed
+	// command always posts one.
+	statusNotes: true,
 	// Whether a message that starts with /tts is read aloud as it arrives (ui/speech.js), and
 	// how loud messages are read, 0 to 1.
 	ttsPlay: true,
@@ -86,6 +89,7 @@ export const settings = (() => {
 			: DEFAULTS.strongChoice,
 		codecHelp: flag(stored.codecHelp, DEFAULTS.codecHelp),
 		chatSound: flag(stored.chatSound, DEFAULTS.chatSound),
+		statusNotes: flag(stored.statusNotes, DEFAULTS.statusNotes),
 		ttsPlay: flag(stored.ttsPlay, DEFAULTS.ttsPlay),
 		ttsVolume: share(stored.ttsVolume, DEFAULTS.ttsVolume),
 		voiceId: text(stored.voiceId, DEFAULTS.voiceId),

@@ -17,6 +17,7 @@ import {outputId} from '../engine/audio.js';
 import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
 import {ERROR_TEXT, cleanName} from '../net/protocol.js';
+import {noSignals} from '../pad.js';
 import {settings, strongOn} from '../settings.js';
 import {$, el, icon} from './dom.js';
 import {SYSTEM_VOICE, Speaker, canSpeak, canUseSystem, voiceChoices} from './speech.js';
@@ -136,6 +137,15 @@ export class SettingsDialog {
 			get: () => settings.get('askName'),
 			set: (on) => settings.set('askName', on),
 		});
+		if (!noSignals()) {
+			addSwitch($('settings-section-you'), {
+				id: 'settings-status-notes',
+				label: 'Post a chat note when I pick a status',
+				note: 'Typed commands always post one',
+				get: () => settings.get('statusNotes'),
+				set: (on) => settings.set('statusNotes', on),
+			});
+		}
 		addSwitch($('settings-section-sound'), {
 			id: 'settings-sounds',
 			label: 'Join and stream sounds',

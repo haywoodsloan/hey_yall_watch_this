@@ -22,6 +22,9 @@ class Person {
 		this.avatar = el('div', {className: 'avatar'});
 		this.name = el('span', {className: 'person-name'});
 		this.status = statusBadge('person-status');
+		// Their raised hand, beside their status.
+		this.raised = el('span', {className: 'person-raised', text: '\u270b', hidden: true});
+		this.raised.setAttribute('role', 'img');
 		this.tags = el('div', {className: 'person-tags'});
 		// This person's own row has the picker: their status is theirs to say, by hand.
 		this.picker = null;
@@ -49,7 +52,7 @@ class Person {
 		this.end = el('div', {className: 'person-end'}, this.warnings, this.tags, this.hand,
 			this.kick);
 		this.head = el('div', {className: 'person-head'}, this.avatar, this.name, this.status.node,
-			this.end);
+			this.raised, this.end);
 		this.root = el('li', {className: 'person'}, this.head, this.note);
 		this.screen = null;
 		this.mic = null;
@@ -189,7 +192,16 @@ class Person {
 	placeStatus(line) {
 		if (line === (this.status.node.parentNode === this.root)) return;
 		if (line) this.root.insertBefore(this.status.node, this.head.nextSibling);
-		else this.head.insertBefore(this.status.node, this.end);
+		else this.head.insertBefore(this.status.node, this.raised);
+	}
+
+	showHand(up, name) {
+		set(this.raised, 'hidden', !up);
+		const label = name ? `${name}: hand raised` : 'Your hand is raised';
+		if (this.raised.title !== label) {
+			this.raised.title = label;
+			this.raised.setAttribute('aria-label', label);
+		}
 	}
 
 	update(member) {
@@ -202,6 +214,7 @@ class Person {
 		this.status.show(status, me ? '' : member.name);
 		this.placeStatus(statusOf(status).code === CUSTOM);
 		if (me) this.pick(status);
+		this.showHand(room.queue().some((each) => each.id === this.id), me ? '' : member.name);
 		const owner = this.id === room.owner;
 		const tagged = `${owner}|${screen}|${mic}`;
 		if (tagged !== this.tagged) {
