@@ -203,10 +203,13 @@ test('at 360 pixels wide nothing scrolls sideways, and the count and names stay'
 		probe.remove();
 		return ['tool-hand', 'room-hands'].map((id) => {
 			const style = getComputedStyle(document.getElementById(id));
-			return [id, style.backgroundColor === yellow, style.borderTopColor === yellow];
+			return [id, style.backgroundColor, style.borderTopColor === yellow,
+				style.boxShadow.includes(yellow)];
 		});
 	});
-	assert.deepEqual(fills, [['tool-hand', false, true], ['room-hands', false, true]]);
+	const dark = 'rgb(42, 34, 16)';
+	// The button, which may show the sign alone, has a ring too: a border of 1 px says little.
+	assert.deepEqual(fills, [['tool-hand', dark, true, true], ['room-hands', dark, true, false]]);
 	await Ana.click('#topic-edit');
 	await fits('editing');
 	await Ana.click('#topic-cancel');

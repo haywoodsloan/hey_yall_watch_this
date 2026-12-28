@@ -1251,7 +1251,11 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	.tool .quality-level { display: inline; }
 	.tool .tool-sign { display: inline; }
 	/* The sign, a yellow one, is all the button shows here: a dark fill keeps it in sight. */
-	.tool.raised, .tool.raised:hover { background: #2a2210; color: var(--text); }
+	.tool.raised, .tool.raised:hover {
+		background: #2a2210;
+		color: var(--text);
+		box-shadow: inset 0 0 0 2px var(--accent);
+	}
 	.topbar { flex-wrap: wrap; gap: 4px; padding: 6px 8px; }
 	.topbar .button { padding: 6px 7px; }
 	.room-id { margin-left: 0; }

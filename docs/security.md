@@ -73,8 +73,8 @@ server can't see it to check it.
   whose.
 - **Another member can set things wrongly.** Anyone in the room can write any topic and
   name anyone as its writer, or claim their hand has been up longer. A changed page can
-  also give its topic the highest revision there is, which stops others' edits for as long
-  as someone holds it.
+  also give its topic the highest revision and writer number there are, which stops others'
+  edits for as long as someone holds it.
 - **Members are trusted.** Anyone in the room holds its keys and can record what they see.
   The protection is against outsiders, not against the people you invited.
 
