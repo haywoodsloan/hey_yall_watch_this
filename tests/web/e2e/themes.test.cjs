@@ -282,6 +282,9 @@ const box = (page, selector) => page.locator(selector).evaluate((node) => {
 
 scene('in Solarized Light, what is over a picture stays dark, and signs are backed', async () => {
 	const {Ana, Ben} = await sharing();
+	// The sharer's own preview never waits, so it draws no pill.
+	await Ana.waitForSelector('.tile.mine');
+	assert.equal((await style(Ana, '.tile.mine .tile-wait', ['display'])).display, 'none');
 	await choose(Ben, 'solarized-light');
 	const white = 'rgb(255, 255, 255)', shade = 'rgba(0, 0, 0, 0.62)';
 	// The waiting words show only while a picture is away, so they are shown here by hand, and
@@ -429,12 +432,19 @@ const system = (page, name) => page.evaluate((color) => {
 
 scene('with forced colors, switches, sliders, and pressed and chosen states show', async () => {
 	const {page} = await inRoom();
+	const size = async () => (await box(page, '#tool-audio')).slice(2);
+	const unforced = await size();
 	await page.emulateMedia({forcedColors: 'active'});
+	assert.deepEqual(await size(), unforced, 'a pressed button keeps its size');
+	const ringed = async (selector) => Object.values(await style(page, selector,
+		['outline-style', 'outline-width', 'outline-offset', 'outline-color', 'border-top-color']));
+	const highlight = await system(page, 'Highlight');
+	// The buttons ease their colors.
+	await sleep(300);
+	assert.deepEqual(await ringed('#tool-audio'), ['solid', '2px', '-2px', highlight, highlight]);
+	assert.equal((await ringed('#tool-full'))[0], 'none');
 	const edge = async (selector) => Object.values(await style(page, selector,
 		['border-top-width', 'border-top-color']));
-	const pressed = await edge('#tool-audio'), loose = await edge('#tool-full');
-	assert.equal(pressed[0], '2px');
-	assert.notDeepEqual(pressed, loose);
 	await page.click('#room-settings');
 	// The system's colors may be a light set or a dark one.
 	for (const colorScheme of ['light', 'dark']) {

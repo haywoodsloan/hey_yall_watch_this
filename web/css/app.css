@@ -578,6 +578,8 @@ input[type="text"]:focus, select:focus {
 	white-space: nowrap;
 	pointer-events: none;
 }
+/* Your own preview never waits, and words that are gone draw no pill. */
+.tile-wait:empty { display: none; }
 .tile-bar {
 	position: absolute;
 	left: 0;
@@ -631,11 +633,10 @@ input[type="text"]:focus, select:focus {
 	border: 0;
 }
 
-/* A stream that reaches this person through the server's relay: one red badge, because
-   direct is better. Its note says what that means (ui/relay.js). The sharer's accent-colored
-   "H.264" badge, while their AV1 screen goes out as H.264, takes the same shape
-   (ui/plain-badge.js), and so does a viewer's, while they get someone's screen in less than it
-   could be
+/* A stream that reaches this person through the server's relay: one red badge, because direct
+   is better. Its note says what that means (ui/relay.js). The sharer's accent-colored "H.264"
+   badge, while their AV1 screen goes out as H.264, takes the same shape (ui/plain-badge.js),
+   and so does a viewer's, while they get someone's screen in less than it could be
    (ui/lowered-badge.js). Each shows labelled on a tile, and compact (`.compact`: a round chip
    with only its icon, its word kept for a screen reader) in a row of the people panel. */
 .relay-badge, .plain-badge, .lowered-badge {
@@ -1697,13 +1698,15 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	input[type="range"]::-moz-range-thumb { border: 1px solid Canvas; background: CanvasText; forced-color-adjust: none; }
 	.chat-thumb { background: CanvasText; forced-color-adjust: none; }
 	.icon-button, .relay-badge, .plain-badge, .lowered-badge, .unread { border: 1px solid CanvasText; }
-	.tool[aria-pressed="true"], .tool.sharing, .tool.muted,
 	.chat-command[aria-selected="true"], .theme-choice:has(:checked) { border: 2px solid Highlight; }
 	.theme-choice:has(:checked) { padding: 7px 9px; }
-	/* The raised hand's edge is drawn inside, so the button keeps its size and the sign in it
-	   covers none of it. Focus takes the outline back. */
-	.tool.raised { border-color: Highlight; }
-	.tool.raised:not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
+	/* A button's edge is drawn inside, so it keeps its size, and the raised hand's sign covers
+	   none of it. Focus takes the outline back. */
+	.tool[aria-pressed="true"], .tool.sharing, .tool.muted, .tool.raised { border-color: Highlight; }
+	.tool:is([aria-pressed="true"], .sharing, .muted, .raised):not(:focus-visible) {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+	}
 	/* An icon with a color of its own would keep the theme's. */
 	.place-icon.gpu, .place-icon.cpu, .quality-arrow, .quality-item > .icon { color: CanvasText; }
 	select { appearance: auto; background-image: none; }
