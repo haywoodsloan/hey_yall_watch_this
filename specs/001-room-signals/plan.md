@@ -47,6 +47,9 @@ Branch `room-signals`. Builds [spec.md](spec.md). The page only: nothing under `
   message's echo is opened, so a refused note would swallow a typed message.
 - A received note calls no `onHeard`, adds no unread, toast, or **New messages**, and is
   never read aloud. It's one text node in italics.
+- `arrived()` and `submit()` in `chat-view.js` set `stuck = true` today, and `draw()` shows
+  **New messages** for anything added. A command and a note leave `stuck` alone, and `draw()`
+  ignores added notes for the button.
 - At the 200 message cap the list is redrawn. When it's scrolled up, keep the first visible
   message where it was, so a note never moves it.
 
@@ -87,11 +90,12 @@ under 1024. A topic box has no room for a new field.
 - Answering `want`: within `ANSWER_MS`, set `owed` and send it from `tick`. Topic answers
   keep their own stamp, so a card answer doesn't delay a first topic box.
 - Stale: `welcomed(members, resumed)` marks present members stale on a resume. A box that
-  doesn't open marks its sender, without restarting tries if it's already marked. A card
+  doesn't open marks its sender. A first mark sets `since = now` and `tries = 0` together, as
+  `away()` does, so nothing is asked before `ASK_MS`. One already marked keeps both. A card
   with `pub` clears it (note that it was stale first: the topic ask needs that). `tick` asks
   stale members as it asks missing ones.
-- `kexChanged()` sends `want` to each stale member and resets its tries. `room.js` calls it
-  from `keys.onChange` only when the `kex` bytes differ.
+- `kexChanged()` sends `want` to each stale member and sets its `since = now` and `tries = 0`.
+  `room.js` calls it from `keys.onChange` only when the `kex` bytes differ.
 
 ### Hand
 
@@ -102,7 +106,8 @@ under 1024. A topic box has no room for a new field.
 - Queue: by `at`, then member id. Key entries by member id and `n`. A quick lower and raise
   can reach others as one card with a new `n`, and that entry goes to the back.
 - `lower`: obey only from `env.owner`. If it names the raised `n`, lower, tell everyone, and
-  toast "<name> lowered your hand." Otherwise send the owner this page's card again.
+  toast "<name> lowered your hand." Otherwise send the owner this page's card again, through
+  the same `owed` and `ANSWER_MS` path as an answer to `want`.
 - Owner toast: a new `n` from a member whose card this page already held, with `at` after
   this page joined or became owner, and none for that person in the last 10 seconds.
 
@@ -113,7 +118,9 @@ under 1024. A topic box has no room for a new field.
 - Removed is `text: ''`, and it still has a mark.
 - Ask: on a newer mark, wait 1 s (not at all if its card is from a stale member), then send `want` and `wantTopic` to the lowest present id
   with the newest mark. Every `ASK_MS` try the next, wrapping, up to `ASK_TRIES`. A newer
-  mark starts over. After a resume this shows the topic at about `ASK_MS` (3 s), inside
+  mark starts over. Asks that ran out also start over on any welcome, when a holder comes back
+  from away, and when a stale member's card arrives with a mark still newer than the topic
+  held. Test: use up the tries, resume, and the topic arrives with an unchanged mark. After a resume this shows the topic at about `ASK_MS` (3 s), inside
   criterion 41's 5 seconds.
 - Writer name: the roster's while `by` is here, else the last one held. "you" only when
   `by` is this member id.
