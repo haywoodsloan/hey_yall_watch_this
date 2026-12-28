@@ -670,9 +670,32 @@ input[type="text"]:focus, select:focus {
 }
 /* A tile's corner badges, side by side: the viewer's lowered one left of Relayed. */
 .tile-badges { position: absolute; right: 8px; top: 8px; display: flex; gap: 6px; }
+/* The picture's focus stop, which zooms and pans (ui/zoom.js). Its ring is drawn inside the
+   frame, which would clip one outside it. */
+.tile-view { position: absolute; inset: 0; touch-action: none; outline: none; }
+.tile-frame.zoomed > .tile-view { cursor: grab; }
+.tile.dragging .tile-view { cursor: grabbing; }
+.tile-view:focus-visible::after {
+	content: '';
+	position: absolute;
+	inset: calc(var(--ring) * 2);
+	pointer-events: none;
+}
+.tile-zoom {
+	padding: 3px 9px;
+	border-radius: 999px;
+	background: var(--backing);
+	font-size: 12px;
+	line-height: 1.45;
+	font-variant-numeric: tabular-nums;
+}
+.tile-reset, .tile-corner-reset { padding: 5px 10px; font-size: 13px; flex: none; }
+.tile-corner-reset { position: absolute; right: 8px; bottom: calc(8px + var(--corner-lift, 0px)); }
+.room:not(.immersive) .tile-corner-reset { display: none; }
 /* A control right over a picture, or on the stage's own background: white and black, so its
    focus shows on anything. */
-.tile-badges > :focus-visible, #stage-hidden:focus-visible, #stage-sound:focus-visible {
+.tile-badges > :focus-visible, #stage-hidden:focus-visible, #stage-sound:focus-visible,
+.tile-view:focus-visible::after, .tile-reset:focus-visible, .tile-corner-reset:focus-visible {
 	outline: var(--ring) solid #fff;
 	outline-offset: 0;
 	box-shadow: 0 0 0 calc(var(--ring) * 2) #000;
@@ -682,6 +705,9 @@ input[type="text"]:focus, select:focus {
 .tile-frame.plain .tile-name,
 .tile-frame.lowered .tile-name { max-width: calc(100% - 124px); }
 .tile-frame.relayed.lowered .tile-name { max-width: calc(100% - 222px); }
+.tile-frame.zoomed .tile-name { max-width: calc(100% - 76px); }
+.tile-frame.zoomed:is(.relayed, .plain, .lowered) .tile-name { max-width: calc(100% - 180px); }
+.tile-frame.zoomed.relayed.lowered .tile-name { max-width: calc(100% - 278px); }
 
 /* The note a badge opens (ui/tip.js): a floating panel, placed by the script. */
 .tip {
@@ -1443,11 +1469,11 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .room.immersive .tile-frame { background: #000; }
 /* The people panel has each screen's controls, so the pictures carry none of their own. */
 .room.immersive .tile-bar { display: none; }
-.room.immersive .tile-frame > :not(canvas, video), .room.immersive #stage-hidden {
+.room.immersive .tile-frame > :not(canvas, video, .tile-view), .room.immersive #stage-hidden {
 	transition: opacity .25s;
 }
 .room.immersive.idle { cursor: none; }
-.room.immersive.idle .tile-frame > :not(canvas, video, .tile-wait),
+.room.immersive.idle .tile-frame > :not(canvas, video, .tile-view, .tile-wait),
 .room.immersive.idle #stage-hidden {
 	opacity: 0;
 }

@@ -16,7 +16,7 @@ import {ChatView, previewText, unreadWords} from './chat-view.js';
 import {$, el, icon, set, swap} from './dom.js';
 import {bestGrid} from './grid.js';
 import {HandQueue} from './hand-queue.js';
-import {Immersive} from './immersive.js';
+import {Immersive, TOOLS_EDGE} from './immersive.js';
 import {micMeter} from './mic-meter.js';
 import {Menu} from './menu.js';
 import {People} from './people.js';
@@ -25,6 +25,7 @@ import {ScreenTile, SelfTile} from './tiles.js';
 import {tip} from './tip.js';
 import {TopicBar} from './topic-bar.js';
 import {JOIN_SHOWN_MS, toast} from './toast.js';
+import {fresh} from './zoom.js';
 
 // The space between tiles (app.css's --gap), and in full screen, where they nearly touch.
 const GAP = 8, IMMERSIVE_GAP = 4;
@@ -100,6 +101,8 @@ export class RoomView {
 		this.grid = $('grid');
 		this.park = $('park');
 		this.tiles = new Map();
+		// What a screen keeps while it is on the stage, by stream key: its zoom.
+		this.screens = new Map();
 		this.order = '';
 		this.laidOut = '';
 		this.busy = new Set();
@@ -295,6 +298,7 @@ export class RoomView {
 
 	close() {
 		this.chat.close();
+		this.screens.clear();
 		this.hands.close();
 		this.topic.close();
 		this.room = null;
@@ -571,6 +575,9 @@ export class RoomView {
 	}
 
 	renderStage(room) {
+		// Between a new member's forgetting every watch and the new list of streams (room.js),
+		// there is nothing to go by.
+		if (room.rebuilding) return;
 		const wanted = new Map();
 		let hidden = 0;
 		for (const watcher of room.streams.remote('screen')) {
@@ -580,17 +587,23 @@ export class RoomView {
 		const capture = room.captures.get('screen');
 		const mine = capture && settings.get('selfView') ? capture : null;
 		for (const [key, tile] of [...this.tiles]) {
-			const keep = key === 'me' ? tile.capture === mine : wanted.has(key);
+			const keep = key === 'me' ? tile.capture === mine : wanted.get(key) === tile.watcher;
 			if (keep) continue;
 			if (key === 'me' && !tile.capture.stopped) this.park.append(tile.capture.el);
 			tile.remove();
 			this.tiles.delete(key);
 		}
+		// A zoom is forgotten once the screen is hidden or no longer shared.
+		for (const key of this.screens.keys()) if (!wanted.has(key)) this.screens.delete(key);
 		for (const [key, watcher] of wanted) {
 			const name = room.nameOf(watcher.sharer);
 			const tile = this.tiles.get(key);
 			if (tile) tile.update(name);
-			else this.tiles.set(key, new ScreenTile(watcher, name, () => this.render()));
+			else {
+				if (!this.screens.has(key)) this.screens.set(key, {zoom: fresh()});
+				this.tiles.set(key, new ScreenTile(watcher, name, () => this.render(),
+					this.screens.get(key)));
+			}
 			this.tiles.get(key).showStatus(room.statusOf(watcher.sharer), name);
 		}
 		if (mine && !this.tiles.has('me')) {
@@ -616,7 +629,14 @@ export class RoomView {
 		const order = keys.join(',');
 		if (order !== this.order) {
 			this.order = order;
-			for (const key of keys) this.grid.append(this.tiles.get(key).root);
+			// Only a node out of place moves: moving one blurs the focus inside it, and ends a
+			// drag on it or its full screen.
+			let at = this.grid.firstChild;
+			for (const key of keys) {
+				const node = this.tiles.get(key).root;
+				if (node === at) at = at.nextSibling;
+				else this.grid.insertBefore(node, at);
+			}
 		}
 		set($('stage-empty'), 'hidden', keys.length > 0);
 		if (!keys.length) {
@@ -648,6 +668,24 @@ export class RoomView {
 		for (const tile of tiles) {
 			tile.place(cellWidth, cellHeight);
 			tile.sized(cellWidth, cellHeight);
+		}
+		this.clear();
+	}
+
+	// How far from the bottom of the window the floating toolbar reaches in full screen, out or
+	// not (ui/immersive.js).
+	toolsPlace() {
+		return Math.max(TOOLS_EDGE, $('toolbar').offsetHeight + 16);
+	}
+
+	// Moves what a tile draws clear of what may lie over it: in full screen, Reset zoom stays
+	// above the toolbar's place.
+	clear() {
+		const top = window.innerHeight - this.toolsPlace();
+		for (const tile of this.tiles.values()) {
+			if (!tile.corner) continue;
+			const under = this.immersive.on ? tile.frame.getBoundingClientRect().bottom - top : 0;
+			tile.frame.style.setProperty('--corner-lift', `${Math.max(0, under)}px`);
 		}
 	}
 

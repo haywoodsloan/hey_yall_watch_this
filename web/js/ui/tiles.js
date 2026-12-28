@@ -9,11 +9,17 @@ import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
 import {statusBadge} from './status-badge.js';
 import {volumeControl} from './volume.js';
+import {fresh, transform, zoomInput} from './zoom.js';
+
+// How long the zoom rests before a screen reader is told its level.
+const SAY_MS = 500;
 
 // One tile fills the screen, or with anything already full screen (this tile, or the whole
-// stage: ui/immersive.js) leaves it.
+// stage: ui/immersive.js) leaves it. A tile may be in a window of its own (ui/popouts.js), so
+// the document is the tile's.
 const toggleFullscreen = (node) => {
-	if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+	const doc = node.ownerDocument;
+	if (doc.fullscreenElement) doc.exitFullscreen().catch(() => {});
 	else if (node.requestFullscreen) node.requestFullscreen().catch(() => {});
 };
 
@@ -47,8 +53,9 @@ class Tile {
 
 	// The size the picture is drawn at, in CSS pixels, inside a `width` by `height` cell.
 	drawn(width, height) {
-		if (document.fullscreenElement === this.root) {
-			return contain(this.aspect, window.innerWidth, window.innerHeight);
+		const doc = this.root.ownerDocument;
+		if (doc.fullscreenElement === this.root) {
+			return contain(this.aspect, doc.defaultView.innerWidth, doc.defaultView.innerHeight);
 		}
 		return contain(this.aspect, width, height);
 	}
@@ -62,23 +69,43 @@ class Tile {
 	}
 
 	remove() {
-		if (document.fullscreenElement === this.root) document.exitFullscreen().catch(() => {});
+		const doc = this.root.ownerDocument;
+		if (doc.fullscreenElement === this.root) doc.exitFullscreen().catch(() => {});
 		this.root.remove();
 	}
 }
 
 // A screen another member shares.
 export class ScreenTile extends Tile {
-	constructor(watcher, name, changed) {
+	// `screen` is what outlasts the tile: {zoom} (ui/zoom.js).
+	constructor(watcher, name, changed, screen = {zoom: fresh()}) {
 		super('tile');
 		this.watcher = watcher;
+		this.screen = screen;
+		this.changed = changed;
 		this.seen = false;
+		// The cell the tile was last sized for, and the timer of the words said of the zoom.
+		this.cell = {width: 0, height: 0};
+		this.saying = 0;
+		this.said = screen.zoom.level;
 		this.volume = volumeControl(watcher, `${name}'s screen`, changed);
 		this.hide = iconButton('eye-off', `Hide ${name}'s screen`, () => {
 			watcher.videoOff = true;
 			changed();
 		});
-		this.frame.prepend(watcher.canvas);
+		// The picture's focus stop, which takes the wheel, the pointer, and the keys of its zoom.
+		this.view = el('div', {className: 'tile-view', tabIndex: 0}, watcher.canvas);
+		this.view.setAttribute('role', 'application');
+		this.frame.prepend(this.view);
+		zoomInput(this.view, {
+			state: () => this.screen.zoom,
+			set: (zoom) => this.setZoom(zoom),
+			frame: () => this.frameSize(),
+			aspect: () => this.aspect,
+			ready: () => this.seen,
+			used: () => this.used(),
+			dragging: (on) => this.root.classList.toggle('dragging', on),
+		});
 		// The corner badge, while this page gets the screen in less than it could; its note can
 		// try the screen at its best again at once.
 		this.lowered = loweredBadge('tile-lowered', () => {
@@ -86,8 +113,85 @@ export class ScreenTile extends Tile {
 			changed();
 		});
 		this.badges.prepend(this.lowered.node);
-		this.bar.append(this.volume.node, el('span', {className: 'spacer'}), this.hide, this.expand);
+		this.level = el('span', {className: 'tile-badge tile-zoom', hidden: true});
+		this.badges.append(this.level);
+		const reset = (className) => el('button', {type: 'button', className: `button ${className}`,
+			text: 'Reset zoom', hidden: true, on: {
+				click: (event) => {
+					event.stopPropagation();
+					this.setZoom(fresh());
+				},
+				dblclick: (event) => event.stopPropagation(),
+			}});
+		this.reset = reset('tile-reset');
+		// Where tile bars are hidden, in full screen, Reset zoom shows alone.
+		this.corner = reset('tile-corner-reset');
+		this.live = el('div', {className: 'visually-hidden tile-live'});
+		this.live.setAttribute('aria-live', 'polite');
+		for (const node of [this.level, this.corner]) node.dataset.theme = 'dark';
+		this.frame.append(this.corner, this.live);
+		this.bar.append(this.volume.node, this.reset, el('span', {className: 'spacer'}), this.hide,
+			this.expand);
+		// A frame that changes size (full screen, a new layout) draws the zoom for it again.
+		this.sizes = new ResizeObserver(() => this.drawZoom());
+		this.sizes.observe(this.view);
 		this.update(name);
+		this.drawZoom();
+	}
+
+	// A zoom or pan key was used.
+	used() {}
+
+	frameSize() {
+		return {width: this.view.clientWidth, height: this.view.clientHeight};
+	}
+
+	setZoom(zoom) {
+		const was = this.screen.zoom;
+		if (zoom.level === was.level && zoom.u === was.u && zoom.v === was.v) return;
+		this.screen.zoom = zoom;
+		this.drawZoom();
+		// A small tile zoomed past the small picture asks for the large one, and back.
+		if (zoom.level !== was.level) this.sized(this.cell.width, this.cell.height);
+		this.say();
+		this.changed();
+	}
+
+	// Draws the kept zoom on the picture, and shows its level and Reset zoom while zoomed.
+	drawZoom() {
+		const {zoom} = this.screen, canvas = this.watcher.canvas, frame = this.frameSize();
+		const zoomed = zoom.level > 1;
+		if (frame.width && frame.height) {
+			set(canvas.style, 'transform', transform(zoom, frame, this.aspect));
+			set(canvas.style, 'transformOrigin', zoomed ? '0 0' : '');
+		}
+		set(this.level, 'textContent', `${Math.round(zoom.level * 100)}%`);
+		const held = this.root.ownerDocument.activeElement;
+		for (const node of [this.level, this.reset, this.corner]) set(node, 'hidden', !zoomed);
+		if (!zoomed && (held === this.reset || held === this.corner)) this.view.focus();
+		this.frame.classList.toggle('zoomed', zoomed);
+	}
+
+	// Tells a screen reader the level once it stops changing, by the timer of the window that
+	// shows the tile.
+	say() {
+		const {level} = this.screen.zoom, win = this.root.ownerDocument.defaultView;
+		win.clearTimeout(this.saying);
+		this.saying = win.setTimeout(() => {
+			if (level === this.said) return;
+			this.said = level;
+			this.live.textContent = `${Math.round(level * 100)}%`;
+		}, SAY_MS);
+	}
+
+	place(width, height) {
+		super.place(width, height);
+		this.drawZoom();
+	}
+
+	remove() {
+		this.sizes.disconnect();
+		super.remove();
 	}
 
 	get aspect() {
@@ -98,7 +202,10 @@ export class ScreenTile extends Tile {
 	// Whether the tile is large enough to ask the sharer for the full-quality picture: one drawn
 	// larger than the largest tile left to the small picture.
 	sized(width, height) {
-		const drawn = this.drawn(width, height), ratio = window.devicePixelRatio || 1;
+		this.cell = {width, height};
+		const drawn = this.drawn(width, height);
+		const ratio = (this.root.ownerDocument.defaultView.devicePixelRatio || 1)
+			* this.screen.zoom.level;
 		this.watcher.full = drawn.width * ratio > SMALL_TILE_WIDTH + 1
 			|| drawn.height * ratio > SMALL_TILE_HEIGHT + 1;
 	}
@@ -106,6 +213,10 @@ export class ScreenTile extends Tile {
 	update(name) {
 		const watcher = this.watcher;
 		set(this.label, 'textContent', name);
+		const words = `${name}'s screen, zoom with plus and minus`;
+		if (this.view.getAttribute('aria-label') !== words) {
+			this.view.setAttribute('aria-label', words);
+		}
 		// The badge in the tile's corner, while the screen reaches this person through the relay.
 		const relayed = watcher.relayed;
 		this.relay.show(name, relayed ? ['screen'] : []);

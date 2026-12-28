@@ -17,7 +17,8 @@ const NAMES = ['tools', 'people'];
 // people panel's own width, from its right side, calls that panel in (the pointer need not
 // reach the screen's edge, and the left quarter of where the panel lies does not answer);
 // and how far outside a panel that is out the pointer may stray before the panel goes.
-const TOOLS_EDGE = 96, PEOPLE_SHARE = 0.75, MARGIN = 24;
+export const TOOLS_EDGE = 96;
+const PEOPLE_SHARE = 0.75, MARGIN = 24;
 // The pointer stays near an edge this long before its panel comes, so passing by calls
 // nothing; a panel stays this long after the pointer leaves it; and a pointer still this
 // long is at rest.
@@ -26,7 +27,7 @@ const DWELL_MS = 100, LINGER_MS = 350, IDLE_MS = 2500;
 // stage, or a note with a button in it (ui/tip.js). The pointer on one of these (or a note
 // pinned open) is not at rest, and is not asking for an edge's panel, which would slide in over
 // the very thing reached for.
-const OVERLAY = '.chip, .tile-frame > :not(canvas, video), .tip.acts';
+const OVERLAY = '.chip, .tile-frame > :not(canvas, video, .tile-view), .tip.acts';
 // What is typed in: focus here holds its panel out, even focus a click left. The chat's box is
 // an editable element (plain-box.js).
 const TYPED = 'textarea, input[type="text"], [role="textbox"][contenteditable]';
