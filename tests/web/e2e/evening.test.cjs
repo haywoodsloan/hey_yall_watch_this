@@ -181,6 +181,23 @@ const evening = async (number) => {
 				}
 			}]},
 	};
+	// What a person does with a screen they watch: zoom in, pop it out, or bring one back. These
+	// have dice of their own, so that an evening's other moments stay as they were.
+	const look = dice(number + 1);
+	const press = (one, which) => byHand(one, async () => {
+		const button = one.page.locator(which).first();
+		// The share may stop, or a reload come, just as the person reaches for it.
+		if (await button.count()) await button.click({force: true, timeout: 2000}).catch(() => {});
+	});
+	const looks = {
+		zoom: (one) => [`${one.name} zooms in`, () => byHand(one, async () => {
+			const picture = one.page.locator('#grid .tile-view').first();
+			if (await picture.count()) await picture.press('Equal', {timeout: 2000}).catch(() => {});
+		})],
+		pop: (one) => [`${one.name} pops a screen out`,
+			() => press(one, '#grid .tile [aria-label^="Pop out"]')],
+		back: (one) => [`${one.name} brings a screen back`, () => press(one, '#stage-back .chip')],
+	};
 	const whole = async () => {
 		const wanted = everyone.map(({name, screen, mic}) => ({name, screen, mic}));
 		const until = Date.now() + WAIT_MS;
@@ -211,6 +228,12 @@ const evening = async (number) => {
 				busy.add(one);
 				const [words, act] = pick(bag).choose(one);
 				things.push({words, act, wait: Math.round(next() * 300)});
+			}
+			if (everyone.length && look() < 0.6) {
+				const one = everyone[Math.floor(look() * everyone.length)];
+				const kinds = Object.values(looks);
+				const [words, act] = kinds[Math.floor(look() * kinds.length)](one);
+				things.push({words, act, wait: Math.round(look() * 300)});
 			}
 			// What is said while a page is loading, nobody promised it.
 			for (const one of everyone.filter(({away}) => away)) Object.assign(one, {lines: [], away: false});

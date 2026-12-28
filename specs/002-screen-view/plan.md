@@ -213,3 +213,14 @@ P3 need a Mac and a phone.
 | `docs/testing.md` | The new browser files, if it lists them, and how pop-ups are recorded. |
 | `CLAUDE.md` | `AWAY_MS`: away is decided for each screen by the window that shows it. "Staying awake": a visible pop-out holds a screen wake lock. The `.tile-view` overlay trap. |
 | `web/js/awake.js` | The comments that say nothing keeps the screen on for a hidden page. |
+
+## Differences found in the build
+
+- A window whose `popout.html` fails to load stays open with the browser's error page.
+  `Cross-Origin-Opener-Policy: same-origin` cuts the opener off from it, so the page can't
+  close it. The tile stays on the stage.
+- Hidden badges and sliders have `pointer-events: none` only where there is a touch screen
+  (`any-pointer: coarse`, or no hover). A mouse moves before it presses.
+- The new moments in `evening.test.cjs` have dice of their own, so the fixed evenings play
+  their other moments as before.
+
