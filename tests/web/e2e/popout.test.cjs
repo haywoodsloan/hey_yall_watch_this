@@ -640,3 +640,97 @@ scene('four screens at 360 wide: no tile\'s bar covers its name or zoom, above a
 		}
 		await win.close();
 	});
+
+scene('a window gone to another site leaves zoom, notes, and the share\'s end working', async () => {
+	// Without WebRTC a watch goes through the relay, which puts a badge with a note on the tile.
+	const noRtc = () => { delete window.RTCPeerConnection; };
+	const {ana, ben} = await pair({init: `(${noRtc})();`, rough: ['errors', 'files']});
+	const win = await popOut(ben);
+	await win.locator('.tile-view').focus();
+	await win.keyboard.press('Equal');
+	await win.locator('.relay-badge').hover({force: true});
+	await win.waitForSelector('#tip:not([hidden])');
+	// The same server by another name is another origin.
+	const other = server.url.includes('127.0.0.1') ? server.url.replace('127.0.0.1', 'localhost')
+		: server.url.replace('localhost', '127.0.0.1');
+	await win.goto(`${other}popout.html`).catch(() => {});
+	await backOnStage(ben);
+	await ben.locator('#grid .relay-badge').hover({force: true});
+	await ben.waitForSelector('#tip:not([hidden])');
+	await ben.mouse.move(0, 0);
+	await ben.focus('.tile-view');
+	await ben.keyboard.press('Equal');
+	await ben.waitForFunction(() => document.querySelector('.tile [aria-live]').textContent === '156%');
+	await ana.click('#tool-screen');
+	await ben.waitForSelector('.tile', {state: 'detached'});
+	await ben.waitForSelector('#stage-empty:not([hidden])');
+	await win.close();
+});
+
+// A shared picture of another shape than the usual 16x9.
+const shaped = (width, height) => {
+	navigator.mediaDevices.getDisplayMedia = async () => {
+		const canvas = document.createElement('canvas');
+		canvas.width = width;
+		canvas.height = height;
+		const pen = canvas.getContext('2d');
+		let step = 0;
+		setInterval(() => {
+			pen.fillStyle = `hsl(${step++ % 360} 70% 40%)`;
+			pen.fillRect(0, 0, width, height);
+		}, 33);
+		return canvas.captureStream(30);
+	};
+};
+
+scene('a short, narrow tile keeps every control inside it, zoomed or not', async () => {
+	// Portrait, square, and 4 by 3: from about 85 to 270 pixels wide at these heights.
+	for (const [width, height] of [[720, 1280], [900, 900], [1024, 768]]) {
+		const ana = await visit({init: `(${shaped})(${width}, ${height});`});
+		const code = await create(ana.page, 'Ana');
+		const {page: ben} = await visit({hash: code});
+		await join(ben, 'Ben');
+		await ana.page.click('#tool-screen');
+		await watches(ben, 'Ana');
+		await ben.waitForSelector('.tile canvas:not([hidden])');
+		let seen = 0;
+		for (let tall = 330; tall >= 270; tall -= 10) {
+			await ben.setViewportSize({width: 1280, height: tall});
+			await sleep(150);
+			const frame = await ben.locator('.tile-frame').boundingBox();
+			// Under 80 wide a zoomed tile has no room for its bar and its zoom level both.
+			if (frame.height > 200 || frame.width < 80) continue;
+			for (const zoomed of [false, true]) {
+				await ben.focus('.tile-view');
+				await ben.keyboard.press(zoomed ? 'Equal' : 'Digit0');
+				await sleep(150);
+				const said = (await crowded(ben)).filter((words) => !words.startsWith('tile-name'));
+				assert.deepEqual(said, [], `${Math.round(frame.width)}x${Math.round(frame.height)} `
+					+ `zoomed ${zoomed}`);
+				seen++;
+			}
+		}
+		assert.ok(seen > 0, `a short tile was seen for ${width}x${height}`);
+	}
+});
+
+scene('leaving a tile\'s full screen into a short tile keeps focus on the tile', async () => {
+	const {ben} = await pair({viewport: {width: 1280, height: 300}});
+	assert.ok((await ben.locator('.tile-frame').boundingBox()).height <= 200);
+	await ben.locator('.tile [aria-label="Only this screen, full screen"]').click({force: true});
+	await ben.waitForFunction(() => !!document.fullscreenElement);
+	await ben.locator('.tile input[type="range"]').focus();
+	await ben.evaluate(() => document.exitFullscreen());
+	await ben.waitForFunction(() => !document.fullscreenElement);
+	await sleep(700);
+	assert.equal(await ben.evaluate(() => document.activeElement.className), 'tile-view');
+});
+
+scene('showing hidden screens by key, with no hover, leaves focus on the picture', async () => {
+	const {ben} = await pair({touch: true});
+	await ben.locator('.person [aria-label="Hide Ana\'s screen"]').click({force: true});
+	await ben.focus('#stage-hidden');
+	await ben.keyboard.press('Enter');
+	await ben.waitForSelector('#grid .tile');
+	assert.equal(await ben.evaluate(() => document.activeElement.className), 'tile-view');
+});

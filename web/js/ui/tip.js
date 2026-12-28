@@ -12,7 +12,7 @@
 // it lives inside whatever is full screen, or nothing outside that element would be drawn.
 // With the whole page full screen (ui/immersive.js) that is the page's body as usual.
 
-import {el} from './dom.js';
+import {clearTimer, el} from './dom.js';
 
 const GAP = 8, EDGE = 8, CHECK_MS = 250;
 // How long a note that can be used stays once the pointer leaves the element or the note, so
@@ -21,7 +21,7 @@ const LEAVE_MS = 250;
 const note = el('div', {className: 'tip', id: 'tip', role: 'tooltip', hidden: true});
 let anchor = null, pinned = false, timer = 0, acts = false, leaving = 0;
 // The window whose timers run the note: a screen may be in one of its own (ui/popouts.js).
-let clock = window;
+let clock = window, clockDoc = document;
 // Set while the note hands the keyboard's focus back to its element, which then does not open
 // it again.
 let quiet = false;
@@ -42,7 +42,7 @@ const place = () => {
 };
 
 const stay = () => {
-	clock.clearTimeout(leaving);
+	clearTimer(clock, leaving);
 	leaving = 0;
 };
 const leaveSoon = () => {
@@ -71,7 +71,7 @@ export const closeTip = (from) => {
 	pinned = false;
 	acts = false;
 	stay();
-	clock.clearInterval(timer);
+	clearTimer(clock, timer);
 	note.hidden = true;
 	note.classList.remove('acts');
 	note.setAttribute('role', 'tooltip');
@@ -84,6 +84,7 @@ const open = (node, content) => {
 	anchor = node;
 	const doc = node.ownerDocument;
 	clock = doc.defaultView;
+	clockDoc = doc;
 	note.replaceChildren(...content());
 	acts = !!note.querySelector('button');
 	note.classList.toggle('acts', acts);
@@ -97,7 +98,7 @@ const open = (node, content) => {
 	node.setAttribute('aria-expanded', 'true');
 	place();
 	// The anchor can move, or go, while the note is open.
-	clock.clearInterval(timer);
+	clearTimer(clock, timer);
 	timer = clock.setInterval(() => {
 		if (!anchor.isConnected || anchor.getClientRects().length === 0) closeTip();
 		else place();
@@ -123,6 +124,11 @@ listenTips(document);
 // A window is going: a note open in it closes, and the note's element comes back.
 export const closeTipsIn = (doc) => {
 	if (anchor && anchor.ownerDocument === doc) closeTip();
+	if (clockDoc === doc) {
+		stay();
+		clock = window;
+		clockDoc = document;
+	}
 	if (note.ownerDocument === doc) {
 		note.remove();
 		document.adoptNode(note);

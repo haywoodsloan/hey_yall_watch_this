@@ -2,7 +2,7 @@
 // own screen while they choose to see it.
 
 import {SMALL_TILE_HEIGHT, SMALL_TILE_WIDTH} from '../engine/ladder.js';
-import {el, icon, iconButton, relabel, set} from './dom.js';
+import {clearTimer, el, icon, iconButton, relabel, set} from './dom.js';
 import {DEFAULT_ASPECT, contain} from './grid.js';
 import {loweredBadge} from './lowered-badge.js';
 import {plainBadge} from './plain-badge.js';
@@ -43,6 +43,17 @@ class Tile {
 			name, this.badges, this.bar);
 		this.root = el('div', {className}, this.frame);
 		this.root.addEventListener('dblclick', () => toggleFullscreen(this.root));
+		// What in the tile has the keyboard's focus. A browser takes the focus off a control
+		// that stops showing, so it is remembered: one left while it showed was left on purpose.
+		this.had = null;
+		this.root.addEventListener('focusin', (event) => {
+			this.had = event.target;
+		});
+		this.root.addEventListener('focusout', (event) => {
+			if (event.target.getClientRects().length) this.had = null;
+		});
+		// Out of its own full screen a tile may be too short for what had the focus.
+		this.root.addEventListener('fullscreenchange', () => this.keepFocus());
 		// Two quick clicks on a control are two clicks, not a request for full screen.
 		this.bar.addEventListener('dblclick', (event) => event.stopPropagation());
 	}
@@ -72,7 +83,8 @@ class Tile {
 	// Focus on a control that no longer shows goes to the picture, where the tile has a focus
 	// stop for it.
 	keepFocus() {
-		const held = this.root.ownerDocument.activeElement;
+		const doc = this.root.ownerDocument;
+		const held = doc.activeElement === doc.body && this.had ? this.had : doc.activeElement;
 		if (this.view && this.root.contains(held) && !held.getClientRects().length) this.view.focus();
 	}
 
@@ -166,6 +178,8 @@ export class ScreenTile extends Tile {
 		// Timers are a window's own: those of the one the tile leaves go with it.
 		this.hush();
 		this.rest?.drop(this.root);
+		this.rest = null;
+		this.had = null;
 		this.out = out;
 		this.root.classList.remove('kept', 'dragging');
 		for (const name of ['--lift', '--drop', '--corner-lift']) this.frame.style.removeProperty(name);
@@ -224,7 +238,8 @@ export class ScreenTile extends Tile {
 	}
 
 	hush() {
-		this.sayer?.clearTimeout(this.saying);
+		clearTimer(this.sayer, this.saying);
+		this.sayer = null;
 	}
 
 	place(width, height) {

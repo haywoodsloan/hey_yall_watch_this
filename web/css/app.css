@@ -604,9 +604,18 @@ input[type="text"]:focus, select:focus {
 @container (max-height: 200px) {
 	.tile-bar .volume input[type="range"], .tile-bar .volume-value { display: none; }
 	/* And no height to spare: a chip below may lift the bar towards the name. */
-	.tile-bar { flex-wrap: nowrap; gap: 2px; padding: 4px; background: var(--bar-backing); }
+	.tile-bar { gap: 2px; padding: 4px; background: var(--bar-backing); }
 	.tile-bar .tile-reset { padding: 4px 6px; font-size: 12px; }
 	.tile-bar .reset-more { display: none; }
+}
+/* Narrower still, smaller buttons, so that the rows stay clear of the name and zoom level. */
+@container (max-height: 200px) and (max-width: 150px) {
+	.tile-bar .icon-button { width: 28px; height: 28px; }
+	.tile-bar .spacer { display: none; }
+}
+/* One row where all of it fits across. A narrower tile, as a portrait screen's, wraps. */
+@container (max-height: 200px) and (min-width: 220px) {
+	.tile-bar { flex-wrap: nowrap; }
 }
 /* The bar shows under a pointer that can rest there, while the keyboard is in the tile, and
    while the tile is kept: tapped, or zoomed or panned by a key (ui/rest.js). */

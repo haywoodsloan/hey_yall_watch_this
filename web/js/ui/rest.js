@@ -9,6 +9,8 @@
 // A touch screen has no pointer to move: a tap shows the overlays for IDLE_MS. A tap on a
 // control that is not showing only shows it.
 
+import {clearTimer} from './dom.js';
+
 export const IDLE_MS = 2500;
 // What a tile draws over its picture, and the stage's chips. A click on one of these does not
 // count as a tap on the picture.
@@ -52,8 +54,8 @@ export class Rest {
 	}
 
 	stop() {
-		this.win.clearTimeout(this.timer);
-		for (const timer of this.holds.values()) this.win.clearTimeout(timer);
+		clearTimer(this.win, this.timer);
+		for (const timer of this.holds.values()) clearTimer(this.win, timer);
 		this.holds.clear();
 		this.root.classList.remove('idle');
 	}
@@ -78,7 +80,7 @@ export class Rest {
 
 	// A tile that leaves this window takes no hold of its with it.
 	drop(tile) {
-		this.win.clearTimeout(this.holds.get(tile));
+		clearTimer(this.win, this.holds.get(tile));
 		this.holds.delete(tile);
 	}
 

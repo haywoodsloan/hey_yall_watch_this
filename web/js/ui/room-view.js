@@ -740,7 +740,9 @@ export class RoomView {
 	// Focus for what went with `key`'s screen (ui/chips.js).
 	refocus(key, next = this.backs.values().next().value) {
 		const tile = this.tiles.get(key), full = $('tool-full');
-		const target = pickFocus({button: tile && tile.pop, picture: tile && tile.view,
+		// Pop out only where it shows: not without a pointer that can hover.
+		const button = tile && tile.pop.getClientRects().length ? tile.pop : null;
+		const target = pickFocus({button, picture: tile && tile.view,
 			barsHidden: this.immersive.on, nextChip: next, full});
 		if (target === full && this.immersive.on) this.immersive.hold('tools');
 		if (target) target.focus();

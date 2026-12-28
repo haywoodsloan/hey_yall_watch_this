@@ -52,8 +52,9 @@ edge.
 Volume runs from 0% to 500% per stream. Everything plays through a limiter, so 500% is
 loud and not clipped.
 
-A tile 200 pixels tall or less keeps its bar to one row: mute without the volume slider
-(the people panel has it), and **Reset zoom** reads **Reset**.
+On a tile 200 pixels tall or less, the bar has mute without the volume slider (the people
+panel has it), and **Reset zoom** reads **Reset**. It stays on one row where the tile is at
+least 220 pixels wide, and wraps on a narrower one.
 
 ### Overlays at rest
 

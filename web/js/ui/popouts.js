@@ -54,7 +54,7 @@ export class Popouts {
 		this.closing = [];
 		window.addEventListener('hywt-theme', () => {
 			for (const {win, ready} of this.pops.values()) {
-				if (ready && win.hywtTheme) win.hywtTheme.set(window.hywtTheme.get());
+				if (ready && !win.closed && win.hywtTheme) win.hywtTheme.set(window.hywtTheme.get());
 			}
 		});
 		window.addEventListener('pagehide', () => this.closeAll());
@@ -106,7 +106,8 @@ export class Popouts {
 		const pop = this.pops.get(key);
 		if (!pop || pop.title === title) return;
 		pop.title = title;
-		if (pop.ready) pop.win.document.title = title;
+		// The document kept, not the window's: that one throws once it has gone to another site.
+		if (pop.ready) pop.doc.title = title;
 	}
 
 	// Gives up on a window that has not loaded, or takes the screen of one that has.
@@ -120,6 +121,7 @@ export class Popouts {
 	ready(pop, now) {
 		const {win} = pop, doc = win.document;
 		pop.ready = true;
+		pop.doc = doc;
 		doc.documentElement.lang = document.documentElement.lang;
 		doc.title = pop.title;
 		// An icon's <use> finds symbols in its own document only.
@@ -168,7 +170,7 @@ export class Popouts {
 		const {win, tile} = pop;
 		if (!pop.ready) releaseFocus();
 		else {
-			closeTipsIn(win.document);
+			closeTipsIn(pop.doc);
 			pop.rest.stop();
 			pop.lock.release();
 			dropView(pop.view);
