@@ -36,6 +36,15 @@ const DEFAULTS = {
 	// Whether the lobby says what would let this browser use the stronger codecs (browser.js's
 	// `codecFix`); off once the person asks not to be shown it again.
 	codecHelp: true,
+	// Whether a message from someone else makes a sound (chimes.js); off until asked for.
+	chatSound: false,
+	// Whether a message that starts with /tts is read aloud as it arrives (ui/speech.js), and
+	// how loud messages are read, 0 to 1.
+	ttsPlay: true,
+	ttsVolume: 1,
+	// The voice a chat message is read aloud in (ui/speech.js): '' for the robot voice, 'system'
+	// for the computer's default, else a speech voice's URI.
+	voiceId: '',
 };
 
 // A remembered string is kept only while it is a string of at most 256 characters, and a
@@ -43,6 +52,9 @@ const DEFAULTS = {
 const text = (value, fallback) => typeof value === 'string' && value.length <= 256 ? value
 	: fallback;
 const flag = (value, fallback) => typeof value === 'boolean' ? value : fallback;
+
+const share = (value, fallback) => Number.isFinite(value) && value >= 0 && value <= 1
+	? value : fallback;
 
 const read = () => {
 	try {
@@ -73,6 +85,10 @@ export const settings = (() => {
 		strongChoice: ['on', 'off'].includes(stored.strongChoice) ? stored.strongChoice
 			: DEFAULTS.strongChoice,
 		codecHelp: flag(stored.codecHelp, DEFAULTS.codecHelp),
+		chatSound: flag(stored.chatSound, DEFAULTS.chatSound),
+		ttsPlay: flag(stored.ttsPlay, DEFAULTS.ttsPlay),
+		ttsVolume: share(stored.ttsVolume, DEFAULTS.ttsVolume),
+		voiceId: text(stored.voiceId, DEFAULTS.voiceId),
 	};
 	return {
 		get: (name) => values[name],

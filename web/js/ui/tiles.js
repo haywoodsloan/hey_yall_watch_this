@@ -7,6 +7,7 @@ import {DEFAULT_ASPECT, contain} from './grid.js';
 import {loweredBadge} from './lowered-badge.js';
 import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
+import {statusBadge} from './status-badge.js';
 import {volumeControl} from './volume.js';
 
 // One tile fills the screen, or with anything already full screen (this tile, or the whole
@@ -20,6 +21,7 @@ const toggleFullscreen = (node) => {
 class Tile {
 	constructor(className) {
 		this.label = el('span');
+		this.status = statusBadge('tile-status');
 		this.relay = relayBadge('tile-relay');
 		// The corner's badges, side by side: what a subclass adds goes before Relayed.
 		this.badges = el('div', {className: 'tile-badges'}, this.relay.node);
@@ -28,11 +30,16 @@ class Tile {
 		this.expand = iconButton('expand', 'Only this screen, full screen',
 			() => toggleFullscreen(this.root));
 		this.frame = el('div', {className: 'tile-frame'}, this.wait,
-			el('div', {className: 'tile-name'}, this.label), this.badges, this.bar);
+			el('div', {className: 'tile-name'}, this.label, this.status.node), this.badges, this.bar);
 		this.root = el('div', {className}, this.frame);
 		this.root.addEventListener('dblclick', () => toggleFullscreen(this.root));
 		// Two quick clicks on a control are two clicks, not a request for full screen.
 		this.bar.addEventListener('dblclick', (event) => event.stopPropagation());
+	}
+
+	// The sharer's status beside their name (status.js); nothing while it is Here.
+	showStatus(code, who) {
+		this.status.show(code, who);
 	}
 
 	// The size the picture is drawn at, in CSS pixels, inside a `width` by `height` cell.

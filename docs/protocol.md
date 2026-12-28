@@ -107,7 +107,7 @@ Messages are JSON objects with a `type`. The protocol version is `VERSION` in
 | `kick {to}` | Owner only: kick another present member. |
 | `key {to, box}`, `key_request` | An encrypted key box for one member, and a member asking the owner for one. |
 | `chat {box}` | An encrypted message for the room: base64url, at most 8192 characters. |
-| `card {to, box}` | An encrypted identity card for one member: base64url, at most 1024 characters. |
+| `card {to, box}` | An encrypted card (identity and status) for one member: base64url, at most 1024 characters. |
 | `media_ticket {sharer, kind, role}` | Ask for a one-use relay ticket to share or watch a stream. |
 | `media_signal {sharer, kind, to, signal, …}` | Stream setup between a viewer and a source. The signals are below. |
 | `peer_signal {to, signal, …}` | The WebRTC handshake between two members: `call`, `offer`, `answer`, `candidate`, or `bye`. |

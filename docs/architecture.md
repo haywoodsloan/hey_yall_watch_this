@@ -116,11 +116,12 @@ or style, which is why workers and audio worklets are separate files.
 | `net/` | The signaling socket (`signaling.js`) and the protocol constants (`protocol.js`). |
 | `crypto/`, `room-keys.js` | Key exchange, the room's secrets, generated passwords, and the person key. |
 | `capture.js`, `devices.js` | The screen picker, the microphone, and the device lists. |
-| `chat.js`, `chat-store.js`, `cards.js`, `person-prefs.js` | Chat, its local history, who is who, and what this person set for others. |
+| `chat.js`, `chat-store.js`, `cards.js`, `person-prefs.js`, `status.js` | Chat, its local history, who is who, what this person set for others, and statuses. |
 | `auto-quality.js`, `return.js` | Stepping a share's quality down and back, and returning from the relay. |
 | `settings.js` | Everything remembered in `localStorage`. |
 | `awake.js`, `version.js`, `chimes.js`, `muted-talk.js`, `report.js` | Small features: staying awake, reloading after a deployment, sounds, the muted-talk warning, and the connection report. |
-| `ui/` | The lobby, the stage and its tiles, the people panel, chat, settings, and full screen. |
+| `ui/` | The lobby, the stage and its tiles, the people panel, chat (with slash commands, pasted code, and reading aloud), settings, and full screen. |
+| `ui/robot/` | The robot voice, made in a worker. |
 | `engine/` | The streaming engine, below. |
 
 ### Engine (`web/js/engine`)

@@ -92,6 +92,9 @@ export class Chat {
 		this.gone = new Map();
 		this.membership = 0;
 		this.onMessage = () => {};
+		// A live message from someone else was shown (not one this page sent, nor one the server
+		// sent again after a resume): the room's chat sound.
+		this.onHeard = () => {};
 		this.onChange = () => {};
 		this.onRefused = () => {};
 	}
@@ -170,10 +173,10 @@ export class Chat {
 	}
 
 	// A sealed message the server passed on from member `from`, this page's own too.
-	received(from, box) {
+	received(from, box, replayed = false) {
 		const sender = this.env.member(from) || this.gone.get(from);
 		if (!sender || typeof box !== 'string' || box.length > MAX_CHAT_BOX_LENGTH) return;
-		const entry = {from, box, at: this.clock(), sender};
+		const entry = {from, box, at: this.clock(), sender, replayed};
 		const membership = this.membership;
 		this.queue(() => this.open(entry, membership));
 	}
@@ -213,6 +216,7 @@ export class Chat {
 		}
 		this.save();
 		this.onMessage(message);
+		if (!me && !entry.replayed) this.onHeard();
 		this.changed();
 	}
 

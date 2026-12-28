@@ -80,7 +80,9 @@ marks a decision that isn't yours to change.
   it came from and how to replace it, and ESLint skips it. New DeepFilterNet files need
   their sizes and hashes in `FILES` (`web/js/engine/deepfilter.js`). Its program is the one
   file we changed (gzipped, and the page unpacks it), so it needs both its packed and
-  unpacked figures (`unpacked`). The unit tests check them.
+  unpacked figures (`unpacked`). The unit tests check them. Flite, the robot voice, is the
+  one we compile, with a small wrapper of our own (`tools/flite/`, its source unchanged).
+  Its file's size and hash are in its README, which the unit tests check.
 - **Nothing to buy.** The site never points anyone at something that costs money (Sloan,
   2026-12-18). Edge's HEVC notice opens only Microsoft's free listing of the HEVC Video
   Extensions (`HEVC_STORE` in `browser.js`). Neither the page nor its scripts name the paid

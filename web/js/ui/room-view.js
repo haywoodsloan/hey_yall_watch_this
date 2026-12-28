@@ -238,11 +238,16 @@ export class RoomView {
 		});
 		new ResizeObserver(() => this.layout(true)).observe($('stage'));
 		document.addEventListener('fullscreenchange', () => this.layout(true));
-		// Any click in the room starts the sound, where the browser held it back.
-		this.root.addEventListener('pointerdown', () => {
+		// Any click or key in the room starts the sound, where the browser held it back. Firefox
+		// does not count a pointerdown as the person's gesture for sound, only the click that
+		// follows, so all three are listened to.
+		const unlock = () => {
+			// Not once the room is left: that click (Leave's own) has stopped the clock already.
+			if (!this.room || this.room.connection === 'closed') return;
 			const ctx = audioContext();
 			if (ctx && ctx.state !== 'running') resumeAudio().then(() => this.render());
-		});
+		};
+		for (const type of ['pointerdown', 'click', 'keydown']) this.root.addEventListener(type, unlock);
 	}
 
 	open(room) {
@@ -535,6 +540,7 @@ export class RoomView {
 			const tile = this.tiles.get(key);
 			if (tile) tile.update(name);
 			else this.tiles.set(key, new ScreenTile(watcher, name, () => this.render()));
+			this.tiles.get(key).showStatus(room.statusOf(watcher.sharer), name);
 		}
 		if (mine && !this.tiles.has('me')) {
 			this.tiles.set('me', new SelfTile(mine, () => {
@@ -548,6 +554,7 @@ export class RoomView {
 		if (capture && capture.el.paused && !capture.stopped) capture.el.play().catch(() => {});
 		const me = this.tiles.get('me'), share = room.streams.shares.get('screen');
 		if (me) {
+			me.showStatus(room.statusOf(room.me), '');
 			const stats = share && share.stats;
 			me.update(stats ? stats.viewers : 0, capture.hasSound && settings.get('streamAudio'),
 				room.plainSent, room.plainFor, room.behindFor, room.plainCodec);

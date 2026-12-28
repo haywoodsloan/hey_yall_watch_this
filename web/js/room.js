@@ -24,6 +24,7 @@ import {canDenoise} from './engine/denoise.js';
 import {engine} from './engine/index.js';
 import {RUNGS, codecName} from './engine/ladder.js';
 import {micWasOn, rememberMic} from './mic-memory.js';
+import {HERE, cleanStatus, recallStatus, rememberStatus} from './status.js';
 import {MutedTalk} from './muted-talk.js';
 import {
 	CHAT_ERRORS, ERROR_TEXT, KICKED, KICK_ERRORS, OWNER_ERRORS, RENAME_ERRORS, cleanName,
@@ -38,6 +39,9 @@ import {Streams, streamKey} from './streams.js';
 
 // A returning owner waits this long for whoever stood in to hand the secrets back.
 const HANDOVER_MS = 1000;
+// After a resume's welcome, messages that come this soon are the server's replay of the room's
+// last ones, which make no sound.
+const REPLAY_MS = 1000;
 // How many ticks pass between looks at what this person changed on a watch (twice a second).
 const PREFS_TICKS = 10;
 const SHARE_TROUBLE = {
@@ -122,8 +126,11 @@ export class Room {
 		});
 		this.onChange = () => {};
 		this.onNotice = () => {};
-		// Someone else joined ('join') or started sharing a screen ('screen'): a sound to play.
+		// Someone else joined ('join'), started sharing a screen ('screen') or wrote ('chat'):
+		// a sound to play.
 		this.onChime = () => {};
+		// Until when (performance.now) messages arriving are the server's replay after a resume.
+		this.replayUntil = 0;
 		this.onClosed = () => {};
 		// Whether the sharer's H.264 badge has a place on this person's screen now (the view's
 		// to say): it says all the toast would.
@@ -193,6 +200,7 @@ export class Room {
 			get kex() { return self.keys.kex; },
 			send: (message) => this.net.send(message)});
 		this.cards.onChange = (id, person) => this.personKnown(id, person);
+		this.cards.onStatus = () => this.onChange();
 		this.chat = new Chat({person: this.person, keys: this.keys, store: this.store, queue,
 			get me() { return self.me; },
 			get connected() { return self.net.connected; },
@@ -201,6 +209,9 @@ export class Room {
 			members: () => [...this.members.values()],
 			personOf: (id) => this.cards.personOf(id)});
 		this.keys.onChange = () => this.chat.keysChanged();
+		this.chat.onHeard = () => {
+			if (settings.get('chatSound')) this.chimeFor('chat', '', true);
+		};
 		this.net.onMessage = (message) => this.receive(message);
 		this.net.onState = (state, why) => this.netState(state, why);
 		this.connection = 'joining';
@@ -291,6 +302,21 @@ export class Room {
 		return member ? member.name : 'Someone';
 	}
 
+	// Member `id`'s status (status.js), Here while none is known: this person's own, or what the
+	// member's card says.
+	statusOf(id) {
+		if (!this.cards) return HERE;
+		return id === this.me ? this.cards.status : this.cards.statusOf(id);
+	}
+
+	// This person sets their status by hand: the room's cards say it, and a reload keeps it.
+	setStatus(status) {
+		status = cleanStatus(status);
+		this.cards.setStatus(status);
+		rememberStatus(this.code, status);
+		this.onChange();
+	}
+
 	// Whether member `id` shares `kind` now: what this page captures, or what the server says
 	// of the others.
 	sharing(id, kind) {
@@ -353,6 +379,8 @@ export class Room {
 			this.streams.stop();
 			this.keys.begin(this.code, this.me, this.owner, kex || (before.size ? this.keys.kex : null));
 			this.cards.begin(this.code, this.me);
+			// A reload into this room keeps what this person said they were doing.
+			this.cards.status = recallStatus(this.code);
 			this.chat.begin(this.code, this.creating);
 			this.creating = false;
 			this.streams.reset(welcome.streams || []);
@@ -368,6 +396,8 @@ export class Room {
 			}
 			this.streams.reset(welcome.streams || []);
 			this.joinedPending.push(...this.others().filter((member) => !before.has(member.id)));
+			// The server sends the room's last messages again right behind this welcome.
+			this.replayUntil = performance.now() + REPLAY_MS;
 			if (gone.length) this.leftPending = true;
 			// Whoever stood in as owner hands the secrets back first.
 			this.rosterAt = performance.now() + HANDOVER_MS;
@@ -486,7 +516,7 @@ export class Room {
 		} else if (type === 'key') {
 			this.keys.received(this.members.get(message.from), message.box, this.others());
 		} else if (type === 'chat') {
-			this.chat.received(message.from, message.box);
+			this.chat.received(message.from, message.box, performance.now() < this.replayUntil);
 		} else if (type === 'card') {
 			this.cards.received(this.members.get(message.from), message.box);
 		} else if (type === 'key_request') {
@@ -969,7 +999,10 @@ export class Room {
 	// microphone was here; a tab closing or reloading keeps it, and its place, for a reload into
 	// the room (seat-memory.js), where the server takes a join naming that place.
 	leave(chosen = false) {
-		if (chosen) rememberMic('');
+		if (chosen) {
+			rememberMic('');
+			rememberStatus('', HERE);
+		}
 		const welcome = this.net.welcome;
 		if (!chosen && welcome && welcome.replaces === true) keepSeat(welcome.room, welcome.resume);
 		this.net.leave();

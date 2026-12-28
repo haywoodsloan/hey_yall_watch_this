@@ -730,3 +730,111 @@ scene('a message sent too fast comes back into the box, with the reason under it
 	await ana.page.press('#chat-input', 'Enter');
 	await shows(ben.page, 'sorry');
 });
+
+scene('a slash lists the commands, letters narrow the list, and Tab, Enter or a press writes one',
+	async () => {
+		const ana = await visit();
+		const {page} = ana;
+		await create(page, 'Ana');
+		await ready(page);
+		const listed = () => page.locator('.chat-command-name').allTextContents();
+		const text = () => page.$eval('#chat-input', (box) => box.value);
+		const marked = () => page.locator('.chat-command[aria-selected="true"] .chat-command-name')
+			.textContent();
+		const opened = () => page.waitForSelector('#chat-commands:not([hidden])');
+		const closed = () => page.waitForSelector('#chat-commands', {state: 'hidden'});
+		await page.click('#chat-input');
+		await page.keyboard.type('/');
+		await opened();
+		assert.deepEqual(await listed(), ['/tts', '/code-aloud']);
+		assert.equal(await marked(), '/tts');
+		await page.keyboard.press('ArrowDown');
+		assert.equal(await marked(), '/code-aloud');
+		assert.equal(await page.getAttribute('#chat-input', 'aria-activedescendant'),
+			await page.getAttribute('.chat-command[aria-selected="true"]', 'id'));
+		await page.keyboard.type('t');
+		assert.deepEqual(await listed(), ['/tts']);
+		// Enter writes the command and sends nothing; the message then goes as ever.
+		await page.keyboard.press('Enter');
+		await closed();
+		assert.equal(await text(), '/tts ');
+		assert.equal(await page.locator('#chat-list .chat-text').count(), 0);
+		await page.keyboard.type('/');
+		await opened();
+		assert.deepEqual(await listed(), ['/code-aloud']);
+		await page.keyboard.press('Tab');
+		assert.equal(await text(), '/tts /code-aloud ');
+		await page.keyboard.type('hello');
+		await page.keyboard.press('Enter');
+		await shows(page, 'hello');
+		assert.equal(await text(), '');
+		// Escape puts it away until the text changes, and a press picks with the focus kept.
+		await page.keyboard.type('/');
+		await opened();
+		await page.keyboard.press('Escape');
+		await closed();
+		assert.equal(await text(), '/');
+		await page.keyboard.type('c');
+		await opened();
+		await page.click('.chat-command');
+		assert.equal(await text(), '/tts /code-aloud ');
+		assert.equal(await page.evaluate(() => document.activeElement.id), 'chat-input');
+		await page.keyboard.press('Control+z');
+		assert.equal(await text(), '/c', 'and it can be undone');
+		// What is no command goes as it is written.
+		await page.fill('#chat-input', '/shrug');
+		await closed();
+		await page.press('#chat-input', 'Enter');
+		await shows(page, '/shrug');
+	});
+
+scene('pasted code goes in with a fence around it, which one undo takes off again', async () => {
+	const ana = await visit();
+	const {page} = ana;
+	await ana.context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await create(page, 'Ana');
+	await ready(page);
+	const text = () => page.$eval('#chat-input', (box) => box.value);
+	// The browser's own paste, from its clipboard.
+	const press = async (value) => {
+		await page.evaluate((words) => navigator.clipboard.writeText(words), value);
+		await page.keyboard.press('Control+v');
+	};
+	const code = 'def greet(name):\n    message = "hi " + name\n    print(message)';
+	await page.click('#chat-input');
+	await press(code);
+	assert.equal(await text(), `\`\`\`\n${code}\n\`\`\`\n`);
+	await page.keyboard.press('Control+z');
+	assert.equal(await text(), code, 'as it was copied');
+	await page.keyboard.press('Control+z');
+	assert.equal(await text(), '', 'and then not there');
+	// Behind words it starts a line of its own, and what is typed next stands under it.
+	await page.keyboard.type('/tts /code-aloud ');
+	await press(code);
+	await page.keyboard.type('done');
+	assert.equal(await text(), `/tts /code-aloud \n\`\`\`\n${code}\n\`\`\`\ndone`);
+	await page.keyboard.press('Enter');
+	await page.waitForFunction((words) => {
+		const block = document.querySelector('#chat-list .chat-text pre');
+		return block && block.textContent === words;
+	}, code);
+	// In a block already open, and for anything that is not code, a paste is as it was copied.
+	await page.fill('#chat-input', '');
+	await page.keyboard.type('```');
+	await page.keyboard.press('Shift+Enter');
+	await press(code);
+	assert.equal(await text(), `\`\`\`\n${code}`);
+	await page.fill('#chat-input', '');
+	await press('one thing\nand another');
+	assert.equal(await text(), 'one thing\nand another');
+	// Over part of the text, and where only the editor says that it is code.
+	await page.keyboard.press('Control+a');
+	await page.evaluate((words) => {
+		const data = new window.DataTransfer();
+		data.setData('text/plain', words);
+		data.setData('vscode-editor-data', JSON.stringify({version: 1, mode: 'sql'}));
+		document.getElementById('chat-input').dispatchEvent(new window.ClipboardEvent('paste',
+			{clipboardData: data, bubbles: true, cancelable: true}));
+	}, 'SELECT name\r\nFROM people');
+	assert.equal(await text(), '```\nSELECT name\nFROM people\n```\n');
+});

@@ -620,13 +620,27 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .person-tags .owner { color: var(--accent); }
 .person-tags .owner .icon { fill: currentColor; }
 .person-tags .live { color: var(--on); }
+/* A status sign (status.js) is an emoji: beside a name it keeps its own size. */
+.status-sign { flex: none; font-size: 14px; line-height: 1; }
+.status-sign[hidden] { display: none; }
+/* A message of the person's own is words: cut short by a tile's name, and whole on a line of its
+   own in the people panel. */
+.person > .status-sign.custom {
+	display: block; margin: 2px 0 0 40px; color: var(--muted); font-size: 12px; line-height: 1.4;
+	overflow-wrap: anywhere;
+}
+.person-status-row input { flex: 1; min-width: 0; padding: 3px 6px; font-size: 12px; }
+.person-status-pick {
+	flex: 1; min-width: 0; padding: 3px 24px 3px 6px; font-size: 12px;
+	background-position: right 6px center; background-size: 14px;
+}
 /* The owner's ways to make this member the owner and to kick them: muted beside the owner's own
    star, and no taller than the avatar, so a row is as high with them as without. */
 .person-end .person-hand, .person-end .person-kick { width: 28px; height: 28px; margin-right: -6px; }
 .person-hand .icon, .person-kick .icon { width: 15px; height: 15px; }
 .person-end .person-kick:hover { color: var(--danger); }
 .person-note { margin: 2px 0 0 40px; color: var(--muted); font-size: 12px; }
-.person-row {
+.person-row, .person-status-row {
 	display: flex;
 	align-items: center;
 	gap: 4px;
@@ -681,10 +695,17 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .chat-text :is(p, li, pre) { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Messages under one name line sit a little apart, so a list or a code block that ends one
    does not run into the next. */
-.chat-text + .chat-text { margin-top: 4px; }
+.chat-line + .chat-line { margin-top: 4px; }
 .chat-text :is(p, ul, ol, blockquote, pre) { margin: 6px 0; }
 .chat-text :is(p, ul, ol, blockquote, pre, hr):first-child { margin-top: 0; }
 .chat-text :is(p, ul, ol, blockquote, pre, hr):last-child { margin-bottom: 0; }
+/* A message's speaker button (chat-view.js): small, in the message's top right corner, faint
+   until the pointer or the keyboard is on the message, and plain while it reads. */
+.chat-line { position: relative; padding-right: 24px; }
+.chat-speak { position: absolute; top: -2px; right: 0; width: 22px; height: 22px; opacity: 0; }
+.chat-line:hover .chat-speak, .chat-speak:focus-visible, .chat-speak[title="Stop reading"],
+.chat-speak.tts { opacity: 1; }
+@media (hover: none) { .chat-speak { opacity: .6; } }
 .chat-text a { color: var(--accent); }
 .chat-text a:hover { color: var(--accent-strong); }
 .chat-text s { color: var(--muted); }
@@ -819,6 +840,24 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .chat-box.scrolls.more-above .chat-scroll { --above: 8px; }
 .chat-box.scrolls.more-below .chat-scroll { --below: 8px; }
 .chat-thumb:hover, .chat-thumb.held { background: var(--muted); }
+/* The slash commands that fit what is typed (ui/commands.js), over the box's top edge: each
+   one's name, then what it does, and the one Enter picks marked. */
+.chat-commands {
+	position: absolute;
+	left: -1px;
+	right: -1px;
+	bottom: calc(100% + 6px);
+	z-index: 2;
+	padding: 4px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--raised);
+	box-shadow: 0 10px 34px rgba(0, 0, 0, .55);
+}
+.chat-command { padding: 6px 8px; border-radius: 6px; line-height: 1.35; cursor: pointer; }
+.chat-command[aria-selected='true'] { background: var(--hover); }
+.chat-command-name { display: block; color: var(--accent); font-size: 14px; font-weight: 600; }
+.chat-command-note { display: block; color: var(--muted); font-size: 12px; }
 /* Send, beside the last line: its icon level with that line and 6px from the box's right
    edge, with the text wrapping around it (a 3px gap; `fit` in chat-view.js). The box never
    grows for it. While the text is scrolled up from its end, lines scrolling past run under it,

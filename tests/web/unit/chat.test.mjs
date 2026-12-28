@@ -63,7 +63,7 @@ const hub = () => {
 			const identity = await newIdentity();
 			const queue = serial();
 			const page = {id, identity, queue, gone: false, away: false, messages: [],
-				refused: [], storage: storage || new FakeStorage()};
+				refused: [], heard: 0, storage: storage || new FakeStorage()};
 			page.person = person || await loadPerson(new FakeStorage());
 			const send = (message) => {
 				if (page.away) return false;
@@ -86,6 +86,7 @@ const hub = () => {
 			page.keys.onChange = () => page.chat.keysChanged();
 			page.cards.onChange = (member, who) => page.chat.known(member, who);
 			page.chat.onMessage = (message) => page.messages.push(message);
+			page.chat.onHeard = () => { page.heard++; };
 			page.chat.onRefused = (reason, text) => page.refused.push([reason, text]);
 			pages.set(id, page);
 			roster.set(id, {id, name, pub: identity.pub, away: false});
@@ -131,7 +132,7 @@ const hub = () => {
 			roster.get(id).away = false;
 			page.cards.welcomed(others(page));
 			page.chat.welcomed();
-			for (const [from, box] of replay) page.chat.received(from, box);
+			for (const [from, box] of replay) page.chat.received(from, box, true);
 			for (const each of present()) if (each !== page) each.cards.away(id, false);
 			await settle();
 		},
@@ -150,6 +151,21 @@ const hub = () => {
 const texts = (page) => page.chat.messages.map((message) => message.gap ? '--' : message.text);
 const chats = (room, from) => room.sent.filter((message) => message.type === 'chat'
 	&& (from === undefined || message.from === from));
+
+test('a message from someone else is heard once; one\'s own and a replay are not', async () => {
+	const room = hub();
+	const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+	ana.chat.send('hi');
+	await room.settle();
+	assert.deepEqual([ana.heard, ben.heard], [0, 1]);
+	// A message kept by the page and sent again after a resume is not news.
+	await room.away(2);
+	ana.chat.send('while you were out');
+	await room.settle();
+	const replay = chats(room, 1).map((message) => [1, message.box]);
+	await room.back(2, replay);
+	assert.equal(ben.heard, 1);
+});
 
 test('a message appears once for everyone, its sender too, in the server\'s order', async () => {
 	const room = hub();

@@ -19,6 +19,7 @@ import {RUNGS} from '../engine/ladder.js';
 import {ERROR_TEXT, cleanName} from '../net/protocol.js';
 import {settings, strongOn} from '../settings.js';
 import {$, el, icon} from './dom.js';
+import {SYSTEM_VOICE, Speaker, canSpeak, canUseSystem, voiceChoices} from './speech.js';
 import {toast} from './toast.js';
 
 const SYSTEM_DEFAULT = 'System default';
@@ -142,6 +143,26 @@ export class SettingsDialog {
 			get: () => settings.get('roomSounds'),
 			set: (on) => settings.set('roomSounds', on),
 		});
+		addSwitch($('settings-section-sound'), {
+			id: 'settings-chat-sound',
+			label: 'Chat message sound',
+			note: 'A soft sound when someone else sends a message.',
+			get: () => settings.get('chatSound'),
+			set: (on) => settings.set('chatSound', on),
+		});
+		if (canSpeak()) {
+			this.addVoicePicker($('settings-section-sound'));
+			this.addReadingVolume($('settings-section-sound'));
+			addSwitch($('settings-section-sound'), {
+				id: 'settings-tts-play',
+				label: 'Play /tts messages',
+				note: 'Read a message that starts with /tts aloud as it arrives; with /tts /code-aloud, '
+					+ 'its code blocks too, all of each. The robot voice plays on the speakers above; the '
+					+ 'computer\'s voices play on its default output.',
+				get: () => settings.get('ttsPlay'),
+				set: (on) => settings.set('ttsPlay', on),
+			});
+		}
 		addSwitch($('settings-section-streaming'), {
 			id: 'settings-saver',
 			label: 'Bandwidth saver',
@@ -330,6 +351,52 @@ export class SettingsDialog {
 		const room = this.room();
 		const me = room && room.members.get(room.me);
 		return cleanName(me ? me.name : settings.get('name'));
+	}
+
+	// The voice a chat message is read aloud in: the robot voice, the computer's default, or any
+	// voice this browser lists, which on Windows includes every voice installed on the computer.
+	addVoicePicker(section) {
+		const select = el('select', {id: 'settings-voice'});
+		const speaker = new Speaker();
+		const fill = () => {
+			const saved = settings.get('voiceId');
+			const choices = canUseSystem()
+				? [{uri: SYSTEM_VOICE, label: 'Computer\'s default voice'}, ...voiceChoices()] : [];
+			select.replaceChildren(el('option', {value: '', text: 'Robot (default)'}),
+				...choices.map((choice) => el('option', {value: choice.uri, text: choice.label})));
+			select.value = choices.some((choice) => choice.uri === saved) ? saved : '';
+		};
+		select.addEventListener('change', () => settings.set('voiceId', select.value));
+		const test = el('button', {type: 'button', id: 'settings-voice-test', className: 'button',
+			title: 'Read a short line in this voice', text: 'Test',
+			on: {click: () => speaker.speak([{text: 'Hey y\'all, watch this.', pitch: 1, rate: 1,
+				volume: 1}], () => {}, select.value, settings.get('ttsVolume'))}});
+		section.append(el('div', {className: 'field', id: 'settings-voice-field'},
+			el('label', {className: 'field-label', htmlFor: 'settings-voice',
+				text: 'Voice for reading messages aloud'}),
+			el('div', {className: 'field-row'}, select, test)));
+		fill();
+		// A browser may list its voices only after it starts, and says when it has.
+		if (canUseSystem() && window.speechSynthesis.addEventListener) {
+			window.speechSynthesis.addEventListener('voiceschanged', fill);
+		}
+	}
+
+	// How loud messages are read aloud; the speech's own volume, so the computer's stays.
+	addReadingVolume(section) {
+		const percent = () => `${Math.round(settings.get('ttsVolume') * 100)}%`;
+		const slider = el('input', {type: 'range', id: 'settings-tts-volume', min: '0', max: '100',
+			step: '5'});
+		slider.value = String(Math.round(settings.get('ttsVolume') * 100));
+		const value = el('span', {className: 'volume-value', text: percent()});
+		slider.addEventListener('input', () => {
+			settings.set('ttsVolume', Number(slider.value) / 100);
+			value.textContent = percent();
+		});
+		section.append(el('div', {className: 'field', id: 'settings-tts-volume-field'},
+			el('label', {className: 'field-label', htmlFor: 'settings-tts-volume',
+				text: 'Reading volume'}),
+			el('div', {className: 'volume'}, slider, value)));
 	}
 
 	askNameNote() {

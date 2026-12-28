@@ -71,8 +71,8 @@ scene('Settings opens from the lobby and the room, and closes every way', async 
 	assert.deepEqual(await page.locator('.settings-title').allTextContents(),
 		['You', 'Sound', 'Streaming']);
 	assert.deepEqual(await page.locator('.switch-label').allTextContents(),
-		['Always ask for my name before joining', 'Join and stream sounds', 'Bandwidth saver',
-			'Stronger compression']);
+		['Always ask for my name before joining', 'Join and stream sounds', 'Chat message sound',
+			'Play /tts messages', 'Bandwidth saver', 'Stronger compression']);
 	// With no name remembered, the note says so.
 	assert.equal(await page.textContent('#settings-ask-name-note'),
 		'When off, an invite link takes you straight into the room under the last name you used.');
@@ -406,7 +406,8 @@ scene('every list draws the page\'s own arrow, clear of its text', async () => {
 			room: parseFloat(style.paddingRight),
 		};
 	}));
-	assert.deepEqual(lists.map((list) => list.id).sort(), ['settings-mic', 'settings-speaker']);
+	assert.deepEqual(lists.map((list) => list.id).sort(),
+		['person-status', 'settings-mic', 'settings-speaker', 'settings-voice']);
 	for (const list of lists) {
 		assert.equal(list.appearance, 'none', list.id);
 		assert.ok(list.arrow, `${list.id} has the arrow`);

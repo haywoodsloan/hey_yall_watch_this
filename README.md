@@ -16,6 +16,9 @@ no accounts and nothing to install.
   ([RNNoise](https://github.com/xiph/rnnoise), or
   [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet) for loud rooms), and write to
   the room in Markdown.
+- **Messages read aloud.** Start a message with `/tts` and everyone hears it, or press the
+  speaker button on any message.
+- **Status.** Show that you're away, eating, busy, and so on.
 - **Your own mix.** Set each screen and each voice anywhere from 0% to 500%, mute it, or
   hide a screen you don't want to see. Your choices stick to that person, even when they
   change their name or you meet them in another room.
@@ -123,7 +126,7 @@ suites (the TURN tests, real network outages, real Firefox) and what each one ne
 | --- | --- |
 | `web/` | The page, exactly as served: `index.html`, `css/`, and ES modules under `js/`. |
 | `web/js/engine/` | The streaming engine: encoding, playback, peer connections, and the viewer tree. |
-| `web/vendor/` | Prebuilt noise suppressors from other projects, each with a README and its license. |
+| `web/vendor/` | Prebuilt noise suppressors and the robot voice's engine, each with a README and its license. |
 | `server/hywt/` | The server: rooms, signaling, and the relay. `server/Dockerfile` builds it and the page into one image. |
 | `tests/web/` | The page's tests: `unit/`, `e2e/`, `net/`, and `browsers/`. |
 | `infra/azure-vm/` | Terraform, the machine's setup script, and the deploy script. |
@@ -171,4 +174,5 @@ Game, a private project of the same author's. Noise cancelling runs
 [RNNoise](https://github.com/xiph/rnnoise) (in
 [Jitsi's WebAssembly build](https://github.com/jitsi/rnnoise-wasm)) and
 [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet), unmodified. Their licenses are
-in [`web/vendor`](web/vendor).
+in [`web/vendor`](web/vendor). The robot voice is [Flite](https://github.com/festvox/flite), compiled
+with a small wrapper of our own (`tools/flite/`).

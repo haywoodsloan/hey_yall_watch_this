@@ -10,6 +10,8 @@ import {loweredBadge} from './lowered-badge.js';
 import {micMeter} from './mic-meter.js';
 import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
+import {statusBadge} from './status-badge.js';
+import {CUSTOM, HERE, MAX_STATUS_TEXT, STATUSES, customStatus, statusOf} from '../status.js';
 import {volumeControl} from './volume.js';
 
 class Person {
@@ -19,7 +21,10 @@ class Person {
 		this.changed = changed;
 		this.avatar = el('div', {className: 'avatar'});
 		this.name = el('span', {className: 'person-name'});
+		this.status = statusBadge('person-status');
 		this.tags = el('div', {className: 'person-tags'});
+		// This person's own row has the picker: their status is theirs to say, by hand.
+		this.picker = null;
 		this.note = el('p', {className: 'person-note'});
 		// Warnings, each a compact icon whose note says what it means: Relayed while any of this
 		// member's streams reaches the person here through the relay (a relayed microphone has
@@ -41,11 +46,11 @@ class Person {
 		this.hand = this.ownerButton('star', 'person-hand', handOver);
 		// And whether to kick them from the room.
 		this.kick = this.ownerButton('kick', 'person-kick', kick);
-		this.root = el('li', {className: 'person'},
-			el('div', {className: 'person-head'}, this.avatar, this.name,
-				el('div', {className: 'person-end'}, this.warnings, this.tags, this.hand,
-					this.kick)),
-			this.note);
+		this.end = el('div', {className: 'person-end'}, this.warnings, this.tags, this.hand,
+			this.kick);
+		this.head = el('div', {className: 'person-head'}, this.avatar, this.name, this.status.node,
+			this.end);
+		this.root = el('li', {className: 'person'}, this.head, this.note);
 		this.screen = null;
 		this.mic = null;
 		// The microphone tag's meter, while this member's microphone is on.
@@ -110,12 +115,93 @@ class Person {
 		}
 	}
 
+	// The select on this person's own row: Here and the signs others see by their name, their own
+	// message while it is their status, and "Custom…", which opens a box to type one.
+	pick(status) {
+		if (!this.picker) this.makePicker();
+		const {code, sign, label} = statusOf(status);
+		const own = code === CUSTOM;
+		if (own) {
+			set(this.own, 'value', status);
+			set(this.own, 'textContent', `${sign} ${label}`);
+		}
+		set(this.own, 'hidden', !own);
+		set(this.picker, 'value', status);
+	}
+
+	makePicker() {
+		this.picker = el('select', {id: 'person-status', className: 'person-status-pick', title: 'Your status'});
+		this.picker.setAttribute('aria-label', 'Your status');
+		for (const each of STATUSES) {
+			this.picker.append(el('option', {value: each.code,
+				text: each.sign ? `${each.sign} ${each.label}` : each.label}));
+		}
+		this.own = el('option', {hidden: true});
+		this.picker.append(this.own, el('option', {value: CUSTOM, text: 'Custom…'}));
+		this.picker.addEventListener('change', () => {
+			if (this.picker.value === CUSTOM) {
+				this.write();
+				return;
+			}
+			this.room.setStatus(this.picker.value);
+			this.changed();
+		});
+		this.text = el('input', {type: 'text', id: 'person-status-text', hidden: true,
+			maxLength: MAX_STATUS_TEXT, placeholder: 'Your message', autocomplete: 'off'});
+		this.text.setAttribute('aria-label', 'Your status message');
+		this.text.addEventListener('keydown', (event) => {
+			if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+			event.preventDefault();
+			event.stopPropagation();
+			this.written(event.key === 'Enter');
+			this.picker.focus();
+		});
+		// Leaving the box keeps what was typed. Another window taking the focus is not leaving it.
+		this.text.addEventListener('blur', () => {
+			if (document.activeElement !== this.text) {
+				this.written(customStatus(this.text.value) !== HERE);
+			}
+		});
+		this.root.insertBefore(el('div', {className: 'person-status-row'},
+			el('span', {className: 'person-row-label', text: 'Status'}), this.picker, this.text),
+			this.note);
+	}
+
+	// The box for a message of one's own, in the select's place while it is typed.
+	write() {
+		const {code, label} = statusOf(this.room.statusOf(this.id));
+		this.text.value = code === CUSTOM ? label : '';
+		this.picker.hidden = true;
+		this.text.hidden = false;
+		this.text.focus();
+	}
+
+	// Closes that box; with `keep`, what it holds is the status, and nothing in it is Here.
+	written(keep) {
+		if (this.text.hidden) return;
+		this.text.hidden = true;
+		this.picker.hidden = false;
+		if (keep) this.room.setStatus(customStatus(this.text.value));
+		this.changed();
+	}
+
+	// A sign sits by the name; a message has a line to itself, where all of it shows.
+	placeStatus(line) {
+		if (line === (this.status.node.parentNode === this.root)) return;
+		if (line) this.root.insertBefore(this.status.node, this.head.nextSibling);
+		else this.head.insertBefore(this.status.node, this.end);
+	}
+
 	update(member) {
 		const room = this.room, me = this.id === room.me;
 		const screen = room.sharing(this.id, 'screen'), mic = room.sharing(this.id, 'mic');
 		set(this.avatar, 'textContent', [...member.name][0] || '?');
 		set(this.name, 'textContent', me ? `${member.name} (you)` : member.name);
 		this.root.classList.toggle('away', !!member.away);
+		const status = room.statusOf(this.id);
+		this.status.show(status, me ? '' : member.name);
+		this.placeStatus(statusOf(status).code === CUSTOM);
+		if (me) this.pick(status);
 		const owner = this.id === room.owner;
 		const tagged = `${owner}|${screen}|${mic}`;
 		if (tagged !== this.tagged) {
