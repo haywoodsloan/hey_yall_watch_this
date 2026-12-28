@@ -445,6 +445,20 @@ scene('with forced colors, switches, sliders, and pressed and chosen states show
 	assert.equal((await ringed('#tool-full'))[0], 'none');
 	const edge = async (selector) => Object.values(await style(page, selector,
 		['border-top-width', 'border-top-color']));
+	// Arrowing through the chat's commands marks a row and moves none.
+	await page.fill('#chat-input', '/');
+	await page.waitForSelector('.chat-command[aria-selected="true"]');
+	const rows = () => page.locator('.chat-command').evaluateAll((nodes) => nodes.map((node) => {
+		const {y, height} = node.getBoundingClientRect();
+		return [Math.round(y), Math.round(height)];
+	}));
+	const first = await rows();
+	await page.press('#chat-input', 'ArrowDown');
+	assert.deepEqual(await rows(), first);
+	assert.deepEqual((await ringed('.chat-command[aria-selected="true"]')).slice(0, 4),
+		['solid', '2px', '-2px', highlight]);
+	assert.equal((await ringed('.chat-command[aria-selected="false"]'))[0], 'none');
+	await page.fill('#chat-input', '');
 	await page.click('#room-settings');
 	// The system's colors may be a light set or a dark one.
 	for (const colorScheme of ['light', 'dark']) {

@@ -1698,7 +1698,9 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	input[type="range"]::-moz-range-thumb { border: 1px solid Canvas; background: CanvasText; forced-color-adjust: none; }
 	.chat-thumb { background: CanvasText; forced-color-adjust: none; }
 	.icon-button, .relay-badge, .plain-badge, .lowered-badge, .unread { border: 1px solid CanvasText; }
-	.chat-command[aria-selected="true"], .theme-choice:has(:checked) { border: 2px solid Highlight; }
+	.theme-choice:has(:checked) { border: 2px solid Highlight; }
+	/* Inside the row, so the list stays still while the arrows move the mark. */
+	.chat-command[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 	.theme-choice:has(:checked) { padding: 7px 9px; }
 	/* A button's edge is drawn inside, so it keeps its size, and the raised hand's sign covers
 	   none of it. Focus takes the outline back. */
