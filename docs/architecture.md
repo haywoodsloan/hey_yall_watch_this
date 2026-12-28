@@ -105,8 +105,9 @@ Python on the `websockets` library: one process, one port.
 
 ### Page (`web/js`)
 
-Plain ES modules, loaded as written. The Content-Security-Policy allows no inline script
-or style, which is why workers and audio worklets are separate files.
+Plain ES modules, loaded as written, except the theme script (`theme.js`), a classic script
+that runs before the stylesheet. The Content-Security-Policy allows no inline script or
+style, which is why it, workers, and audio worklets are separate files.
 
 | Module | Role |
 | --- | --- |
@@ -119,9 +120,10 @@ or style, which is why workers and audio worklets are separate files.
 | `chat.js`, `chat-store.js`, `cards.js`, `person-prefs.js`, `status.js` | Chat, its local history, who is who, what this person set for others, and statuses. |
 | `status-note.js`, `hand.js`, `topic.js`, `pad.js` | When a status posts a chat note, the raised hand, the topic line, and the padding of sealed boxes. |
 | `auto-quality.js`, `return.js` | Stepping a share's quality down and back, and returning from the relay. |
-| `settings.js` | Everything remembered in `localStorage`. |
+| `settings.js` | What's remembered in `localStorage`, except what has a key of its own (the theme, chat, and others' volumes). |
+| `theme.js` | The color theme: read, applied, and kept. |
 | `awake.js`, `version.js`, `chimes.js`, `muted-talk.js`, `report.js` | Small features: staying awake, reloading after a deployment, sounds, the muted-talk warning, and the connection report. |
-| `ui/` | The lobby, the stage and its tiles, the people panel, the speaker queue (`hand-queue.js`), the topic line (`topic-bar.js`), chat (with slash commands, pasted code, and reading aloud), settings, and full screen. |
+| `ui/` | The lobby, the stage and its tiles, the people panel, the speaker queue (`hand-queue.js`), the topic line (`topic-bar.js`), chat (with slash commands, pasted code, and reading aloud), settings and the theme picker (`theme-picker.js`), and full screen. |
 | `ui/robot/` | The robot voice, made in a worker. |
 | `engine/` | The streaming engine, below. |
 

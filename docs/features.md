@@ -60,8 +60,8 @@ their own connection. Nobody else sees it.
 | Badge | Shown to | Means |
 | --- | --- | --- |
 | Red "Relayed" | The viewer | The stream reaches you through the server's relay or TURN server. Direct is better, and relayed streams spend the server's bandwidth. |
-| Amber "H.264", "Half rate", "720p" | The viewer | You're getting less than the full picture, and why ([what viewers get](codecs.md#what-viewers-get)). |
-| Amber "H.264" | The sharer | Your share is going out in H.264 for the people listed. |
+| Accent-colored "H.264", "Half rate", "720p" | The viewer | You're getting less than the full picture, and why ([what viewers get](codecs.md#what-viewers-get)). |
+| Accent-colored "H.264" | The sharer | Your share is going out in H.264 for the people listed. |
 
 Each badge opens a note on hover, focus, or tap (`ui/tip.js`). A note with a button, like
 **Try again now**, can be reached by pointer, touch, and keyboard.
@@ -91,6 +91,7 @@ the front page. Everything applies at once.
 | Section | Holds |
 | --- | --- |
 | You | Your name, "Always ask for my name before joining", and "Post a chat note when I pick a status". |
+| Appearance | The [color theme](#themes). |
 | Sound | Microphone, speakers with a test tone, the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, and "Play /tts messages". |
 | Streaming | The bandwidth saver and stronger compression. |
 
@@ -99,7 +100,30 @@ the front page. Everything applies at once.
   nothing, and the reason shows under the field.
 - **Adding a switch** is one call: `addSwitch(section, {id, label, note, get, set})`. The
   file's header has an example.
-- Everything remembered between visits is in `settings.js`, stored in `localStorage`.
+- What's remembered between visits is in `settings.js`, stored in `localStorage`, except the
+  color theme, which has [its own key](#themes).
+
+### Themes
+
+Each person picks one of eleven themes under **Appearance**, and nobody else sees it. Dark is
+what you see until you choose: the page doesn't follow the computer's light or dark setting.
+
+| Group | Themes |
+| --- | --- |
+| Calm | Dark and Soft dark. |
+| Editor | Monokai, Dracula, One Dark, Solarized Dark, and Solarized Light. |
+| Colorful | Synthwave, Forest, Ocean, and Sunset. |
+
+- A theme applies the moment you choose it, with nothing fading. Other open tabs follow.
+- `theme.js` is a classic script in the head, so your theme is in place before anything is
+  drawn. It keeps the choice in `hywt.theme`, apart from `settings.js`: an open tab rewrites
+  all of its settings at once, which would put an old theme back.
+- Every color is one of the theme's palette or a mix of it (`app.css`). What lies over a
+  picture, full screen's surround, and the **Relayed** badge look the same in every theme.
+- An emoji sign keeps its own colors. It sits on a dark backing everywhere in Solarized
+  Light, on tiles, and with forced colors, unless words beside it say the same.
+- With the system asking for more contrast, muted text and borders are stronger. With forced
+  colors, the system's colors win.
 
 ### The connection report
 
@@ -122,7 +146,8 @@ is instant, and the page can tell you when you're talking with it off.
   opened.
 - It closes when you leave or reload. That's how you get Bluetooth headphones out of
   call mode.
-- **Mic** is green while on and red while off.
+- **Mic** takes the theme's color for on while it's on and its danger color while it's off,
+  and its icon changes too.
 
 ### Talking while muted
 

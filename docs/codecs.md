@@ -153,10 +153,10 @@ stops.
 
 ### What people see
 
-- **The viewer** gets an amber badge on the sharer's tile while it gets less than it could:
+- **The viewer** gets a badge in the theme's accent color on the sharer's tile while it gets less than it could:
   "H.264", "Half rate", or the small picture's height ("720p"). The note says why, and
   that H.264 costs about twice the bandwidth. Nobody else sees it.
-- **The sharer** gets an amber "H.264" badge on their own tile while the share is held to
+- **The sharer** gets an accent-colored "H.264" badge on their own tile while the share is held to
   H.264. Its note lists the people whose browsers can't decode the codec and the people
   whose computers can't keep up with it.
 - **The front page** tells a browser without AV1 that the streams it watches come in

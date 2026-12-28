@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Hey Y'all Watch This is a browser screen-sharing site: a static page in `web/` (plain ES
-modules, no build step) and a small Python server in `server/hywt` (rooms, passwords,
+modules except the theme script, no build step) and a small Python server in `server/hywt` (rooms, passwords,
 signaling, and a media relay). On Azure the page is a Static Web App, and the server runs
 on one virtual machine beside its own TURN server (`infra/azure-vm`).
 
@@ -75,6 +75,11 @@ marks a decision that isn't yours to change.
   live track or an open data channel, and the server closes a socket that's silent for 10
   seconds. Anything that must keep running while hidden goes on the upkeep tick, never
   `setInterval`.
+- **Colors and signs.** A color comes from the theme's palette or a mix of it (`app.css`),
+  never a literal, except what stays the same in every theme (`theme-css.test.mjs` lists
+  it). Mixes are declared on every element that sets a theme, not `:root` alone. A new emoji
+  sign goes in a `span.sign-mark`, which backs it where a theme would swallow it, unless
+  words beside it say the same. Never put `danger` text on `raised` or `hover`.
 - **Vendored builds.** `web/vendor/` holds other projects' code as they built it: RNNoise
   from Jitsi, and DeepFilterNet 3 from its own repository. Each folder's README says where
   it came from and how to replace it, and ESLint skips it. New DeepFilterNet files need

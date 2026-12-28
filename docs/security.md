@@ -156,6 +156,7 @@ The page stores these in the browser and sends them to nobody:
 | Key | Holds | Bound |
 | --- | --- | --- |
 | `hywt.settings.v1` (`localStorage`) | Settings. | |
+| `hywt.theme` (`localStorage`) | The color theme. | One. |
 | `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
 | `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, status notes included, as plain text. | 200 messages a room, six rooms, seven days. |
 | `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people. | 200 people. |
