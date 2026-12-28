@@ -2,11 +2,13 @@
 // arrives, what waits, and whose name each message shows.
 //
 // A message is sealed with the room's current secret (keys.js's sealChat) as {id, text} and
-// sent over the signaling socket. It waits in `waiting` until the server passes it back, so the
-// sender sees it where everyone else does, in the server's order; after any welcome whatever
-// still waits is sealed and sent again under the same id, and an id already shown is never
-// shown twice. A message sealed under a secret this page does not hold yet waits up to
-// WAIT_MS for the keys to change.
+// sent over the signaling socket. One marked `note: true` is a status note (status.js): its
+// text is padded (pad.js), it makes no sound, and if the server refuses it, it is dropped, not
+// given back. A message waits in `waiting` until the server passes it back, so the sender sees
+// it where everyone else does, in the server's order; after any welcome whatever still waits is
+// sealed and sent again under the same id, and an id already shown is never shown twice. A
+// message sealed under a secret this page does not hold yet waits up to WAIT_MS for the keys
+// to change.
 //
 // Each message records `who` sent it: the sender's person ID from its card (cards.js), or,
 // until a card arrives, a tag for this visit, `~<4 characters>.<member id>`, which the card
@@ -18,6 +20,7 @@ import {LATER, openChat, randomBytes, sealChat, toBase64Url} from './crypto/keys
 import {serial} from './cards.js';
 import {MAX_MESSAGES, MESSAGE_ID, trimMessages} from './chat-store.js';
 import {MAX_CHAT_BOX_LENGTH} from './net/protocol.js';
+import {noSignals, notePad} from './pad.js';
 
 export const MAX_CHAT_LENGTH = 1000;
 // How long, and how many, boxes wait for a secret this page does not hold yet.
@@ -75,13 +78,13 @@ export class Chat {
 		this.queue = env.queue || serial();
 		this.clock = env.clock || Date.now;
 		this.code = '';
-		// Oldest first: {id, who, name, text, at} or {gap: true, at}.
+		// Oldest first: {id, who, name, text, at, note?} or {gap: true, at}.
 		this.messages = [];
 		this.ids = new Set();
 		// A sender -> the last name this page knew them by.
 		this.people = {};
 		this.version = 0;
-		// Sent and not passed back yet, oldest first: {id, text, sent}.
+		// Sent and not passed back yet, oldest first: {id, text, sent, note}.
 		this.waiting = [];
 		// Boxes waiting for a secret: {from, box, at}.
 		this.boxes = [];
@@ -136,13 +139,13 @@ export class Chat {
 
 	// Sends `text`: '' once it is on its way, 'empty' for nothing to send, 'long' for more than
 	// MAX_CHAT_LENGTH characters (it is never cut here), and 'offline' while the socket is down
-	// or the room's keys are not here.
-	send(text) {
+	// or the room's keys are not here. `note` marks it a status note.
+	send(text, {note = false} = {}) {
 		const clean = cleanChat(text);
 		if (!clean) return 'empty';
 		if (chatLength(text) > MAX_CHAT_LENGTH) return 'long';
 		if (!this.ready) return 'offline';
-		const item = {id: newMessageId(), text: clean, sent: false};
+		const item = {id: newMessageId(), text: clean, sent: false, note: note && !noSignals()};
 		this.waiting.push(item);
 		this.seal(item);
 		return '';
@@ -153,8 +156,9 @@ export class Chat {
 			const keys = this.env.keys;
 			if (!this.waiting.includes(item) || !keys.ready || !this.env.connected) return;
 			const id = keys.current;
-			const box = await sealChat(id, keys.secrets.get(id), this.code, this.env.me,
-				{id: item.id, text: item.text});
+			const payload = {id: item.id, text: item.text};
+			if (item.note) Object.assign(payload, {note: true, pad: notePad(item.text)});
+			const box = await sealChat(id, keys.secrets.get(id), this.code, this.env.me, payload);
 			// Not reached by 1000 characters; a box the server would refuse is never sent.
 			if (box.length > MAX_CHAT_BOX_LENGTH) {
 				this.waiting = this.waiting.filter((each) => each !== item);
@@ -164,12 +168,16 @@ export class Chat {
 		});
 	}
 
-	// The server did not take a message: the oldest still waiting comes back to its writer.
+	// The server did not take a message: the oldest still waiting comes back to its writer, or,
+	// a note, is dropped. In the queue's order, so an earlier message's echo is opened first and
+	// is no longer waiting.
 	refused(reason) {
-		const item = this.waiting.find((each) => each.sent) || this.waiting[0];
-		if (!item) return;
-		this.waiting = this.waiting.filter((each) => each !== item);
-		this.onRefused(reason, item.text);
+		return this.queue(() => {
+			const item = this.waiting.find((each) => each.sent) || this.waiting[0];
+			if (!item) return;
+			this.waiting = this.waiting.filter((each) => each !== item);
+			if (!item.note) this.onRefused(reason, item.text);
+		});
 	}
 
 	// A sealed message the server passed on from member `from`, this page's own too.
@@ -206,6 +214,7 @@ export class Chat {
 		const who = me ? this.env.person.id
 			: this.env.personOf(entry.from) || (left && left.who) || this.tag(entry.from);
 		const message = {id: payload.id, who, name: sender.name, text, at: entry.at};
+		if (payload.note === true && !noSignals()) message.note = true;
 		this.ids.add(message.id);
 		this.people[who] = sender.name;
 		this.messages.push(message);
@@ -216,7 +225,7 @@ export class Chat {
 		}
 		this.save();
 		this.onMessage(message);
-		if (!me && !entry.replayed) this.onHeard();
+		if (!me && !entry.replayed && !message.note) this.onHeard();
 		this.changed();
 	}
 

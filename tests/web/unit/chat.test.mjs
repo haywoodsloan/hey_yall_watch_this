@@ -11,6 +11,7 @@ import {
 import {MAX_MESSAGES, ChatStore} from '../../../web/js/chat-store.js';
 import {newIdentity} from '../../../web/js/crypto/keys.js';
 import {loadPerson} from '../../../web/js/crypto/person.js';
+import {STATUSES} from '../../../web/js/status.js';
 import {RoomKeys} from '../../../web/js/room-keys.js';
 import {FakeStorage} from './fake-storage.mjs';
 
@@ -463,4 +464,59 @@ test('a message\'s length is its characters once tidied, before any cut', () => 
 	assert.equal(chatLength('😀'.repeat(10)), 10);
 	assert.equal(chatLength('a'.repeat(1200)), 1200);
 	assert.equal(chatLength(`x\u202ay\u0000`), 2);
+});
+
+test('a note arrives as a note, without the sound, and every preset one is as long', async () => {
+	const room = hub();
+	const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+	for (const {note} of STATUSES) {
+		assert.equal(ana.chat.send(note, {note: true}), '');
+		await room.settle();
+	}
+	assert.deepEqual(texts(ben), STATUSES.map(({note}) => note));
+	assert.ok(ben.chat.messages.every((message) => message.note === true));
+	assert.ok(ana.chat.messages.every((message) => message.note === true));
+	assert.equal(ben.heard, 0);
+	assert.equal(new Set(chats(room, 1).map((message) => message.box.length)).size, 1);
+	ana.chat.send('set their status: brb', {note: true});
+	ana.chat.send('is away');
+	await room.settle();
+	assert.equal(ben.heard, 1, 'a typed message with a note\'s words is a message');
+	assert.ok(!ben.chat.messages.at(-1).note);
+	// Kept, and still a note after a reload.
+	const kept = new ChatStore(ben.storage, () => room.clock.now).load(ROOM).messages;
+	assert.equal(kept[0].note, true);
+	assert.ok(!('note' in kept.at(-1)));
+});
+
+test('a refused note is dropped, and never takes a message that was typed', async () => {
+	const room = hub();
+	const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+	let sends = 0;
+	// The second is refused right behind the first's echo, before that echo is opened.
+	room.rules.refuse = () => ++sends === 2;
+	ana.chat.send('typed');
+	ana.chat.send('is away', {note: true});
+	await room.settle();
+	assert.deepEqual(ana.refused, []);
+	assert.deepEqual(ana.chat.waiting, []);
+	assert.deepEqual(texts(ben), ['typed']);
+	assert.deepEqual(texts(ana), ['typed']);
+});
+
+test('with signals off, a note is a message like any other', async () => {
+	const room = hub();
+	const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+	ana.chat.send('is away', {note: true});
+	await room.settle();
+	globalThis.__hywtMediaNoSignals = true;
+	try {
+		ana.chat.send('is eating', {note: true});
+		await room.settle();
+	} finally {
+		delete globalThis.__hywtMediaNoSignals;
+	}
+	assert.equal(ben.chat.messages[0].note, true);
+	assert.ok(!ben.chat.messages[1].note);
+	assert.equal(ben.heard, 1);
 });

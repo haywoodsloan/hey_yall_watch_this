@@ -3,7 +3,8 @@
 //
 // One localStorage entry a room, `hywt.chat.v1.<CODE>`: {v: 1, at, people, messages}, where
 // `people` maps a sender (a person ID) to the last name this page knew them by, and a message
-// is {id, who, name, text, at} or the line that marks an absence, {gap: true, at}. A room keeps
+// is {id, who, name, text, at}, with `note: true` for a status note, or the line that marks an
+// absence, {gap: true, at}. A room keeps
 // its newest MAX_MESSAGES and MAX_CHARACTERS of text; the browser keeps MAX_ROOMS rooms, the
 // one written longest ago going first, each for MAX_AGE_MS after it was last written.
 //
@@ -40,7 +41,9 @@ const message = (entry) => {
 	if (typeof entry.id !== 'string' || !MESSAGE_ID.test(entry.id) || typeof entry.who !== 'string'
 		|| !SENDER.test(entry.who) || !isText(entry.name, 256)
 		|| !isText(entry.text, MAX_TEXT_UNITS) || !entry.text) return null;
-	return {id: entry.id, who: entry.who, name: entry.name, text: entry.text, at: entry.at};
+	const kept = {id: entry.id, who: entry.who, name: entry.name, text: entry.text, at: entry.at};
+	if (entry.note === true) kept.note = true;
+	return kept;
 };
 
 // The newest messages that fit a room's limits, oldest first, no gap line first.
