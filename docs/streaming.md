@@ -51,6 +51,14 @@ size only for a track that's alone on its source, so the page ends the worker's 
 track, applies the new size to the one that's left, and hands the worker a new copy. The
 browser's picker doesn't open again, and the stream stays up.
 
+**A screen where nothing moves.** The browser gives a picture only when something on the
+screen changes, so the worker keeps the last one and encodes it again twice a second.
+What it keeps is a copy of its own (`last-picture.js`). Chromium lets a page have only two
+pictures of a shared screen or window open at once, and gives no new one until one of them
+closes. Now and then, as a share starts or changes quality, Chromium loses track of one
+itself. If the worker held the other, no new picture could come, and viewers would be left
+with a still one.
+
 ### Encoder settings
 
 - **H.264 profile.** Constrained Baseline by default. Where the browser lists the GPU's

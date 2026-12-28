@@ -901,26 +901,29 @@ scene('whether a sharer sees their own screen is a remembered choice', async () 
 	await again.page.waitForSelector('.tile.mine');
 });
 
+// What a page's shared screen goes out at in its full layer, as the share's encoder reports it.
+const sending = (sharer) => room(sharer.page, () => {
+	const share = window.__hywtTest.room().streams.shares.get('screen');
+	const quality = share.stats ? share.stats.quality : {};
+	return [quality.rung, quality.width, quality.height, quality.rate];
+});
+// Waits until `viewer` shows the one screen it watches, `sharer`'s, in the full layer `width` wide.
+const showsWide = (viewer, sharer, width) => viewer.page.waitForFunction((wide) => {
+	const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+	return watcher.live && watcher.stats.layer === 1 && watcher.canvas.width === wide;
+}, width).catch(async () => {
+	// What each page had says where it stuck.
+	const got = await room(viewer.page, () => {
+		const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+		return [watcher.live, watcher.stats.layer, watcher.canvas.width, watcher.stats.frames];
+	});
+	assert.fail(`The picture never came ${width} wide: sent ${await sending(sharer)}, shown ${got}`);
+});
+
 scene('a sharer changes the resolution and frame rate while sharing', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
-	// What the full layer goes out at, as the share's encoder reports it.
-	const sent = () => room(ana.page, () => {
-		const share = window.__hywtTest.room().streams.shares.get('screen');
-		const quality = share.stats ? share.stats.quality : {};
-		return [quality.rung, quality.width, quality.height, quality.rate];
-	});
-	const shown = (width) => ben.page.waitForFunction((wide) => {
-		const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
-		return watcher.live && watcher.stats.layer === 1 && watcher.canvas.width === wide;
-	}, width).catch(async () => {
-		// Seen once in some 250 tries, on GitHub (Dec 24): what each page had says where it stuck.
-		const got = await room(ben.page, () => {
-			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
-			return [watcher.live, watcher.stats.layer, watcher.canvas.width, watcher.stats.frames];
-		});
-		assert.fail(`Ben never got ${width}: Ana sends ${await sent()}, Ben shows ${got}`);
-	});
+	const sent = () => sending(ana), shown = (width) => showsWide(ben, ana, width);
 	// The smallest quality, chosen before sharing, is what the share starts at.
 	await pickQuality(ana.page, '540p · 30 fps');
 	await ana.page.click('#tool-screen');
@@ -958,6 +961,43 @@ scene('a sharer changes the resolution and frame rate while sharing', async () =
 		/share again/i.test(text)));
 	assert.equal(await ana.page.evaluate(() =>
 		JSON.parse(localStorage.getItem('hywt.settings.v1')).quality), 4);
+});
+
+// Takes one of the two pictures of a shared screen that Chromium lets a page have open at once,
+// and never gives it back. Chromium loses one itself now and then, as a share starts or changes
+// its quality.
+const losesPicture = () => {
+	const pick = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
+	navigator.mediaDevices.getDisplayMedia = async (options) => {
+		const stream = await pick(options), track = stream.getVideoTracks()[0].clone();
+		const reader = new MediaStreamTrackProcessor({track}).readable.getReader();
+		window.__hywtLost = (await reader.read()).value;
+		track.stop();
+		return stream;
+	};
+};
+
+scene('a share keeps moving, also at a new quality, once the browser has lost a picture', async () => {
+	const ana = await visit({init: losesPicture});
+	const code = await create(ana.page, 'Ana');
+	await pickQuality(ana.page, '540p · 30 fps');
+	await ana.page.click('#tool-screen');
+	const ben = await visit({hash: code, viewport: {width: 1920, height: 1200}});
+	await join(ben.page, 'Ben');
+	await watches(ben.page, 'Ana');
+	// A share that gets no new pictures repeats its last one twice a second.
+	const moves = async (when) => {
+		const from = (await watching(ben.page, 'Ana')).frames;
+		await sleep(2000);
+		const got = (await watching(ben.page, 'Ana')).frames - from;
+		assert.ok(got >= 10, `Ben got ${got} pictures in two seconds ${when}`);
+	};
+	await showsWide(ben, ana, 960);
+	await moves('at first');
+	await pickQuality(ana.page, '1080p · 60 fps');
+	await showsWide(ben, ana, 1920);
+	await moves('after the change');
+	assert.ok(await ana.page.evaluate(() => window.__hywtLost.format), 'the lost picture is still open');
 });
 
 scene('a share\'s sound and preview are set before or during a share, and remembered', async () => {
