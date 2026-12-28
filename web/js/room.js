@@ -126,7 +126,7 @@ export class Room {
 		});
 		this.onChange = () => {};
 		this.onNotice = () => {};
-		// Someone else joined ('join'), started sharing a screen ('screen') or wrote ('chat'):
+		// Someone else joined ('join'), started sharing a screen ('screen'), or wrote ('chat'):
 		// a sound to play.
 		this.onChime = () => {};
 		// Until when (performance.now) messages arriving are the server's replay after a resume.

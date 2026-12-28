@@ -73,6 +73,11 @@ scene('Settings opens from the lobby and the room, and closes every way', async 
 	assert.deepEqual(await page.locator('.switch-label').allTextContents(),
 		['Always ask for my name before joining', 'Join and stream sounds', 'Chat message sound',
 			'Play /tts messages', 'Bandwidth saver', 'Stronger compression']);
+	// Each sound's switch says what it does in one line.
+	assert.equal(await page.textContent('#settings-chat-sound-note'),
+		'Play a soft sound when someone else sends a message.');
+	assert.equal(await page.textContent('#settings-tts-play-note'),
+		'Read a message that starts with /tts aloud when it arrives.');
 	// With no name remembered, the note says so.
 	assert.equal(await page.textContent('#settings-ask-name-note'),
 		'When off, an invite link takes you straight into the room under the last name you used.');
@@ -415,6 +420,29 @@ scene('every list draws the page\'s own arrow, clear of its text', async () => {
 		assert.ok(list.room >= 20, `${list.id} keeps its text off the arrow`);
 	}
 });
+
+scene('a field and a switch sit as far apart either way round, and a slider is as wide as a field',
+	async () => {
+		const {page} = await visit();
+		await page.click('#lobby-settings');
+		const laid = await page.evaluate(() => {
+			const box = (id) => document.getElementById(id).getBoundingClientRect();
+			const row = (id) => document.getElementById(id).closest('.switch-row')
+				.getBoundingClientRect();
+			return {
+				under: row('settings-sounds').top - box('settings-speaker-field').bottom,
+				over: box('settings-voice-field').top - row('settings-chat-sound').bottom,
+				slider: box('settings-tts-volume-field').right
+					- document.querySelector('#settings-tts-volume-field .volume')
+						.getBoundingClientRect().right,
+				value: box('settings-tts-volume-field').right
+					- document.querySelector('#settings-tts-volume-field .volume-value')
+						.getBoundingClientRect().right,
+				wide: box('settings-tts-volume').width > box('settings-mic').width * 0.8,
+			};
+		});
+		assert.deepEqual(laid, {under: 20, over: 20, slider: 0, value: 0, wide: true});
+	});
 
 scene('the bandwidth saver is remembered and makes every watch an end of the tree', async () => {
 	const ana = await visit();

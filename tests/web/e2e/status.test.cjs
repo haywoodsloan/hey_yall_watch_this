@@ -5,7 +5,7 @@
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
-const {create, join, launch, person, startServer} = require('./helpers.cjs');
+const {create, join, launch, person, startServer, watches} = require('./helpers.cjs');
 
 let server, browser;
 const open = [];
@@ -86,3 +86,34 @@ test('a status is picked by hand, seen by all, learned by a newcomer, and kept o
 			assert.deepEqual(errors, [], 'no page threw');
 		}
 	});
+
+test('a tile keeps its sharer\'s name whole, and cuts a long message short beside it', async () => {
+	try {
+		const ana = await visit();
+		const code = await create(ana.page, 'Ana');
+		// A window too narrow for the name and all of the message.
+		const ben = await visit({hash: code, viewport: {width: 420, height: 500}});
+		assert.equal(await join(ben.page, 'Ben'), '');
+		await ana.page.click('#tool-screen');
+		await watches(ben.page, 'Ana');
+		await pick(ana.page, 'custom');
+		await ana.page.fill('#person-status-text', 'W'.repeat(32));
+		await ana.page.press('#person-status-text', 'Enter');
+		await ben.page.waitForSelector('.tile-status.custom');
+		const laid = await ben.page.evaluate(() => {
+			const pill = document.querySelector('.tile:not(.mine) .tile-name');
+			const [name, status] = pill.children;
+			return {name: name.textContent, nameCut: name.scrollWidth > name.clientWidth,
+				statusCut: status.scrollWidth > status.clientWidth, status: status.clientWidth,
+				inside: pill.getBoundingClientRect().right
+					<= pill.closest('.tile-frame').getBoundingClientRect().right};
+		});
+		assert.deepEqual(laid, {name: 'Ana', nameCut: false, statusCut: true, status: laid.status,
+			inside: true});
+		assert.ok(laid.status >= 30, 'the message keeps room for its sign');
+	} finally {
+		const errors = open.flatMap((visitor) => visitor.errors);
+		await Promise.all(open.splice(0).map((visitor) => visitor.close()));
+		assert.deepEqual(errors, [], 'no page threw');
+	}
+});

@@ -280,10 +280,11 @@ text alone, so shell commands and YAML mostly stay as they are.
 
 ### Reading aloud
 
-Every message has a speaker button. Press it to hear the message, and press it again to
-stop. A message that starts with `/tts` is read on every page as it arrives, unless **Play
-/tts messages** is off. Messages are read one at a time, and each starts with who sent it,
-as in "Bill says" (`ui/speech.js`).
+Every message has a speaker button in its top right corner. Press it to hear the message,
+and press it again to stop. Only the message's first line makes room for the button, so the
+rest runs the panel's full width. A message that starts with `/tts` is read on every page as
+it arrives, unless **Play /tts messages** is off. Messages are read one at a time, and each
+starts with who sent it, as in "Bill says" (`ui/speech.js`).
 
 - **Markdown shapes the voice.** Bold is louder, italic is higher, headings are louder and
   slower, and quotes are lower and slower. Struck text is skipped, and a link is read by its
@@ -293,7 +294,7 @@ as in "Bill says" (`ui/speech.js`).
   in English only. It's about 3 MB, downloaded the first time it speaks, and it plays on the
   speakers chosen in Settings.
 - **Your computer's voices** can be chosen instead. They play on the computer's default
-  output, because the browser can't move them.
+  output, because the browser can't move them, and Settings says so while one is chosen.
 
 ## Status
 
@@ -301,7 +302,8 @@ Pick a status from your row under People: Here, Away, Bathroom, Eating, Busy, or
 (`status.js`). Everyone sees its sign by your name and on your screen. Here shows nothing.
 
 Or pick **Custom…** and type your own message, up to 32 characters. Enter or clicking away
-sets it, and Escape cancels. The people panel shows all of it on its own line.
+sets it, and Escape cancels. The people panel shows all of it on its own line. A tile keeps
+your name whole and cuts the message short beside it.
 
 You set it yourself, and nothing detects or checks it. It survives a reload, and leaving the
 room clears it. It travels in your [card](security.md#chat-and-cards), so the server never

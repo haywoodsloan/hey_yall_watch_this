@@ -123,3 +123,61 @@ test('the robot voice reads a /tts message from the page\'s own sound, from its 
 			assert.deepEqual(errors, [], 'no page threw');
 		}
 	});
+
+test('a message\'s speaker button stays in sight as a stop while it reads', async () => {
+	try {
+		// A voice that reads until it is cut off.
+		const ana = await visit({init: () => {
+			window.speechSynthesis.speak = () => {};
+		}});
+		await create(ana.page, 'Ana');
+		await send(ana.page, 'a long story');
+		await shown(ana.page, 1);
+		const button = ana.page.locator('#chat-list .chat-speak');
+		const state = () => button.evaluate((node) => ({title: node.title,
+			icon: node.querySelector('use').getAttribute('href'),
+			reading: node.classList.contains('reading')}));
+		const seen = (opacity) => ana.page.waitForFunction((wanted) => getComputedStyle(
+			document.querySelector('#chat-list .chat-speak')).opacity === wanted, opacity);
+		// Out of sight until the pointer is on the message.
+		await ana.page.hover('#room-code');
+		await seen('0');
+		await ana.page.hover('#chat-list .chat-line');
+		await seen('1');
+		await button.click();
+		assert.deepEqual(await state(), {title: 'Stop reading', icon: '#i-stop', reading: true});
+		await ana.page.hover('#room-code');
+		// The pointer's leaving takes a moment to show, and must change nothing.
+		await ana.page.waitForTimeout(400);
+		await seen('1');
+		await button.click();
+		assert.deepEqual(await state(), {title: 'Read aloud', icon: '#i-sound', reading: false});
+		await ana.page.hover('#room-code');
+		await seen('0');
+	} finally {
+		const errors = open.flatMap((visitor) => visitor.errors);
+		await Promise.all(open.splice(0).map((visitor) => visitor.close()));
+		assert.deepEqual(errors, [], 'no page threw');
+	}
+});
+
+test('Settings says where one of the computer\'s voices plays, only while one is chosen',
+	async () => {
+		try {
+			// These pages start with the computer's default voice chosen.
+			const ana = await visit();
+			await ana.page.click('#lobby-settings');
+			const note = ana.page.locator('#settings-voice-note');
+			assert.equal(await note.textContent(),
+				'This voice plays on the computer\'s default output, not the speakers chosen above.');
+			assert.ok(await note.isVisible());
+			await ana.page.selectOption('#settings-voice', '');
+			assert.ok(await note.isHidden(), 'the robot voice plays on the speakers chosen');
+			await ana.page.selectOption('#settings-voice', 'system');
+			assert.ok(await note.isVisible());
+		} finally {
+			const errors = open.flatMap((visitor) => visitor.errors);
+			await Promise.all(open.splice(0).map((visitor) => visitor.close()));
+			assert.deepEqual(errors, [], 'no page threw');
+		}
+	});

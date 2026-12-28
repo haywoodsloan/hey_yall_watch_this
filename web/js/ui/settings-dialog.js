@@ -48,6 +48,10 @@ const REPORT_COPIED = 'Connection report copied. Paste it to whoever is looking 
 const REPORT_SAVED = 'The browser would not copy the report, so it was saved as a file.';
 const BLOCKED = 'The microphone is blocked for this site. Allow it in the browser\'s address bar '
 	+ 'and try again.';
+// Under the voice list, only while one of the computer's voices is chosen where the page's
+// own sound can be moved: the browser plays those itself, and not on the speakers picked here.
+const VOICE_OUTPUT = 'This voice plays on the computer\'s default output, not the speakers '
+	+ 'chosen above.';
 
 // Every switch's redraw, and the room the dialog is opened in now (null in the lobby).
 const switches = [];
@@ -146,7 +150,7 @@ export class SettingsDialog {
 		addSwitch($('settings-section-sound'), {
 			id: 'settings-chat-sound',
 			label: 'Chat message sound',
-			note: 'A soft sound when someone else sends a message.',
+			note: 'Play a soft sound when someone else sends a message.',
 			get: () => settings.get('chatSound'),
 			set: (on) => settings.set('chatSound', on),
 		});
@@ -156,9 +160,7 @@ export class SettingsDialog {
 			addSwitch($('settings-section-sound'), {
 				id: 'settings-tts-play',
 				label: 'Play /tts messages',
-				note: 'Read a message that starts with /tts aloud as it arrives; with /tts /code-aloud, '
-					+ 'its code blocks too, all of each. The robot voice plays on the speakers above; the '
-					+ 'computer\'s voices play on its default output.',
+				note: 'Read a message that starts with /tts aloud when it arrives.',
 				get: () => settings.get('ttsPlay'),
 				set: (on) => settings.set('ttsPlay', on),
 			});
@@ -355,9 +357,16 @@ export class SettingsDialog {
 
 	// The voice a chat message is read aloud in: the robot voice, the computer's default, or any
 	// voice this browser lists, which on Windows includes every voice installed on the computer.
+	// A line under the list says where one of the computer's plays, while one is chosen.
 	addVoicePicker(section) {
 		const select = el('select', {id: 'settings-voice'});
+		const note = el('p', {id: 'settings-voice-note', className: 'settings-note', hidden: true,
+			text: VOICE_OUTPUT});
+		select.setAttribute('aria-describedby', note.id);
 		const speaker = new Speaker();
+		const noted = () => {
+			note.hidden = !canPickSpeaker || !select.value;
+		};
 		const fill = () => {
 			const saved = settings.get('voiceId');
 			const choices = canUseSystem()
@@ -365,8 +374,12 @@ export class SettingsDialog {
 			select.replaceChildren(el('option', {value: '', text: 'Robot (default)'}),
 				...choices.map((choice) => el('option', {value: choice.uri, text: choice.label})));
 			select.value = choices.some((choice) => choice.uri === saved) ? saved : '';
+			noted();
 		};
-		select.addEventListener('change', () => settings.set('voiceId', select.value));
+		select.addEventListener('change', () => {
+			settings.set('voiceId', select.value);
+			noted();
+		});
 		const test = el('button', {type: 'button', id: 'settings-voice-test', className: 'button',
 			title: 'Read a short line in this voice', text: 'Test',
 			on: {click: () => speaker.speak([{text: 'Hey y\'all, watch this.', pitch: 1, rate: 1,
@@ -374,7 +387,7 @@ export class SettingsDialog {
 		section.append(el('div', {className: 'field', id: 'settings-voice-field'},
 			el('label', {className: 'field-label', htmlFor: 'settings-voice',
 				text: 'Voice for reading messages aloud'}),
-			el('div', {className: 'field-row'}, select, test)));
+			el('div', {className: 'field-row'}, select, test), note));
 		fill();
 		// A browser may list its voices only after it starts, and says when it has.
 		if (canUseSystem() && window.speechSynthesis.addEventListener) {
