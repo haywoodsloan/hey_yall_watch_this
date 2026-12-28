@@ -7,6 +7,7 @@ import {ContentSense, flatBlocks} from './content.js';
 import {
 	WORLD_CODECS, familyOf, highOf, layerable, repeatsWorld, smallSource, worldBits, worldBox,
 } from './ladder.js';
+import {LastPicture} from './last-picture.js';
 import {keyTurn, sealKit} from './seal.js';
 
 const kit = sealKit();
@@ -141,8 +142,10 @@ let ladder = null, asked = -1, box = null, source = null, choosing = 0;
 // audible clock minus the wall clock in seconds, and each layer's pictures being made.
 let trackReader = null, clockOffset = null;
 // A still screen sends no frames, so a viewer who arrived then would wait for a picture until
-// something moved: the last frame is held, and encoded again every REFRESH_MS without a new one.
-let held = null, heldAt = 0;
+// something moved: a copy of the last one is held (last-picture.js), and encoded again every
+// REFRESH_MS without a new one. `heldAt` is when the last frame came.
+const held = new LastPicture();
+let heldAt = 0;
 const REFRESH_MS = 500;
 // When each layer's last keyframe was chosen. A viewer that lost its place asks for one
 // (direct.js's `keyFor`, the relay's KEY_ASK, `askedKey` here): within KEY_GAP_MS of the layer's last the ask waits
@@ -184,8 +187,7 @@ const finish = (last, reason) => {
 	turn.stop();
 	for (const form of Object.values(holds)) clearTimeout(form.timer);
 	if (trackReader) trackReader.cancel().catch(() => {});
-	if (held) held.close();
-	held = null;
+	held.close();
 	for (const coder of [video, audio, fullEncoder]) {
 		if (coder && coder.state !== 'closed') {
 			try { coder.close(); } catch (e) { /* already closed */ }
@@ -749,14 +751,6 @@ const paced = (layer, at, gap) => {
 	nextAt[layer] = (at - next > gap ? at : next) + gap;
 	return true;
 };
-const keep = (frame) => {
-	try {
-		const copy = frame.clone();
-		if (held) held.close();
-		held = copy;
-		heldAt = performance.now();
-	} catch (e) { /* a frame already closed: the last one stays held */ }
-};
 // Each layer's picture again from the held frame, stamped now, while someone watches.
 const refresh = () => {
 	const now = performance.now();
@@ -767,13 +761,17 @@ const refresh = () => {
 		else wantKey = true;
 		if (now - heldAt >= KEY_SOON_MS) heldAt = -Infinity;
 	}
-	if (!held || !live || !videoSetup || clockOffset === null || unwatched()
+	if (!held.any || !live || !videoSetup || clockOffset === null || unwatched()
 		|| now - heldAt < REFRESH_MS) return;
+	const frame = held.open();
+	if (!frame) return;
 	heldAt = now;
 	const stamp = Math.round(((performance.timeOrigin + now) / 1000 + clockOffset) * 1e6);
+	const made = [];
 	if (fullSetup && !fullSetup.alias && fullState === 'ready' && fullViewers > 0
-		&& making[1] < 2) make(held, fullSetup, 1, takeFull, stamp);
-	if (making[0] < 2) make(held, videoSetup, 0, takeVideo, stamp);
+		&& making[1] < 2) made.push(make(frame, fullSetup, 1, takeFull, stamp));
+	if (making[0] < 2) made.push(make(frame, videoSetup, 0, takeVideo, stamp));
+	Promise.allSettled(made).then(() => frame.close());
 };
 // A viewer's ask for a keyframe of the full layer or the world layer, from a direct viewer or
 // the relay: a full layer that repeats the world layer takes its keyframes from it.
@@ -815,19 +813,23 @@ const flatShare = (frame) => {
 // the new hint.
 const lookAt = () => {
 	const now = performance.now();
-	if (!strong || strongBroken || !looking || !held || !live || unwatched()
+	if (!strong || strongBroken || !looking || !held.any || !live || unwatched()
 		|| now - lookedAt < LOOK_MS) return;
 	lookedAt = now;
+	const frame = held.open();
+	if (!frame) return;
 	try {
-		if (sense.look(flatShare(held), now)) choose(asked);
+		if (sense.look(flatShare(frame), now)) choose(asked);
 	} catch (e) {
 		looking = false;
 	}
+	frame.close();
 };
 // Reads a captured track's frames, as the page's frame callbacks would have: the world
 // layer at up to 30 a second, the full layer at up to its rung's rate while wanted. Each is
 // stamped on the page's audible clock when it arrives.
-// Every frame closes once its pictures are made. The newest track's frames say what size the
+// Every frame closes once its pictures and the copy to hold are made, and none is kept: the
+// browser gives no more than two at once (last-picture.js). The newest track's frames say what size the
 // pictures come at: its first fits the world layer to that size and plans the full layer for
 // it, as after the page moved the capture to another box (`refit`), and a size that changes
 // later (a window resized) is kept for the next plan.
@@ -844,29 +846,26 @@ const pull = async (readable) => {
 		}
 		if (read.done) break;
 		const frame = read.value;
-		keep(frame);
+		heldAt = performance.now();
+		const made = [held.keep(frame)];
 		if (trackReader === reader && frame.displayWidth > 0 && frame.displayHeight > 0) {
 			const first = !source;
 			source = {width: frame.displayWidth, height: frame.displayHeight};
 			if (first) refit();
 		}
-		if (!live || !videoSetup || clockOffset === null || unwatched()) {
-			frame.close();
-			continue;
+		if (live && videoSetup && clockOffset !== null && !unwatched()) {
+			const wall = (performance.timeOrigin + performance.now()) / 1000;
+			const stamp = Math.round((wall + clockOffset) * 1e6);
+			const at = frame.timestamp / 1000;
+			if (fullSetup && !fullSetup.alias && fullState === 'ready' && fullViewers > 0
+				&& making[1] < 2 && paced(1, at, 1000 / rates(FULL)[1])) {
+				made.push(make(frame, fullSetup, 1, takeFull, stamp));
+			}
+			if (making[0] < 2 && paced(0, at, 1000 / rates(0)[1])) {
+				made.push(make(frame, videoSetup, 0, takeVideo, stamp));
+			}
 		}
-		const wall = (performance.timeOrigin + performance.now()) / 1000;
-		const stamp = Math.round((wall + clockOffset) * 1e6);
-		const at = frame.timestamp / 1000;
-		const made = [];
-		if (fullSetup && !fullSetup.alias && fullState === 'ready' && fullViewers > 0
-			&& making[1] < 2 && paced(1, at, 1000 / rates(FULL)[1])) {
-			made.push(make(frame, fullSetup, 1, takeFull, stamp));
-		}
-		if (making[0] < 2 && paced(0, at, 1000 / rates(0)[1])) {
-			made.push(make(frame, videoSetup, 0, takeVideo, stamp));
-		}
-		if (made.length) Promise.allSettled(made).then(() => frame.close());
-		else frame.close();
+		Promise.allSettled(made).then(() => frame.close());
 	}
 	if (trackReader === reader) trackReader = null;
 };

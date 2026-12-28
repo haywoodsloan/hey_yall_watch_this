@@ -110,6 +110,11 @@ const examine = async () => {
 					return watcher.live && watcher.stats.layer === 1 && watcher.canvas.width === wide;
 				}, width, {timeout: CHANGE_MS}).then(() => true, () => false);
 				if (!await shown(960)) { console.log('NOSTART', await ana.page.evaluate(() => window.__log.join('\n'))); tally.odd++; continue; }
+				// A share that gets no new pictures repeats its last one twice a second, which shows as well.
+				const many = () => ben.page.evaluate(() => [...window.__hywtTest.room().streams.watchers.values()][0].stats.frames);
+				const from = await many(); await sleep(1500); const came = await many() - from;
+				tally.shares = (tally.shares || 0) + 1; tally.fewest = Math.min(tally.fewest ?? 999, came);
+				if (came < 6) { tally.starved = (tally.starved || 0) + 1; console.log('STARVED at first', came, await ana.page.evaluate(() => window.__log.join('\n'))); }
 				for (const [label, width] of [['1080p · 60 fps', 1920], ['720p · 30 fps', 1280], ['540p · 30 fps', 960], ['1080p · 60 fps', 1920]]) {
 					await ana.page.evaluate((to) => window.__say('PICK', to), label);
 					await pickQuality(ana.page, label);
