@@ -169,3 +169,21 @@ jobs:
             --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=tap --test-reporter-destination=others.tap "tests/web/browsers/*.test.cjs"
           grep -qx '# skipped 0' others.tap || { echo '::error::Some tests were skipped.'; exit 1; }
+
+  passed:
+    # One check that speaks for all the jobs above: main's rules on GitHub let a pull request merge
+    # only once it has passed. They ask for it by its name, so a push's run, which tests the branch
+    # without main, gives its own another one.
+    name: ${{ github.event_name == 'pull_request' && 'Pull request tests passed' || 'Every test passed' }}
+    needs: [checks, browser, network, others]
+    # A failed job above would skip this one otherwise, and GitHub takes a skipped check for a pass.
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Look at how each job went
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done

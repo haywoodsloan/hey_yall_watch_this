@@ -351,6 +351,13 @@ def test_the_workflow_the_deployment_asks_about_runs_on_pushes_and_pull_requests
         assert suite in workflow
     for suite in ("tests/web/net/*.test.cjs", "tests/web/browsers/*.test.cjs"):
         assert suite in workflow
+    # main's rules on GitHub ask a pull request for the last job by its name, so it has to speak
+    # for every other job, and to run even when one of them failed.
+    *others, last = re.split(r"\n  (?=\w+:\n)", workflow.split("\njobs:")[1])[1:]
+    assert last.startswith("passed:") and "'Pull request tests passed'" in last
+    assert "\n    if: ${{ always() }}\n" in last
+    needs = re.search(r"\n    needs: \[(.+)\]\n", last)
+    assert needs and needs[1].split(", ") == [job.split(":")[0] for job in others]
     nightly = (deploy.ROOT / ".github" / "workflows" / deploy.NIGHTLY).read_text("utf-8")
     assert "\n  schedule:\n" in nightly and "tests/web/e2e/evening.test.cjs" in nightly
 
