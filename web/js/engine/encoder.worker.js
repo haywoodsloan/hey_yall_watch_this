@@ -829,10 +829,10 @@ const lookAt = () => {
 // layer at up to 30 a second, the full layer at up to its rung's rate while wanted. Each is
 // stamped on the page's audible clock when it arrives.
 // Every frame closes once its pictures and the copy to hold are made, and none is kept: the
-// browser gives no more than two at once (last-picture.js). The newest track's frames say what size the
-// pictures come at: its first fits the world layer to that size and plans the full layer for
-// it, as after the page moved the capture to another box (`refit`), and a size that changes
-// later (a window resized) is kept for the next plan.
+// browser gives no more than two at once (last-picture.js). The newest track's frames say what
+// size the pictures come at: its first fits the world layer to that size and plans the full
+// layer for it, as after the page moved the capture to another box (`refit`), and a size that
+// changes later (a window resized) is kept for the next plan.
 const pull = async (readable) => {
 	const reader = trackReader = readable.getReader();
 	nextAt[0] = nextAt[1] = -Infinity;

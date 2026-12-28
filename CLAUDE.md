@@ -206,6 +206,13 @@ marks a decision that isn't yours to change.
   decoded `VideoFrame` must be closed, or that decoder stops for good. The browser tests
   have no GPU, so `pooled` in `tests/web/e2e/helpers.cjs` stands in for one.
 
+- **Captured pictures.** Close every captured `VideoFrame` as soon as its bitmaps and its copy
+  are made, and never keep one or a clone of one (`last-picture.js`). Chromium gives a page two
+  pictures of a shared screen or window at a time, over all its readers, and sometimes loses one
+  itself. A share that kept the other got no new picture and repeated its last one twice a second,
+  which looks alive to `live`, `stats.frames`, and the recorder. A test that a share moves counts
+  its pictures over time (`losesPicture` in `room.test.cjs`).
+
 ### Connections
 
 - **Opening messages.** A source never sends on a viewer's channel inside the
