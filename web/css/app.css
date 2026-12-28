@@ -1,6 +1,13 @@
-/* Hey Y'all Watch This: one dark theme, no build step. */
+/* Hey Y'all Watch This: no build step. A color comes from the theme's palette or a mix of it,
+   never a literal, except what stays the same in every theme (specs/011-color-themes/spec.md). */
 
-:root {
+/* The themes (js/theme.js sets `data-theme` on the root). Dark is also what the parts that keep
+   Dark's colors in every theme use: what is over a picture, and an emoji sign's backing. */
+:root,
+[data-theme="dark"],
+.room.immersive .empty,
+.sign-mark,
+[data-theme="solarized-light"] #room-hands {
 	color-scheme: dark;
 	--bg: #0e1014;
 	--surface: #161920;
@@ -15,11 +22,245 @@
 	--on: #3ddc84;
 	--danger: #ff6b6b;
 	--danger-bg: #3a1c20;
+	--edge: #6b6e77;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2399a2b3' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="soft-dark"] {
+	color-scheme: dark;
+	--bg: #1c1d20;
+	--surface: #222428;
+	--raised: #292b30;
+	--hover: #31343a;
+	--border: #383b41;
+	--text: #cfcdc7;
+	--muted: #9f9e99;
+	--accent: #a9b6c6;
+	--accent-strong: #bac5d3;
+	--accent-ink: #1b2119;
+	--on: #93b89a;
+	--danger: #d99a95;
+	--danger-bg: #33262a;
+	--edge: #74767a;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239f9e99' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="monokai"] {
+	color-scheme: dark;
+	--bg: #272822;
+	--surface: #2d2e27;
+	--raised: #383930;
+	--hover: #44453b;
+	--border: #49483e;
+	--text: #f8f8f2;
+	--muted: #b7b39e;
+	--accent: #e6db74;
+	--accent-strong: #efe68c;
+	--accent-ink: #1b1e0d;
+	--on: #a6e22e;
+	--danger: #ff6196;
+	--danger-bg: #4a1f2e;
+	--edge: #85847e;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23b7b39e' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="dracula"] {
+	color-scheme: dark;
+	--bg: #21222c;
+	--surface: #282a36;
+	--raised: #343746;
+	--hover: #3f4254;
+	--border: #44475a;
+	--text: #f8f8f2;
+	--muted: #a9b1d6;
+	--accent: #c5a0fa;
+	--accent-strong: #caa9fa;
+	--accent-ink: #1e1433;
+	--on: #50fa7b;
+	--danger: #ff6e6e;
+	--danger-bg: #44222a;
+	--edge: #828490;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a9b1d6' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="one-dark"] {
+	color-scheme: dark;
+	--bg: #21252b;
+	--surface: #282c34;
+	--raised: #31363f;
+	--hover: #3a404b;
+	--border: #3e4451;
+	--text: #d7dae0;
+	--muted: #a6adbb;
+	--accent: #69b3f0;
+	--accent-strong: #7cbef2;
+	--accent-ink: #0b1a2a;
+	--on: #98c379;
+	--danger: #e8838b;
+	--danger-bg: #3f252a;
+	--edge: #7e828a;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a6adbb' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="solarized-dark"] {
+	color-scheme: dark;
+	--bg: #002b36;
+	--surface: #073642;
+	--raised: #0d4250;
+	--hover: #134c5b;
+	--border: #1c5666;
+	--text: #eee8d5;
+	--muted: #abb8b8;
+	--accent: #d0b35c;
+	--accent-strong: #dcc272;
+	--accent-ink: #1a1400;
+	--on: #b0bd59;
+	--danger: #ff7b72;
+	--danger-bg: #3c2a30;
+	--edge: #698f9a;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23abb8b8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="solarized-light"] {
+	color-scheme: light;
+	--bg: #fdf6e3;
+	--surface: #eee8d5;
+	--raised: #f7f0da;
+	--hover: #e6dfc8;
+	--border: #d3cbb1;
+	--text: #073642;
+	--muted: #4f666d;
+	--accent: #1865a0;
+	--accent-strong: #145687;
+	--accent-ink: #ffffff;
+	--on: #526900;
+	--danger: #b3261e;
+	--danger-bg: #f9dcd6;
+	--edge: #878271;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%234f666d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="synthwave"] {
+	color-scheme: dark;
+	--bg: #1a1030;
+	--surface: #241744;
+	--raised: #2f1f57;
+	--hover: #3a286a;
+	--border: #4a3480;
+	--text: #f5edff;
+	--muted: #b9a8e0;
+	--accent: #ff7edb;
+	--accent-strong: #ff9ae3;
+	--accent-ink: #2a0a22;
+	--on: #36f9f6;
+	--danger: #ff6b81;
+	--danger-bg: #481a33;
+	--edge: #7d6da4;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23b9a8e0' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="forest"] {
+	color-scheme: dark;
+	--bg: #0f1a14;
+	--surface: #15231b;
+	--raised: #1c2d23;
+	--hover: #24392c;
+	--border: #2e4637;
+	--text: #e6efe6;
+	--muted: #9db5a4;
+	--accent: #e8a94a;
+	--accent-strong: #f2bb63;
+	--accent-ink: #241703;
+	--on: #6fd08c;
+	--danger: #ff7a6b;
+	--danger-bg: #3b2019;
+	--edge: #697a6f;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239db5a4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="ocean"] {
+	color-scheme: dark;
+	--bg: #0a1622;
+	--surface: #0f2030;
+	--raised: #162b3f;
+	--hover: #1d364d;
+	--border: #28465f;
+	--text: #e4f0f8;
+	--muted: #94b3c8;
+	--accent: #33c7c0;
+	--accent-strong: #55d6d0;
+	--accent-ink: #03201f;
+	--on: #4fdc9a;
+	--danger: #ff7d7d;
+	--danger-bg: #3a1e28;
+	--edge: #62788a;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2394b3c8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="sunset"] {
+	color-scheme: dark;
+	--bg: #1f1220;
+	--surface: #2a182b;
+	--raised: #372037;
+	--hover: #442944;
+	--border: #553352;
+	--text: #fbeee8;
+	--muted: #c9a7b6;
+	--accent: #ff8a5b;
+	--accent-strong: #ffa27a;
+	--accent-ink: #2b0d02;
+	--on: #8fd694;
+	--danger: #ff6f91;
+	--danger-bg: #46182a;
+	--edge: #856c82;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23c9a7b6' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+
+/* What is made of a palette, worked out on every element that sets one. */
+:root,
+[data-theme],
+.room.immersive .empty,
+.sign-mark,
+[data-theme="solarized-light"] #room-hands {
+	--control-border: var(--edge);
+	--soft: color-mix(in srgb, var(--text) 80%, var(--muted));
+	--on-bg: color-mix(in srgb, var(--on) 14%, var(--surface));
+	--on-hover: color-mix(in srgb, var(--on) 20%, var(--surface));
+	--on-border: color-mix(in srgb, var(--on) 40%, var(--surface));
+	--on-text: color-mix(in srgb, var(--on) 40%, var(--text));
+	--green: color-mix(in srgb, var(--on) 70%, var(--text));
+	--danger-border: color-mix(in srgb, var(--danger) 35%, var(--danger-bg));
+	--danger-text: color-mix(in srgb, var(--danger) 45%, var(--text));
+	--danger-hover: color-mix(in srgb, var(--danger) 10%, var(--danger-bg));
+	--note-bg: color-mix(in srgb, var(--accent) 7%, var(--surface));
+	--note-border: color-mix(in srgb, var(--accent) 35%, var(--surface));
+	--note-text: color-mix(in srgb, var(--accent) 35%, var(--text));
+	--note-btn: color-mix(in srgb, var(--accent) 14%, var(--surface));
+	--note-btn-hover: color-mix(in srgb, var(--accent) 20%, var(--surface));
+	--tip-hover: color-mix(in srgb, var(--text) 5%, var(--hover));
+	--glow: color-mix(in srgb, var(--accent) 8%, var(--bg));
+}
+
+/* `--backing` is behind a tile's words, `--bar-backing` behind its controls. */
+:root {
 	--relay: #c62828;
+	--backing: rgba(0, 0, 0, .62);
+	--bar-backing: rgba(0, 0, 0, .72);
 	--radius: 10px;
 	--gap: 8px;
 	--font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	--ring: 2px;
 }
+
+/* Border does not follow control-border through a `var()`: both would end up the text color. */
+@media (prefers-contrast: more) {
+	:root,
+	[data-theme],
+	.room.immersive .empty,
+	.sign-mark,
+	[data-theme="solarized-light"] #room-hands {
+		--muted: var(--text);
+		--soft: var(--text);
+		--border: var(--edge);
+		--control-border: var(--text);
+		--ring: 3px;
+		--backing: rgba(0, 0, 0, .85);
+		--bar-backing: rgba(0, 0, 0, .85);
+	}
+}
+
+/* Nothing eases from one theme to the next (js/theme.js). */
+[data-theming] *, [data-theming] *::before, [data-theming] *::after { transition: none !important; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
