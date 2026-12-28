@@ -161,3 +161,20 @@ scene('on a touch screen, a first tap on hidden controls only shows them', async
 	await ben.touchscreen.tap(picture.x, picture.y);
 	await ben.waitForSelector('#room.show-tools.show-people');
 });
+
+scene('a finger dragging the volume keeps the bar for as long as it drags', async () => {
+	const {ben} = await pair({touch: true});
+	const picture = await centre(ben, `${TILE} .tile-view`);
+	await ben.touchscreen.tap(picture.x, picture.y);
+	await fades(ben, [`${TILE} .tile-bar`], 1);
+	const box = await ben.locator(`${TILE} .tile-bar input[type="range"]`).boundingBox();
+	const finger = await ben.context().newCDPSession(ben);
+	const touch = (type, x) => finger.send('Input.dispatchTouchEvent',
+		{type, touchPoints: type === 'touchEnd' ? [] : [{x, y: box.y + box.height / 2}]});
+	await touch('touchStart', box.x + box.width * .3);
+	await touch('touchMove', box.x + box.width * .6);
+	await sleep(3200);
+	await fades(ben, [`${TILE} .tile-bar`], 1);
+	await touch('touchEnd');
+	await fades(ben, [`${TILE} .tile-bar`], 0);
+});

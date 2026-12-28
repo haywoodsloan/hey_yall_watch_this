@@ -240,6 +240,8 @@ export class ScreenTile extends Tile {
 	update(name) {
 		const watcher = this.watcher;
 		set(this.label, 'textContent', name);
+		relabel(this.pop, 'pop-out', `Pop out ${name}'s screen`);
+		relabel(this.back, 'return', `Bring back ${name}'s screen`);
 		const words = `${name}'s screen, zoom with plus and minus`;
 		if (this.view.getAttribute('aria-label') !== words) {
 			this.view.setAttribute('aria-label', words);

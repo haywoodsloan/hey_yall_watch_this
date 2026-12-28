@@ -410,6 +410,73 @@ scene('chips, Reset zoom, and tile words keep clear at 360 and 1440 wide, in for
 		await win.keyboard.press('Shift');
 		assert.equal(await win.$eval('.tile-view', (node) =>
 			getComputedStyle(node, '::after').outlineStyle), 'solid');
+		// Both of the ring's colors, or it can't be seen over every picture.
+		assert.notEqual(await win.$eval('.tile-view', (node) =>
+			getComputedStyle(node, '::after').boxShadow), 'none');
 		await win.close();
 		await backOnStage(ben, 2).catch(() => {});
 	});
+
+scene('a popped-out screen that ends leaves the focus where the person is typing', async () => {
+	const {ana, ben} = await pair();
+	const win = await popOut(ben);
+	await win.locator('.tile-view').focus();
+	await ben.focus('#chat-input');
+	await ana.click('#tool-screen');
+	await closed(win);
+	await ben.waitForSelector('#stage-back .chip', {state: 'detached'});
+	assert.equal(await active(ben), 'Message the room');
+});
+
+scene('a rename relabels the window\'s buttons and the tile\'s', async () => {
+	const {ana, ben} = await pair();
+	const win = await popOut(ben);
+	await ana.evaluate(() => window.__hywtTest.room().rename('Anna'));
+	await win.waitForSelector('[aria-label="Bring back Anna\'s screen"]', {state: 'attached'});
+	await win.close();
+	await backOnStage(ben);
+	assert.equal(await ben.locator(popButton('Anna')).count(), 1);
+});
+
+scene('a zoomed picture at rest hides the pointer, in full screen and in a window', async () => {
+	const {ben} = await pair();
+	const cursor = (page) => page.$eval('.tile-view', (node) => getComputedStyle(node).cursor);
+	const win = await popOut(ben);
+	await win.locator('.tile-view').focus();
+	await win.keyboard.press('Equal');
+	await win.waitForSelector('body.idle');
+	assert.equal(await cursor(win), 'none');
+	await win.close();
+	await backOnStage(ben);
+	await ben.click('#tool-full');
+	await ben.waitForFunction(() => !!document.fullscreenElement);
+	await ben.waitForSelector('#room.idle');
+	assert.equal(await cursor(ben), 'none');
+});
+
+scene('at 360 wide nothing in a zoomed tile\'s bar lies over anything else in it', async () => {
+	for (const touch of [false, true]) {
+		const {ben} = await pair({viewport: {width: 360, height: 700}, touch});
+		await ben.locator('.tile-view').focus();
+		await ben.keyboard.press('Equal');
+		await sleep(700);
+		const said = await ben.evaluate(() => {
+			const parts = [...document.querySelectorAll('.tile-bar button, .tile-bar input, '
+				+ '.tile-bar .volume-value')].map((node) => [node.getAttribute('aria-label')
+				|| node.className || node.type, node.getBoundingClientRect()])
+				.filter(([, box]) => box.width > 0);
+			const frame = document.querySelector('.tile-frame').getBoundingClientRect();
+			const wrong = [];
+			parts.forEach(([name, a], at) => {
+				if (a.left < frame.left - .5 || a.right > frame.right + .5 || a.top < frame.top - .5
+					|| a.bottom > frame.bottom + .5) wrong.push(`${name} is cut off`);
+				for (const [other, b] of parts.slice(at + 1)) {
+					if (a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5
+						&& b.top < a.bottom - .5) wrong.push(`${name} over ${other}`);
+				}
+			});
+			return wrong;
+		});
+		assert.deepEqual(said, [], touch ? 'touch' : 'mouse');
+	}
+});

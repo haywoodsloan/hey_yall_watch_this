@@ -116,6 +116,8 @@ export const zoomInput = (node, screen) => {
 	node.addEventListener('pointermove', (event) => {
 		const last = down.get(event.pointerId);
 		if (!last || !screen.ready()) return;
+		// Let go outside the picture before it was a drag, which would have captured it.
+		if (!(event.buttons & 1)) return up(event);
 		const now = point(event);
 		if (down.size === 2) {
 			const was = spread();
@@ -135,10 +137,10 @@ export const zoomInput = (node, screen) => {
 		down.set(event.pointerId, now);
 		if (screen.state().level > 1) move(now.x - last.x, now.y - last.y);
 	});
-	const up = (event) => {
+	function up(event) {
 		if (!down.delete(event.pointerId) || down.size) return;
 		screen.dragging(false);
-	};
+	}
 	node.addEventListener('pointerup', up);
 	node.addEventListener('pointercancel', up);
 	node.addEventListener('lostpointercapture', up);

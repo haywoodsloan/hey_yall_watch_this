@@ -36,7 +36,7 @@ export class Rest {
 		root.addEventListener('pointerdown', (event) => this.pressed(event), true);
 		root.addEventListener('click', (event) => this.clicked(event), true);
 		for (const type of ['pointerup', 'pointercancel']) {
-			win.addEventListener(type, () => this.released(), true);
+			win.addEventListener(type, (event) => this.released(event), true);
 		}
 		this.wake();
 	}
@@ -97,10 +97,7 @@ export class Rest {
 			// A drag that starts on an overlay (a volume slider's) keeps its tile's overlays.
 			const overlay = event.target.closest && event.target.closest(OVERLAY);
 			const tile = overlay && overlay.closest('.tile');
-			if (tile) {
-				this.dragged = tile;
-				tile.classList.add('dragging');
-			}
+			if (tile) this.drag(tile);
 			return;
 		}
 		// A second finger makes it a pinch, not a tap.
@@ -115,11 +112,23 @@ export class Rest {
 		const hidden = this.hiddenAt(x, y);
 		const tile = (hidden || event.target).closest('.tile');
 		this.tap = {x, y, hidden: !!hidden, tile, moved: false};
+		// A finger that drags a control that shows (the volume slider) keeps its tile's
+		// overlays, as a mouse does.
+		if (tile && !hidden && event.target.closest(OVERLAY)) this.drag(tile);
 	}
 
-	released() {
-		if (this.dragged) this.dragged.classList.remove('dragging');
+	drag(tile) {
+		this.dragged = tile;
+		tile.classList.add('dragging');
+	}
+
+	released(event) {
+		const tile = this.dragged;
 		this.dragged = null;
+		if (!tile) return;
+		tile.classList.remove('dragging');
+		// A finger has no pointer left behind to keep them.
+		if (event.pointerType === 'touch') this.hold(tile);
 	}
 
 	// The control under a point that is not showing, or null.

@@ -188,3 +188,21 @@ scene('zoom is forgotten when the screen is hidden', async () => {
 	await ben.waitForSelector(VIEW);
 	assert.equal(await levelText(ben), '');
 });
+
+scene('a press that leaves the picture before it is a drag pans nothing afterwards', async () => {
+	const {ben} = await pair();
+	await ben.focus(VIEW);
+	await ben.keyboard.press('Equal');
+	await ben.keyboard.press('Equal');
+	const {frame} = await shown(ben);
+	const y = frame.y + frame.height / 2;
+	// Down just inside the edge, out in one move of less than a drag, and let go outside.
+	await ben.mouse.move(frame.x + 1, y);
+	await ben.mouse.down();
+	await ben.mouse.move(frame.x - 2, y);
+	await ben.mouse.up();
+	const was = (await shown(ben)).picture;
+	await ben.mouse.move(frame.x + 200, y + 80, {steps: 5});
+	assert.deepEqual((await shown(ben)).picture, was);
+	assert.equal(await ben.evaluate(() => !!document.querySelector('.tile.dragging')), false);
+});

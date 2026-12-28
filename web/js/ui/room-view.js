@@ -610,7 +610,8 @@ export class RoomView {
 			if (key !== 'me' && wanted.has(key)) {
 				if (at >= 0) again.set(key, at);
 			} else {
-				if (at >= 0) lost = key;
+				// Focus in a window of its own is that window's: this page's stays where it is.
+				if (at >= 0 && tile.root.ownerDocument === document) lost = key;
 				this.popouts.close(key, {quiet: true});
 			}
 			tile.remove();

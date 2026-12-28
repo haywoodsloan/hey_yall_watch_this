@@ -586,6 +586,8 @@ input[type="text"]:focus, select:focus {
 	right: 0;
 	bottom: calc(0px + var(--lift, 0px));
 	display: flex;
+	/* A narrow tile takes a second row rather than lay one control over another. */
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
 	padding: 22px 8px 8px;
@@ -594,6 +596,7 @@ input[type="text"]:focus, select:focus {
 	opacity: 0;
 }
 .tile-bar input[type="range"] { background: var(--muted); }
+.tile-bar .volume { min-width: min-content; }
 /* The bar shows under a pointer that can rest there, while the keyboard is in the tile, and
    while the tile is kept: tapped, or zoomed or panned by a key (ui/rest.js). */
 @media (hover: hover) { .tile-frame:hover .tile-bar { opacity: 1; } }
@@ -676,6 +679,8 @@ input[type="text"]:focus, select:focus {
 .tile-view { position: absolute; inset: 0; touch-action: none; outline: none; }
 .tile-frame.zoomed > .tile-view { cursor: grab; }
 .tile.dragging .tile-view { cursor: grabbing; }
+/* The picture's own cursor would beat the one a window at rest hides. */
+.room.immersive.idle .tile-view, .popout.idle .tile-frame > .tile-view { cursor: none; }
 .tile-view:focus-visible::after {
 	content: '';
 	position: absolute;
@@ -874,7 +879,6 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 }
 .popout .tile-frame { background: var(--bg); border: 0; border-radius: 0; }
 .popout .tile canvas { object-fit: contain; }
-.popout .tile-bar { flex-wrap: wrap; }
 .popout.idle { cursor: none; }
 .chip.attention { border-color: var(--accent); color: var(--accent); }
 
@@ -1781,6 +1785,8 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	.chat-thumb { background: CanvasText; forced-color-adjust: none; }
 	.icon-button, .relay-badge, .plain-badge, .lowered-badge, .unread { border: 1px solid CanvasText; }
 	.tile-zoom, .tile-reset, .tile-corner-reset, .chip { border: 1px solid CanvasText; }
+	/* The picture's ring keeps both its colors: forced colors drop the shadow that is one. */
+	.tile-view:focus-visible::after { forced-color-adjust: none; }
 	.theme-choice:has(:checked) { border: 2px solid Highlight; }
 	/* Inside the row, so the list stays still while the arrows move the mark. */
 	.chat-command[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
