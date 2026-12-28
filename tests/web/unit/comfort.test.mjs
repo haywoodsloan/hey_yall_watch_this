@@ -33,8 +33,14 @@ globalThis.AudioWorkletNode = class {
 		});
 	}
 
+	connect(other) {
+		this.connected = true;
+		(this.to = this.to || []).push(other);
+	}
+
 	disconnect() {
 		this.cut = true;
+		this.to = [];
 	}
 };
 const clock = () => ({sampleRate: 48000, audioWorklet: {addModule: async (url) => {
@@ -244,6 +250,75 @@ test('a strictness change keeps what was learned, and a stopped gate ends', () =
 	assert.ok(peakOf(gated(processor, noise(-45, 0.5)), RATE / 4) > 0, 'Gentle passes it');
 	processor.port.onmessage({data: {type: 'stop'}});
 	assert.equal(processor.process([[]], [[new Float32Array(128)]]), false);
+});
+
+const {chain} = await import('../../../web/js/engine/comfort.js');
+// A clock as far as a chain goes: gains and analysers that note what they lead to.
+const wired = () => {
+	const node = () => ({gain: {value: 1}, to: [], connect(other) { this.to.push(other); },
+		disconnect() { this.to = []; }});
+	return Object.assign(clock(), {createGain: node, createAnalyser: node, destination: node()});
+};
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const CLEAN = {gate: false, strictness: 1, denoise: true, strength: 1};
+const suppressors = () => nodes.length;
+
+test('a suppressor goes in once it has started, and is stopped where no longer wanted', async () => {
+	const ctx = wired(), into = ctx.createGain();
+	const made = chain(ctx, 'voice', into, {clean: CLEAN});
+	assert.deepEqual(made.head.to, [into], 'it plays as it came while loading');
+	await settle();
+	const node = nodes.at(-1);
+	assert.deepEqual(made.head.to, [node]);
+	assert.deepEqual(node.to, [into]);
+	const count = suppressors();
+	made.set({...CLEAN, strength: 2});
+	assert.equal(suppressors(), count, 'no new one for a step');
+	assert.deepEqual(node.sent.at(-1), {type: 'mix', mix: 0});
+	made.set(null);
+	assert.deepEqual(node.sent.at(-1), {type: 'stop'});
+	assert.deepEqual(made.head.to, [into]);
+	made.stop();
+});
+
+test('a voice that was silent is held until its suppressor is in', async () => {
+	const ctx = wired(), into = ctx.createGain();
+	const first = chain(ctx, 'voice', into, {clean: CLEAN});
+	await settle();
+	first.stop();
+	// Loaded now: a new chain, and one that was silent at level 0, are held.
+	for (const held of [() => chain(ctx, 'voice', into, {clean: CLEAN}), () => {
+		const quiet = chain(ctx, 'voice', into);
+		quiet.set(CLEAN, true);
+		return quiet;
+	}]) {
+		const made = held();
+		const [mute] = made.head.to;
+		assert.ok(mute && mute.gain.value === 0, 'into a gain of 0, so that it runs');
+		assert.deepEqual(mute.to, [into]);
+		await settle();
+		assert.deepEqual(made.head.to, [nodes.at(-1)]);
+		made.stop();
+	}
+	// A switch turned on for a voice that plays does not hold it.
+	const playing = chain(ctx, 'voice', into);
+	playing.set(CLEAN, false);
+	assert.deepEqual(playing.head.to, [into]);
+	await settle();
+	playing.stop();
+});
+
+test('a suppressor that starts after its chain stopped, or was switched off, is stopped', async () => {
+	const ctx = wired(), into = ctx.createGain();
+	for (const end of [(made) => made.stop(), (made) => made.set(null)]) {
+		const made = chain(ctx, 'voice', into, {clean: CLEAN});
+		end(made);
+		await settle();
+		const node = nodes.at(-1);
+		assert.deepEqual(node.sent, [{type: 'stop'}]);
+		assert.ok(!node.connected, 'never connected');
+		made.stop();
+	}
 });
 
 const {createComfort, read} = await import('../../../web/js/comfort.js');

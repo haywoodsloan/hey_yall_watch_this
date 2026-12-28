@@ -65,8 +65,10 @@ const PRESETS = [
 		note: 'Brings out the parts of speech that carry words.'},
 ];
 const STRICTNESS = ['Gentle', 'Automatic', 'Strict'];
-const CANNOT = 'This browser can\'t do this.';
-const FAILED = 'Couldn\'t start.';
+// What a switch that cannot work here says, and one that did not start, by what it needs.
+const CANNOT_SAY = {worklet: 'This browser can\'t do this.',
+	noise: 'This browser can\'t cancel noise here.'};
+const FAILED_SAY = {worklet: 'Couldn\'t start.', noise: 'Noise cancelling couldn\'t start.'};
 const BLOCKED = 'The microphone is blocked for this site. Allow it in the browser\'s address bar '
 	+ 'and try again.';
 
@@ -470,6 +472,9 @@ export class SettingsDialog {
 		this.addComfortSwitch(part, {name: 'gate', label: 'Voice gate',
 			note: 'Silences a friend\'s mic between their words.', worklet: true,
 			what: 'Strictness', words: STRICTNESS, sliderName: 'Voice gate strictness'});
+		this.addComfortSwitch(part, {name: 'denoise', label: 'Extra noise cancelling',
+			note: 'Takes noise out of friends\' mics. Cleans up to 4 voices at a time.',
+			needs: 'noise', sliderName: 'Noise cancelling strength'});
 		section.append(part);
 		comfort.onChange(() => this.refreshSwitches());
 		onComfort(() => this.refreshSwitches());
@@ -496,17 +501,18 @@ export class SettingsDialog {
 	}
 
 	// One of Sound comfort's switches, and its slider, there only while it is on. `worklet` for one
-	// that needs the comfort worklet; `words` for the slider's three steps.
-	addComfortSwitch(part, {name, label, note, worklet, what = 'Strength', words = STRENGTHS,
-		sliderName = `${label} strength`}) {
-		const cannot = () => worklet && unable('worklet');
+	// that needs the comfort worklet and `needs` for one that needs noise cancelling; `words` for
+	// the slider's three steps.
+	addComfortSwitch(part, {name, label, note, worklet, needs = worklet ? 'worklet' : '',
+		what = 'Strength', words = STRENGTHS, sliderName = `${label} strength`}) {
+		const cannot = () => !!needs && unable(needs);
 		const id = `settings-comfort-${name}`;
 		const {button} = addSwitch(part, {
 			id,
 			label,
-			note: () => (cannot() ? CANNOT : note),
-			warning: () => (worklet && !cannot() && comfort.value[name].on
-				&& comfortState.worklet === 'failed' ? FAILED : ''),
+			note: () => (cannot() ? CANNOT_SAY[needs] : note),
+			warning: () => (needs && !cannot() && comfort.value[name].on
+				&& comfortState[needs] === 'failed' ? FAILED_SAY[needs] : ''),
 			get: () => !cannot() && comfort.value[name].on,
 			set: (on) => comfort.set(name, {on}),
 		});

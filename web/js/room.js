@@ -32,6 +32,7 @@ import {noSignals} from './pad.js';
 import {HERE, cleanStatus, noteText, recallStatus, rememberStatus} from './status.js';
 import {StatusNote} from './status-note.js';
 import {MutedTalk} from './muted-talk.js';
+import {VoiceCleanup, plan} from './voice-cleanup.js';
 import {VoicePlaces} from './voice-places.js';
 import {
 	CHAT_ERRORS, ERROR_TEXT, KICKED, KICK_ERRORS, MARK_ERRORS, OWNER_ERRORS, RENAME_ERRORS,
@@ -112,6 +113,8 @@ export class Room {
 		// for a remembered place (member id -> person).
 		this.places = new VoicePlaces();
 		this.placed = new Map();
+		// Friends' own cleanup settings (voice-cleanup.js), by member id.
+		this.cleanup = new VoiceCleanup();
 		// Which joins and screens make a sound (chimes.js).
 		this.chimes = new Chimes();
 		// The status waiting to be posted as a note, what the owner was told of raised hands,
@@ -488,6 +491,7 @@ export class Room {
 			this.rebuilding = true;
 			this.places.clear();
 			this.placed.clear();
+			this.cleanup.clear();
 			this.talking.reset();
 			this.streams.stop();
 			this.keys.begin(this.code, this.me, this.owner, kex || (before.size ? this.keys.kex : null));
@@ -513,6 +517,7 @@ export class Room {
 				this.chat.left(old.get(id));
 			}
 			this.places.keep(this.members.keys());
+			this.cleanup.keep(this.members.keys());
 			for (const id of gone) this.placed.delete(id);
 			this.streams.reset(welcome.streams || []);
 			this.marks.welcomed(welcome, resumed);
@@ -584,6 +589,7 @@ export class Room {
 			this.cards.left(message.id);
 			this.marks.left(message.id);
 			this.places.drop(message.id);
+			this.cleanup.drop(message.id);
 			this.placed.delete(message.id);
 			this.asking.delete(message.id);
 			this.syncKeys([], true);
@@ -1120,13 +1126,20 @@ export class Room {
 		this.placeVoices();
 	}
 
-	// Sets each voice watch's cleanup (engine/comfort.js): the usual switches in Settings.
+	// Sets each voice watch's cleanup (engine/comfort.js): the usual switches in Settings, or
+	// settings of the voice's own, with noise cancelling for at most four (voice-cleanup.js).
 	cleanVoices() {
 		if (!this.streams) return;
-		const {gate} = comfort.value;
-		for (const watcher of this.streams.watchers.values()) {
-			if (!watcher.voice) continue;
-			watcher.clean = gate.on ? {gate: true, strictness: gate.step} : null;
+		const {gate, denoise} = comfort.value;
+		const voices = [...this.streams.watchers.values()].filter((watcher) => watcher.voice);
+		const got = plan(voices.filter((watcher) => this.sharing(watcher.sharer, 'mic'))
+			.map((watcher) => ({id: watcher.sharer, muted: watcher.muted, level: watcher.level,
+				own: this.cleanup.own(watcher.sharer)})), {gate: gate.on, denoise: denoise.on});
+		for (const watcher of voices) {
+			const one = got.get(watcher.sharer);
+			watcher.clean = one && (one.gate || one.denoise) ? {gate: one.gate, strictness: gate.step,
+				denoise: one.denoise, strength: denoise.step} : null;
+			watcher.limited = !!one && one.limited;
 		}
 	}
 

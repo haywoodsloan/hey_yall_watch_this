@@ -846,3 +846,168 @@ scene('a comfort worklet that fails to load, or stops, says so, and switching of
 		// Only new nodes are made: the module stays loaded.
 		assert.equal((await page.evaluate(() => window.__hywtModules)).length, 2);
 	});
+
+// What a voice's chain with cleanup `clean` makes of `samples`, its suppressor in from the start.
+const denoiseRig = () => {
+	const rig = window.__rig;
+	if (rig.denoised) return;
+	rig.denoised = async (samples, clean) => {
+		rig.set();
+		let chain;
+		const [left] = await rig.render(samples.length / rig.RATE + 0.05, async (ctx) => {
+			const gain = ctx.createGain();
+			gain.connect(rig.audio.output(ctx));
+			chain = rig.comfort.chain(ctx, 'voice', gain, {meter: true, clean});
+			while (clean?.denoise && !chain.cancelling) await new Promise((r) => setTimeout(r, 20));
+			const buffer = ctx.createBuffer(1, samples.length, rig.RATE);
+			buffer.copyToChannel(samples, 0);
+			const source = ctx.createBufferSource();
+			source.buffer = buffer;
+			source.connect(chain.head);
+			source.start();
+		});
+		chain.stop();
+		return left;
+	};
+	// Which lag (samples) lines `out` up best with `into`, from sample `from` on.
+	rig.lag = (into, out, from = 0) => {
+		let best = 0, most = -Infinity;
+		for (let lag = 0; lag < 2600; lag++) {
+			let sum = 0;
+			for (let i = from; i < into.length - 2600; i++) sum += into[i] * out[i + lag];
+			if (sum > most) {
+				most = sum;
+				best = lag;
+			}
+		}
+		return best;
+	};
+};
+const denoiseRigged = async (run, arg) => {
+	await (await renderer()).evaluate(gateRig);
+	await (await renderer()).evaluate(denoiseRig);
+	return rigged(run, arg);
+};
+
+test('offline: noise cancelling lowers noise by its strength, keeps speech, and lines up both parts',
+	async () => {
+		const got = await denoiseRigged(async () => {
+			const rig = window.__rig, second = 48000;
+			const clean = (strength) => ({gate: false, strictness: 1, denoise: true, strength});
+			const change = (was, is, from, shift = 1440) => {
+				let went = 0, came = 0;
+				for (let i = from; i + shift < was.length; i++) {
+					went += was[i] ** 2;
+					came += is[i + shift] ** 2;
+				}
+				return 10 * Math.log10(came / went);
+			};
+			const noise = rig.noise(-30, 3, 11);
+			const speech = rig.speechAt(-24);
+			const noiseOff = await rig.denoised(noise, null), speechOff = await rig.denoised(speech, null);
+			const out = {noise: [], speech: [], lags: {}};
+			for (const strength of [0, 1, 2]) {
+				out.noise.push(change(noiseOff, await rig.denoised(noise, clean(strength)), second));
+				const said = await rig.denoised(speech, clean(strength));
+				out.speech.push(change(speechOff, said, 0));
+				// Against the render with nothing on: the page's limiter has a delay of its own.
+				if (strength === 2) out.lags.strong = rig.lag(speechOff, said);
+			}
+			// At Medium only the uncleaned part of noise is left.
+			out.lags.medium = rig.lag(noiseOff.subarray(0, second), (await rig.denoised(noise, clean(1)))
+				.subarray(0, second + 2600), 4800);
+			out.lags.both = rig.lag(speechOff, await rig.denoised(speech, {...clean(2), gate: true,
+				strictness: 0}));
+			return out;
+		});
+		near(got.noise[0], -6, 1.5, 'Light');
+		near(got.noise[1], -12, 2, 'Medium');
+		assert.ok(got.noise[2] <= -30, `Strong: ${got.noise[2]}`);
+		for (const each of got.speech) near(each, 0, 2, 'speech');
+		for (const name of ['strong', 'medium']) near(got.lags[name], 1440, 48, name);
+		assert.ok(got.lags.strong <= 1488, `${got.lags.strong}`);
+		assert.ok(got.lags.both <= 2016, `both: ${got.lags.both}`);
+	});
+
+// Counts the suppressors a page has made and not stopped.
+const countSuppressors = () => {
+	window.__hywtSuppressors = [];
+	const Node = window.AudioWorkletNode;
+	window.AudioWorkletNode = class extends Node {
+		constructor(...args) {
+			super(...args);
+			if (args[1] !== 'hywt-denoise') return;
+			const entry = {stopped: false};
+			window.__hywtSuppressors.push(entry);
+			const post = this.port.postMessage.bind(this.port);
+			this.port.postMessage = (message, ...rest) => {
+				if (message.type === 'stop') entry.stopped = true;
+				post(message, ...rest);
+			};
+		}
+	};
+};
+const running = (page) => page.evaluate(() => window.__hywtSuppressors
+	.filter((each) => !each.stopped).length);
+// Who this page noise cancels, and who the limit leaves out.
+const cleanedOf = (page) => page.evaluate(() => {
+	const room = window.__hywtTest.room();
+	const voices = [...room.streams.watchers.values()].filter((each) => each.voice);
+	const names = (list) => list.map((each) => room.members.get(each.sharer).name).sort();
+	return {cancelled: names(voices.filter((each) => each.clean?.denoise)),
+		limited: names(voices.filter((each) => each.limited))};
+});
+
+scene('with six friends\' microphones on, four are noise cancelled, in join order', async () => {
+	const ana = await visit({init: countSuppressors});
+	const code = await create(ana.page, 'Ana');
+	const names = ['Ben', 'Cat', 'Dan', 'Eve', 'Fay', 'Gil'];
+	const friends = {};
+	for (const name of names) {
+		const each = await visit();
+		await each.page.evaluate(fakeMic);
+		assert.equal(await join(each.page, name, {code}), '');
+		await each.page.click('#tool-mic');
+		await watches(ana.page, name, 'mic');
+		friends[name] = each;
+	}
+	await choose(ana.page, 'denoise', {on: true});
+	await ana.page.waitForFunction(() => window.__hywtSuppressors.filter((s) => !s.stopped).length === 4);
+	assert.deepEqual(await cleanedOf(ana.page),
+		{cancelled: ['Ben', 'Cat', 'Dan', 'Eve'], limited: ['Fay', 'Gil']});
+	// A microphone goes off: the next takes its place.
+	await friends.Ben.page.click('#tool-mic');
+	await ana.page.waitForFunction(() => {
+		const room = window.__hywtTest.room();
+		return [...room.streams.watchers.values()]
+			.some((each) => room.members.get(each.sharer).name === 'Fay' && each.clean?.denoise);
+	});
+	await sleep(500);
+	assert.equal(await running(ana.page), 4);
+	assert.deepEqual((await cleanedOf(ana.page)).limited, ['Gil']);
+	await choose(ana.page, 'denoise', {on: false});
+	await ana.page.waitForFunction(() => window.__hywtSuppressors.every((s) => s.stopped));
+});
+
+scene('a suppressor\'s file that fails to load says so, and switching off and on tries again',
+	async () => {
+		const {ana, say} = await noisyRoom({rough: ['files']});
+		const {page} = ana;
+		let broken = true;
+		await page.route('**/rnnoise.wasm', (route) => (broken ? route.fulfill({status: 404})
+			: route.fallback()));
+		await say(-30);
+		await page.click('#room-settings');
+		await page.click('#settings-comfort-denoise');
+		await page.waitForSelector(
+			'#settings-comfort-denoise-warning >> text=Noise cancelling couldn\'t start.');
+		await sleep(500);
+		assert.ok(await voiceLevel(page) > -40, 'it plays as it came');
+		broken = false;
+		await page.click('#settings-comfort-denoise');
+		await page.click('#settings-comfort-denoise');
+		await page.waitForFunction(() => document.getElementById('settings-comfort-denoise-warning')
+			.closest('.switch-warning').hidden);
+		await sleep(1500);
+		assert.ok(await voiceLevel(page) < -40, `${await voiceLevel(page)} cancelled`);
+	});

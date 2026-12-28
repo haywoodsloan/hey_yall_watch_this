@@ -251,11 +251,12 @@ export const engine = {
 			quality, plain, noHevc, place = null, slide = false, clean = null} = options || {};
 		const choice = options && Number.isInteger(options.choice) ? options.choice : quality;
 		const sharing = link.role === 'share';
+		const was = link.level;
 		link.level = level;
 		if (!sharing && link.voice) {
 			// The cleanup first: a voice that was silent is never heard without it.
 			link.clean = clean;
-			if (link.chain) link.chain.set(clean);
+			if (link.chain) link.chain.set(clean, was === 0);
 		}
 		if (link.gain) link.gain.gain.value = level;
 		if (!sharing && link.voice) {

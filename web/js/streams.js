@@ -115,6 +115,8 @@ export class Watcher {
 		this.slide = false;
 		// A voice's cleanup (room.js's `cleanVoices`), {gate, strictness}, or null for none.
 		this.clean = null;
+		// Whether it wants noise cancelling that the limit of four leaves it without.
+		this.limited = false;
 		// The picture: one canvas for the stream, whichever link draws on it.
 		this.canvas = this.voice ? null : document.createElement('canvas');
 		if (this.canvas) {

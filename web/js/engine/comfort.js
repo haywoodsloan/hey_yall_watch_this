@@ -1,21 +1,25 @@
 // Sound comfort: what shapes the sound this page plays, between a sound's source and its volume.
 // Every sound but the two test sounds goes through a chain (`chain`), in this order:
 //
-//   head -> [voice gate] -> [meter] -> [Gentler sound] -> [Clearer speech] -> [Even out] -> `into`
+//   head -> [noise] -> [gate] -> [meter] -> [Gentler sound] -> [Clearer speech] -> [Even] -> `into`
 //
-// The gate is a friend's voice's cleanup, set by the chain's `set`; the rest are the presets,
-// set for every chain at once (`setPresets`).
+// Noise cancelling (denoise.js) and the gate are a friend's voice's cleanup, set by the chain's
+// `set`; the rest are the presets, set for every chain at once (`setPresets`).
 //
 // A stage that is off is not in the path. `head` is a gain of 1, which changes no sample: it is
 // there so that sounds already scheduled, and a call's source, keep their connection while stages
 // come and go. A rewire reuses the chain's nodes, so nothing is learned or loaded again.
 
 import {existingContext, gauge, output} from './audio.js';
+import {canDenoise, denoiseReady, denoiser} from './denoise.js';
 import {addModule} from './worklet.js';
 
 const WORKLET = new URL('./comfort.worklet.js', import.meta.url);
 // Gentler sound's and Clearer speech's figures, for Light, Medium, and Strong (dB).
 const GENTLE_DB = [-6.3, -10.4, -13.5], CLEAR_DB = [3, 6, 9];
+// The share of the uncleaned sound that noise cancelling leaves at Light, Medium, and Strong:
+// noise is lowered by 6 dB, 12 dB, and 30 dB or more.
+const MIX = [0.501, 0.251, 0];
 const OFF = {on: false, step: 1};
 
 // What is set (js/comfort.js): the presets, and which sounds they act on.
@@ -25,9 +29,9 @@ const chains = new Set();
 const rooms = new WeakMap();
 const loads = new WeakMap(), loaded = new WeakSet();
 
-// Why the stages that need the comfort worklet are not there: '' for nothing wrong, or 'failed'
-// where it did not load or stopped.
-export const state = {worklet: ''};
+// Why the stages that need the comfort worklet (`worklet`) or noise cancelling (`noise`) are not
+// there: '' for nothing wrong, or 'failed' where a file did not load or a processor stopped.
+export const state = {worklet: '', noise: ''};
 const listeners = new Set();
 // `listener` runs when a load fails or succeeds, or a retry starts.
 export const onChange = (listener) => listeners.add(listener);
@@ -53,10 +57,11 @@ const asked = () => {
 	}
 	return probe;
 };
-// Whether this browser cannot run the comfort worklet ('worklet') at all.
+// Whether this browser cannot run the comfort worklet ('worklet'), or noise cancelling ('noise'),
+// at all.
 export const unable = (what) => {
 	const ctx = asked();
-	return !ctx || !able(ctx);
+	return !ctx || !(what === 'noise' ? canDenoise(ctx) : able(ctx));
 };
 
 // Loads the comfort worklet on `ctx`, once. Resolves false where it cannot be loaded.
@@ -79,7 +84,7 @@ export const loadComfort = (ctx) => {
 	return load;
 };
 
-// Tries `what` ('worklet') again, after it failed: where a switch is turned on.
+// Tries `what` ('worklet' or 'noise') again, after it failed: where a switch is turned on.
 export const retry = (what) => {
 	if (state[what] !== 'failed') return;
 	say(what, '');
@@ -127,6 +132,44 @@ const tune = (node, options, message) => {
 	node.port.postMessage(message);
 };
 
+// Takes out and stops a chain's suppressor.
+const quiet = (chain) => {
+	const made = chain.noise;
+	if (!made) return;
+	chain.noise = null;
+	made.stop();
+};
+
+// Starts a chain's suppressor. A chain has at most one start under way, and what it makes is used
+// only if the chain is still live and still wants it: a node left running costs for good.
+const start = (chain) => {
+	const {ctx} = chain;
+	if (chain.starting || state.noise === 'failed' || !canDenoise(ctx)) return;
+	chain.starting = true;
+	denoiser(ctx, true, 'standard', MIX[chain.clean.strength]).then((made) => {
+		chain.starting = false;
+		if (chain.stopped || !chain.clean?.denoise) {
+			made.stop();
+			return;
+		}
+		made.strength = chain.clean.strength;
+		made.onfail = () => {
+			if (chain.noise !== made) return;
+			say('noise', 'failed');
+			for (const each of chains) quiet(each);
+			rewireAll();
+		};
+		chain.noise = made;
+		made.mix(MIX[made.strength]);
+		say('noise', '');
+		rewire(chain);
+	}, () => {
+		chain.starting = false;
+		say('noise', 'failed');
+		rewireAll();
+	});
+};
+
 // Takes a chain's worklet nodes out, to be made anew.
 const drop = (chain) => {
 	for (const key of ['gate', 'even']) {
@@ -150,6 +193,16 @@ const filter = (ctx, type, frequency, q) => {
 const stages = (chain, load) => {
 	const {ctx, clean} = chain, on = applies(chain.kind);
 	const path = [];
+	if (chain.kind === 'voice' && clean && clean.denoise) {
+		const made = chain.noise;
+		if (made) {
+			if (made.strength !== clean.strength) {
+				made.strength = clean.strength;
+				made.mix(MIX[made.strength]);
+			}
+			path.push(made.node);
+		} else start(chain);
+	} else quiet(chain);
 	if (chain.kind === 'voice' && clean && clean.gate) {
 		const options = {strictness: clean.strictness};
 		const gate = worklet(chain, 'gate', 'hywt-gate', load, options);
@@ -186,7 +239,19 @@ const stages = (chain, load) => {
 // task: the other way round would cut the new connections of a reused node.
 const rewire = (chain, load = chain.kind !== 'room') => {
 	if (chain.stopped) return;
-	const path = [chain.head, ...stages(chain, load), chain.into];
+	const between = stages(chain, load);
+	// A voice that was silent and is to be cleaned by a suppressor that is loaded already stays
+	// silent until it is in. Its sounds still play, into a gain of 0: a head left unconnected
+	// would not run, and would play a chunk of them late.
+	if (chain.noise || state.noise === 'failed' || !chain.clean?.denoise) chain.hold = false;
+	let path = [chain.head, ...between, chain.into];
+	if (chain.hold) {
+		if (!chain.mute) {
+			chain.mute = chain.ctx.createGain();
+			chain.mute.gain.value = 0;
+		}
+		path = [chain.head, chain.mute, chain.into];
+	}
 	const old = chain.path;
 	if (old && old.length === path.length && old.every((node, at) => node === path[at])) return;
 	if (old) for (const node of old.slice(0, -1)) node.disconnect();
@@ -205,25 +270,34 @@ export const setPresets = (next) => {
 	rewireAll();
 };
 
-const fresh = (ctx, kind, into, meter) => ({ctx, kind, into, head: ctx.createGain(), meter,
-	clean: null, gate: null, even: null, gentle: null, rumble: null, lift: null, path: null,
-	stopped: false});
+const blank = (ctx, kind, into, meter) => ({ctx, kind, into, head: ctx.createGain(), meter,
+	clean: null, noise: null, starting: false, hold: false, mute: null, gate: null, even: null,
+	gentle: null, rumble: null, lift: null, path: null, stopped: false});
 
 // A new chain for a sound of `kind` ('voice', 'screen', or 'room') into `into`. With `meter`, it
 // has a gauge of how loud the sound is after cleanup (`meter`, audio.js's `gauge`). `stop` takes
 // its nodes out.
 export const chain = (ctx, kind, into, {meter = false, clean = null} = {}) => {
-	const made = fresh(ctx, kind, into, meter ? gauge(ctx) : null);
+	const made = blank(ctx, kind, into, meter ? gauge(ctx) : null);
 	made.clean = clean;
+	made.hold = kind === 'voice' && !!clean?.denoise && denoiseReady(ctx);
 	chains.add(made);
 	rewire(made);
 	return {
 		head: made.head,
 		meter: made.meter,
-		// The cleanup of a friend's voice, {gate, strictness}, or null for none.
-		set(next) {
+		// Whether its suppressor is in, for the tests.
+		get cancelling() {
+			return !!made.noise;
+		},
+		// The cleanup of a friend's voice, {gate, strictness, denoise, strength}, or null for
+		// none. `silent` for one that has not been heard until now: it is held until a suppressor
+		// that it wants is in.
+		set(next, silent = false) {
 			if (JSON.stringify(next) === JSON.stringify(made.clean)) return;
+			const had = !!made.clean?.denoise;
 			made.clean = next;
+			if (silent && !had && next?.denoise && !made.noise && denoiseReady(ctx)) made.hold = true;
 			rewire(made);
 		},
 		stop() {
@@ -231,7 +305,8 @@ export const chain = (ctx, kind, into, {meter = false, clean = null} = {}) => {
 			made.stopped = true;
 			chains.delete(made);
 			drop(made);
-			for (const node of [made.head, made.meter, made.gentle, made.rumble, made.lift]) {
+			quiet(made);
+			for (const node of [made.head, made.mute, made.meter, made.gentle, made.rumble, made.lift]) {
 				if (node) node.disconnect();
 			}
 		},
@@ -242,7 +317,7 @@ export const chain = (ctx, kind, into, {meter = false, clean = null} = {}) => {
 export const roomHead = (ctx) => {
 	let made = rooms.get(ctx);
 	if (!made) {
-		made = fresh(ctx, 'room', output(ctx), null);
+		made = blank(ctx, 'room', output(ctx), null);
 		rooms.set(ctx, made);
 		chains.add(made);
 	}

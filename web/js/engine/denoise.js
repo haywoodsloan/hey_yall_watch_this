@@ -52,14 +52,20 @@ const load = async (ctx) => {
 	return module;
 };
 
+// The contexts on which both files are in.
+const ready = new WeakSet();
+export const denoiseReady = (ctx) => ready.has(ctx);
+
 // RNNoise: a node that suppresses the noise in what goes through it, while `on`; otherwise it
-// passes the sound through 10 ms late, as it does when on.
-const rnnoise = async (ctx, on) => {
+// passes the sound through 10 ms late. With a `mix`, the share of the uncleaned sound in what
+// comes out, lined up with the cleaned one.
+const rnnoise = async (ctx, on, mix) => {
 	const module = await load(ctx);
+	ready.add(ctx);
 	const node = new AudioWorkletNode(ctx, 'hywt-denoise', {
 		numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
 		channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers',
-		processorOptions: {module, on},
+		processorOptions: {module, on, mix},
 	});
 	// Ends the processor, which otherwise runs for good, and takes the node out.
 	const stop = () => {
@@ -91,17 +97,18 @@ const rnnoise = async (ctx, on) => {
 		onfail: () => {},
 		onslow: () => {},
 		on(value) { node.port.postMessage({type: 'on', on: !!value}); },
+		mix(value) { node.port.postMessage({type: 'mix', mix: value}); },
 		stop,
 	};
 	node.onprocessorerror = () => made.onfail();
 	return made;
 };
 
-// A node that suppresses the noise in what goes through it at `level`, while `on`; otherwise
-// it passes the sound through as late as it does when on. Its `on(value)` switches it, and its
-// `stop()` frees it. Rejects where it cannot run here (canDenoise), or its files are not
-// loaded.
-export const denoiser = (ctx, on = true, level = 'standard') => {
+// A node that suppresses the noise in what goes through it at `level`, while `on`; otherwise it
+// passes the sound through, late. Its `on(value)` switches it, and its `stop()` frees it.
+// `mix` (Standard only) is the share of the uncleaned sound in what comes out, set again by
+// `mix(value)`. Rejects where it cannot run here (canDenoise), or its files are not loaded.
+export const denoiser = (ctx, on = true, level = 'standard', mix = undefined) => {
 	if (!canDenoise(ctx)) return Promise.reject(new Error('no suppressor'));
-	return level === 'advanced' ? deepFilter(ctx, on) : rnnoise(ctx, on);
+	return level === 'advanced' ? deepFilter(ctx, on) : rnnoise(ctx, on, mix);
 };

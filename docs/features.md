@@ -331,6 +331,21 @@ own microphone keeps its own noise cancelling, unchanged.
   voice's watch is made again.
 - A steady noise louder than -35 dBFS keeps it open.
 
+**Extra noise cancelling** runs RNNoise, the page's **Standard** [noise
+cancelling](#noise-cancelling), on each friend's voice as it arrives.
+
+| Strength | Steady noise is lowered by |
+| --- | --- |
+| **Light** | 6 dB |
+| **Medium** | 12 dB |
+| **Strong** | 30 dB or more |
+
+- At most 4 voices are cancelled at once, because each costs about 4% of a core on the one
+  thread that plays all the sound. Voices with settings of their own come first, then the rest,
+  each in the order their people joined. A voice you muted or turned to 0% takes no place. A
+  place that frees up goes to the next.
+- It makes the voice mono. A friend whose own noise cancelling is on gets yours on top.
+
 ## Microphone
 
 ### Mic off keeps the microphone open

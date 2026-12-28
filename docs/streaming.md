@@ -134,7 +134,7 @@ Everything the page plays goes through one limiter and the
 
 ```text
 screen:  decoder -> [presets] -> volume -> duck bus ------------------+
-voice:   decoder -> [gate] -> meter -> [presets] -> volume -> [place] --+-> limiter
+voice:   decoder -> [noise cancelling] -> [gate] -> meter -> [presets] -> volume -> [place] --+-> limiter
 chimes:  notes -> [presets] ------------------------------------------+      |
 robot:   speech -> [presets] -> Reading volume -----------------------+      |
 test tones -----------------------------------------------------------+      |
@@ -165,6 +165,15 @@ cleaned voice. It delays the voice by 10 ms, its look-ahead:
 - **Automatic** learns from the voice in stretches of 10 ms, and keeps the last 500. A stretch
   counts only where it and the five on each side are at -80 dBFS or above, so a stretch that is
   partly digital silence, which reads far quieter than the noise it starts, never counts.
+
+Extra noise cancelling is the microphone's own suppressor (`denoise.worklet.js`), ahead of the
+gate, with a `mix`: the share of the uncleaned sound, delayed 30 ms so the two line up (0.501 at
+**Light**, 0.251 at **Medium**, none at **Strong**). The cleaned sound is 30 ms behind what went
+in. A chain has at most one suppressor starting, and stops one it no longer wants. A voice that
+was silent (new, or at 0%) and wants one whose files are already loaded stays silent until it's
+in, so it's never heard uncleaned; its sounds play into a gain of 0 meanwhile, because a node
+with nothing connected doesn't run. A switch turned on for a voice that's playing doesn't hold
+it.
 
 The presets add no delay. The comfort worklet loads when a sound first needs it, and until then,
 or if it can't, the sound plays without that stage.
