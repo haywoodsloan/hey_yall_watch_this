@@ -22,6 +22,8 @@ const ARROWS = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowD
 // gained focus.
 const seen = new WeakMap();
 const watch = (win) => {
+	// A window that is gone has nothing to watch.
+	if (!win) return {open: false, silent: false, focused: -Infinity};
 	let noted = seen.get(win);
 	if (noted) return noted;
 	noted = {open: false, silent: false, focused: -Infinity};

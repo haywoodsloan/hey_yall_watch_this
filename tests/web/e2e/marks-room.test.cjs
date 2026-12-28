@@ -166,6 +166,10 @@ scene('a member who drops and resumes ends with what everyone has, and so does e
 		over.down = true;
 		over.sockets.at(-1).close();
 		over.up = () => true;
+		await ben.page.waitForSelector('#room-connection:not([hidden])');
+		await ben.page.locator(`${THEIRS} .tile-view`).click({position: {x: 100, y: 100}});
+		await ben.page.waitForFunction(() => document.querySelector('.tile:not(.mine) .tile-notice')
+			.textContent === 'Reconnecting. Marks aren\'t sent.');
 		await line(cy.page, .6);
 		await cy.page.click(`${THEIRS} .tile-bar .mark-clear-mine`);
 		await line(cy.page, .7);

@@ -219,7 +219,60 @@ scene('a small tile takes no Draw, a short one keeps one row, and a click still 
 	assert.equal(await count(ana, `${MINE} .tile-bar .mark-clear-all:not([hidden])`), 0);
 	await click(ben, .5, .4);
 	await points(ana, MINE, 1);
+	// Your own preview, short and just wide enough, keeps every button on one row, inside it.
+	await size(ana, MINE, 320, 190);
+	await ana.click(`${MINE} .tile-bar .mark-draw`);
+	await sleep(300);
+	assert.equal(await rows(ana, MINE), 1);
+	assert.deepEqual(await ana.evaluate(() => {
+		const frame = document.querySelector('.tile.mine .tile-frame').getBoundingClientRect();
+		return [...document.querySelectorAll('.tile.mine .tile-bar > button')]
+			.filter((node) => node.getClientRects().length).filter((node) => {
+				const box = node.getBoundingClientRect();
+				return box.left < frame.left - 1 || box.right > frame.right + 1;
+			}).map((node) => node.getAttribute('aria-label'));
+	}), [], 'none leaves the tile');
+	await shot(ana, 'short-preview');
+	// Its button for leaving, pressed with the focus on it, hands the focus to See my screen.
+	await ana.focus(`${MINE} .tile-bar [aria-label="Stop showing my own screen here"]`);
+	await ana.keyboard.press('Enter');
+	await ana.waitForSelector(MINE, {state: 'detached'});
+	assert.equal(await focused(ana), 'tool-self');
 });
+
+scene('with several screens, one popped out, a rejoin turns Draw off and marks work again',
+	async () => {
+		const {ana, ben, cy} = await room({names: ['Ben', 'Cy']});
+		await cy.click('#tool-screen');
+		await watches(ben, 'Cy');
+		await ben.waitForFunction(() => document.querySelectorAll(
+			'.tile:not(.mine) .tile-bar .mark-draw:not([hidden])').length === 2);
+		for (const each of await ben.locator(DRAW).all()) await each.click();
+		assert.equal(await count(ben, `${THEIRS}.drawing`), 2);
+		const [win] = await Promise.all([ben.context().waitForEvent('page'),
+			ben.click('[aria-label="Pop out Cy\'s screen"]', {force: true})]);
+		await win.waitForSelector('.tile.drawing canvas:not([hidden])');
+		// The place is lost, and Ben comes back as a new member.
+		const was = await ben.evaluate(() => {
+			const {me, net} = window.__hywtTest.room();
+			net.resuming = false;
+			net.socket.close();
+			return me;
+		});
+		await ben.waitForFunction((old) => window.__hywtTest.room().me !== old, was);
+		await win.waitForSelector('.tile:not(.drawing) .tile-bar .mark-draw:not([hidden])',
+			{state: 'attached', timeout: 30000});
+		await ben.waitForSelector(`${THEIRS}:not(.drawing) .tile-bar .mark-draw:not([hidden])`,
+			{state: 'attached', timeout: 30000});
+		assert.equal(await count(ben, '.tile.drawing'), 0);
+		await click(ben, .5, .5);
+		await points(ana, MINE, 1);
+		await click(win, .4, .4, '.tile');
+		await points(cy, MINE, 1);
+		assert.equal(win.isClosed(), false);
+		await win.close();
+		await ben.waitForFunction(() => document.querySelectorAll('#grid .tile').length === 2);
+	});
 
 // Every pair of showing controls, names, badges, and chips that overlap, and any control that
 // leaves the window.

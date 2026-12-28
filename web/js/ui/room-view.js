@@ -745,9 +745,17 @@ export class RoomView {
 		this.clear();
 		// Only now is a new tile in the page, where it can take focus.
 		for (const [key, at] of again) {
-			this.tiles.get(key)?.root.querySelectorAll('button, input, [tabindex]')[at]?.focus();
+			const tile = this.tiles.get(key);
+			if (!tile) continue;
+			// Its buttons for marks show as the old ones did only once the picture is in.
+			tile.markFrame();
+			const node = tile.root.querySelectorAll('button, input, [tabindex]')[at];
+			node?.focus();
+			if (tile.root.ownerDocument.activeElement !== node) tile.refocus();
 		}
-		if (lost !== null) this.refocus(lost, chipGone?.next);
+		// Your own preview gone, the focus goes to what brings it back.
+		if (lost === 'me') this.focusSelfView();
+		else if (lost !== null) this.refocus(lost, chipGone?.next);
 	}
 
 	// A chip for each screen in a window of its own, which brings it back. Where a chip goes with
