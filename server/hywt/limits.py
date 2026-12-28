@@ -23,6 +23,7 @@ a month would draw about 240 GB, some $21 at $0.087 a GB, most of it relayed vid
 | | and of the room's owner, told likewise | `owner_too_often` |
 | | and members the owner kicked, told likewise | `kick_too_often` |
 | CHAT | A chat message's bytes times everyone it is sent to | `chat_too_fast` |
+| MARKS | A mark message's bytes plus every copy sent on | `marks_too_fast` |
 | RELAY | Stream bytes the relay sends the visitor | not relayed until some comes back |
 | RELAY_ALL | Stream bytes the relay sends anyone (off unless configured) | nobody is relayed |
 
@@ -37,6 +38,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
+from . import protocol
+
 REQUESTS: str = "requests"
 PAGE_BYTES: str = "page_bytes"
 SIGNALING: str = "signaling"
@@ -44,6 +47,7 @@ FAILED_JOINS: str = "failed_joins"
 NEW_ROOMS: str = "new_rooms"
 RENAMES: str = "renames"
 CHAT: str = "chat"
+MARKS: str = "marks"
 RELAY: str = "relay"
 RELAY_ALL: str = "relay_all"
 SIGNAL_SOCKETS: str = "signal_sockets"
@@ -56,6 +60,7 @@ KINDS: tuple[str, ...] = (
     NEW_ROOMS,
     RENAMES,
     CHAT,
+    MARKS,
     RELAY,
     SIGNAL_SOCKETS,
     MEDIA_SOCKETS,
@@ -126,6 +131,11 @@ class Policy:
     # half the signaling allowance's rate, which counts each message too, so chat alone never
     # reaches the limit that closes the socket.
     chat: Allowance | None = Allowance(1 << 20, 4 << 10)
+    # Marks on shared screens (points and lines) go to everyone too. Every byte counts within
+    # `signaling` as well, which comes back faster than this, so marks alone never reach the
+    # limit that closes the socket. The page keeps the same count and slows down before it runs
+    # out (`web/js/marks-send.js`).
+    marks: Allowance | None = Allowance(protocol.MARKS_BURST, protocol.MARKS_PER_SECOND)
     relay: Allowance | None = _DEFAULT_RELAY
     relay_all: Allowance | None = None
     signal_sockets: int = 32
@@ -135,7 +145,7 @@ class Policy:
     rooms: int = 6
 
 
-UNLIMITED = Policy(None, None, None, None, None, None, None, None, None, 0, 0, 0)
+UNLIMITED = Policy(None, None, None, None, None, None, None, None, None, None, 0, 0, 0)
 
 
 def relay_policy(mb_per_visitor_day: int, mb_per_day: int, base: Policy | None = None) -> Policy:

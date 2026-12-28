@@ -184,6 +184,14 @@ class RelayAllowanceTest(unittest.TestCase):
 
 
 class ChatAllowanceTest(unittest.TestCase):
+    def test_marks_alone_never_close_a_socket(self) -> None:
+        marks, signaling = Policy().marks, Policy().signaling
+        assert marks is not None and signaling is not None
+        self.assertEqual(marks, Allowance(protocol.MARKS_BURST, protocol.MARKS_PER_SECOND))
+        self.assertLess(marks.burst, signaling.burst)
+        self.assertLess(marks.per_second, signaling.per_second)
+        self.assertIsNone(UNLIMITED.marks)
+
     def test_a_full_room_can_talk_and_chat_alone_never_closes_a_socket(self) -> None:
         chat, signaling = Policy().chat, Policy().signaling
         assert chat is not None and signaling is not None

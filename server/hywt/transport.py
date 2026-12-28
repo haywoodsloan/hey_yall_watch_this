@@ -33,6 +33,7 @@ from . import media_relay, protocol
 from .limits import (
     CHAT,
     FAILED_JOINS,
+    MARKS,
     MEDIA_SOCKETS,
     NEW_ROOMS,
     PAGE_BYTES,
@@ -436,8 +437,8 @@ class Transport:
         refused, visitors = report
         _ERRORS.warning(
             "visitors held back by a limit in the last minute: %d (requests %d, page files %d,"
-            " signaling %d, joins %d, new rooms %d, renames %d, chat messages %d, relayed streams"
-            " %d, sockets %d)",
+            " signaling %d, joins %d, new rooms %d, renames %d, chat messages %d, marks %d,"
+            " relayed streams %d, sockets %d)",
             visitors,
             refused[REQUESTS],
             refused[PAGE_BYTES],
@@ -446,6 +447,7 @@ class Transport:
             refused[NEW_ROOMS],
             refused[RENAMES],
             refused[CHAT],
+            refused[MARKS],
             refused[RELAY],
             refused[SIGNAL_SOCKETS] + refused[MEDIA_SOCKETS],
         )

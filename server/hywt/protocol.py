@@ -64,6 +64,8 @@ KICK_ERRORS: tuple[str, ...] = ("kick_away", "kick_too_often")
 KICKED: str = "kicked"
 # Why a chat message was not passed on. The member stays in the room.
 CHAT_ERRORS: tuple[str, ...] = ("chat_too_fast",)
+# Why a mark was not passed on (`MARKS_BURST`). The member stays in the room.
+MARK_ERRORS: tuple[str, ...] = ("marks_too_fast",)
 
 DEFAULT_MAX_ROOMS: int = 64
 DEFAULT_MAX_MEMBERS: int = 16
@@ -102,6 +104,13 @@ MAX_CHAT_BOX_LENGTH: int = 8192
 # A sealed card, base64url: who a member is across names and visits, for one other member
 # (`web/js/cards.js`). The server never opens one either.
 MAX_CARD_BOX_LENGTH: int = 1024
+# A sealed mark, base64url: a point, a line, or what a page has on a screen
+# (`web/js/marks.js`). The server never opens one either.
+MAX_MARK_BOX_LENGTH: int = 2048
+# Each visitor's allowance of mark bytes, every copy sent on counted: what it saves up, and what
+# comes back a second. The page keeps the same count (`web/js/marks-send.js`).
+MARKS_BURST: int = 1048576
+MARKS_PER_SECOND: int = 1536
 
 SIGNAL_BYTES: int = 65536
 SDP_BYTES: int = 49152

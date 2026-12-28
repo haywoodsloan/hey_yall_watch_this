@@ -24,6 +24,11 @@ its last chat messages, still sealed, for CHAT_HELD_MS (at most CHAT_HELD_MESSAG
 CHAT_HELD_BYTES of them), and sends them again to a member that resumes; one that joins afresh
 is sent none.
 
+Marks on shared screens (points and lines) pass the same way, sealed, in `mark` messages: to
+everyone else present, or to one member. None is held for a resume, since the pages send each
+other what they have (`web/js/marks-sync.js`). The welcome says `marks`, so a page offers marks
+only where they are passed on.
+
 A password never reaches the server. The browser derives a verifier from it and the room code
 (PBKDF2, then HKDF), and the server keeps only that verifier's SHA-256, so a join proves it
 knows the password without revealing it, and the same password also authenticates the members'
@@ -44,7 +49,7 @@ Each connection belongs to a visitor (``visitors.py``), and what it does is coun
 that visitor's allowances (``limits.py``): a message costs its own bytes plus every byte the
 server sends on because of it, so nobody can use the room's broadcasts to multiply what they
 send; rooms created, joins that fail, changes of name or owner, kicks, and chat messages
-(their bytes times everyone they are sent to) are counted too.
+(their bytes times everyone they are sent to) and marks (every copy) are counted too.
 """
 
 from __future__ import annotations
@@ -57,7 +62,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from . import protocol
-from .limits import CHAT, FAILED_JOINS, NEW_ROOMS, RENAMES, SIGNALING, Limits
+from .limits import CHAT, FAILED_JOINS, MARKS, NEW_ROOMS, RENAMES, SIGNALING, Limits
 from .media_relay import MediaRelay
 from .media_signal import MediaSignals
 from .peer_signal import PeerSignals
@@ -600,6 +605,8 @@ class Rooms:
                 "set_owner": True,
                 # And `kick`: the page offers the owner to kick someone.
                 "kick": True,
+                # It passes `mark` messages on: the page offers marks on screens.
+                "marks": True,
             },
         )
 
@@ -749,6 +756,35 @@ class Rooms:
                 int(to),  # type: ignore[arg-type]
                 {"type": "card", "from": member.id, "box": message["box"]},
             )
+
+    def _mark(self, room: Room, member: Member, message: Message) -> None:
+        """A sealed mark on a shared screen, passed along unread to everyone else present, or
+        to the one member `to` names. A `to` that is the sender, nobody, or someone away gets
+        nothing, without a word, as for a card. None is held for a resume."""
+        box = message.get("box")
+        to = message.get("to")
+        if (
+            not protocol.has_keys(message, ["type", "box"], ["to"])
+            or not protocol.safe_token(box, 1, protocol.MAX_MARK_BOX_LENGTH)
+            or ("to" in message and not protocol.valid_integer(to, 1, protocol.MAX_MEMBER_ID))
+        ):
+            self._error(member.connection_id, "invalid_message")
+            return
+        targets = [
+            other
+            for other in room.members.values()
+            if other.id != member.id
+            and not other.away
+            and ("to" not in message or other.id == int(to))  # type: ignore[arg-type]
+        ]
+        passed: Message = {"type": "mark", "from": member.id, "box": box}
+        cost = len(protocol.encode(message)) + len(protocol.encode(passed)) * len(targets)
+        connection = self._connections.get(member.connection_id)
+        if connection is None or not self.limits.take(MARKS, connection.visitor, cost):
+            self._error(member.connection_id, "marks_too_fast")
+            return
+        for other in targets:
+            self._send(other.connection_id, passed)
 
     def _key_request(self, room: Room, member: Member, message: Message) -> None:
         """A member that holds no keys asks the owner for them."""
@@ -929,6 +965,7 @@ _HANDLERS: dict[str, Callable[[Rooms, Room, Member, Message], None]] = {
     "key_request": Rooms._key_request,
     "chat": Rooms._chat,
     "card": Rooms._card,
+    "mark": Rooms._mark,
     "media_ticket": Rooms._media_ticket,
     "media_signal": Rooms._media_signal,
     "peer_signal": Rooms._peer_signal,

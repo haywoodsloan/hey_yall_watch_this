@@ -21,6 +21,11 @@ export const AUTH_LENGTH = 43;
 export const MAX_KEY_BOX_LENGTH = 4096;
 export const MAX_CHAT_BOX_LENGTH = 8192;
 export const MAX_CARD_BOX_LENGTH = 1024;
+export const MAX_MARK_BOX_LENGTH = 2048;
+// Each visitor's allowance of mark bytes, every copy counted, which the page keeps count of too
+// (marks-send.js): what it saves up, and what comes back a second.
+export const MARKS_BURST = 1048576;
+export const MARKS_PER_SECOND = 1536;
 export const PING_INTERVAL_MS = 2000;
 export const SOCKET_TIMEOUT_MS = 10000;
 export const RESUME_GRACE_MS = 30000;
@@ -31,6 +36,7 @@ export const KICK_ERRORS = ['kick_away', 'kick_too_often'];
 // Said to a member the owner kicks, as its socket closes.
 export const KICKED = 'kicked';
 export const CHAT_ERRORS = ['chat_too_fast'];
+export const MARK_ERRORS = ['marks_too_fast'];
 
 // A room code as typed or pasted: spaces and dashes dropped, letters upper-cased. A whole
 // invite link gives its code too.
@@ -79,6 +85,7 @@ export const ERROR_TEXT = {
 	kick_away: 'That person is not here right now, so nobody was kicked.',
 	kick_too_often: 'Too many people kicked. Wait a minute and try again.',
 	chat_too_fast: 'You are sending messages too fast. Wait a moment and try again.',
+	marks_too_fast: 'Too many marks. Wait a moment.',
 	rate: 'The server closed the connection: too many messages.',
 	unreachable: 'The server could not be reached.',
 };
