@@ -45,7 +45,8 @@ static `.js` file under the headers and allowances that exist.
 - `.theme-picker` declares `--page-accent: var(--accent)` and `--page-edge: var(--control-border)`,
   so a label with its own palette still draws the page's border and ring. The ring is
   `.theme-choice:has(:focus-visible)`.
-- `theme-picker.js`: `change` calls `hywtTheme.set`; `keydown` prevents the default for Enter,
+- `theme-picker.js`: when constructed it checks the radio for `hywtTheme.get()`, the applied id,
+  since `theme.js` fired its first event before the module could listen. `change` calls `hywtTheme.set`; `keydown` prevents the default for Enter,
   and for an arrow key with `event.repeat`; `hywt-theme` checks the radio.
 - Where `window.hywtTheme` is missing (the script failed), the section is hidden.
 - The choices are a wrapping grid (`repeat(auto-fill, minmax(130px, 1fr))`), with no ellipsis.
@@ -72,7 +73,9 @@ Then, rule by rule:
 - `.icon-button` (translucent white, not in the spec) becomes `raised`, and `hover` on hover.
 - `.tile-wait`: a centered pill (`top/left: 50%`, `translate(-50%, -50%)`,
   `white-space: nowrap`, `.62`) in place of `inset: 0`.
-- `.tile-name`, `.tile-wait`, `.tile-bar`, `.tile-bar .volume-value`, `.tile-badge`: `#fff`.
+- `.tile-name`, `.tile-wait`, `.tile-bar`, `.tile-badge`: `#fff`. The volume figure's rule is
+  today's `.tile .volume-value` (line 501), changed in place: a new rule earlier in the file
+  would lose to it.
   They must set `color` themselves, since an inherited color is the page's.
 - `.tile-bar`: `linear-gradient(transparent, rgba(0,0,0,.72) 22px)`, and its slider track is
   `var(--muted)`.
@@ -81,13 +84,19 @@ Then, rule by rule:
   at 860 px.
 - Focus: `:focus-visible` uses `var(--ring)`. `input[type="text"]:focus` and `select:focus`
   drop `outline: none` for the accent outline; `.chat-box:has(.chat-input:focus)` gets one.
-  `.tile-badges > :focus-visible`, `#stage-hidden`, and `#stage-sound` get a white outline
-  with `box-shadow: 0 0 0 4px #000`.
+  `.topic-form input[type="text"]` takes the muted border (line 272), which ties with the
+  `:focus` rule and comes later, so it gets a `:focus` rule of its own for the accent border.
+  `.tile-badges > :focus-visible`, `#stage-hidden:focus-visible`, and
+  `#stage-sound:focus-visible` get `outline: var(--ring) solid #fff`, `outline-offset: 0`, and
+  `box-shadow: 0 0 0 calc(var(--ring) * 2) #000`. With the global 2 px offset, the black would
+  sit inside the white.
 - **Signs.** `.sign-mark` gets the backing under `:root[data-theme="solarized-light"]`,
   `.tile`, and `forced-colors: active` (with `forced-color-adjust: none`). Exceptions: none
   on `.person > .status-sign.custom`, and none on `.tool.raised` above 520 px. At 520 px and
-  narrower in Solarized Light, the mark stretches over the whole raised button
-  (`position: absolute; inset: -1px`) with Dark's accent border and ring. `#room-hands` in
+  narrower in Solarized Light, the mark stretches over the whole raised button and stays in
+  flow, since it's the button's only content there: `padding: 10px 12px`, a 1 px border in
+  Dark's accent, `margin: -11px -13px`, and Dark's inset ring. Everywhere else the backing's
+  padding also has an equal negative margin, so a sign never changes a size. `#room-hands` in
   Solarized Light takes Dark's palette, so it fills whole.
 - The hand-down **Raise hand** sign gets the backing too: the spec exempts only the hand-up
   button.
@@ -142,22 +151,22 @@ arrow" and "on a short window".
 | 1 | e2e: lobby and room: section order, group names, eleven radios in order. |
 | 2 | e2e: `colorScheme: 'light'`, nothing stored: Dark checked and Dark's values. |
 | 3 | e2e: each theme: the 14 values on the root, and a button's and `.tool`'s color read in the same task as the click. |
-| 4 | e2e: check mark, arrows, ring; a dispatched repeat `keydown`; Tab with repeat; Enter. |
+| 4 | e2e: check mark, arrows, ring; `keyboard.down` twice on an arrow (the second is a trusted repeat) moves once, and twice on Tab moves twice; Enter. |
 | 5 | e2e: hold `js/main.js` with `page.route`, reload with `waitUntil: 'commit'`, read `body`'s background. |
 | 6 | unit: bad value, throwing storage. e2e: `localStorage` getter throws; page loads, a choice applies. |
 | 7 | e2e: two pages in one context; save another setting in each. unit: `storage`, clear, `pageshow`. |
-| 8 | e2e: two people; after the click, only `ping` frames and no new request; the other's root is unchanged. |
+| 8 | e2e: two people; first wait until only `ping` frames have gone for 7 s (card and key messages retry 2 to 6 s around a join); after the click, only `ping` frames and no new request; the other's root is unchanged. |
 | 9 | e2e: `securitypolicyviolation` listener. unit: `index.html` has no inline script or `style=`. |
 | 10 | unit: every literal outside palettes and data URLs is in an allow list of (selector, literal). |
 | 11 | unit: all contrast pairs; palettes, `BG`, and arrow colors equal the spec's table; the `var(--danger)` text selectors are exactly the three icon rules plus `.button.danger-quiet`, `.error`, and `.chat-count.over`, none of which sit on `raised` or `hover`. |
-| 12 | e2e, Solarized Light: tile text and pills, Relayed, full screen and its empty words, and each sign's backing in rows, on tiles, on the button (wide and 360 px), and in the count. Tiles again in another theme, and all with `forcedColors: 'active'`. |
+| 12 | e2e, Solarized Light: tile text and pills, Relayed, full screen and its empty words, and each sign's backing in rows, on tiles, on the button (wide and 360 px, where it's the same size hand up and down), and in the count. Tiles again in another theme, and all with `forcedColors: 'active'`. |
 | 13 | e2e: each theme: arrow URL holds its `muted`, computed `color-scheme`, `theme-color`. |
 | 14 | e2e: `contrast: 'more'`, on the body and on `.tile-bar`. |
 | 15 | e2e: `forcedColors: 'active'`: knob differs from switch, track has a border, a slider screenshot has more than the background color, pressed and chosen borders differ from the rest. Thumb also in person check 1. |
 | 16 | e2e: 640 by 360: `scrollWidth`, each radio and Done scrolled into view, no label overflows. |
 | 17 | The whole suite. |
 | 18 | Person: read the diff of the docs. |
-| 19 | e2e: focus each and read `outline` and `box-shadow`. |
+| 19 | e2e: focus each by keyboard and read `outline`, `outline-offset` (0 for the two-tone ring), and `box-shadow`; the topic field's border is the accent. |
 
 The spec's seven [person checks](spec.md#checks-only-a-person-can-do) stay as written.
 
