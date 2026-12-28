@@ -109,6 +109,7 @@ export class Room {
 		this.handToasts = new HandToasts();
 		this.kexSeen = '';
 		this.leftPending = false;
+		this.rebuilding = false;
 		this.joinedPending = [];
 		this.rosterAt = 0;
 		this.told = new Map();
@@ -458,6 +459,9 @@ export class Room {
 		if (!resumed) {
 			// A new member: nothing shared or watched under the old id carries over, but what
 			// this page captures is shared again.
+			// The page draws no stage until the new list of streams is in (`ui/room-view.js`), so
+			// that a screen in a window of its own stays there.
+			this.rebuilding = true;
 			this.streams.stop();
 			this.keys.begin(this.code, this.me, this.owner, kex || (before.size ? this.keys.kex : null));
 			this.cards.begin(this.code, this.me);
@@ -467,6 +471,7 @@ export class Room {
 			this.chat.begin(this.code, this.creating);
 			this.creating = false;
 			this.streams.reset(welcome.streams || []);
+			this.rebuilding = false;
 			for (const [kind, capture] of this.captures) this.shareCapture(kind, capture);
 			this.leftPending = false;
 			this.joinedPending = [];

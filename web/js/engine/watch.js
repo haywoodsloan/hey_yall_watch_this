@@ -105,18 +105,32 @@ export const WATCHED_GRACE_MS = 5000;
 // nobody sees its pictures, so each of its screen watches takes the small picture and asks for
 // nothing of its own until the page shows again (`away`, read once a tick into `link.away`).
 export const AWAY_MS = 10000;
-let shown = true, focused = true, shownAt = -Infinity, returnedAt = -Infinity;
-let hiddenAt = -Infinity;
-let clockFrom = 0, clocked = 0;
-const attended = () => shown && focused;
+// A screen popped into a window of its own is shown by that window: all of the above goes by
+// its visibility instead of the page's (`link.view`, ui/popouts.js). Each window is a view; the
+// page's own is one. Focus is one for them all: moving it between them is neither leaving nor
+// returning, nor is moving a screen from one view to another. So while any pop-out is open a
+// `blur` is only noted, and settled on an upkeep tick at least FOCUS_SETTLE_MS later by asking
+// every window whether it has focus (`settleFocus`), and while one opens or closes it waits
+// (`holdFocus`).
+export const FOCUS_SETTLE_MS = 200;
+// A view: whether its window is visible, since when, the watched clock, and its `hasFocus`.
+const freshView = (hasFocus = () => false) => ({shown: true, shownAt: -Infinity,
+	returnedAt: -Infinity, hiddenAt: -Infinity, clockFrom: 0, clocked: 0, hasFocus});
+const page = freshView(() => typeof document !== 'undefined'
+	&& typeof document.hasFocus === 'function' && document.hasFocus());
+// The pop-outs' views, the holds on a blur, and when the blur waiting to be settled came.
+const views = new Set();
+let focused = true, focusHolds = 0, blurredAt = null;
+const viewOf = (link) => (link && link.view) || page;
+export const attended = (view) => (view || page).shown && focused;
 // The forms in order of quality, best first: 1, 2, 3, 0.
 const rank = (form) => (form === 0 ? 4 : form);
 const better = (form, than) => rank(form) < rank(than);
-// The page becomes attended again at `now`: each watch's return form, at once.
-const returned = (now) => {
-	returnedAt = now;
+// `view` becomes attended again at `now`: each of its watches' return form, at once.
+const returned = (view, now) => {
+	view.returnedAt = now;
 	for (const link of links.values()) {
-		if (link.role !== 'watch') continue;
+		if (link.role !== 'watch' || viewOf(link) !== view) continue;
 		link.slowAt = [];
 		const back = link.returnForm, top = topForm(link);
 		link.returnForm = -1;
@@ -125,38 +139,85 @@ const returned = (now) => {
 		if (!better(form, link.form)) continue;
 		link.form = form;
 		link.climbed = true;
-		link.climbedAt = watchedFor(now);
+		link.climbedAt = watchedFor(now, view);
 		link.upAt = form === top ? 0 : now + REST_MS;
 	}
 };
-const turned = (on, focus, now) => {
-	const was = attended();
-	if (on && !shown) {
-		shownAt = clockFrom = now;
-		for (const link of links.values()) if (link.role === 'watch') link.slowAt = [];
-	} else if (!on && shown) {
-		clocked += Math.max(0, now - clockFrom);
-		hiddenAt = now;
+// `view` (or none) is now visible or not (`on`), and the page's windows have focus or not.
+const turned = (view, on, focus, now) => {
+	const all = [page, ...views], was = all.map((each) => attended(each));
+	if (view && on && !view.shown) {
+		view.shownAt = view.clockFrom = now;
+		for (const link of links.values()) {
+			if (link.role === 'watch' && viewOf(link) === view) link.slowAt = [];
+		}
+	} else if (view && !on && view.shown) {
+		view.clocked += Math.max(0, now - view.clockFrom);
+		view.hiddenAt = now;
 	}
-	shown = on;
+	if (view) view.shown = on;
 	focused = focus;
-	if (!was && attended()) returned(now);
+	all.forEach((each, at) => {
+		if (!was[at] && attended(each)) returned(each, now);
+	});
 };
 // For the page's `visibilitychange`, and for tests: whether the page is visible now, at `now`.
-export const pageWatched = (on, now = performance.now()) => turned(!!on, focused, now);
-// For the window's `focus` and `blur`, and for tests: whether its window has focus, at `now`.
-export const pageFocused = (on, now = performance.now()) => turned(shown, !!on, now);
-// How long, in milliseconds, the page has been shown by `now`, all told.
-export const watchedFor = (now = performance.now()) =>
-	clocked + (shown ? Math.max(0, now - clockFrom) : 0);
-// Whether the page has been hidden for AWAY_MS by `now`. One that loaded hidden is away from
-// the start.
-export const away = (now = performance.now()) => !shown && now - hiddenAt >= AWAY_MS;
+export const pageWatched = (on, now = performance.now()) => turned(page, !!on, focused, now);
+// For the `focus` and `blur` of any of the page's windows, and for tests.
+export const pageFocused = (on, now = performance.now()) => {
+	if (!on && (focusHolds > 0 || views.size > 0)) {
+		blurredAt = now;
+		return;
+	}
+	blurredAt = null;
+	turned(null, false, !!on, now);
+};
+// Keeps a `blur` waiting while a window opens or closes, and lets it go.
+export const holdFocus = () => { focusHolds++; };
+export const releaseFocus = () => { focusHolds = Math.max(0, focusHolds - 1); };
+// Settles a `blur` that waited, from the upkeep tick.
+export const settleFocus = (now = performance.now()) => {
+	if (blurredAt === null || focusHolds > 0 || now - blurredAt < FOCUS_SETTLE_MS) return;
+	blurredAt = null;
+	turned(null, false, [page, ...views].some((each) => each.hasFocus()), now);
+};
+// A pop-out's view, visible or not as it opens, and `hasFocus` to ask its window.
+export const newView = (on, now = performance.now(), hasFocus = undefined) => {
+	const view = freshView(hasFocus);
+	view.shown = !!on;
+	view.clockFrom = now;
+	if (!on) view.hiddenAt = now;
+	views.add(view);
+	return view;
+};
+// For a pop-out's `visibilitychange`.
+export const viewWatched = (view, on, now = performance.now()) => turned(view, !!on, focused, now);
+export const dropView = (view) => { views.delete(view); };
+// How long, in milliseconds, `view` (the page) has been shown by `now`, all told.
+export const watchedFor = (now = performance.now(), view = null) => {
+	const of = view || page;
+	return of.clocked + (of.shown ? Math.max(0, now - of.clockFrom) : 0);
+};
+// Whether `view` (the page) has been hidden for AWAY_MS by `now`. One that loaded hidden is
+// away from the start.
+export const away = (now = performance.now(), view = null) => {
+	const of = view || page;
+	return !of.shown && now - of.hiddenAt >= AWAY_MS;
+};
 // Whether a slow picture at `now` counts toward stepping down.
-export const judged = (now) => shown && now - shownAt >= WATCHED_GRACE_MS
-	&& now - returnedAt >= WATCHED_GRACE_MS;
+export const judged = (now, view = null) => {
+	const of = view || page;
+	return of.shown && now - of.shownAt >= WATCHED_GRACE_MS
+		&& now - of.returnedAt >= WATCHED_GRACE_MS;
+};
+// Moves a watch to `view` (null for the page), with the time its climb has held.
+export const moveView = (link, view, now = performance.now()) => {
+	const held = watchedFor(now, link.view) - link.climbedAt;
+	link.view = view || null;
+	link.climbedAt = watchedFor(now, link.view) - held;
+};
 if (typeof document !== 'undefined') {
-	shown = !document.hidden;
+	page.shown = !document.hidden;
 	focused = typeof document.hasFocus !== 'function' || document.hasFocus();
 	document.addEventListener('visibilitychange', () => pageWatched(!document.hidden));
 	if (typeof window !== 'undefined') {
@@ -221,15 +282,17 @@ const unbar = (link) => {
 export const resetForms = () => {
 	plainOnly = false;
 	undecodable.clear();
-	shown = focused = true;
-	shownAt = returnedAt = hiddenAt = -Infinity;
-	clockFrom = clocked = 0;
+	Object.assign(page, freshView(page.hasFocus));
+	views.clear();
+	focused = true;
+	focusHolds = 0;
+	blurredAt = null;
 };
 // Whether this watch names H.264 for the full layer while it rests at form 0: a forwarded one,
 // which is sent the layer whenever its branch wants it, on a page that cannot decode its share's
 // strong codec or that someone is at (`ownRequest`).
 const restsPlain = (link) => link.form === 0 && !link.fullRefused && !!link.forwarded
-	&& (plainBound(link) || attended());
+	&& (plainBound(link) || attended(link.view));
 // Whether this watch asks for another codec than its share's strong one now: at a plain form
 // (where a watch barred from that codec always is, unless it rests), or resting where it is
 // sent the layer all the same. The sharer's page places such a viewer where a converter covers
@@ -282,14 +345,14 @@ export const stepDown = (link, form, now, behind) => {
 	const from = link.form;
 	let retry = false;
 	if (from >= 1 && from <= 3) {
-		retry = link.climbed && watchedFor(now) - link.climbedAt < HELD_MS;
+		retry = link.climbed && watchedFor(now, link.view) - link.climbedAt < HELD_MS;
 		link.wait[from] = retry ? Math.min(link.wait[from] * 2, REST_MOST_MS) : REST_MS;
 		link.tryAt[from] = now + link.wait[from];
 	}
 	if (behind) {
 		const proven = link.proven || (link.proven = [false, false, false, false]);
 		if (!retry) proven[from] = false;
-		if (attended()) {
+		if (attended(link.view)) {
 			proven[from] = true;
 			link.returnForm = -1;
 		} else if (!proven[from] && (!(link.returnForm >= 0) || better(from, link.returnForm))) {
@@ -323,7 +386,7 @@ export const slowDecode = (link, now) => {
 	}
 	const usual = link.form === 1 && forms && strong ? 2
 		: forms && link.form !== 3 ? 3 : 0;
-	const spared = !!usual && link.form === 1 && !attended();
+	const spared = !!usual && link.form === 1 && !attended(link.view);
 	stepDown(link, spared ? 0 : usual, now, true);
 	if (spared && (!(link.returnForm >= 0) || better(usual, link.returnForm))) {
 		link.returnForm = usual;
@@ -338,12 +401,12 @@ export const slowDecode = (link, now) => {
 export const rested = (link, now) => {
 	const top = topForm(link);
 	if (link.form === top || !link.upAt || now < link.upAt) return;
-	const next = link.form === 0 && !plainBound(link) && !attended() ? top
+	const next = link.form === 0 && !plainBound(link) && !attended(link.view) ? top
 		: Math.max(link.form === 0 ? (link.caps & FORMS ? 3 : 1) : link.form - 1, top);
 	if (now < (link.tryAt[next] || 0)) return;
 	link.form = next;
 	link.climbed = true;
-	link.climbedAt = watchedFor(now);
+	link.climbedAt = watchedFor(now, link.view);
 	link.upAt = next === top ? 0 : now + REST_MS;
 	if (link.returnForm >= 0 && !better(link.returnForm, next)) link.returnForm = -1;
 };
@@ -356,7 +419,7 @@ export const restore = (link, now) => {
 	if (!link || link.role !== 'watch' || link.fullRefused || link.form === top) return false;
 	link.form = top;
 	link.climbed = true;
-	link.climbedAt = watchedFor(now);
+	link.climbedAt = watchedFor(now, link.view);
 	link.upAt = 0;
 	link.tryAt = [0, 0, 0, 0];
 	link.slowAt = [];
@@ -460,7 +523,7 @@ const ownRequest = (link, wanted, below) => {
 	if (!link.forwarded || !(link.caps & FORMS)) return null;
 	// Away, it names no form either: nothing is turned to H.264 for a page nobody sees.
 	if (link.away) return {takes: false, form: 0};
-	const resting = plainBound(link) || attended() ? ASK_STEPPED : 0;
+	const resting = plainBound(link) || attended(link.view) ? ASK_STEPPED : 0;
 	return {takes: false, form: link.fullRefused ? 0 : !link.form ? resting
 		: link.form >= ASK_PLAIN ? link.form : 0};
 };
@@ -948,7 +1011,7 @@ export const handle = (link, kind, flags, plain, lost = 0, at = performance.now(
 		// Only while the page is visible: a hidden page is not judged. Nor is a strong layer a
 		// watch already asked to be spared (`awaits`).
 		const now = performance.now();
-		if (flags & FULL && judged(now) && !(link.strongIn && link.form !== 1 && !takenIn(link))) {
+		if (flags & FULL && judged(now, link.view) && !(link.strongIn && link.form !== 1 && !takenIn(link))) {
 			slowDecode(link, now);
 		}
 		return;
@@ -1060,7 +1123,7 @@ export const watcher = (options) => {
 		strongIn: false, layered: false, plainIn: false, plainFor: '', convertedIn: false,
 		convertedFor: '', fullVideo: null, sealWith: 0, skipped: 0, forwarded: false, audioKey: '', epoch: null,
 		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false,
-		sounds: [], missed: null, staleAt: null, spared: false, away: false});
+		sounds: [], missed: null, staleAt: null, spared: false, away: false, view: null});
 	return link;
 };
 export const watch = (url, ticket, options) => {

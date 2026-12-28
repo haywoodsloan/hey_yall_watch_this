@@ -31,7 +31,7 @@ import {
 	LABEL as UPLOAD_LABEL, answerCheck, checkDue, checkTick, checkUplink, resetChecks,
 } from './upload-check.js';
 import {
-	ask, away, cannotDecode, decoders, opened, pictureOff, present, reclock, restore, watch,
+	ask, away, cannotDecode, decoders, moveView, opened, pictureOff, present, reclock, restore, watch,
 } from './watch.js';
 
 const rtc = peers.rtc;
@@ -241,7 +241,8 @@ export const engine = {
 	// and HEVC, as the room knows them, `here` those of every member present, and `sharers` those of
 	// the other members sharing a screen, for a screen's share to plan with (screens.js); `spared`
 	// whether a watch had a converter's stream within SPARE_MS (cover.js), which on the relay
-	// keeps its request for a plain codec to itself (watch.js's `ask`).
+	// keeps its request for a plain codec to itself (watch.js's `ask`); `view` the pop-out's view
+	// whose window shows a watch, or none for the page's (watch.js).
 	tick(id, options) {
 		const link = links.get(id);
 		if (!link) return null;
@@ -255,7 +256,9 @@ export const engine = {
 		if (!sharing) {
 			becomeLeaf(link, !!leaf || !!link.voice);
 			link.spared = !!(options && options.spared);
-			link.away = !link.voice && away();
+			const view = (options && options.view) || null;
+			if ((link.view || null) !== view) moveView(link, view);
+			link.away = !link.voice && away(undefined, view);
 			link.fullScreen = !!full && !videoOff;
 			pictureOff(link, videoOff);
 			// A direct watch asks from the moment its source takes it, not only once live: one

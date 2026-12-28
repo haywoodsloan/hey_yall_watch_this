@@ -116,6 +116,9 @@ export class Watcher {
 			this.canvas.width = 16;
 			this.canvas.height = 9;
 		}
+		// The pop-out's view while a window of its own shows the screen (ui/popouts.js), which
+		// then draws it and says whether it is seen; null while the page does.
+		this.view = null;
 		this.link = 0;
 		this.stats = null;
 		this.direct = false;
@@ -225,7 +228,7 @@ export class Watcher {
 	options(probe, now) {
 		return {level: probe || this.muted ? 0 : this.level, full: this.full && !this.voice,
 			videoOff: this.videoOff, tree: !this.voice, leaf: !!probe || !!this.env.bandwidthSaver,
-			spared: now - this.coveredAt < SPARE_MS};
+			spared: now - this.coveredAt < SPARE_MS, view: this.view};
 	}
 
 	// Keeps the watch in step; call a few times a second.
@@ -234,7 +237,8 @@ export class Watcher {
 		this.ret.stats = this.ret.link ? engine.tick(this.ret.link, this.options(true, now)) : null;
 		if (this.stats && this.stats.quality && this.stats.quality.converted) this.coveredAt = now;
 		this.journal.note(now, Date.now(), {link: this.link, stats: this.stats, route: this.route,
-			seen: !this.voice && !this.videoOff && !document.hidden && this.wanted
+			seen: !this.voice && !this.videoOff && (this.view ? this.view.shown : !document.hidden)
+				&& this.wanted
 				&& this.env.sharing(this.sharer, this.kind)});
 		if (!this.wanted || !this.env.sharing(this.sharer, this.kind)) {
 			if (this.phase !== NONE || this.link) this.forget();
@@ -1041,9 +1045,10 @@ export class Streams {
 		for (const watcher of this.watchers.values()) watcher.update(now);
 	}
 
-	// Draws every watch's due picture; call once a display frame.
+	// Draws every watch's due picture; call once a display frame. A screen in a window of its
+	// own is drawn from that window's frames instead (ui/popouts.js).
 	show() {
-		for (const watcher of this.watchers.values()) watcher.show();
+		for (const watcher of this.watchers.values()) if (!watcher.view) watcher.show();
 	}
 
 	// Ends everything, as when the member leaves or joins again as someone new.
