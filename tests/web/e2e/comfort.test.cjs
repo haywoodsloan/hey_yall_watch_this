@@ -571,3 +571,278 @@ scene('the choices are kept over a reload, follow in another tab, and survive ot
 		assert.equal(await ana.page.getAttribute('#settings-comfort-clear', 'aria-checked'), 'true');
 		await other.close();
 	});
+
+// The voice gate's inputs, built in the page: 48 kHz samples of speech at `db` (RMS) and noise.
+const gateRig = async () => {
+	const rig = window.__rig, RATE = 48000;
+	if (rig.speechAt) return;
+	const said = await rig.speech('Hey y\'all, watch this. The quick brown fox jumps over the lazy '
+		+ 'dog, and then it sleeps for a while.');
+	const off = new OfflineAudioContext(1, Math.ceil(said.samples.length * RATE / said.rate), RATE);
+	rig.play(off, off.destination, said);
+	const speech = (await off.startRendering()).getChannelData(0);
+	const rms = Math.sqrt(speech.reduce((sum, each) => sum + each * each, 0) / speech.length);
+	rig.speechAt = (db) => speech.map((each) => each * rig.amp(db) / rms);
+	let state = 1;
+	// Seeded white noise at `db` RMS.
+	rig.noise = (db, seconds, seed) => {
+		if (seed) state = seed;
+		return Float32Array.from({length: Math.round(seconds * RATE)}, () => {
+			state = (state * 48271) % 2147483647;
+			return (state / 2147483647 * 2 - 1) * rig.amp(db) * Math.sqrt(3);
+		});
+	};
+	// What a voice's chain with cleanup `clean` (null for none) makes of `samples`.
+	rig.cleaned = async (samples, clean, kind = 'voice', at = {}) => {
+		rig.set();
+		let chain;
+		const [left] = await rig.render(samples.length / RATE + 0.02, (ctx) => {
+			const gain = ctx.createGain();
+			gain.connect(rig.audio.output(ctx));
+			chain = rig.comfort.chain(ctx, kind, gain, {meter: kind === 'voice', clean});
+			const buffer = ctx.createBuffer(1, samples.length, RATE);
+			buffer.copyToChannel(samples, 0);
+			const source = ctx.createBufferSource();
+			source.buffer = buffer;
+			source.connect(chain.head);
+			source.start();
+			rig.chain = chain;
+		}, {at});
+		return left;
+	};
+	// The mean square of 10 ms from sample `at`.
+	rig.power = (samples, at) => {
+		let sum = 0;
+		for (let i = at; i < at + 480; i++) sum += samples[i] * samples[i];
+		return sum / 480;
+	};
+};
+const gateRigged = async (run, arg) => {
+	await (await renderer()).evaluate(gateRig);
+	return rigged(run, arg);
+};
+
+test('offline: the automatic gate keeps speech whole and shuts what lies between it', async () => {
+	const runs = await gateRigged(async () => {
+		const rig = window.__rig, out = [];
+		for (const [level, noise] of [[-24, null], [-36, null], [-24, -55], [-36, -55], [-24, -45]]) {
+			const speech = rig.speechAt(level);
+			const second = 48000;
+			// Noise, speech, noise, 7 s of digital silence, noise, speech, noise.
+			const parts = [[3, false], [speech.length / second, true], [3, false], [7, 'silence'],
+				[3, false], [speech.length / second, true], [2, false]];
+			const lengths = parts.map(([seconds]) => Math.round(seconds * second / 480) * 480);
+			const total = lengths.reduce((a, b) => a + b, 0);
+			const alone = new Float32Array(total), into = new Float32Array(total);
+			let at = 0;
+			const starts = [0];
+			for (const [i, [, what]] of parts.entries()) {
+				if (what === 'silence') starts.push(at + lengths[i]);
+				else {
+					if (what === true) alone.set(speech.subarray(0, lengths[i]), at);
+					const hiss = noise === null ? null : rig.noise(noise, lengths[i] / second, 7 + i);
+					for (let s = 0; s < lengths[i]; s++) {
+						into[at + s] = alone[at + s] + (hiss ? hiss[s] : 0);
+					}
+				}
+				at += lengths[i];
+			}
+			const gated = await rig.cleaned(into, {gate: true, strictness: 1});
+			const plain = await rig.cleaned(into, null);
+			const speechLevel = rig.amp(level) ** 2;
+			const talking = [];
+			for (let s = 0; s + 480 <= total; s += 480) {
+				talking.push(rig.power(alone, s) >= speechLevel / 100);
+			}
+			let wanted = 0, kept = 0, shutBad = 0, shut = 0;
+			for (let i = 0; i < talking.length; i++) {
+				const s = i * 480, went = rig.power(plain, s), came = rig.power(gated, s + 480);
+				if (talking[i]) {
+					wanted++;
+					if (Math.abs(10 * Math.log10(came / went)) < 1) kept++;
+					continue;
+				}
+				// More than 0.5 s from any speech, 2 s after the sound starts or returns.
+				const near = talking.slice(Math.max(0, i - 50), i + 51).some(Boolean);
+				const since = s - Math.max(...starts.filter((start) => start <= s));
+				const silent = rig.power(into, s) === 0;
+				if (near || since < 2 * second || silent) continue;
+				shut++;
+				if (!(came <= went / 1e4 || came <= rig.amp(-80) ** 2)) shutBad++;
+			}
+			out.push({level, noise, kept: kept / wanted, wanted, shut, shutBad});
+		}
+		return out;
+	});
+	for (const run of runs) {
+		const what = `speech ${run.level}, noise ${run.noise}`;
+		assert.ok(run.wanted > 200 && run.kept >= 0.98, `${what}: ${run.kept} of ${run.wanted} kept`);
+		if (run.noise !== null) assert.ok(run.shut > 100, `${what}: ${run.shut} stretches checked`);
+		assert.equal(run.shutBad, 0, `${what}: ${run.shutBad} of ${run.shut} left open`);
+	}
+});
+
+test('offline: noise alone passes Gentle, and Automatic and Strict shut it; a tone passes all three',
+	async () => {
+		const got = await gateRigged(async () => {
+			const rig = window.__rig, second = 48000;
+			const db = (power) => 10 * Math.log10(power || 1e-20);
+			const change = async (samples, strictness, from) => {
+				const gated = await rig.cleaned(samples, {gate: true, strictness});
+				const plain = await rig.cleaned(samples, null);
+				let went = 0, came = 0;
+				for (let s = from; s + 960 <= samples.length; s += 480) {
+					went += rig.power(plain, s);
+					came += rig.power(gated, s + 480);
+				}
+				return db(came / went);
+			};
+			const noise = rig.noise(-45, 4, 3);
+			const tone = Float32Array.from({length: 2 * second},
+				(_, i) => rig.amp(-20) * Math.sin(2 * Math.PI * 440 * i / second));
+			const out = {noise: [], tone: [], returns: []};
+			for (const strictness of [0, 1, 2]) {
+				out.noise.push(await change(noise, strictness, 2 * second));
+				out.tone.push(await change(tone, strictness, second / 2));
+			}
+			for (const offset of [0, 1, 127, 240, 479]) {
+				for (const fade of [0, 2400]) {
+					const into = new Float32Array(3 * second + 7 * second + offset + 4 * second);
+					into.set(rig.noise(-45, 3, 5), 0);
+					const back = rig.noise(-45, 4, 9);
+					for (let i = 0; i < fade; i++) back[i] *= i / fade;
+					into.set(back, 10 * second + offset);
+					out.returns.push(await change(into, 1, 12 * second + offset));
+				}
+			}
+			return out;
+		});
+		assert.ok(Math.abs(got.noise[0]) < 1, `Gentle: ${got.noise[0]}`);
+		for (const strictness of [1, 2]) assert.ok(got.noise[strictness] <= -40, `${got.noise}`);
+		for (const each of got.tone) assert.ok(Math.abs(each) < 0.5, `tone: ${got.tone}`);
+		for (const each of got.returns) assert.ok(each <= -40, `after silence: ${got.returns}`);
+	});
+
+test('offline: the gate leaves screens and room sounds alone, delays by 11 ms at most, and switches '
+	+ 'without a gap', async () => {
+	const got = await gateRigged(async () => {
+		const rig = window.__rig, second = 48000;
+		const noise = rig.noise(-45, 3, 3);
+		const clean = {gate: true, strictness: 2};
+		const same = {};
+		for (const kind of ['screen', 'room']) {
+			const was = await rig.cleaned(noise, null, kind);
+			const is = await rig.cleaned(noise, clean, kind);
+			same[kind] = was.reduce((most, each, i) => Math.max(most, Math.abs(each - is[i])), 0);
+		}
+		const click = new Float32Array(second);
+		for (let i = 0; i < 4800; i++) click[9600 + i] = 0.3 * Math.sin(2 * Math.PI * 440 * i / second);
+		const onset = (channel) => channel.findIndex((each) => Math.abs(each) > 0.001);
+		const delay = (onset(await rig.cleaned(click, clean))
+			- onset(await rig.cleaned(click, null))) / second;
+		const tone = Float32Array.from({length: 2 * second},
+			(_, i) => rig.amp(-20) * Math.sin(2 * Math.PI * 440 * i / second));
+		const at = {};
+		for (const [i, next] of [clean, null, clean, {gate: true, strictness: 0}].entries()) {
+			at[0.3 * (i + 1)] = () => rig.chain.set(next);
+		}
+		const out = await rig.cleaned(tone, null, 'voice', at);
+		let quiet = 0, most = 0;
+		for (let i = 480; i < tone.length; i++) {
+			quiet = Math.abs(out[i]) < rig.amp(-45) ? quiet + 1 : 0;
+			most = Math.max(most, quiet);
+		}
+		return {same, delay, gap: most / second};
+	});
+	assert.ok(got.same.screen < 1e-6 && got.same.room < 1e-6, JSON.stringify(got.same));
+	assert.ok(got.delay >= 0.009 && got.delay <= 0.011, `delayed ${got.delay} s`);
+	assert.ok(got.gap < 0.05, `silent for ${got.gap} s`);
+});
+
+// How loud the first friend's voice is on this page, after cleanup (dBFS).
+const voiceLevel = (page) => page.evaluate(() => {
+	const watcher = [...window.__hywtTest.room().streams.watchers.values()]
+		.find((each) => each.voice);
+	return 20 * Math.log10(watcher.loudness || 1e-9);
+});
+
+// Ben's noisy microphone, its noise cancelling off, and Ana watching him.
+const noisyRoom = async (options = {}) => {
+	const ana = await visit(options);
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit();
+	await ben.page.evaluate(() => localStorage.setItem('hywt.settings.v1',
+		JSON.stringify({noiseCancel: false})));
+	await ben.page.reload();
+	await ben.page.evaluate(fakeNoisyMic);
+	assert.equal(await join(ben.page, 'Ben', {code}), '');
+	await ben.page.click('#tool-mic');
+	await ben.page.waitForFunction(() => window.__hywtVoice);
+	const say = (db) => ben.page.evaluate((amplitude) => {
+		window.__hywtVoice.value = amplitude;
+	}, db === null ? 0 : 10 ** (db / 20) * Math.sqrt(3));
+	await say(null);
+	await watches(ana.page, 'Ben', 'mic');
+	return {ana, ben, say};
+};
+
+scene('a gate on a friend\'s noise keeps it from turning screens down, also while hidden',
+	async () => {
+		const {ana, say} = await noisyRoom();
+		await ana.page.evaluate(() => {
+			Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});
+			Object.defineProperty(document, 'visibilityState', {configurable: true,
+				get: () => 'hidden'});
+			document.dispatchEvent(new Event('visibilitychange'));
+		});
+		await say(-38);
+		await sleep(1500);
+		assert.ok(await voiceLevel(ana.page) > -40, 'heard with the gate off');
+		await choose(ana.page, 'gate', {on: true});
+		await sleep(4500);
+		assert.ok(await voiceLevel(ana.page) < -55, `${await voiceLevel(ana.page)} through the gate`);
+	});
+
+scene('a comfort worklet that fails to load, or stops, says so, and switching off and on tries again',
+	async () => {
+		const {ana, say} = await noisyRoom({init: () => {
+			window.__hywtNodes = [];
+			const Node = window.AudioWorkletNode;
+			window.AudioWorkletNode = class extends Node {
+				constructor(...args) {
+					super(...args);
+					window.__hywtNodes.push(Object.assign(this, {processorName: args[1]}));
+				}
+			};
+		}});
+		const {page} = ana;
+		await breakModule(page, 'comfort.worklet.js');
+		const gates = () => page.evaluate(() => window.__hywtNodes
+			.filter((node) => node.processorName === 'hywt-gate').length);
+		await say(-38);
+		await page.click('#room-settings');
+		await page.click('#settings-comfort-gate');
+		await page.waitForSelector('#settings-comfort-gate-warning >> text=Couldn\'t start.');
+		assert.equal(await gates(), 0);
+		await sleep(1000);
+		assert.ok(await voiceLevel(page) > -40, 'it plays as it came');
+		await page.evaluate(() => { window.__hywtBroken = false; });
+		await page.click('#settings-comfort-gate');
+		await page.click('#settings-comfort-gate');
+		await page.waitForFunction(() => window.__hywtNodes
+			.some((node) => node.processorName === 'hywt-gate'));
+		assert.deepEqual(await page.evaluate(() => window.__hywtModules),
+			['comfort.worklet.js', 'comfort.worklet.js?retry=1']);
+		assert.ok(await page.isHidden('#settings-comfort-gate-warning'));
+		await page.evaluate(() => window.__hywtNodes.at(-1)
+			.dispatchEvent(new Event('processorerror')));
+		await page.waitForSelector('#settings-comfort-gate-warning >> text=Couldn\'t start.');
+		await sleep(1000);
+		assert.ok(await voiceLevel(page) > -40, 'it plays without the gate');
+		await page.click('#settings-comfort-gate');
+		await page.click('#settings-comfort-gate');
+		await page.waitForFunction(() => window.__hywtNodes
+			.filter((node) => node.processorName === 'hywt-gate').length === 2);
+		// Only new nodes are made: the module stays loaded.
+		assert.equal((await page.evaluate(() => window.__hywtModules)).length, 2);
+	});

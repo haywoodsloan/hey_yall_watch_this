@@ -310,6 +310,27 @@ A steady tone comes out of **Even out loudness** like this:
 | -36 dBFS | -32 | -30 | -27 |
 | -60 dBFS | -60 | -60 | -60 |
 
+### Cleaning up friends' mics
+
+Under **Clean up friends' mics** in Settings, for friends' voices only, however they arrive: call
+audio or the stream, direct or relayed. Screen sound and room sounds are never cleaned, and your
+own microphone keeps its own noise cancelling, unchanged.
+
+**Voice gate** silences a voice while it's below a threshold. Each voice has its own gate.
+
+| Strictness | Opens at |
+| --- | --- |
+| **Gentle** | -55 dBFS |
+| **Automatic** | 10 dB over that voice's quietest moment in the last 5 s, but no lower than -55 and no higher than -35 dBFS |
+| **Strict** | -35 dBFS |
+
+- It opens before the sound that opens it plays, so first syllables aren't clipped. It stays open
+  0.25 s after the sound drops, then closes over 0.15 s.
+- **Automatic** uses -55 dBFS until it has heard 1 s of that voice, as it starts and after a long
+  silence, so a quiet first word back isn't measured against itself. It learns again when the
+  voice's watch is made again.
+- A steady noise louder than -35 dBFS keeps it open.
+
 ## Microphone
 
 ### Mic off keeps the microphone open

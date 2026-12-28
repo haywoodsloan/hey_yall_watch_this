@@ -133,11 +133,11 @@ Everything the page plays goes through one limiter and the
 [loudness ceiling](features.md#loudness-ceiling) behind it (`audio.js`):
 
 ```text
-screen:  decoder -> [presets] -> volume -> duck bus ---------+
-voice:   decoder -> meter -> [presets] -> volume -> [place] --+-> limiter (a compressor)
-chimes:  notes -> [presets] ---------------------------------+      |
-robot:   speech -> [presets] -> Reading volume --------------+      |
-test tones --------------------------------------------------+      |
+screen:  decoder -> [presets] -> volume -> duck bus ------------------+
+voice:   decoder -> [gate] -> meter -> [presets] -> volume -> [place] --+-> limiter
+chimes:  notes -> [presets] ------------------------------------------+      |
+robot:   speech -> [presets] -> Reading volume -----------------------+      |
+test tones -----------------------------------------------------------+      |
     [ceiling worklet] -> pre (1/c) -> clamp [-1, 1] -> post (c) -> speakers
 ```
 
@@ -155,6 +155,16 @@ The presets run in this order, each only while it's on for that sound:
 | Gentler sound | A high shelf at 3500 Hz. |
 | Clearer speech | A high pass at 120 Hz, then a peak at 2500 Hz. |
 | Even out loudness | `hywt-even` (`comfort.worklet.js`): a level with a 50 ms release, never under the sample it scales, and a curve from the level in to the level out. It turns down at once and back up over 150 ms, and adds no delay. |
+
+A voice's gate (`hywt-gate` in `comfort.worklet.js`) is its cleanup, so it comes ahead of the
+meter: the mic icon and [quieter screen sound](features.md#quieter-screen-sound) follow the
+cleaned voice. It delays the voice by 10 ms, its look-ahead:
+
+- It opens where the RMS of the last 10 ms reaches the threshold, ramping up over 2 ms, holds
+  0.25 s after the last such moment, and falls to -60 dB over 0.15 s, then to nothing.
+- **Automatic** learns from the voice in stretches of 10 ms, and keeps the last 500. A stretch
+  counts only where it and the five on each side are at -80 dBFS or above, so a stretch that is
+  partly digital silence, which reads far quieter than the noise it starts, never counts.
 
 The presets add no delay. The comfort worklet loads when a sound first needs it, and until then,
 or if it can't, the sound plays without that stage.

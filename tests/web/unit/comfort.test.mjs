@@ -141,6 +141,111 @@ test('a processor told to stop ends', () => {
 	assert.equal(processor.process([[]], [[new Float32Array(128)]]), false);
 });
 
+const gate = (strictness = 1) => new processors['hywt-gate']({processorOptions: {strictness}});
+const noise = (db, seconds, seed = 1) => {
+	let state = seed;
+	// Uniform noise of RMS `db`.
+	return Float32Array.from({length: Math.round(seconds * RATE)}, () => {
+		state = (state * 48271) % 2147483647;
+		return (state / 2147483647 * 2 - 1) * amp(db) * Math.sqrt(3);
+	});
+};
+const join = (...parts) => {
+	const all = new Float32Array(parts.reduce((sum, part) => sum + part.length, 0));
+	let at = 0;
+	for (const part of parts) {
+		all.set(part, at);
+		at += part.length;
+	}
+	return all;
+};
+const silence = (seconds) => new Float32Array(Math.round(seconds * RATE));
+const gated = (processor, samples) => run(processor, [samples])[0];
+// The level (dB) of `out` from `from` to `to` seconds against what went in 10 ms before.
+const kept = (out, into, from, to) => {
+	let came = 0, went = 0;
+	for (let at = Math.round(from * RATE); at < to * RATE; at++) {
+		went += out[at] ** 2;
+		came += into[at - 480] ** 2;
+	}
+	return 10 * Math.log10(went / came);
+};
+
+test('the gate delays by 10 ms and passes a loud sound whole from its first sample', () => {
+	const into = join(silence(0.1), tone(-20, 0.5));
+	const out = gated(gate(1), into);
+	for (let at = 4800 + 96; at < into.length - 480; at++) {
+		assert.ok(Math.abs(out[at + 480] - into[at]) < 1e-6, `sample ${at}`);
+	}
+	assert.equal(peakOf(out, 0, 4800 + 480), 0, 'silent before');
+});
+
+test('Gentle opens at -55 and Strict at -35 dBFS, by the RMS', () => {
+	for (const [strictness, at] of [[0, -55], [2, -35]]) {
+		// A sine's RMS is 3 dB under its peak.
+		const over = gated(gate(strictness), tone(at + 3 + 1, 1));
+		assert.ok(peakOf(over, RATE / 2) > 0, `opens at ${at + 1}`);
+		assert.equal(peakOf(gated(gate(strictness), tone(at + 3 - 1, 1))), 0, `shut at ${at - 1}`);
+	}
+});
+
+test('it holds 0.25 s after the sound drops, then closes over 0.15 s', () => {
+	const into = join(tone(-20, 0.5), noise(-90, 1));
+	const out = gated(gate(2), into);
+	const end = 0.5;
+	assert.ok(Math.abs(kept(out, into, end + 0.02, end + 0.24)) < 0.01, 'held');
+	assert.ok(kept(out, into, end + 0.3, end + 0.35) < -6, 'closing');
+	assert.equal(peakOf(out, Math.round((end + 0.44) * RATE)), 0, 'shut');
+});
+
+test('Automatic uses -55 until 1 s is heard, then 10 over the quietest of the last 5 s', () => {
+	const into = noise(-45, 4);
+	const out = gated(gate(1), into);
+	assert.ok(Math.abs(kept(out, into, 0.1, 0.9)) < 0.01, 'open at first');
+	assert.equal(peakOf(out, RATE * 2), 0, 'shut once it is learned');
+	// Speech 20 dB over that noise still opens it.
+	const loud = join(into, tone(-20, 0.5));
+	assert.ok(peakOf(gated(gate(1), loud), Math.round(RATE * 4.1)) > 0.05);
+});
+
+test('it never goes under -55 or over -35 dBFS', () => {
+	for (const [db, opens, shut] of [[-70, -52, -58], [-30, -33, -37]]) {
+		const room = noise(db, 4);
+		for (const [then, wanted] of [[opens, true], [shut, false]]) {
+			const into = join(room, silence(0), tone(then + 3, 0.6));
+			const out = gated(gate(1), into);
+			assert.equal(peakOf(out, Math.round(RATE * 4.4)) > amp(then), wanted, `${db}: ${then}`);
+		}
+	}
+});
+
+test('silent stretches, and the five on each side of them, teach it nothing', () => {
+	// Noise after silence: its first 50 ms are not heard, nor is any stretch partly silent.
+	const processor = gate(1);
+	gated(processor, join(silence(1), noise(-60, 2)));
+	assert.ok(processor.kept.slice(-150).every((each) => each === null || each > -62));
+	const fresh = gate(1);
+	gated(fresh, noise(-60, 0.2));
+	assert.equal(fresh.heard, 10, 'decided 50 ms late, the first five not heard for what came before');
+});
+
+test('after a long digital silence it is at -55 again', () => {
+	const into = join(noise(-45, 3), silence(5), noise(-45, 0.8));
+	const out = gated(gate(1), into);
+	assert.ok(Math.abs(kept(out, into, 8.1, 8.7)) < 0.01);
+});
+
+test('a strictness change keeps what was learned, and a stopped gate ends', () => {
+	const processor = gate(1);
+	gated(processor, noise(-45, 3));
+	const heard = processor.heard;
+	processor.port.onmessage({data: {type: 'strictness', value: 0}});
+	assert.equal(processor.heard, heard);
+	assert.ok(peakOf(gated(processor, noise(-45, 0.5)), RATE / 4) > 0, 'Gentle passes it');
+	processor.port.onmessage({data: {type: 'stop'}});
+	assert.equal(processor.process([[]], [[new Float32Array(128)]]), false);
+});
+
 const {createComfort, read} = await import('../../../web/js/comfort.js');
 const {FakeStorage} = await import('./fake-storage.mjs');
 // settings.js writes to the browser's own storage.

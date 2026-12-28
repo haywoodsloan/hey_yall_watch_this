@@ -13,6 +13,7 @@ import {Cards, serial} from './cards.js';
 import {Chat} from './chat.js';
 import {ChatStore} from './chat-store.js';
 import {Chimes} from './chimes.js';
+import {comfort} from './comfort.js';
 import {MEDIA_URL, SIGNAL_URL} from './config.js';
 import {newIdentity, passwordKeys} from './crypto/keys.js';
 import {loadPerson} from './crypto/person.js';
@@ -1042,6 +1043,7 @@ export class Room {
 		const note = this.statusNote.tick(now, this.chat.ready);
 		if (note) this.chat.send(noteText(note), {note: true});
 		this.placeVoices();
+		this.cleanVoices();
 		this.streams.tick(now);
 		this.quietScreens(now);
 		this.hearMutedTalk(now);
@@ -1116,6 +1118,16 @@ export class Room {
 		const chosen = this.places.known(id, this.prefs.place(person));
 		if (chosen !== undefined) this.prefs.setPlace(person, chosen);
 		this.placeVoices();
+	}
+
+	// Sets each voice watch's cleanup (engine/comfort.js): the usual switches in Settings.
+	cleanVoices() {
+		if (!this.streams) return;
+		const {gate} = comfort.value;
+		for (const watcher of this.streams.watchers.values()) {
+			if (!watcher.voice) continue;
+			watcher.clean = gate.on ? {gate: true, strictness: gate.step} : null;
+		}
 	}
 
 	// Sets each voice watch's place: every friend with a microphone on has one while voices are

@@ -64,6 +64,7 @@ const PRESETS = [
 	{name: 'clear', label: 'Clearer speech',
 		note: 'Brings out the parts of speech that carry words.'},
 ];
+const STRICTNESS = ['Gentle', 'Automatic', 'Strict'];
 const CANNOT = 'This browser can\'t do this.';
 const FAILED = 'Couldn\'t start.';
 const BLOCKED = 'The microphone is blocked for this site. Allow it in the browser\'s address bar '
@@ -465,6 +466,10 @@ export class SettingsDialog {
 		part.append(el('h5', {className: 'comfort-head', text: 'How things sound'}));
 		this.addWhich(part);
 		for (const preset of PRESETS) this.addComfortSwitch(part, preset);
+		part.append(el('h5', {className: 'comfort-head', text: 'Clean up friends\' mics'}));
+		this.addComfortSwitch(part, {name: 'gate', label: 'Voice gate',
+			note: 'Silences a friend\'s mic between their words.', worklet: true,
+			what: 'Strictness', words: STRICTNESS, sliderName: 'Voice gate strictness'});
 		section.append(part);
 		comfort.onChange(() => this.refreshSwitches());
 		onComfort(() => this.refreshSwitches());

@@ -248,10 +248,15 @@ export const engine = {
 		const link = links.get(id);
 		if (!link) return null;
 		const {level = 1, full = false, videoOff = false, tree = false, leaf = false,
-			quality, plain, noHevc, place = null, slide = false} = options || {};
+			quality, plain, noHevc, place = null, slide = false, clean = null} = options || {};
 		const choice = options && Number.isInteger(options.choice) ? options.choice : quality;
 		const sharing = link.role === 'share';
 		link.level = level;
+		if (!sharing && link.voice) {
+			// The cleanup first: a voice that was silent is never heard without it.
+			link.clean = clean;
+			if (link.chain) link.chain.set(clean);
+		}
 		if (link.gain) link.gain.gain.value = level;
 		if (!sharing && link.voice) {
 			link.place = place;

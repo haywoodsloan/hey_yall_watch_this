@@ -1,7 +1,10 @@
 // Sound comfort: what shapes the sound this page plays, between a sound's source and its volume.
 // Every sound but the two test sounds goes through a chain (`chain`), in this order:
 //
-//   head -> [meter] -> [Gentler sound] -> [Clearer speech] -> [Even out loudness] -> `into`
+//   head -> [voice gate] -> [meter] -> [Gentler sound] -> [Clearer speech] -> [Even out] -> `into`
+//
+// The gate is a friend's voice's cleanup, set by the chain's `set`; the rest are the presets,
+// set for every chain at once (`setPresets`).
 //
 // A stage that is off is not in the path. `head` is a gain of 1, which changes no sample: it is
 // there so that sounds already scheduled, and a call's source, keep their connection while stages
@@ -86,42 +89,53 @@ export const retry = (what) => {
 const applies = (kind) => config.which === 'all' || (config.which === 'voices' && kind === 'voice')
 	|| (config.which === 'screens' && kind === 'screen');
 
-// The chain's Even out node, made where it can be. `load` loads the worklet where it has not been.
-const evenNode = (chain, load) => {
+// The chain's `key` node, the comfort worklet's `name` processor, made where it can be with
+// `options`. `load` loads the worklet where it has not been.
+const worklet = (chain, key, name, load, options) => {
 	const {ctx} = chain;
-	if (chain.even) return chain.even;
-	if (!able(ctx)) return null;
-	if (state.worklet === 'failed') return null;
+	if (chain[key]) return chain[key];
+	if (!able(ctx) || state.worklet === 'failed') return null;
 	if (!loaded.has(ctx)) {
 		if (load) loadComfort(ctx);
 		return null;
 	}
 	let node;
 	try {
-		node = new AudioWorkletNode(ctx, 'hywt-even', {numberOfInputs: 1, numberOfOutputs: 1,
-			processorOptions: {step: config.even.step}});
+		node = new AudioWorkletNode(ctx, name, {numberOfInputs: 1, numberOfOutputs: 1,
+			processorOptions: options});
 	} catch (e) {
 		say('worklet', 'failed');
 		return null;
 	}
-	// A processor that stopped is taken out of every chain.
+	// A processor that stopped takes the stage out of every chain.
 	node.onprocessorerror = () => {
-		if (chain.even !== node) return;
+		if (chain[key] !== node) return;
 		say('worklet', 'failed');
 		for (const each of chains) drop(each);
 		rewireAll();
 	};
-	chain.even = node;
+	node.setting = JSON.stringify(options);
+	chain[key] = node;
 	return node;
+};
+
+// Tells a worklet node its setting, where that changed.
+const tune = (node, options, message) => {
+	const setting = JSON.stringify(options);
+	if (node.setting === setting) return;
+	node.setting = setting;
+	node.port.postMessage(message);
 };
 
 // Takes a chain's worklet nodes out, to be made anew.
 const drop = (chain) => {
-	const {even} = chain;
-	if (!even) return;
-	even.port.postMessage({type: 'stop'});
-	try { even.disconnect(); } catch (e) { /* already gone */ }
-	chain.even = null;
+	for (const key of ['gate', 'even']) {
+		const node = chain[key];
+		if (!node) continue;
+		node.port.postMessage({type: 'stop'});
+		try { node.disconnect(); } catch (e) { /* already gone */ }
+		chain[key] = null;
+	}
 };
 
 const filter = (ctx, type, frequency, q) => {
@@ -134,8 +148,17 @@ const filter = (ctx, type, frequency, q) => {
 
 // The stages in the path of `chain` now, in order, with their settings applied.
 const stages = (chain, load) => {
-	const {ctx} = chain, on = applies(chain.kind);
-	const path = chain.meter ? [chain.meter] : [];
+	const {ctx, clean} = chain, on = applies(chain.kind);
+	const path = [];
+	if (chain.kind === 'voice' && clean && clean.gate) {
+		const options = {strictness: clean.strictness};
+		const gate = worklet(chain, 'gate', 'hywt-gate', load, options);
+		if (gate) {
+			tune(gate, options, {type: 'strictness', value: clean.strictness});
+			path.push(gate);
+		}
+	}
+	if (chain.meter) path.push(chain.meter);
 	if (on && config.gentle.on) {
 		chain.gentle = chain.gentle || filter(ctx, 'highshelf', 3500);
 		chain.gentle.gain.value = GENTLE_DB[config.gentle.step];
@@ -149,10 +172,11 @@ const stages = (chain, load) => {
 		path.push(chain.rumble, chain.lift);
 	}
 	if (on && config.even.on) {
-		const node = evenNode(chain, load);
-		if (node) {
-			node.port.postMessage({type: 'step', step: config.even.step});
-			path.push(node);
+		const options = {step: config.even.step};
+		const even = worklet(chain, 'even', 'hywt-even', load, options);
+		if (even) {
+			tune(even, options, {type: 'step', step: config.even.step});
+			path.push(even);
 		}
 	}
 	return path;
@@ -181,17 +205,27 @@ export const setPresets = (next) => {
 	rewireAll();
 };
 
+const fresh = (ctx, kind, into, meter) => ({ctx, kind, into, head: ctx.createGain(), meter,
+	clean: null, gate: null, even: null, gentle: null, rumble: null, lift: null, path: null,
+	stopped: false});
+
 // A new chain for a sound of `kind` ('voice', 'screen', or 'room') into `into`. With `meter`, it
 // has a gauge of how loud the sound is after cleanup (`meter`, audio.js's `gauge`). `stop` takes
 // its nodes out.
-export const chain = (ctx, kind, into, {meter = false} = {}) => {
-	const made = {ctx, kind, into, head: ctx.createGain(), meter: meter ? gauge(ctx) : null,
-		even: null, gentle: null, rumble: null, lift: null, path: null, stopped: false};
+export const chain = (ctx, kind, into, {meter = false, clean = null} = {}) => {
+	const made = fresh(ctx, kind, into, meter ? gauge(ctx) : null);
+	made.clean = clean;
 	chains.add(made);
 	rewire(made);
 	return {
 		head: made.head,
 		meter: made.meter,
+		// The cleanup of a friend's voice, {gate, strictness}, or null for none.
+		set(next) {
+			if (JSON.stringify(next) === JSON.stringify(made.clean)) return;
+			made.clean = next;
+			rewire(made);
+		},
 		stop() {
 			if (made.stopped) return;
 			made.stopped = true;
@@ -208,8 +242,7 @@ export const chain = (ctx, kind, into, {meter = false} = {}) => {
 export const roomHead = (ctx) => {
 	let made = rooms.get(ctx);
 	if (!made) {
-		made = {ctx, kind: 'room', into: output(ctx), head: ctx.createGain(), meter: null,
-			even: null, gentle: null, rumble: null, lift: null, path: null, stopped: false};
+		made = fresh(ctx, 'room', output(ctx), null);
 		rooms.set(ctx, made);
 		chains.add(made);
 	}

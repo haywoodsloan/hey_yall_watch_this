@@ -739,7 +739,8 @@ export const outlet = (link, ctx) => {
 	if (!link.gain) {
 		link.gain = ctx.createGain();
 		link.gain.gain.value = link.level;
-		link.chain = chain(ctx, link.voice ? 'voice' : 'screen', link.gain, {meter: link.voice});
+		link.chain = chain(ctx, link.voice ? 'voice' : 'screen', link.gain,
+			{meter: link.voice, clean: link.clean});
 		link.head = link.chain.head;
 		link.gauge = link.chain.meter;
 		if (link.voice) seat(link);
@@ -1175,7 +1176,7 @@ export const watcher = (options) => {
 		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false,
 		sounds: [], missed: null, staleAt: null, spared: false, away: false, view: null,
 		place: options && typeof options.place === 'number' ? options.place : null, slide: false,
-		spot: undefined});
+		spot: undefined, clean: (options && options.clean) || null});
 	return link;
 };
 export const watch = (url, ticket, options) => {

@@ -64,4 +64,124 @@ class Even extends AudioWorkletProcessor {
 	}
 }
 
+// The voice gate. Its look-ahead and the stretches it learns by (samples: 10 ms at 48 kHz), the
+// ramp as it opens, how long it stays open after the sound drops, and how long it takes to close.
+const DELAY = 480, STRETCH = 480, ATTACK = 96, HOLD = 0.25, CLOSE = 0.15;
+// Closing falls to this before it shuts.
+const SHUT = 10 ** (-60 / 20);
+// The thresholds (dBFS): Gentle's and Strict's, and the range of Automatic's.
+const GENTLE = -55, STRICT = -35;
+// Automatic learns from the last KEPT stretches (5 s), and needs ENOUGH heard ones (1 s) of
+// them; a stretch is heard where it and the BORDER on each side are at -80 dBFS or above.
+const KEPT = 500, ENOUGH = 100, BORDER = 5, HEARD = 10 ** (-80 / 10);
+
+// Silences a voice below its threshold, 10 ms late, so the sound that opens it is let through
+// whole. With no input it runs on zeros, so digital silence counts.
+class Gate extends AudioWorkletProcessor {
+	constructor(options) {
+		super();
+		const given = (options && options.processorOptions) || {};
+		// 0 Gentle, 1 Automatic, 2 Strict.
+		this.strictness = given.strictness ?? 1;
+		this.stopped = false;
+		// The delayed sound, each channel's, and the squares of the last DELAY samples.
+		this.delayed = [new Float32Array(DELAY), new Float32Array(DELAY)];
+		this.squares = new Float64Array(DELAY);
+		this.sum = 0;
+		this.at = 0;
+		this.gain = 0;
+		this.held = 0;
+		this.open = false;
+		this.closing = SHUT ** (1 / (CLOSE * sampleRate));
+		this.hold = Math.round(HOLD * sampleRate);
+		// Learning: the mean squares of the last stretches, the one filling, and the kept levels
+		// (dB, or null for a stretch not heard).
+		this.recent = [];
+		this.filled = 0;
+		this.stretch = 0;
+		this.kept = [];
+		this.heard = 0;
+		this.threshold = 0;
+		this.choose();
+		this.port.onmessage = ({data}) => {
+			if (data && data.type === 'strictness') {
+				this.strictness = data.value;
+				this.choose();
+			} else if (data && data.type === 'stop') this.stopped = true;
+		};
+	}
+
+	// The threshold, as a mean square.
+	choose() {
+		let db = this.strictness === 0 ? GENTLE : STRICT;
+		if (this.strictness === 1) {
+			db = GENTLE;
+			if (this.heard >= ENOUGH) {
+				let quietest = Infinity;
+				for (const each of this.kept) if (each !== null && each < quietest) quietest = each;
+				db = Math.min(STRICT, Math.max(GENTLE, quietest + 10));
+			}
+		}
+		this.threshold = 10 ** (db / 10);
+	}
+
+	// A stretch is whole: the one BORDER before it is decided, heard only among heard ones.
+	learn(square) {
+		const recent = this.recent;
+		recent.push(square);
+		if (recent.length > 2 * BORDER + 1) recent.shift();
+		if (recent.length <= BORDER) return;
+		// Stretches before the first are silent.
+		const middle = recent.length - 1 - BORDER;
+		let heard = recent.length === 2 * BORDER + 1;
+		for (const each of recent) heard = heard && each >= HEARD;
+		this.kept.push(heard ? 10 * Math.log10(recent[middle]) : null);
+		if (heard) this.heard++;
+		if (this.kept.length > KEPT && this.kept.shift() !== null) this.heard--;
+		this.choose();
+	}
+
+	process(inputs, outputs) {
+		if (this.stopped) return false;
+		const input = inputs[0] || [], output = outputs[0];
+		const channels = Math.min(2, input.length);
+		const length = output[0].length;
+		for (let i = 0; i < length; i++) {
+			let square = 0;
+			for (let c = 0; c < channels; c++) square += input[c][i] * input[c][i];
+			if (channels) square /= channels;
+			this.sum += square - this.squares[this.at];
+			this.squares[this.at] = square;
+			this.stretch += square;
+			if (++this.filled === STRETCH) {
+				this.learn(this.stretch / STRETCH);
+				this.stretch = 0;
+				this.filled = 0;
+				// Added up afresh now and then, so that rounding never builds up.
+				let sum = 0;
+				for (const each of this.squares) sum += each;
+				this.sum = sum;
+			}
+			if (this.sum / DELAY >= this.threshold) {
+				this.open = true;
+				this.held = this.hold;
+			} else if (this.open && --this.held <= 0) this.open = false;
+			if (this.open) this.gain = Math.min(1, this.gain + 1 / ATTACK);
+			else {
+				this.gain *= this.closing;
+				if (this.gain < SHUT) this.gain = 0;
+			}
+			for (let c = 0; c < this.delayed.length; c++) {
+				const ring = this.delayed[c];
+				const came = input[c] ? input[c][i] : channels === 1 && c === 1 ? input[0][i] : 0;
+				if (output[c]) output[c][i] = ring[this.at] * this.gain;
+				ring[this.at] = came;
+			}
+			this.at = (this.at + 1) % DELAY;
+		}
+		return true;
+	}
+}
+
 registerProcessor('hywt-even', Even);
+registerProcessor('hywt-gate', Gate);

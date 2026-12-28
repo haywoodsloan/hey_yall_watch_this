@@ -113,6 +113,8 @@ export class Watcher {
 		// for none; `slide` for one a card moved, which is slid to.
 		this.place = null;
 		this.slide = false;
+		// A voice's cleanup (room.js's `cleanVoices`), {gate, strictness}, or null for none.
+		this.clean = null;
 		// The picture: one canvas for the stream, whichever link draws on it.
 		this.canvas = this.voice ? null : document.createElement('canvas');
 		if (this.canvas) {
@@ -233,7 +235,7 @@ export class Watcher {
 		return {level: probe || this.muted ? 0 : this.level, full: this.full && !this.voice,
 			videoOff: this.videoOff, tree: !this.voice, leaf: !!probe || !!this.env.bandwidthSaver,
 			spared: now - this.coveredAt < SPARE_MS, view: this.view, place: this.place,
-			slide: this.slide};
+			slide: this.slide, clean: probe ? null : this.clean};
 	}
 
 	// Keeps the watch in step; call a few times a second.
@@ -387,7 +389,7 @@ export class Watcher {
 	linkDirect(peer, now, forwarded) {
 		if (!engine.supported) return false;
 		this.adopt(engine.direct(peer, forwarded, {voice: this.voice, place: this.place,
-			stream: streamKey(this.sharer, this.kind)}), true, now);
+			clean: this.clean, stream: streamKey(this.sharer, this.kind)}), true, now);
 		this.peer = peer;
 		this.forwarded = forwarded;
 		// Whether the last source could be reached says nothing about this one.
@@ -604,7 +606,8 @@ export class Watcher {
 			this.retryAt = now + (reason === 'idle' ? RETRY_MS : FAILED_RETRY_MS);
 			return;
 		}
-		this.adopt(engine.watch(this.env.mediaUrl, ticket, {voice: this.voice, place: this.place}), false,
+		this.adopt(engine.watch(this.env.mediaUrl, ticket, {voice: this.voice, place: this.place,
+			clean: this.clean}), false,
 			now);
 	}
 
