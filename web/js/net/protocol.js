@@ -21,6 +21,7 @@ export const AUTH_LENGTH = 43;
 export const MAX_KEY_BOX_LENGTH = 4096;
 export const MAX_CHAT_BOX_LENGTH = 8192;
 export const MAX_CARD_BOX_LENGTH = 1024;
+export const MAX_MEMBER_ID = 2147483647;
 export const MAX_MARK_BOX_LENGTH = 2048;
 // Each visitor's allowance of mark bytes, every copy counted, which the page keeps count of too
 // (marks-send.js): what it saves up, and what comes back a second.

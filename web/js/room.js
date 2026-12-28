@@ -1,6 +1,6 @@
 // One membership of one room: the signaling socket, the roster, the room's keys, the streams
-// shared and watched, who each member is (`cards`), and the room's messages (`chat`). The pages
-// in ui/ read it and call it; it calls `onChange` when what they show may have changed,
+// shared and watched, who each member is (`cards`), the room's messages (`chat`), and the marks on
+// shared screens (`marks`). The pages in ui/ read it and call it; it calls `onChange` when what they show may have changed,
 // `onNotice` with something to tell the person, `onChime` with a sound to play (chimes.js), and
 // `onClosed` when the membership is over.
 //
@@ -16,6 +16,7 @@ import {Chimes} from './chimes.js';
 import {MEDIA_URL, SIGNAL_URL} from './config.js';
 import {newIdentity, passwordKeys} from './crypto/keys.js';
 import {loadPerson} from './crypto/person.js';
+import {Marks} from './marks.js';
 // For its side effect too: the speakers remembered in Settings play the room from the start.
 import './devices.js';
 import {audioContext, loudness, resumeAudio} from './engine/audio.js';
@@ -30,7 +31,8 @@ import {HERE, cleanStatus, noteText, recallStatus, rememberStatus} from './statu
 import {StatusNote} from './status-note.js';
 import {MutedTalk} from './muted-talk.js';
 import {
-	CHAT_ERRORS, ERROR_TEXT, KICKED, KICK_ERRORS, OWNER_ERRORS, RENAME_ERRORS, cleanName,
+	CHAT_ERRORS, ERROR_TEXT, KICKED, KICK_ERRORS, MARK_ERRORS, OWNER_ERRORS, RENAME_ERRORS,
+	cleanName,
 } from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
 import {PersonPrefs} from './person-prefs.js';
@@ -67,6 +69,7 @@ export class Room {
 		this.person = null;
 		this.cards = null;
 		this.chat = null;
+		this.marks = null;
 		this.store = new ChatStore();
 		this.prefs = new PersonPrefs();
 		// watch -> {person, level, muted, off}: what was last applied to it or saved for it.
@@ -112,6 +115,8 @@ export class Room {
 		this.rebuilding = false;
 		this.joinedPending = [];
 		this.rosterAt = 0;
+		// Members who asked for keys while this owner waits for its stand-in's.
+		this.asking = new Set();
 		this.told = new Map();
 		// The name asked of the server and not yet answered; null when none is.
 		this.renaming = null;
@@ -226,8 +231,19 @@ export class Room {
 			member: (id) => this.members.get(id),
 			members: () => [...this.members.values()],
 			personOf: (id) => this.cards.personOf(id)});
+		this.marks = new Marks({keys: this.keys,
+			get me() { return self.me; },
+			get code() { return self.code; },
+			get owner() { return self.owner; },
+			get connected() { return self.net.connected; },
+			get storage() { return localStorage; },
+			send: (message) => this.net.send(message),
+			member: (id) => this.members.get(id),
+			members: () => [...this.members.values()]});
+		this.keys.onAnswer = (isNew) => this.marks.keyAnswered(isNew);
 		this.keys.onChange = () => {
 			this.chat.keysChanged();
+			this.marks.keysChanged();
 			const kex = String(this.keys.kex);
 			if (kex === this.kexSeen) return;
 			this.kexSeen = kex;
@@ -472,6 +488,8 @@ export class Room {
 			this.creating = false;
 			this.streams.reset(welcome.streams || []);
 			this.rebuilding = false;
+			this.asking.clear();
+			this.marks.welcomed(welcome, resumed);
 			for (const [kind, capture] of this.captures) this.shareCapture(kind, capture);
 			this.leftPending = false;
 			this.joinedPending = [];
@@ -484,6 +502,7 @@ export class Room {
 				this.chat.left(old.get(id));
 			}
 			this.streams.reset(welcome.streams || []);
+			this.marks.welcomed(welcome, resumed);
 			this.joinedPending.push(...this.others().filter((member) => !before.has(member.id)));
 			// The server sends the room's last messages again right behind this welcome.
 			this.replayUntil = performance.now() + REPLAY_MS;
@@ -538,6 +557,7 @@ export class Room {
 			this.members.set(message.member.id, {...message.member});
 			this.syncKeys([message.member], false);
 			this.cards.joined(message.member);
+			this.marks.joined(message.member);
 			this.onNotice(`${message.member.name} joined.`);
 			// Someone whose page reloaded back into the room (`back`) makes no sound.
 			if (!message.back) this.chimeFor('join', message.member.name, true);
@@ -549,6 +569,8 @@ export class Room {
 			// While the card is still held: a message of theirs on its way is still theirs.
 			this.chat.left(member);
 			this.cards.left(message.id);
+			this.marks.left(message.id);
+			this.asking.delete(message.id);
 			this.syncKeys([], true);
 			if (member && message.kicked === true) {
 				// Not a coming and going: the same name back makes a sound like anyone's join.
@@ -584,10 +606,15 @@ export class Room {
 			this.onNotice(ERROR_TEXT[message.reason]);
 		} else if (type === 'error' && CHAT_ERRORS.includes(message.reason)) {
 			this.chat.refused(message.reason);
+		} else if (type === 'error' && MARK_ERRORS.includes(message.reason)) {
+			this.marks.refused();
+		} else if (type === 'mark') {
+			this.marks.received(message.from, message.box);
 		} else if (type === 'member_away') {
 			const member = this.members.get(message.id);
 			if (member) member.away = !!message.away;
 			this.cards.away(message.id, !!message.away);
+			this.marks.away(message.id, !!message.away);
 			this.onChange();
 		} else if (type === 'room') {
 			const was = this.owner;
@@ -601,6 +628,7 @@ export class Room {
 			this.onChange();
 		} else if (type === 'stream') {
 			this.streams.announce(message.sharer, message.kind, !!message.on);
+			this.marks.stream(message.sharer, message.kind, !!message.on);
 			if (message.kind === 'screen' && message.sharer !== this.me) {
 				this.chimeFor('screen', streamKey(message.sharer, message.kind), !!message.on);
 			}
@@ -613,7 +641,9 @@ export class Room {
 		} else if (type === 'card') {
 			this.cards.received(this.members.get(message.from), message.box);
 		} else if (type === 'key_request') {
-			this.keys.requested(this.members.get(message.from));
+			// An owner just back answers once it has what its stand-in handed over.
+			if (this.rosterAt) this.asking.add(message.from);
+			else this.keys.requested(this.members.get(message.from));
 		} else if (type === 'media_ticket') {
 			this.streams.onTicket(message);
 		} else if (type === 'media_signal') {
@@ -816,6 +846,7 @@ export class Room {
 	}
 
 	shareCapture(kind, capture) {
+		if (kind === 'screen') this.marks.screenStarted();
 		const share = this.streams.share(kind, capture, {quality: settings.get('quality'),
 			muted: kind === 'screen' && !settings.get('streamAudio'),
 			strong: kind === 'screen' && this.strongWanted()});
@@ -849,6 +880,7 @@ export class Room {
 		this.captures.delete(kind);
 		this.told.delete(kind);
 		if (this.streams) this.streams.unshare(kind);
+		if (kind === 'screen') this.marks.screenStopped();
 		capture.stop();
 		this.onChange();
 	}
@@ -984,12 +1016,15 @@ export class Room {
 		if (this.rosterAt && now >= this.rosterAt && this.net.connected) {
 			this.rosterAt = 0;
 			this.syncKeys([], false);
+			for (const id of this.asking) this.keys.requested(this.members.get(id));
+			this.asking.clear();
 		}
 		if (this.net.connected) {
 			this.keys.tick(now);
 			this.cards.tick(now);
 		}
 		this.chat.tick();
+		this.marks.tick();
 		const note = this.statusNote.tick(now, this.chat.ready);
 		if (note) this.chat.send(noteText(note), {note: true});
 		this.streams.tick(now);

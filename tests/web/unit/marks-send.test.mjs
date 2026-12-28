@@ -101,7 +101,8 @@ test('after a refusal it waits, sends again what still counts, and clears go fir
 	const early = out.tick(3000, FACTS);
 	assert.deepEqual(early.map((each) => each.type), ['clear']);
 	assert.equal(out.blocked(4000), true);
-	let now = 4000, sent = [];
+	let now = 4000;
+	const sent = [];
 	while (out.blocked(now)) sent.push(...out.tick(now += 500, FACTS));
 	sent.push(...out.tick(now += 50, FACTS));
 	assert.ok(now >= 5100 && now < 60000, `${now}`);
