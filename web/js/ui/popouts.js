@@ -219,5 +219,6 @@ export class Popouts {
 		pop.shape = shape;
 		tile.drawZoom();
 		tile.sized(0, 0);
+		tile.keepFocus();
 	}
 }

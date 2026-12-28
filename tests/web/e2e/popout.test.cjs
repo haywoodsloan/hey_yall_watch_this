@@ -480,3 +480,157 @@ scene('at 360 wide nothing in a zoomed tile\'s bar lies over anything else in it
 		assert.deepEqual(said, [], touch ? 'touch' : 'mouse');
 	}
 });
+
+// Ben watches the screens of `names`, Ana first.
+const several = async (names, options = {}) => {
+	const {ana, ben, code} = await pair(options);
+	const sharers = {Ana: ana};
+	for (const who of names.slice(1)) {
+		const next = await visit({hash: code, init: fakeTabWithSound});
+		await join(next.page, who);
+		await next.page.click('#tool-screen');
+		await watches(ben, who);
+		sharers[who] = next.page;
+	}
+	await ben.waitForFunction((count) =>
+		document.querySelectorAll('.tile canvas:not([hidden])').length === count, names.length);
+	return {ben, sharers};
+};
+// A place the server no longer knows: the page joins again as someone new.
+const rejoin = async (page) => {
+	const was = await page.evaluate(() => window.__hywtTest.room().me);
+	await page.evaluate(() => {
+		const {net} = window.__hywtTest.room();
+		net.welcome = {...net.welcome, resume: 'A'.repeat(net.welcome.resume.length)};
+		net.socket.close();
+	});
+	await page.waitForFunction((old) => window.__hywtTest.room().me !== old
+		&& window.__hywtTest.room().connection === 'open', was, {timeout: 60000});
+};
+// Whether every tile on the stage is in the grid at a size, `count` of them.
+const onStage = (page, count) => page.waitForFunction((wanted) => {
+	const tiles = [...document.querySelectorAll('#grid .tile')];
+	return tiles.length === wanted && tiles.every((tile) =>
+		tile.getBoundingClientRect().width > 100 && !!tile.style.width);
+}, count, {timeout: 10000});
+
+scene('a rejoin as a new member puts the new tiles on the stage, with focus where it was',
+	async () => {
+		const {ben} = await several(['Ana', 'Cal']);
+		await ben.focus(popButton('Cal'));
+		await rejoin(ben);
+		await onStage(ben, 2);
+		assert.equal(await active(ben), 'Pop out Cal\'s screen');
+		const win = await popOut(ben, 'Ana');
+		await ben.focus(popButton('Cal'));
+		await rejoin(ben);
+		await onStage(ben, 1);
+		assert.equal(await active(ben), 'Pop out Cal\'s screen');
+		assert.equal(await ben.locator('#stage-back .chip').count(), 1);
+		await win.close();
+		await backOnStage(ben, 2);
+	});
+
+scene('going into and out of full screen keeps focus on the tile it was on', async () => {
+	const {ben} = await pair();
+	await ben.focus('.tile-view');
+	await ben.keyboard.press('Equal');
+	const where = () => ben.evaluate(() => document.activeElement.className);
+	const full = async (on) => {
+		await ben.evaluate((wanted) => (wanted ? document.getElementById('tool-full').click()
+			: document.exitFullscreen()), on);
+		await ben.waitForFunction((wanted) => !!document.fullscreenElement === wanted
+			&& document.getElementById('room').classList.contains('immersive') === wanted, on);
+		await sleep(300);
+	};
+	// A control of the tile's bar, which full screen takes away.
+	await ben.focus('.tile-reset');
+	await full(true);
+	assert.equal(await where(), 'tile-view');
+	// Reset zoom on its own, which leaving full screen takes away.
+	await ben.focus('.tile-corner-reset');
+	await full(false);
+	assert.equal(await where(), 'tile-view');
+});
+
+scene('showing hidden screens by key leaves focus on a returned tile\'s Pop out', async () => {
+	const {ben} = await pair();
+	await ben.locator('.person [aria-label="Hide Ana\'s screen"]').click({force: true});
+	await ben.focus('#stage-hidden');
+	await ben.keyboard.press('Enter');
+	await ben.waitForSelector('#grid .tile');
+	assert.equal(await active(ben), 'Pop out Ana\'s screen');
+});
+
+scene('a chip that goes with the focus on it passes it to the chip after it', async () => {
+	const {ben, sharers} = await several(['Ana', 'Cal', 'Dee']);
+	for (const who of ['Ana', 'Cal', 'Dee']) await popOut(ben, who);
+	await ben.focus(chip('Cal'));
+	await sharers.Cal.click('#tool-screen');
+	await ben.waitForSelector(chip('Cal'), {state: 'detached'});
+	assert.equal(await active(ben), 'Bring back Dee\'s screen');
+});
+
+scene('a rename relabels the tile\'s Hide and volume', async () => {
+	const {ana, ben} = await pair();
+	await ana.evaluate(() => window.__hywtTest.room().rename('Anna'));
+	await ben.waitForSelector(popButton('Anna'), {state: 'attached'});
+	for (const label of ['Hide Anna\'s screen', 'Mute Anna\'s screen', 'Volume of Anna\'s screen']) {
+		assert.equal(await ben.locator(`.tile [aria-label="${label}"]`).count(), 1, label);
+	}
+});
+
+scene('the words of a zoom do not follow the tile into a window from the page\'s timer',
+	async () => {
+		const {ben} = await pair();
+		// Room to pop out before the words are said.
+		await ben.evaluate(() => {
+			const real = window.setTimeout.bind(window);
+			window.setTimeout = (run, ms, ...rest) => real(run, ms === 500 ? 4000 : ms, ...rest);
+		});
+		await ben.focus('.tile-view');
+		await ben.keyboard.press('Equal');
+		const win = await popOut(ben);
+		await sleep(4500);
+		assert.equal(await win.textContent('.tile-live'), '');
+	});
+
+// What in a tile's words and controls lies over something else in it, or past its frame.
+const crowded = (page) => page.evaluate(() => {
+	const said = [];
+	for (const frame of document.querySelectorAll('#grid .tile-frame')) {
+		const edge = frame.getBoundingClientRect();
+		const parts = [...frame.querySelectorAll('.tile-name, .tile-badges > *, .tile-bar button, '
+			+ '.tile-bar input, .tile-bar .volume-value')].map((node) =>
+			[node.getAttribute('aria-label') || node.className, node.getBoundingClientRect()])
+			.filter(([, box]) => box.width > 0);
+		parts.forEach(([name, a], at) => {
+			if (a.left < edge.left - .5 || a.right > edge.right + .5 || a.top < edge.top - .5
+				|| a.bottom > edge.bottom + .5) said.push(`${name} is cut off`);
+			for (const [other, b] of parts.slice(at + 1)) {
+				if (a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5
+					&& b.top < a.bottom - .5) said.push(`${name} over ${other}`);
+			}
+		});
+	}
+	return said;
+});
+
+scene('four screens at 360 wide: no tile\'s bar covers its name or zoom, above a chip too',
+	async () => {
+		const {ben} = await several(['Ana', 'Cal', 'Dee', 'Eve']);
+		await ben.setViewportSize({width: 360, height: 700});
+		await sleep(500);
+		for (const view of await ben.locator('#grid .tile-view').all()) {
+			await view.focus();
+			await ben.keyboard.press('Equal');
+		}
+		await sleep(700);
+		assert.deepEqual(await crowded(ben), [], 'four');
+		assert.equal(await ben.locator('#grid .tile-bar [aria-label^="Mute"]').first().isVisible(),
+			true, 'mute stays');
+		const win = await popOut(ben, 'Ana');
+		await sleep(700);
+		assert.deepEqual(await crowded(ben), [], 'three above a chip');
+		await win.close();
+	});

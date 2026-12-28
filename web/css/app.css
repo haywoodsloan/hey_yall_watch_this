@@ -544,6 +544,8 @@ input[type="text"]:focus, select:focus {
    leave a line of the frame showing down each side. */
 .tile-frame {
 	position: relative;
+	/* Its size is set from outside, and what it draws over the picture goes by it. */
+	container-type: size;
 	overflow: hidden;
 	background: #05060a;
 }
@@ -597,6 +599,11 @@ input[type="text"]:focus, select:focus {
 }
 .tile-bar input[type="range"] { background: var(--muted); }
 .tile-bar .volume { min-width: min-content; }
+/* A short tile, as among several on a narrow screen, has no room for the slider and its figure:
+   mute stays, and the people panel has the rest. */
+@container (max-height: 200px) {
+	.tile-bar .volume input[type="range"], .tile-bar .volume-value { display: none; }
+}
 /* The bar shows under a pointer that can rest there, while the keyboard is in the tile, and
    while the tile is kept: tapped, or zoomed or panned by a key (ui/rest.js). */
 @media (hover: hover) { .tile-frame:hover .tile-bar { opacity: 1; } }

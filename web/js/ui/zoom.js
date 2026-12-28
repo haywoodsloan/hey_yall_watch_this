@@ -124,6 +124,7 @@ export const zoomInput = (node, screen) => {
 			down.set(event.pointerId, now);
 			const is = spread();
 			dragged = true;
+			screen.dragging(true);
 			if (was.length > 0) by(is.length / was.length, is);
 			move(is.x - was.x, is.y - was.y);
 			return;
@@ -157,12 +158,17 @@ export const zoomInput = (node, screen) => {
 	const gesture = (event) => {
 		event.preventDefault();
 		if (event.type === 'gesturestart') scale = 1;
+		screen.dragging(true);
 		if (touches >= 2 || !screen.ready()) return;
 		by(event.scale / scale, point(event));
 		scale = event.scale;
 	};
 	node.addEventListener('gesturestart', gesture);
 	node.addEventListener('gesturechange', gesture);
+	node.addEventListener('gestureend', (event) => {
+		event.preventDefault();
+		screen.dragging(false);
+	});
 	node.addEventListener('keydown', (event) => {
 		const does = Object.hasOwn(KEYS, event.key) ? KEYS[event.key] : null;
 		if (!does || event.ctrlKey || event.altKey || event.metaKey || !screen.ready()) return;

@@ -206,3 +206,19 @@ scene('a press that leaves the picture before it is a drag pans nothing afterwar
 	assert.deepEqual((await shown(ben)).picture, was);
 	assert.equal(await ben.evaluate(() => !!document.querySelector('.tile.dragging')), false);
 });
+
+scene('two fingers pinching are a drag, which keeps the overlays', async () => {
+	const {ben} = await pair({touch: true});
+	const {frame} = await shown(ben);
+	const x = frame.x + frame.width / 2, y = frame.y + frame.height / 2;
+	const finger = await ben.context().newCDPSession(ben);
+	const touch = (type, apart) => finger.send('Input.dispatchTouchEvent', {type,
+		touchPoints: type === 'touchEnd' ? [] : [{x: x - apart, y, id: 1}, {x: x + apart, y, id: 2}]});
+	const dragging = () => ben.evaluate(() => !!document.querySelector('.tile.dragging'));
+	await touch('touchStart', 30);
+	await touch('touchMove', 80);
+	await ben.waitForFunction(() => !document.querySelector('.tile .tile-zoom').hidden);
+	assert.equal(await dragging(), true);
+	await touch('touchEnd');
+	await ben.waitForFunction(() => !document.querySelector('.tile.dragging'));
+});

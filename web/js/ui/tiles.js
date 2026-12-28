@@ -69,6 +69,13 @@ class Tile {
 		this.frame.style.height = `${Math.floor(drawn.height)}px`;
 	}
 
+	// Focus on a control that no longer shows goes to the picture, where the tile has a focus
+	// stop for it.
+	keepFocus() {
+		const held = this.root.ownerDocument.activeElement;
+		if (this.view && this.root.contains(held) && !held.getClientRects().length) this.view.focus();
+	}
+
 	remove() {
 		const doc = this.root.ownerDocument;
 		if (doc.fullscreenElement === this.root) doc.exitFullscreen().catch(() => {});
@@ -153,6 +160,9 @@ export class ScreenTile extends Tile {
 	// nothing to hide or pop out, and the whole window is its cell.
 	moved(out) {
 		closeTip();
+		// Timers are a window's own: those of the one the tile leaves go with it.
+		this.hush();
+		this.rest?.drop(this.root);
 		this.out = out;
 		this.root.classList.remove('kept', 'dragging');
 		for (const name of ['--lift', '--drop', '--corner-lift']) this.frame.style.removeProperty(name);
@@ -201,12 +211,17 @@ export class ScreenTile extends Tile {
 	// shows the tile.
 	say() {
 		const {level} = this.screen.zoom, win = this.root.ownerDocument.defaultView;
-		win.clearTimeout(this.saying);
+		this.hush();
+		this.sayer = win;
 		this.saying = win.setTimeout(() => {
 			if (level === this.said) return;
 			this.said = level;
 			this.live.textContent = `${Math.round(level * 100)}%`;
 		}, SAY_MS);
+	}
+
+	hush() {
+		this.sayer?.clearTimeout(this.saying);
 	}
 
 	place(width, height) {
@@ -215,6 +230,7 @@ export class ScreenTile extends Tile {
 	}
 
 	remove() {
+		this.hush();
 		this.sizes.disconnect();
 		super.remove();
 	}
@@ -240,6 +256,7 @@ export class ScreenTile extends Tile {
 	update(name) {
 		const watcher = this.watcher;
 		set(this.label, 'textContent', name);
+		relabel(this.hide, 'eye-off', `Hide ${name}'s screen`);
 		relabel(this.pop, 'pop-out', `Pop out ${name}'s screen`);
 		relabel(this.back, 'return', `Bring back ${name}'s screen`);
 		const words = `${name}'s screen, zoom with plus and minus`;
@@ -258,7 +275,7 @@ export class ScreenTile extends Tile {
 		set(this.wait, 'textContent', watcher.live ? '' : this.seen ? 'Reconnecting…' : 'Connecting…');
 		set(this.wait, 'hidden', watcher.live);
 		set(watcher.canvas, 'hidden', !this.seen);
-		this.volume.update();
+		this.volume.update(`${name}'s screen`);
 	}
 }
 

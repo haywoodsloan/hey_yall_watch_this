@@ -76,6 +76,12 @@ export class Rest {
 		}, IDLE_MS));
 	}
 
+	// A tile that leaves this window takes no hold of its with it.
+	drop(tile) {
+		this.win.clearTimeout(this.holds.get(tile));
+		this.holds.delete(tile);
+	}
+
 	moved(event) {
 		if (event.pointerType === 'touch') {
 			const {tap} = this;

@@ -233,8 +233,16 @@ export class RoomView {
 		}
 		$('stage-hidden').addEventListener('click', () => {
 			if (!this.room) return;
-			for (const watcher of this.room.streams.remote('screen')) watcher.videoOff = false;
+			const held = document.activeElement === $('stage-hidden');
+			const back = [];
+			for (const watcher of this.room.streams.remote('screen')) {
+				if (watcher.videoOff) back.push(watcher);
+				watcher.videoOff = false;
+			}
 			this.render();
+			// The chip is gone: focus goes to the first screen it brought back.
+			back.sort((a, b) => a.sharer - b.sharer);
+			if (held && back.length) this.refocus(streamKey(back[0].sharer, 'screen'));
 		});
 		$('stage-sound').addEventListener('click', () => resumeAudio().then(() => this.render()));
 		$('password-form').addEventListener('submit', (event) => {
@@ -616,6 +624,10 @@ export class RoomView {
 			}
 			tile.remove();
 			this.tiles.delete(key);
+			// A new tile may take this key in this same draw, as after a rejoin: the grid is put
+			// in order and sized again though the same keys make it up.
+			this.order = '';
+			this.laidOut = '';
 		}
 		// A zoom is forgotten once the screen is hidden or no longer shared.
 		for (const key of this.screens.keys()) if (!wanted.has(key)) this.screens.delete(key);
@@ -630,9 +642,6 @@ export class RoomView {
 				made.bringBack = () => this.popouts.close(key);
 				this.tiles.set(key, made);
 				this.popouts.adopt(key, made);
-				if (again.has(key)) {
-					made.root.querySelectorAll('button, input, [tabindex]')[again.get(key)]?.focus();
-				}
 			}
 			const shown = this.tiles.get(key);
 			if (!this.popouts.shows(key)) shown.rest = this.immersive.overlays;
@@ -684,19 +693,29 @@ export class RoomView {
 			set(chip, 'textContent', hidden === 1 ? '1 screen hidden · Show'
 				: `${hidden} screens hidden · Show all`);
 		}
-		lost = this.renderBacks(room, popped) ?? lost;
+		const chipGone = this.renderBacks(room, popped);
+		if (chipGone) lost = chipGone.key;
 		this.layout(false);
 		this.clear();
-		if (lost !== null) this.refocus(lost);
+		// Only now is a new tile in the page, where it can take focus.
+		for (const [key, at] of again) {
+			this.tiles.get(key)?.root.querySelectorAll('button, input, [tabindex]')[at]?.focus();
+		}
+		if (lost !== null) this.refocus(lost, chipGone?.next);
 	}
 
-	// A chip for each screen in a window of its own, which brings it back. Returns the key of a
-	// chip that went with the keyboard's focus on it.
+	// A chip for each screen in a window of its own, which brings it back. Where a chip goes with
+	// the keyboard's focus on it, returns its {key} and the chip after it that stays, {next}.
 	renderBacks(room, popped) {
 		let lost = null;
 		for (const [key, chip] of this.backs) {
 			if (popped.includes(key)) continue;
-			if (document.activeElement === chip) lost = key;
+			if (document.activeElement === chip) {
+				const row = [...this.backs];
+				const after = row.slice(row.findIndex(([each]) => each === key) + 1)
+					.find(([each]) => popped.includes(each));
+				lost = {key, next: after && after[1]};
+			}
 			chip.remove();
 			this.backs.delete(key);
 		}
@@ -719,10 +738,10 @@ export class RoomView {
 	}
 
 	// Focus for what went with `key`'s screen (ui/chips.js).
-	refocus(key) {
+	refocus(key, next = this.backs.values().next().value) {
 		const tile = this.tiles.get(key), full = $('tool-full');
 		const target = pickFocus({button: tile && tile.pop, picture: tile && tile.view,
-			barsHidden: this.immersive.on, nextChip: this.backs.values().next().value, full});
+			barsHidden: this.immersive.on, nextChip: next, full});
 		if (target === full && this.immersive.on) this.immersive.hold('tools');
 		if (target) target.focus();
 	}
@@ -776,6 +795,8 @@ export class RoomView {
 		const top = window.innerHeight - place;
 		for (const [key, tile] of this.tiles) {
 			if (this.popouts.shows(key)) continue;
+			// Full screen and a short tile take controls away, and the focus may be on one.
+			tile.keepFocus();
 			const frame = tile.frame.style;
 			// Where a box would be with nothing moved.
 			const unmoved = (node, by) => {
