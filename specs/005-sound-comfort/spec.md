@@ -51,8 +51,8 @@ Settings opens from the lobby too, and everything works there.
 - **Strength** has three steps: **Light**, **Medium**, and **Strong**. **Strictness** has
   three: **Gentle**, **Automatic**, and **Strict**. **(choice)** The step's word shows beside
   the slider's name.
-- Each change applies as you make it, to sounds already playing, within 0.2 s. No switch or
-  slider plays a sound.
+- Each change applies as you make it, to sounds already playing, within 0.2 s, except while a
+  file [loads for the first time](#loading). No switch or slider plays a sound.
 - The dialog already scrolls inside itself on a small window, and these scroll with it.
 
 ## How things sound
@@ -105,6 +105,10 @@ loud one talks. **(choice)** For a steady tone:
 
 With both on, their changes add up.
 
+The presets run in this order: **Gentler sound**, **Clearer speech**, then **Even out
+loudness**, so evening works on what the other two made. **(choice)** **Even out loudness**
+gives both ears the same gain, set by the louder of the two, so nothing shifts sideways.
+
 ## Clean up friends' mics
 
 Cleanup works on voices only, however they arrive: call audio or the stream, direct or
@@ -123,7 +127,11 @@ The gate silences a voice while it's below a threshold.
 
 - These levels are RMS over 10 ms, of the voice as it arrives (after noise cancelling where
   that's on), before your volume for it. **(choice)**
-- **Automatic** uses -55 dBFS until it has heard 1 s of the voice.
+- **Automatic** ignores stretches below -80 dBFS. They're never the quietest moment, and don't
+  count as heard. A voice often starts with, or pauses in, digital silence, which would
+  otherwise hold the threshold at -55 and let the noise after it through for 5 s.
+- **Automatic** uses -55 dBFS until it has heard 1 s of the voice, and whenever the last 5 s
+  hold nothing but silence.
 - It opens before the sound that opens it plays (10 ms of look-ahead), so first syllables
   aren't clipped. It stays open 0.25 s after the sound drops, then closes over 0.15 s.
 - Closed, the voice is at least 40 dB down.
@@ -144,8 +152,8 @@ each voice.
 - Lower strengths mix the cleaned voice with the voice as it came. Both must be lined up to
   the sample, or the mix sounds hollow. The cleaned one is 30 ms behind what went in
   (measured), not the 10 ms that `denoise.worklet.js` says.
-- The first use loads the worklet and `rnnoise.wasm` from the site, as your own microphone's
-  noise cancelling does. Until they've loaded, voices play as they came.
+- It uses the same worklet and `rnnoise.wasm` as your own microphone's noise cancelling. See
+  [loading](#loading).
 - Where the page can't run it (`canDenoise`), the switch is off and out of use, and its line
   says "This browser can't cancel noise here."
 - If it fails to load, or stops, voices play as they came, the line says "Noise cancelling
@@ -182,13 +190,34 @@ sound. A slow computer running eight would break up.
 - The button sits at the right of the name's line. It never leaves a name under 100 px wide:
   where it would, it takes a line of its own under the name. **(choice)**
 
+## Loading
+
+Nothing loads until a setting needs it, also when it's already on as you enter a room.
+
+| Setting | Loads, on first use |
+| --- | --- |
+| **Gentler sound**, **Clearer speech** | Nothing |
+| **Voice gate**, **Even out loudness** | The comfort worklet, a new file of the site |
+| **Extra noise cancelling** | The noise cancelling worklet and `rnnoise.wasm` |
+
+Until a file has loaded, the sound plays as it came for what needs it. If the comfort worklet
+fails to load, or stops, the switches that need it say "Couldn't start.", and switching one off
+and on tries again.
+
 ## Where it all sits in the sound's path
 
 ```
 voice:   source -> noise cancelling -> gate -> [meter] -> presets -> volume -> [place] --+
 screen:  source ---------------------------------------> presets -> volume -> duck bus --+-> limiter -> ceiling -> speakers
-room:    source ---------------------------------------> presets ------------------------+
+room:    source ---------------------------------------> presets -> [Reading volume] ----+
 ```
+
+Only the robot voice has a **Reading volume**. It comes after the presets, so **Even out
+loudness** can't undo it. A chime goes from the presets straight to the limiter.
+
+The sound that covers a gap (`conceal` in `engine/watch.js`) enters at the front of that link's
+chain, like any other sound, so it's cleaned and shaped too. It connects to the meter today,
+which would skip cleanup.
 
 This order is what makes it compose with [playback mix](../004-playback-mix/spec.md):
 
@@ -219,6 +248,10 @@ This order is what makes it compose with [playback mix](../004-playback-mix/spec
 | The switches, slider steps, and **Which sounds** | `hywt.comfort`, a key of its own, so an older tab saving settings can't drop it. Other open tabs follow at once. **(choice)** |
 | A friend's own settings | `hywt.people.v1`, with that person's volume. |
 
+Own settings are one value holding both switches. It's kept with both off too, which differs
+from having none, so `person-prefs.js` mustn't drop it as a default. Saving that friend's
+volume, mute, or place keeps it, and like a place, it alone doesn't count as a saved volume.
+
 An unknown stored value counts as the start value.
 
 ## Edge cases
@@ -229,7 +262,7 @@ An unknown stored value counts as the start value.
 | A very quiet friend with **Strict** | Parts of their words are cut. Use **Automatic**, or **Gentle** on their row. |
 | A friend plays music through their mic | The gate and noise cancelling may eat parts of it. Set their row's switches off. |
 | A friend's own noise cancelling is on | Yours runs on top. It's off until you ask. |
-| A friend joins while the gate is on **Automatic** | Their first second uses -55 dBFS. |
+| A friend joins while the gate is on **Automatic** | Their first second of sound uses -55 dBFS. |
 | A voice's watch is made again (a lost connection) | **Automatic** learns that voice again. |
 | You turn cleanup on while someone talks | No more than 50 ms of their voice is lost or repeated. |
 | A fifth voice wants noise cancelling | It plays without. See [the limit](#the-limit-of-4). |
@@ -327,7 +360,9 @@ off. Speech is the robot voice's, and noise is seeded white noise.
 3. **Even out loudness** at **Strong**: after 2 s of a -36 dBFS tone, a tone at -12 dBFS that
    starts at once has no sample more than 0.5 dB above its settled level, on either ear.
 4. **Even out loudness**: with a -12 dBFS voice and a -36 dBFS voice playing together, each
-   gets the change it gets alone (within 1 dB).
+   gets the change it gets alone (within 1 dB). With it on, halving a voice's volume, or
+   **Reading volume**, still lowers that sound by 6 dB (within 1 dB), and a stereo screen
+   sound keeps the level difference between its ears (within 0.1 dB).
 5. **Gentler sound**: the change at 8 kHz is within 1.5 dB of the table at each strength, and
    within 0.5 dB at 500 Hz, for a -24 dBFS tone.
 6. **Clearer speech**: the change at 2.5 kHz is within 1 dB of the table at each strength, at
@@ -339,13 +374,14 @@ off. Speech is the robot voice's, and noise is seeded white noise.
 ### Voice gate
 
 8. **Automatic**, with speech at -24 and again at -36 dBFS RMS, each with no noise and with
-   noise at -55 dBFS RMS, and -24 also with noise at -45: at least 98% of the 10 ms stretches
-   within 20 dB of the speech's level change by less than
-   1 dB, the first stretch of a sentence included.
+   noise at -55 dBFS RMS, and -24 also with noise at -45: at least 98% of the speech stretches
+   change by less than 1 dB, the first stretch of a sentence included. A speech stretch is
+   10 ms in which the speech alone, without the noise, is within 20 dB of its level.
 9. In the same runs, from 2 s after the voice's sound starts, stretches more than 0.5 s from
-   any speech come out at least 40 dB below their input, or below -80 dBFS.
+   any speech stretch come out at least 40 dB below their input, or below -80 dBFS.
 10. Noise alone at -45 dBFS RMS passes with **Gentle** and is at least 40 dB down with
-    **Automatic** (from 2 s) and **Strict**. A tone at -20 dBFS passes at all three.
+    **Automatic** (from 2 s after it starts, also after 7 s of digital silence) and **Strict**. A
+    tone at -20 dBFS passes at all three.
 11. A screen's sound and every room sound are unchanged by the gate and by noise cancelling.
 
 ### Extra noise cancelling
@@ -383,9 +419,11 @@ off. Speech is the robot voice's, and noise is seeded white noise.
 
 23. Settings shows the part, the two headings, and the lines, word for word, in a room and in
     the lobby. A slider is there only while its switch is on.
-24. A row's switch gives that friend own settings, changes no one else's sound, and doesn't
-    follow later usual switches. **Use my usual settings** removes them.
-25. Own settings survive a reload and a rejoin under another name. The settings in
+24. A row's switch gives that friend own settings and doesn't follow later usual switches.
+    It changes no one else's sound, except where [the limit of 4](#the-limit-of-4) moves a
+    noise cancelling place. **Use my usual settings** removes them.
+25. Own settings, also with both switches off, survive a reload, a rejoin under another name,
+    and a change to that friend's volume or mute. The settings in
     `hywt.comfort` survive a reload, follow in a second tab, and aren't changed when another
     setting is saved.
 26. **Cleanup** shows only on a friend's row with their mic on, has the dot and accent only
@@ -399,14 +437,17 @@ off. Speech is the robot voice's, and noise is seeded white noise.
 ### Everywhere
 
 29. Changing any setting here sends no WebSocket or data channel message, and no other page in
-    the room changes. The only new requests are the noise cancelling worklet and `rnnoise.wasm`,
-    on first use.
+    the room changes. The only new requests are the ones under [loading](#loading), on first
+    use.
 30. Cleanup and presets work with the page hidden.
 31. Switching the gate or a preset during a steady -20 dBFS tone leaves no gap over 50 ms.
 32. No browser test page records a content security policy error, `recorder.cjs`'s rules hold,
     and the server and protocol are unchanged.
 33. `evening.test.cjs`'s moments include turning each preset and cleanup switch on and off.
 34. The existing tests pass.
+35. In Firefox (`tests/web/browsers/firefox.test.cjs`), an offline render, which makes no
+    audible output, shows the gate closing on noise, **Even out loudness** turning a -12 dBFS
+    tone down, and noise cancelling lowering noise, each as in criteria 2, 10, and 12.
 
 ## Checks only a person can do
 
