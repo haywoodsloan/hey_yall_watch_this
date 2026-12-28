@@ -229,6 +229,8 @@ so compare it.
 - A card that says `want` is answered with a card, at most once every `ANSWER_MS`
   (2 seconds) for one member. An answer that limit blocks is remembered and sent when the
   2 seconds are up, not dropped. With `wantTopic`, the topic box goes with it.
+- The topic box has its own 2 second limit for each member. A card answered without a topic
+  doesn't delay the first topic box.
 
 A page that was away for a password change is a limit that exists today and stays. The key
 boxes it can be sent later are sealed with a `kex` or a secret it doesn't hold
@@ -279,7 +281,8 @@ what the server mustn't tell apart:
 | Status note | The text and `pad` together, for every preset note. |
 
 A custom status and its note aren't padded, so their length shows, as a typed message's does.
-Older pages ignore `pad`: they read named fields only (`readCard`, `Chat.accept`, and
+A card with a custom status still pads the hand's share: `hand` and `pad` together take the
+same number of bytes, with a hand up or down. Older pages ignore `pad`: they read named fields only (`readCard`, `Chat.accept`, and
 `chat-store.js`).
 
 ## Server and compatibility
@@ -317,6 +320,8 @@ Update [security.md](../../docs/security.md) to say this plainly:
   carries a hand. A custom status's length does show. The server can still tell when boxes went by and to whom, a note from most
   messages by its length, and so roughly that someone changed their status or did something
   else.
+- An owner's Lower makes a longer card, so the server can tell by its length that the owner
+  lowered a hand, and whose. `security.md` says so.
 - A topic box has its own length, so the server can tell that a topic is set or passed on,
   and by which member.
 - Unlike chat, the topic and its writer's name reach people who join later.
