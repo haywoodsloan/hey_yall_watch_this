@@ -178,6 +178,8 @@ popped-out screen, both follow the window that shows it.
   form as any watched screen does.
 - Falling behind on a popped-out screen is judged while its window is visible. A screen is
   attended while the window showing it is visible and any of the page's windows has focus.
+- The time a climb back to a better form has held (`watchedFor` in `watch.js`) also follows
+  the screen's window: it counts while the screen's own window is visible.
 - Moving focus between the page's own windows is neither leaving nor returning
   (`pageFocused` in `watch.js`). Nor is popping a screen out or bringing it back.
 - Its picture size is measured with its own window's size and device pixel ratio. Resizing
@@ -197,6 +199,8 @@ popped-out screen, both follow the window that shows it.
 - One timer of 2.5 seconds does this: the one full screen already has
   (`IDLE_MS` in `ui/immersive.js`). The room uses it too.
 - As today, a tile's bar shows only for the tile under the pointer or holding keyboard focus.
+  On touch, where every bar always shows today (`@media (hover: none)` in `app.css`), a tap
+  shows that tile's bar.
 - Overlays stay while:
   - the pointer is on an overlay, or a drag is under way (a volume slider included),
   - the keyboard's focus is in that tile or on that chip,
