@@ -207,7 +207,8 @@ counts only under the `clears` its screen has now.
 
 **Sending** (`marks-send.js`). A page counts the server's charge itself and sends no more than
 16 boxes, 5 of them lines and 5 points, a second. After a refusal it sends what it sent in the
-last 2 seconds again.
+last 2 seconds again. Clears and the screen's state go first, then new marks, then lines told
+again. While a line waits to be told again, new ones take at most 3 of the 5.
 
 **Catching up** (`marks-sync.js`). Nothing is stored on the server. A page that joins, or
 resumes, asks, and others answer with their kept lines and the lines they're drawing. A page

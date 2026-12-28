@@ -84,6 +84,8 @@ export const marksInput = (view, host) => {
 	view.addEventListener('pointerdown', (event) => {
 		if (event.button !== 0) return;
 		const noted = prepare();
+		// A mouse that drew nothing may have been let go where this never heard of it.
+		if (press && press.mouse && !press.line) down.delete(press.id);
 		down.add(event.pointerId);
 		// A second finger makes a pinch of it.
 		if (press && press.id !== event.pointerId && down.size > 1) {
@@ -104,6 +106,7 @@ export const marksInput = (view, host) => {
 		draggedBefore = dragged;
 		dragged = false;
 		press = {id: event.pointerId, x: spot.x, y: spot.y, at, on, touch, moved: false,
+			mouse: event.pointerType === 'mouse',
 			line: null, draws: host.drawing(),
 			dull: noted.open || noted.silent || !on.inside
 				|| (touch && !host.drawing() && (host.barHidden()

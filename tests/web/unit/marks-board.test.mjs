@@ -194,3 +194,13 @@ test('each of the 16 colors is distinct and has a contrast of at least 8:1 with 
 		assert.ok(ratio >= 8, `${color}: ${ratio}`);
 	}
 });
+
+test('a line that comes late, behind a clear or a newer one, changes nothing already said', () => {
+	const marks = board();
+	marks.line(1, 2, line(2, {c: 3, keep: true}), 0);
+	marks.line(1, 2, line(1, {c: 5, keep: true}), 0);
+	assert.equal(marks.colors.get(2), 3, 'the newer line\'s color');
+	marks.clear(1, 2, 4);
+	assert.equal(marks.line(1, 2, line(3, {keep: true}), 0), false);
+	assert.deepEqual(shown(marks).lines, []);
+});

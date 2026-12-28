@@ -461,3 +461,31 @@ test('keys that are not here yet are not called too many marks', async () => {
 	assert.notEqual(ben.marks.why(), 'fast');
 	assert.equal(ben.marks.point(1, 1, 1), false);
 });
+
+test('lines sent again to a newcomer do not hold back the one being drawn', async () => {
+	const {room, ana, ben} = await three();
+	for (let n = 0; n < 60; n++) await draw(room, ben, 1, {keep: true});
+	await room.run(2000);
+	const dee = await room.join(4);
+	await room.run(3000);
+	assert.ok(dee.marks.view(1).lines.length < 40, 'the newcomer is still being told');
+	ben.marks.keep = false;
+	const line = ben.marks.startLine(1, 1, 1);
+	room.clock.now += 60;
+	line.add(900, 900);
+	line.end();
+	await room.run(1500);
+	assert.ok(shows(ana, 1).lines.includes(`2:${ben.marks.m}`), 'sent at once');
+	await room.run(40000);
+	assert.equal(dee.marks.view(1).lines.length, 60);
+});
+
+test('marks turned off leave no one said to be writing', async () => {
+	const {room, ana, ben} = await three();
+	ben.marks.point(1, 5, 5);
+	await draw(room, ben, 1);
+	assert.equal(ana.marks.writers(60000).length, 1);
+	ana.marks.setOn(false);
+	await room.run(500);
+	assert.deepEqual(ana.marks.writers(60000), []);
+});

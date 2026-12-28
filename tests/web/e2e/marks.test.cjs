@@ -499,3 +499,20 @@ scene('marks change no encoder configuration and nothing in storage', async () =
 	assert.deepEqual(configs.filter((config) => !before.has(config)), []);
 	assert.equal(await stored(), keys);
 });
+
+scene('a mouse let go outside the picture leaves no finger to pinch with', async () => {
+	const {ana, ben} = await room({ben: {touch: true, viewport: {width: 900, height: 700}}});
+	const at = await spot(ben, THEIRS, .3, .5);
+	const view = await ben.locator(`${THEIRS} .tile-view`).boundingBox();
+	await ben.mouse.move(at.x, at.y);
+	await ben.mouse.down();
+	await ben.mouse.move(at.x, view.y - 20);
+	await ben.mouse.up();
+	await ben.click(`${THEIRS} .tile-bar .mark-draw`);
+	await ben.waitForSelector(`${THEIRS}.drawing`);
+	const touch = await fingers(ben);
+	await touch('touchStart', [at.x, at.y]);
+	for (let step = 1; step <= 6; step++) await touch('touchMove', [at.x + step * 15, at.y]);
+	await touch('touchEnd');
+	await has(ana, MINE, 1);
+});

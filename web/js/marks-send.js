@@ -13,15 +13,21 @@
 // - After a refusal the count is emptied, and the page takes no new marks for at least
 //   WAIT_MS, and until the count covers what it sent in the last AGAIN_MS and one whole line.
 //   Clears and the screen's state go first, each as soon as the count covers that one box.
+// - Lines sent again (to one member, or `old` kept ones to all) go after everything else, and
+//   while any waits, new lines take at most LIVE_BOXES of the LINE_BOXES.
 
 import {MARKS_BURST, MARKS_PER_SECOND, MAX_MARK_BOX_LENGTH} from './net/protocol.js';
 
 export const BOXES = 16, LINE_BOXES = 5, POINT_BOXES = 5, LINE_POINTS = 20;
+const LIVE_BOXES = 3;
 export const WAIT_MS = 5000, AGAIN_MS = 2000;
 const WINDOW_MS = 1000;
 // What a sealed box is beyond the bytes of its JSON: a key id, an IV, and a tag.
 const SEALED = 32;
 const FIRST = ['clear', 'screen'];
+// A line that has ended and is only being told again.
+const again = ({line, to, old}) => !!line && line.end !== 'open'
+	&& (to !== undefined || (!!old && line.keep));
 
 const utf8 = new TextEncoder();
 export const boxLength = (payload) =>
@@ -132,14 +138,15 @@ export class MarksSend {
 		const out = [];
 		if (!facts.connected) return out;
 		const waiting = this.refusedAt !== null && this.blocked(now);
-		const order = [...this.queue.filter((entry) => FIRST.includes(entry.type)),
-			...this.queue.filter((entry) => !FIRST.includes(entry.type))];
+		const rank = (entry) => FIRST.includes(entry.type) ? 0 : again(entry) ? 2 : 1;
+		const order = [...this.queue].sort((a, b) => rank(a) - rank(b));
+		const behind = this.queue.some(again);
 		for (const entry of order) {
 			if (this.recent.length >= BOXES) break;
 			if (waiting && !FIRST.includes(entry.type)) continue;
 			if (entry.type === 'point'
 				&& this.recent.filter((each) => each.type === 'point').length >= POINT_BOXES) continue;
-			const made = entry.line ? this.lineBox(entry, now) : {payload: entry.build(), done: true};
+			const made = entry.line ? this.lineBox(entry, now, behind && !again(entry)) : {payload: entry.build(), done: true};
 			if (!made) continue;
 			const to = entry.to;
 			const cost = charge(boxLength({n: this.n + 1, ...made.payload}),
@@ -149,7 +156,8 @@ export class MarksSend {
 			this.left -= cost;
 			const payload = {n: ++this.n, ...made.payload};
 			out.push({payload, to, type: entry.type});
-			this.recent.push({at: now, type: entry.type, points: made.points || 0});
+			this.recent.push({at: now, type: entry.type, points: made.points || 0,
+				live: !!entry.line && !again(entry)});
 			this.history.push({at: now, entry: {...entry}});
 			entry.again = false;
 			if (entry.line) {
@@ -162,12 +170,13 @@ export class MarksSend {
 	}
 
 	// The next box of a line's entry, or null while it is not to go.
-	lineBox(entry, now) {
+	lineBox(entry, now, capped) {
 		const {line} = entry;
 		const sent = entry.sent || 0;
 		const open = line.end === 'open';
 		if (open && (now < (line.holdUntil || 0) || this.left < MARKS_BURST / 2)) return null;
 		if (this.recent.filter((each) => each.type === 'line').length >= LINE_BOXES) return null;
+		if (capped && this.recent.filter((each) => each.live).length >= LIVE_BOXES) return null;
 		let upto = line.points.length;
 		if (open) {
 			const points = this.recent.reduce((sum, each) => sum + each.points, 0);

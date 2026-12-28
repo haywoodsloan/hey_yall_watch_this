@@ -248,7 +248,8 @@ export class Marks {
 		return this.offered && !!screen && screen.on === false;
 	}
 
-// Why no new mark can be made now: 'down', 'fast', 'keys' (none here yet, which says nothing), or ''.
+	// Why no new mark can be made now: 'down', 'fast', 'keys' (none here yet, which says
+	// nothing), or ''.
 	why() {
 		if (!this.env.connected) return 'down';
 		if (this.send.blocked(this.clock())) return 'fast';
@@ -342,9 +343,10 @@ export class Marks {
 		this.queueLine(sharer, line);
 	}
 
-	queueLine(sharer, line, to) {
+	// `old` marks a line told again.
+	queueLine(sharer, line, to, old) {
 		const key = `line:${line.m}:${to ?? ''}`;
-		this.send.add({key, type: 'line', to, line, alive: () => this.board.screens.get(sharer)
+		this.send.add({key, type: 'line', to, line, old, alive: () => this.board.screens.get(sharer)
 			?.people.get(this.me)?.lines.get(line.m) === line
 			&& this.board.clearsOf(sharer) === line.clears});
 	}
@@ -384,7 +386,7 @@ export class Marks {
 		}
 		if (lines === false) return;
 		for (const sharer of mine) {
-			for (const line of this.board.lasting(sharer, this.me)) this.queueLine(sharer, line, to);
+			for (const line of this.board.lasting(sharer, this.me)) this.queueLine(sharer, line, to, true);
 		}
 	}
 

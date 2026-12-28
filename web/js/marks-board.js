@@ -73,6 +73,8 @@ export class MarksBoard {
 				if (!on || line.clears < clears) person.lines.delete(number);
 			}
 			if (person.point && (!on || person.point.clears < clears)) person.point = null;
+			// Marks off: no one is said to be writing.
+			if (!on) person.lastPoint = person.lastLine = -Infinity;
 		}
 	}
 
@@ -131,7 +133,8 @@ export class MarksBoard {
 			changed = true;
 			if (end === 'done') this.finish(person, line, now);
 		}
-		this.colors.set(from, c);
+		// An older line told late says nothing of the color its person has now.
+		if (m >= Math.max(...person.lines.keys())) this.colors.set(from, c);
 		this.bound(person);
 		return changed;
 	}

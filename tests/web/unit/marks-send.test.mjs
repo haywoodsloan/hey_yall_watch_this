@@ -154,3 +154,12 @@ test('a box asked for again keeps counting as one to send again', () => {
 		if (!once) return;
 	}
 });
+
+test('while lines wait to be sent again, new ones take 3 boxes a second of 5', () => {
+	const out = send();
+	const done = (m) => newLine(m, {points: [[0, 0]], end: 'done', keep: true});
+	for (let m = 1; m <= 8; m++) out.add(lineEntry(done(m), 9));
+	for (let m = 11; m <= 18; m++) out.add(lineEntry(newLine(m, {points: [[0, 0]], end: 'done'})));
+	const first = out.tick(0, FACTS).map((each) => each.payload.m);
+	assert.deepEqual(first, [11, 12, 13, 1, 2]);
+});
