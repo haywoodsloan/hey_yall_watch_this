@@ -28,6 +28,9 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
   with a short line such as "Set your status to Eating". **(choice)** Command names ignore
   case.
 - A command isn't sent as a message. It sets the status, empties the box, and posts a note.
+- **(choice)** When a command with no message is typed in full, one Enter runs it, though the
+  list is open. Today `CommandList.key` spends the first Enter writing it in the box. Tab
+  still only writes it.
 - **(choice)** A command without a message runs only when it's the whole message, apart from
   spaces. `/away for lunch` is an ordinary message, and so is `/tts /away`.
 - `/status` takes the rest of the box as the message, in this order: **(choice)**
@@ -73,6 +76,9 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
 ![Speaker queue](images/rs-3-speaker-queue.png)
 ![Panel hidden](images/rs-4-panel-hidden.png)
 
+One difference from `rs-3` is deliberate: the People button shows the hand count with the
+panel open too, because decision 7 says everyone sees it.
+
 - The bottom toolbar has **Raise hand**, which reads **Lower hand** and is highlighted while
   your hand is up. It sits between the microphone group and Full screen.
 - A hand is separate from status. You can be Eating with your hand up. Speaking doesn't lower
@@ -85,6 +91,16 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
 - You have a **Lower** link on your own entry. The room owner has one on every entry, and the
   line "You own this room, so you can lower any hand."
 - **(choice)** When the owner lowers your hand, you get the toast "Priya lowered your hand."
+- When the window is narrow, the bars show icons only (`app.css`):
+
+  | Control | 860 pixels and under | 520 pixels and under |
+  | --- | --- | --- |
+  | People button | Icon, ✋ count, and unread count. The count is never hidden. | The same. |
+  | Add a topic | A plus icon. | The same. |
+  | Raise hand | Icon and words. | A hand icon, highlighted while up. |
+
+  Each keeps its accessible name (an `aria-label`, since hidden text names nothing) and a
+  `title`.
 - The People button shows ✋ and the number of hands up, for everyone, whether the panel is
   out or not **(choice)**, beside the unread count.
 - The owner also gets a brief toast: "✋ Priya raised a hand · only the owner sees this". It
@@ -112,8 +128,9 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
   entry.
 - `n` and `lower` are whole numbers from 1 to 2147483647, and `ms` from 0 to 2147483647. A
   `hand` with a bad value counts as no hand. A bad `lower` is ignored.
-- **(choice)** Lower is hidden for someone who is reconnecting, as Kick is. A focused one
-  that is hidden passes focus on as one that disappears does.
+- **(choice)** As with Kick, the owner's Lower on others' entries is hidden for someone who
+  is reconnecting, and all of them are hidden while the owner's own connection isn't open.
+  Your own stays. A focused one that is hidden passes focus on as one that disappears does.
 
 ### When people come and go
 
@@ -121,7 +138,7 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
 | --- | --- |
 | Someone joins | They get the queue with the cards. |
 | Someone leaves or is kicked | Their hand leaves the queue. |
-| Their connection drops and resumes | The hand stays, in the same place. Lower is hidden meanwhile. |
+| Their connection drops and resumes | The hand stays, in the same place. The owner's Lower for it is hidden meanwhile. |
 | They reload the page | The hand is down. **(choice)** |
 | They lose their place and rejoin | Their page keeps the hand up, at its age. **(choice)** |
 
@@ -139,9 +156,12 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
   Escape cancels. Clicking away neither saves nor discards. The box stops at 100 characters,
   and a paste that is cut says "A topic holds 100 characters."
 - **(choice)** Saving an empty box removes the topic, and the bar goes.
+- Opening the editor puts focus in the box. Closing it, by Save or Cancel, puts focus on
+  **Edit**, or on **Add a topic** when there is no topic.
 - Saving the same text changes nothing.
 - If someone else saves while you're editing, your draft stays, and a line says "Jordan
-  changed the topic: …". Save replaces theirs. Cancel shows theirs.
+  changed the topic: …". Save replaces theirs. Cancel shows theirs. If they removed it, the
+  line says "Jordan removed the topic.", and the editor stays open.
 - The writer is known by member id, which the server never reuses. The name follows a rename
   while that id is in the room. Once it's gone (they left, reloaded, or lost their place and
   rejoined), the bar keeps the last name, even if the same person is back, and never says
@@ -159,7 +179,9 @@ sends it:
 - to each member present, when its person saves,
 - to each member present, after any welcome, as cards are, so a topic saved while
   reconnecting goes out,
-- to a member who joins or comes back, and
+- to a member who joins or comes back,
+- to each member present, when this page's `kex` changes (below),
+- to a member whose card asks for one (`want`), and
 - in answer to a member who sent an older one, at most once every `ANSWER_MS` (2 seconds)
   for one member.
 
@@ -175,6 +197,19 @@ On the way in, `rev` and `by` must be whole numbers from 1 to 2147483647, and `t
 string, or the whole topic is ignored. `text` is cleaned and cut at 100, and `name` is cleaned
 as a name, with "Someone" for none. `status` is in the box because a page from before this
 feature reads a card without one as Here.
+
+### After a password change
+
+Cards and topic boxes are sealed with `kex`, which a password change replaces. Pages get the
+new one at different moments, and a box sealed under the other one is dropped. So when a
+page's `kex` changes (seen in `RoomKeys.onChange`, which also fires when `kex` stays the
+same), it sends everyone present its card with `want`, and its topic. A card that says `want`
+is answered with the card and the topic, within the existing `ANSWER_MS` limit.
+
+A page that was away for the change itself is a limit that exists today and stays. The key
+boxes it can be sent later are sealed with a `kex` or a secret it doesn't hold
+(`room-keys.js`), so it gets no new keys, and no new signals, until it reloads and joins
+with the password.
 
 ## Padding
 
@@ -228,6 +263,9 @@ Update [security.md](../../docs/security.md) to say this plainly:
   carries a hand. The server can still tell when boxes went by and to whom, a note from most
   messages by its length, and so roughly that someone changed their status or did something
   else.
+- A topic box has its own length, so the server can tell that a topic is set or passed on,
+  and by which member.
+- Unlike chat, the topic and its writer's name reach people who join later.
 - A note leaves a timed record, such as "is in the bathroom", that a status sign alone
   doesn't.
 - A chat message is bound to its sender. A topic passed on by others isn't: a member with a
@@ -236,7 +274,8 @@ Update [security.md](../../docs/security.md) to say this plainly:
 - The rules for rooms without a password are unchanged.
 
 Also update `features.md` (status, commands, hand, and topic), `protocol.md` (what a card
-holds), and `architecture.md`'s code map if files are added.
+holds), `testing.md` (the new hook in its list), and `architecture.md`'s code map if files
+are added.
 
 ## Neurodivergent accessibility
 
@@ -284,83 +323,93 @@ Unless a line says otherwise, "everyone" means every page of this version in the
 
 1. Typing `/ea` lists `/eating` with its line. Picking it and pressing Enter sets Eating for
    everyone, empties the box, and sends no message reading `/eating`.
-2. Each command in the table sets its status and, after 3 seconds, posts its note, in
+2. With `/away` typed in full and the list open, one Enter sets Away. So for every command
+   without a message.
+3. Each command in the table sets its status and, after 3 seconds, posts its note, in
    italics, under the sender's name, on every page.
-3. `/status Back at 3` shows "Back at 3" in the people list and posts "set their status: Back
+4. `/status Back at 3` shows "Back at 3" in the people list and posts "set their status: Back
    at 3". `/status Back`, a line break, and `at 3` does the same.
-4. `/status` alone, or with only invisible characters, changes nothing and posts nothing. A
+5. `/status` alone, or with only invisible characters, changes nothing and posts nothing. A
    33-character message changes nothing, stays in the box, and shows the error.
-5. `/away for lunch` and `/tts /away` are sent as messages and change no status.
-6. Five status changes within 3 seconds post at most one note. Away and back to Here within 3
+6. `/away for lunch` and `/tts /away` are sent as messages and change no status.
+7. Five status changes within 3 seconds post at most one note. Away and back to Here within 3
    seconds posts none.
-7. A hidden page posts its note.
-8. A pick from the list posts a note. With the setting off it doesn't, and a typed command
+8. A hidden page posts its note.
+9. A pick from the list posts a note. With the setting off it doesn't, and a typed command
    still does.
-9. A pick with the setting off, made while a note waits, cancels that note.
-10. The setting starts on and survives a reload.
-11. A note adds no unread count, toast, chat sound, or New messages button. A list scrolled
+10. A pick with the setting off, made while a note waits, cancels that note.
+11. The setting starts on and survives a reload.
+12. A note adds no unread count, toast, chat sound, or New messages button. A list scrolled
     up doesn't move, for your own note too. A list at the newest message follows it.
-12. A note stays italic after a reload, and a custom status with Markdown or a link shows as
+13. A note stays italic after a reload, and a custom status with Markdown or a link shows as
     typed.
-13. A refused note doesn't appear in the sender's box.
-14. Reloading with a status set posts no new note.
+14. A refused note doesn't appear in the sender's box.
+15. Reloading with a status set posts no new note.
 
 ### Hand and queue
 
-15. Raise hand adds you to Waiting to speak on every page, and the button reads Lower hand.
+16. Raise hand adds you to Waiting to speak on every page, and the button reads Lower hand.
     No note and no sound.
-16. Three hands show as 1, 2, 3 in the order raised, when raised 2 seconds apart, even with
+17. Three hands show as 1, 2, 3 in the order raised, when raised 2 seconds apart, even with
     one page's clock set an hour off.
-17. Someone who joins later sees the same queue in the same order.
-18. A non-owner sees Lower only on their own entry. The owner sees it on every entry, except
-    that of someone reconnecting.
-19. The owner's Lower removes the hand everywhere and tells that person. A `lower` from
+18. Someone who joins later sees the same queue in the same order.
+19. A non-owner sees Lower only on their own entry. The owner sees it on every entry, except
+    that of someone reconnecting. While the owner's connection isn't open, the owner sees it
+    only on their own entry.
+20. The owner's Lower removes the hand everywhere and tells that person. A `lower` from
     anyone else changes nothing.
-20. When a focused Lower is used, disappears, or is hidden, focus moves to the next Lower, or
+21. When a focused Lower is used, disappears, or is hidden, focus moves to the next Lower, or
     to Raise hand.
-21. Status and hand change independently.
-22. The People button shows the hand count on every page, with the panel out and hidden. At
+22. Status and hand change independently.
+23. The People button shows the hand count on every page, with the panel out and hidden. At
     zero it shows nothing.
-23. Only the owner gets the toast, at most one per person every 10 seconds, and never for
+24. Only the owner gets the toast, at most one per person every 10 seconds, and never for
     their own hand or one already up when they joined or became the owner.
-24. A hand survives a dropped and resumed connection in place, and a rejoin after a lost place
+25. A hand survives a dropped and resumed connection in place, and a rejoin after a lost place
     at its age. It's gone after that person leaves, is kicked, or reloads.
-25. With a hand up, its person saves a topic and someone joins. The hand and its place stay
+26. With a hand up, its person saves a topic and someone joins. The hand and its place stay
     on every page, the newcomer's too.
-26. A `hand` or `lower` out of range changes nothing but what "How it travels" says.
+27. A `hand` or `lower` out of range changes nothing but what "How it travels" says.
 
 ### Topic
 
-27. With no topic there is no bar, and there is an Add a topic button.
-28. A saved topic shows on every page with its writer, the button is gone, and the change is
+28. A status, hand, or topic changed just before one page gets a new password's keys reaches
+    that page: the test delays its key box past the change.
+29. With no topic there is no bar, and there is an Add a topic button.
+30. A saved topic shows on every page with its writer, the button is gone, and the change is
     announced politely.
-29. Anyone can edit it. After two edits at once, every page shows the same one.
-30. A topic saved while the page is reconnecting, with another saved by someone else
+31. Anyone can edit it. After two edits at once, every page shows the same one.
+32. A topic saved while the page is reconnecting, with another saved by someone else
     meanwhile, ends with every page showing the same one.
-31. A newcomer sees the topic, also after its writer has left.
-32. The writer's name follows a rename. After they leave or rejoin, the last name stays.
-33. Saving an empty topic removes it everywhere, and a newcomer doesn't get the old one back.
-34. A draft survives someone else's save, and the line says who changed it.
-35. A topic with markup shows as plain text, and it holds at most 100 characters.
-36. A card box with the longest status, name, and topic in four-byte characters is at most
+33. A newcomer sees the topic, also after its writer has left.
+34. The writer's name follows a rename. After they leave or rejoin, the last name stays.
+35. Saving an empty topic removes it everywhere, and a newcomer doesn't get the old one back.
+36. A draft survives someone else's save, and the line says who changed it. After a removal it
+    says "Jordan removed the topic."
+37. Opening the editor focuses the box. Save or Cancel moves focus to Edit, or to Add a topic
+    when there is no topic.
+38. A topic with markup shows as plain text, and it holds at most 100 characters.
+39. A card box with the longest status, name, and topic in four-byte characters is at most
     1024 characters, and it arrives.
 
 ### Privacy
 
-37. Card boxes for every preset status, with a hand up or down, are the same length. So are
+40. Card boxes for every preset status, with a hand up or down, are the same length. So are
     topic boxes that differ only in preset status, and the notes for every preset.
-38. No status, note, hand, or topic text appears in the clear in anything sent to the server.
+41. No status, note, hand, or topic text appears in the clear in anything sent to the server.
 
 ### Compatibility and quality
 
-39. Nothing under `server/` or `infra/` changes.
-40. In a browser test with one page on `__hywtMediaNoSignals`, that page keeps showing a
+42. Nothing under `server/` or `infra/` changes.
+43. In a browser test with one page on `__hywtMediaNoSignals`, that page keeps showing a
     person's status after they save a topic, and shows notes as messages with no errors.
-41. Every new control works by keyboard alone and has the accessible name in the table above.
-42. At 360 pixels wide, the toolbar, the topic bar, and the queue fit without sideways
-    scrolling.
-43. `docs/features.md`, `docs/protocol.md`, and `docs/security.md` describe the feature, and
-    the lint, unit, server, and browser tests pass.
+44. Every new control works by keyboard alone and has the accessible name in the table above.
+45. At 360 pixels wide, the top bar, the toolbar, the topic bar, and the queue fit without
+    sideways scrolling. The hand count shows, and each icon-only button keeps its accessible
+    name.
+46. `docs/features.md`, `docs/protocol.md`, and `docs/security.md` describe the feature,
+    `docs/testing.md` lists `__hywtMediaNoSignals`, `docs/architecture.md` lists any new file,
+    and the lint, unit, server, and browser tests pass.
 
 ## Checks only a person can do
 
