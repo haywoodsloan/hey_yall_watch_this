@@ -1,4 +1,5 @@
-// Checks a deployed site from this computer. Not a test: run it by hand after a deployment.
+// Checks a deployed site from this computer. Not a test of the code here: GitHub runs it after
+// each deployment (.github/workflows/deploy.yml), and so do you after one by hand.
 //
 //     node tests/web/e2e/live.cjs https://example.org
 //

@@ -15,12 +15,18 @@ locals {
   domain_origin = var.custom_domain == "" ? [] : ["https://${var.custom_domain}"]
   origins       = join(",", concat([local.page_origin], local.domain_origin, var.extra_origins))
   server_ip     = "10.70.0.4"
+  # These files as they were last applied, whatever line endings the checkout gave them.
+  # release.py compares it with its own checkout, since GitHub never runs Terraform.
+  applied = substr(sha256(join("", [
+    for file in sort(fileset(path.module, "*.tf")) :
+    replace(file("${path.module}/${file}"), "\r\n", "\n")
+  ])), 0, 12)
 }
 
 resource "azurerm_resource_group" "site" {
   name     = "${var.name}-vm-rg"
   location = var.location
-  tags     = local.tags
+  tags     = merge(local.tags, { terraform = local.applied })
 }
 
 # Emails the owners when this resource group's own cost passes part of `budget` in a

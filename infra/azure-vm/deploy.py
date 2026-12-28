@@ -25,6 +25,10 @@ Then four steps, each safe to run again:
 3. The page (`web/`) is uploaded to the Static Web App, told where its server is.
 4. Both are asked whether they answer, and the page's address is printed.
 
+The last three steps are also what release.py does for each commit on main whose tests passed,
+from GitHub. A change to the Terraform files or their settings is the one thing that needs this
+script, run where Terraform's state is.
+
 Settings go to Terraform as usual: a `terraform.tfvars` file in this folder, or `-var` options
 after `--` (for example `-- -var location=westeurope`).
 """
@@ -56,8 +60,12 @@ ROOT = HERE.parents[1]
 SETUP = HERE / "host" / "setup.sh"
 # Azure's tool for uploading a Static Web App's files, run through npx at this version.
 PAGE_TOOL = "@azure/static-web-apps-cli@2.1.0"
-# What the setup script prints last when the machine runs the release.
+# What the setup script prints last when the machine runs the release, and what it prints when it
+# was told to keep open rooms (release.py) and one kept it from restarting the room server.
 DONE = "HYWT_OK"
+BUSY = "HYWT_BUSY"
+# The page's files that are compared with what the site serves once they are uploaded.
+SERVED_AS_BUILT = (".html", ".js", ".css")
 # How long a new machine's certificate may take before the server answers over HTTPS.
 ANSWER_SECONDS = 420
 # The workflow that runs every test on each push, how long its run is waited for, how long
@@ -157,7 +165,8 @@ def host_script(settings: dict[str, str], tag: str, packed: bytes, setup: str) -
 
 
 def send_to_machine(script: str, group: str, machine: str, run: Run) -> str:
-    """Runs `script` on the machine and returns what it printed; stops unless it finished."""
+    """Runs `script` on the machine and returns what it printed; stops unless it finished or
+    said that an open room keeps the release waiting."""
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "setup.sh"
         path.write_text(script, encoding="utf-8", newline="\n")
@@ -171,7 +180,7 @@ def send_to_machine(script: str, group: str, machine: str, run: Run) -> str:
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise Stopped("Azure's answer from the machine could not be read.") from error
     print(said, flush=True)
-    if DONE not in said:
+    if DONE not in said and BUSY not in said:
         raise Stopped("The machine did not finish setting up; what it said is above.")
     return said
 
@@ -211,8 +220,12 @@ def upload_page(folder: Path, token: str, run: Run) -> None:
 
 
 def fetch(url: str) -> tuple[int, bytes]:
+    asked = urllib.request.Request(url)
+    # GitHub's own machines share addresses, and someone not signed in is soon refused there.
+    if url.startswith("https://api.github.com/") and (token := os.environ.get("GITHUB_TOKEN")):
+        asked.add_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(url, timeout=10) as answer:
+        with urllib.request.urlopen(asked, timeout=10) as answer:
             return answer.status, answer.read()
     except urllib.error.HTTPError as error:
         return error.code, b""
@@ -223,11 +236,13 @@ def fetch(url: str) -> tuple[int, bytes]:
 def answers(
     server: str,
     page: str,
+    built: Path,
     fetch: Callable[[str], tuple[int, bytes]] = fetch,
     sleep: Callable[[float], None] = time.sleep,
     patience: float = ANSWER_SECONDS,
 ) -> None:
-    """Waits until the room server answers over HTTPS and the page names it."""
+    """Waits until the room server answers over HTTPS, and until every page, script, and style
+    in the folder `built` is served as it is there: the upload's own word is not enough."""
     waited = 0.0
     while True:
         status, body = fetch(f"https://{server}/healthz")
@@ -237,12 +252,15 @@ def answers(
             raise Stopped(f"https://{server}/healthz does not answer (last status {status}).")
         sleep(10)
         waited += 10
-    while True:
-        status, body = fetch(page)
-        if status == 200 and f"wss://{server}".encode() in body:
-            return
+    left = {
+        path.relative_to(built).as_posix(): path.read_bytes()
+        for path in sorted(built.rglob("*"))
+        if path.suffix in SERVED_AS_BUILT
+    }
+    left[""] = left.pop("index.html")  # Asked for as a visitor does.
+    while left := {name: data for name, data in left.items() if fetch(page + name) != (200, data)}:
         if waited >= patience:
-            raise Stopped(f"{page} does not serve the new page (last status {status}).")
+            raise Stopped(f"{page} does not serve the new page ({len(left)} files differ).")
         sleep(10)
         waited += 10
 
@@ -364,8 +382,8 @@ def deploy(args: argparse.Namespace, run: Run, now: datetime.datetime) -> str:
         page = Path(folder) / "page"
         build_page(made["server_host"], page)
         upload_page(page, made["page_token"], run)
-    # The Azure address always serves the page; a domain's own address may not be moved yet.
-    answers(made["server_host"], f"https://{made['page_host']}/")
+        # The Azure address always serves the page; a domain's own address may not be moved yet.
+        answers(made["server_host"], f"https://{made['page_host']}/", page)
     return made["url"]
 
 

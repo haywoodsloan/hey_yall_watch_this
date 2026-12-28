@@ -112,6 +112,17 @@ variable "blocked_addresses" {
   }
 }
 
+variable "github_repository" {
+  description = "The GitHub repository whose main branch may put releases on the site, as GitHub names it to Azure: owner@owner-id/name@repository-id (owner/name for a repository made before July 15, 2026). Empty gives GitHub no access."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.github_repository == "" || can(regex("^[A-Za-z0-9-]+(@[0-9]+)?/[A-Za-z0-9._-]+(@[0-9]+)?$", var.github_repository))
+    error_message = "Use owner@owner-id/name@repository-id, or owner/name for an older repository."
+  }
+}
+
 variable "tags" {
   description = "Tags for every resource."
   type        = map(string)

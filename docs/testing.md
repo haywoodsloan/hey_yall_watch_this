@@ -67,7 +67,7 @@ node tests/web/e2e/live.cjs https://<the page>
 
 This opens two browser pages on the deployed site and shares a screen between them three
 ways: as any visitors would, with only relayed routes allowed (which the TURN server has
-to carry), and with stronger compression on.
+to carry), and with stronger compression on. GitHub runs it after each deployment.
 
 ## What each suite covers
 
@@ -81,7 +81,7 @@ contracts:
 - `test_privacy.py` fails when anyone's data reaches the logs, or when a log call in the
   source passes anything but a literal sentence.
 
-`infra/tests` covers the deploy script.
+`infra/tests` covers the deploy scripts and the machine's setup.
 
 ### Page unit tests (`tests/web/unit`)
 
@@ -241,10 +241,11 @@ is the workflow's last job (`passed`), which passes only when every other job di
 on `main` asks for it by name, so if you rename the job, change the ruleset too. Repository
 admins can bypass the rule, which is how they push straight to `main`.
 
-`infra/azure-vm/deploy.py` asks GitHub for the run of the commit it's deploying, waits for
-one still going, and stops unless it passed.
+Once a run on `main` passes, `.github/workflows/deploy.yml`
+[puts that commit on the site](../infra/azure-vm/README.md#from-github). `deploy.py`, run by
+hand, asks GitHub for the run of its commit too, and stops unless it passed.
 
-After a push to `main`, look at the run. A red one is yours to fix.
+After a push to `main`, look at both runs. A red one is yours to fix.
 
 ### Nightly tests
 
@@ -254,10 +255,10 @@ After a push to `main`, look at the run. A red one is yours to fix.
 - The TURN tests against coturn's newest release. The virtual machine
   [updates coturn by itself](../infra/azure-vm/README.md#updating-coturn) once a release has
   been out for three nights, so you have that long to act on a failure:
-  set `HYWT_COTURN_UPDATES` to `no` and deploy.
+  set `HYWT_COTURN_UPDATES` to `no` and push.
 
-`deploy.py` says when the last run went wrong, which stops nothing: what it found may be on
-the site already.
+Each deployment says when the last run went wrong (on GitHub, as a warning on its run). That
+stops nothing: what the run found may be on the site already.
 
 ## Writing tests
 

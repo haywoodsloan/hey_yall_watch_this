@@ -60,3 +60,13 @@ output "host_settings" {
     HYWT_TURN_DAYS               = "3"
   }
 }
+
+output "github_client_id" {
+  description = "The AZURE_CLIENT_ID secret of the GitHub repository."
+  value       = one(azurerm_user_assigned_identity.github[*].client_id)
+}
+
+output "github_tenant_id" {
+  description = "The AZURE_TENANT_ID secret of the GitHub repository."
+  value       = one(azurerm_user_assigned_identity.github[*].tenant_id)
+}

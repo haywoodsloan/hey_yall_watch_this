@@ -9,4 +9,4 @@ ignore = ["SIM117"]
 
 [tool.pytest.ini_options]
 testpaths = ["server/tests", "infra/tests"]
-pythonpath = ["server"]
+pythonpath = ["server", "infra/azure-vm"]

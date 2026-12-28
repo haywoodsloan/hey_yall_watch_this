@@ -107,7 +107,7 @@ def passed(monkeypatch) -> list[str]:
 
 @pytest.fixture
 def answering(monkeypatch):
-    monkeypatch.setattr(deploy, "answers", lambda server, page: None)
+    monkeypatch.setattr(deploy, "answers", lambda server, page, built: None)
 
 
 def unpacked(packed: bytes) -> dict[str, bytes]:
@@ -200,18 +200,31 @@ def test_the_page_is_told_where_its_server_is_and_held_to_the_servers_headers(an
     assert settings["mimeTypes"][".js"] == "text/javascript; charset=utf-8"
 
 
-def test_the_deployment_waits_for_the_server_and_the_page_to_answer() -> None:
-    asked: list[str] = []
-    replies = iter([(0, b""), (200, b'{"rooms":0}'), (200, b"old page"), (200, b"wss://s.example")])
+def test_the_deployment_waits_until_the_site_serves_what_was_uploaded(tmp_path) -> None:
+    for name, text in {"index.html": "new", "js/a.js": "a", "js/b.js": "b", "LICENSE": "x"}.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(text, "utf-8")
+    server, page = "https://s.example/healthz", "https://p.example/"
+    looks = {
+        server: iter([(0, b""), (200, b'{"rooms":0}')]),
+        page: iter([(200, b"old"), (200, b"new")]),
+        page + "js/a.js": iter([(200, b"a")]),
+        page + "js/b.js": iter([(404, b""), (200, b"old"), (200, b"b")]),
+    }
+    slept: list[float] = []
+    deploy.answers("s.example", page, tmp_path, lambda url: next(looks[url]), slept.append)
+    # One wait for the server and two for the page. A file seen as it should be is not asked for
+    # again, and one the page never loads is not asked for at all.
+    assert len(slept) == 3
+    assert all(next(left, None) is None for left in looks.values())
+    with pytest.raises(deploy.Stopped, match="healthz does not answer"):
+        deploy.answers("s.example", page, tmp_path, lambda url: (502, b""), lambda s: None)
 
-    def fetch(url: str) -> tuple[int, bytes]:
-        asked.append(url)
-        return next(replies)
+    def stale(url: str) -> tuple[int, bytes]:
+        return 200, b'{"rooms":0}' if url == server else b"old"
 
-    deploy.answers("s.example", "https://p.example/", fetch, lambda seconds: None)
-    assert asked == ["https://s.example/healthz"] * 2 + ["https://p.example/"] * 2
-    with pytest.raises(deploy.Stopped):
-        deploy.answers("s.example", "https://p.example/", lambda url: (502, b""), lambda s: None)
+    with pytest.raises(deploy.Stopped, match=r"does not serve the new page \(3 files differ\)"):
+        deploy.answers("s.example", page, tmp_path, stale, lambda s: None)
 
 
 def test_destroy_removes_everything_and_sends_nothing() -> None:
@@ -558,7 +571,7 @@ def test_the_room_server_restarts_only_for_a_release_it_is_not_running() -> None
     assert release.index("choose_release ") < release.index("requirements.txt")
     order = script.split("\ninstall_everything() {", 1)[1].split("\n}\n", 1)[0]
     assert order.index("\trelease\n") < order.index("\troom_server\n")
-    assert '[ "$before" = "$RELEASE" ] || changed=yes' in script
+    assert '[ "$(readlink "$ROOT/current" 2>/dev/null)" != "$RELEASE" ]' in script
 
 
 @needs_bash

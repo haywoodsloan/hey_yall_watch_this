@@ -38,10 +38,11 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
 ```
 
 GitHub runs all of them on each push and pull request (`.github/workflows/tests.yml`, about
-six minutes), and `deploy.py` deploys a commit only once its run has passed. After a push to
-`main`, look at that run. A red one is yours to fix. `nightly.yml` plays 40 random evenings
-a night and runs the TURN tests on coturn's newest release. When `deploy.py` says the last
-run went wrong, find out why: replay the evening it names, or see the coturn rules below.
+six minutes). **A push to `main` goes live**: once its tests pass, `deploy.yml` puts it on the
+site and shares a screen there. After a push to `main`, look at both runs. A red one is yours
+to fix. `nightly.yml` plays 40 random evenings a night and runs the TURN tests on coturn's
+newest release. When a deployment warns that the last night went wrong, find out why: replay
+the evening it names, or see the coturn rules below.
 
 ## Writing docs
 
@@ -519,4 +520,16 @@ marks a decision that isn't yours to change.
     complaint about an earlier line to a file.
   - A pin later than the running release restarts coturn alone. A change under `server/` in
     the same commit would restart the room server too and end its rooms.
-- **Deploy only when asked.** `infra/azure-vm/deploy.py` creates billable Azure resources.
+- **GitHub deploys `main`** (Sloan, 2026-12-28; `deploy.yml` runs `release.py`). Push to
+  `main` only what may go live.
+  - It never runs Terraform. After a change to a `.tf` file, `deploy.py` has to run where
+    Terraform's state is, and the deployment stays red until it has.
+  - A release that restarts the room server waits until no room is open. The machine decides
+    that (`HYWT_KEEP_ROOMS`, `room_server_stale`), before it changes anything of the running
+    server. Anything new that needs the restart goes in `room_server_stale`.
+  - A new name in `host_settings` (`outputs.tf`) goes in `KEPT_SETTINGS` (`setup.sh`) too, or
+    a release from GitHub runs without it.
+  - `deploy.yml` can run anything on the machine, as root. It only ever runs code that's on
+    `main`: never start it for a pull request, and never give another workflow
+    `id-token: write`. What Azure lets it do (`github.tf`) stays as narrow as it is.
+- **Run `deploy.py` only when asked.** It creates billable Azure resources.

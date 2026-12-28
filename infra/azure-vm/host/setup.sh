@@ -1,10 +1,10 @@
 #!/bin/bash
 # Sets up, or brings up to date, the one virtual machine Hey Y'all Watch This runs on.
 #
-# deploy.py sends this to the machine through Azure's Run Command with the settings below
-# exported ahead of it, and it runs there as root. It is safe to run again: it changes only
-# what differs, and restarts only what changed. Nothing here is a secret; the one secret the
-# machine holds (the TURN server's) is made on the machine and never leaves it.
+# deploy.py and release.py send this to the machine through Azure's Run Command with the
+# settings below exported ahead of it, and it runs there as root. It is safe to run again: it
+# changes only what differs, and restarts only what changed. Nothing here is a secret; the one
+# secret the machine holds (the TURN server's) is made on the machine and never leaves it.
 #
 # What ends up running:
 #   caddy    HTTPS on 443 with a certificate it gets and renews itself, passing everything
@@ -44,6 +44,9 @@ HYWT_ORIGINS="${HYWT_ORIGINS:-}"
 HYWT_TAG="${HYWT_TAG:-}"
 HYWT_BUNDLE="${HYWT_BUNDLE:-}"
 HYWT_BUNDLE_SHA256="${HYWT_BUNDLE_SHA256:-}"
+# "yes" puts a release off, before it touches the room server, when that server would have to
+# restart while a room is open.
+HYWT_KEEP_ROOMS="${HYWT_KEEP_ROOMS:-}"
 HYWT_MAX_ROOMS="${HYWT_MAX_ROOMS:-64}"
 HYWT_MAX_MEMBERS="${HYWT_MAX_MEMBERS:-16}"
 # The megabytes a day the room server's own relay sends one address, and everyone together.
@@ -99,6 +102,12 @@ COTURN_BUILD_PACKAGES=(gcc libc6-dev make pkg-config git ca-certificates libssl-
 ROOT=/opt/hywt
 ETC=/etc/hywt
 PORT=8080
+HEALTH="http://127.0.0.1:${PORT}/healthz"
+# What only Terraform knows (host_settings in outputs.tf). deploy.py sends it and the machine
+# keeps it, so that release.py, which has no Terraform, does not have to.
+KEPT_SETTINGS=(HYWT_HOST HYWT_PUBLIC_IP HYWT_PRIVATE_IP HYWT_ORIGINS HYWT_MAX_ROOMS
+	HYWT_MAX_MEMBERS HYWT_RELAY_PERSON_MB_PER_DAY HYWT_RELAY_SERVER_MB_PER_DAY HYWT_TURN_MB
+	HYWT_TURN_DAYS)
 KEPT_RELEASES=3
 # What the nightly updates remember from one night to the next.
 STATE=/var/lib/hywt
@@ -466,27 +475,6 @@ $nrconf{override_rc}{qr(^caddy\.service$)} = 0;
 EOF
 }
 
-# Run by hywt-updates.timer. It makes the restarts the updates need, the machine's or else
-# those of the services needrestart left to it, once no room is open, and has coturn's restart
-# take it to a later release that is ready (turn_switch). A restart that has waited WAIT_DAYS
-# nights goes ahead at LATE_TIME with rooms open.
-updates_script() {
-	cat <<EOF
-#!/bin/bash
-# Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
-set -uo pipefail
-HEALTH=http://127.0.0.1:${PORT}/healthz
-# Made when a restart is first found waiting and removed once it is made: its age is the wait.
-WAITING=${STATE}/restart-waiting
-REBOOT_REQUIRED=/run/reboot-required
-# There while a later coturn is ready to run.
-COTURN_NEXT=${ROOT}/coturn-next
-ZONE=${HYWT_UPDATE_ZONE}
-WAIT_DAYS=${HYWT_UPDATE_WAIT_DAYS}
-LATE_TIME=${HYWT_UPDATE_LATE_TIME/:/}
-EOF
-	cat <<'EOF'
-
 # Whether no room is open. A room server that is not running holds none; one that does not
 # answer may hold some.
 quiet() {
@@ -497,6 +485,29 @@ held = json.load(sys.stdin)
 sys.exit(0 if held["rooms"] == held["signal_sockets"] == held["media_sockets"] == 0 else 1)
 ' 2>/dev/null
 }
+
+# Run by hywt-updates.timer. It makes the restarts the updates need, the machine's or else
+# those of the services needrestart left to it, once no room is open, and has coturn's restart
+# take it to a later release that is ready (turn_switch). A restart that has waited WAIT_DAYS
+# nights goes ahead at LATE_TIME with rooms open.
+updates_script() {
+	cat <<EOF
+#!/bin/bash
+# Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
+set -uo pipefail
+HEALTH=${HEALTH}
+# Made when a restart is first found waiting and removed once it is made: its age is the wait.
+WAITING=${STATE}/restart-waiting
+REBOOT_REQUIRED=/run/reboot-required
+# There while a later coturn is ready to run.
+COTURN_NEXT=${ROOT}/coturn-next
+ZONE=${HYWT_UPDATE_ZONE}
+WAIT_DAYS=${HYWT_UPDATE_WAIT_DAYS}
+LATE_TIME=${HYWT_UPDATE_LATE_TIME/:/}
+
+$(declare -f quiet)
+EOF
+	cat <<'EOF'
 
 # Whether the restart has waited WAIT_DAYS nights and it is LATE_TIME. Every look is made
 # between the same night hours, so half a day less than the days tells the nights apart.
@@ -652,7 +663,7 @@ EOF
 # The machine ----------------------------------------------------------------------------------
 
 healthy() {
-	curl --silent --show-error --fail --max-time 3 "http://127.0.0.1:${PORT}/healthz" 2>/dev/null
+	curl --silent --show-error --fail --max-time 3 "$HEALTH" 2>/dev/null
 }
 
 # Installs whichever of the packages named the machine lacks; with none lacking, touches nothing.
@@ -1169,18 +1180,35 @@ release() {
 	VENV="$venv"
 }
 
+# Whether the room server has to restart for this release: something it was started with
+# differs, or it does not run.
+room_server_stale() {
+	! unit | cmp -s - /etc/systemd/system/hywt.service \
+		|| ! room_environment | cmp -s - "$ETC/env" \
+		|| [ "$(readlink "$ROOT/current" 2>/dev/null)" != "$RELEASE" ] \
+		|| [ "$(readlink "$ROOT/venv" 2>/dev/null)" != "$VENV" ] \
+		|| ! systemctl is-active --quiet hywt.service
+}
+
 room_server() {
-	local changed="" before
+	local restart="" before
 	before="$(readlink "$ROOT/current" 2>/dev/null || true)"
-	unit | write /etc/systemd/system/hywt.service 0644 root:root changed
-	room_environment | write "$ETC/env" 0644 root:root changed
-	[ "$before" = "$RELEASE" ] || changed=yes
-	[ "$(readlink "$ROOT/venv" 2>/dev/null || true)" = "$VENV" ] || changed=yes
+	if room_server_stale; then
+		restart=yes
+		# Asked right before the restart, and before anything of the running server is changed:
+		# the same release sent again later finds it as stale as now.
+		if [ "$HYWT_KEEP_ROOMS" = yes ] && ! quiet; then
+			say "HYWT_BUSY tag=${HYWT_TAG} waits: the room server has to restart, and a room is open"
+			exit 0
+		fi
+	fi
+	unit | write /etc/systemd/system/hywt.service 0644 root:root
+	room_environment | write "$ETC/env" 0644 root:root
 	ln -sfn "$RELEASE" "$ROOT/current"
 	ln -sfn "$VENV" "$ROOT/venv"
 	systemctl daemon-reload
 	systemctl enable hywt.service >/dev/null 2>&1
-	if [ -n "$changed" ] || ! systemctl is-active --quiet hywt.service; then
+	if [ -n "$restart" ]; then
 		ROOMS_BEFORE="$(healthy | sed -n 's/.*"rooms":\([0-9]*\).*/\1/p' || true)"
 		systemctl restart hywt.service
 		ROOM_RESTARTED=yes
@@ -1211,8 +1239,24 @@ tidy() {
 	turn_tidy
 }
 
+# Keeps the settings only Terraform knows when it sent them, and takes the kept ones when not.
+settings() {
+	local kept="$ETC/settings" name
+	if [ -z "$HYWT_HOST" ]; then
+		[ -f "$kept" ] || fail "this machine was never told its settings: run deploy.py once"
+		# shellcheck source=/dev/null
+		. "$kept"
+	else
+		install -d -m 0755 "$ETC"
+		for name in "${KEPT_SETTINGS[@]}"; do
+			printf '%s=%q\n' "$name" "${!name}"
+		done | write "$kept" 0600 root:root
+	fi
+}
+
 install_everything() {
 	[ "$(id -u)" = "0" ] || fail "run as root"
+	settings
 	need HYWT_HOST; need HYWT_ORIGINS
 	if [ -z "$HYWT_PRIVATE_IP" ]; then
 		HYWT_PRIVATE_IP="$(ip -4 -o route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')"

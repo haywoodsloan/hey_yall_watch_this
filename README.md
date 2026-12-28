@@ -75,7 +75,8 @@ python infra/azure-vm/deploy.py
 ```
 
 The script shows its plan and asks before it changes anything. It creates resources that
-cost money, about $33 a month at rest. The [hosting guide](infra/azure-vm/README.md) covers
+cost money, about $33 a month at rest. Once the site exists, GitHub can deploy each commit
+on `main` that passes its tests. The [hosting guide](infra/azure-vm/README.md) covers
 what gets created, what it costs, custom domains, and how updates work.
 
 ## Configuration
@@ -118,8 +119,8 @@ npm run test:unit                              # the page's pure modules
 HYWT_NO_TURN=1 npm run test:e2e                # real pages in Chromium, through the real server
 ```
 
-GitHub runs every test on each push and pull request, and the deploy script refuses a
-commit whose run hasn't passed. The [testing guide](docs/testing.md) explains the other
+GitHub runs every test on each push and pull request, and puts a commit on `main` on the live
+site once they pass. The [testing guide](docs/testing.md) explains the other
 suites (the TURN tests, real network outages, real Firefox) and what each one needs.
 
 | Folder | Contents |

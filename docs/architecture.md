@@ -157,8 +157,9 @@ The server can also serve the page itself (`HYWT_SITE=1`, the default). That's h
 on a developer's computer and in the tests.
 
 Because rooms live in memory, restarting the server ends every open room. A deployment
-restarts it only when the server's code changed, and the restarts that security updates
-need wait until no room is open. The [hosting guide](../infra/azure-vm/README.md) has the
+restarts it only when the server's code changed, and both that and the restarts security
+updates need wait until no room is open. GitHub deploys each commit on `main` once its tests
+pass. The [hosting guide](../infra/azure-vm/README.md) has the
 details.
 
 ## Glossary

@@ -7,6 +7,47 @@ this way.
 
 ## Deploy
 
+A commit on `main` goes live [from GitHub](#from-github), by itself, once its tests have
+passed. You run [`deploy.py`](#by-hand) to make the site in the first place, and again
+whenever a Terraform file or setting changes.
+
+### From GitHub
+
+`.github/workflows/deploy.yml` starts when the tests of a commit on `main` pass. It runs
+[release.py](release.py), which updates the machine and uploads the page, and then
+[checks the site](#check-a-deployment). It takes about five minutes.
+
+- **It waits for open rooms.** If the room server has to restart, the whole release waits
+  until no room is open, for up to five hours. A release that leaves the server alone goes
+  out at once.
+- **It deploys the newest commit that passed,** one deployment at a time, so a slow test run
+  never puts an older commit back.
+- **It never runs Terraform.** If a `.tf` file changed since `deploy.py` last ran, the release
+  still goes out, and then the run fails and says so. Run `deploy.py`, then run it again.
+- **To go back,** revert the commit and push.
+- **To deploy again,** select **Run workflow** on the workflow's page, or re-run a failed run.
+
+GitHub holds no password for Azure. It vouches for each run, and Azure accepts that only from
+`main` of the one repository you name. The access covers what a release needs (run a command
+on the machine, upload the page) and can't create, resize, or delete anything
+([github.tf](github.tf)). A command on the machine runs as root, though, so anyone who can
+get a commit onto `main` controls the machine.
+
+To set it up for a repository of your own:
+
+1. Set `github_repository` in `terraform.tfvars` to the name GitHub gives the repository when
+   it vouches for it, and run `deploy.py`. This prints the name:
+
+   ```sh
+   gh api repos/<owner>/<name> --jq '"\(.owner.login)@\(.owner.id)/\(.name)@\(.id)"'
+   ```
+
+2. Add two repository secrets, `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`, from
+   `terraform output github_client_id` and `terraform output github_tenant_id`.
+3. Put your repository's name in the `if` of `deploy.yml`.
+
+### By hand
+
 You need the Azure CLI (signed in with `az login`), Terraform 1.6 or newer, and Node.js 18
 or newer.
 
@@ -29,17 +70,18 @@ The script does these things in order:
 4. **Updates the machine.** It sends the server's code and `host/setup.sh` to the machine
    and runs the script there.
 5. **Uploads the page,** with the server's address written into it.
-6. **Waits until both answer,** and prints the page's address.
+6. **Waits until the server answers and the new page is served,** and prints its address.
 
 The first run takes about ten minutes, because the machine installs its packages, builds
 coturn, and gets its certificate. Later runs take two or three.
 
 Things to know:
 
-- **A deployment ends open rooms only when the server changed.** The machine compares the
-  new release's server files with the ones it's running and keeps the running server when
-  they match. A change to the page alone restarts nothing. The script's last line says
-  what happened (`server=`, `room_server_restarted=`, `rooms_ended=`).
+- **It ends open rooms if the server changed,** and doesn't wait for them as GitHub does.
+  The machine compares the new release's server files with the ones it's running and keeps
+  the running server when they match, so a change to the page alone restarts nothing. The
+  last line from the machine says what happened (`server=`, `room_server_restarted=`,
+  `rooms_ended=`).
 - **Terraform's state stays in this folder.** `terraform.tfstate` is the only record of
   what was created, so every later deployment and `--destroy` must run from the same
   folder. Git ignores it and `terraform.tfvars`. Never commit them.
@@ -58,6 +100,8 @@ between them three times: as any visitors would, with only relayed routes allowe
 the TURN server has to carry), and with stronger compression on. It also sends a chat
 message and shares a second screen the other way.
 
+GitHub does this after each of its deployments.
+
 ## What gets created
 
 | Resource | Purpose |
@@ -68,6 +112,7 @@ message and shares a second screen the other way.
 | Public address (Standard, static) | The machine's one address, with an Azure name: `<name>-xxxxxx.<region>.cloudapp.azure.com`. |
 | Network and security group | Allows TCP 80 and 443 (HTTPS and its certificate) and UDP 3478 (TURN). Nothing else, and no SSH. |
 | Budget `<name>-monthly` | Emails the resource group's owners as the cost nears $50 a month. |
+| Identity `<name>-github` and role `<name>-release` | What [GitHub deploys with](#from-github). Made only when `github_repository` is set, at no cost. |
 
 There's no registry, no container, and no log workspace. The machine is managed through
 Azure's Run Command, which is how each deployment reaches it.
@@ -203,6 +248,7 @@ or some $34. The budget only warns. Azure stops nothing when it's passed.
 | `budget`, `budget_emails` | `50`, none | The monthly amount to warn about, and who else to email. |
 | `custom_domain` | none | [A name of your own](#a-custom-domain) for the page. |
 | `extra_origins` | none | Other pages allowed to use this server. |
+| `github_repository` | none | The repository that [deploys by itself](#from-github). |
 | `blocked_addresses` | none | IPv4 ranges the network [refuses outright](#blocking-an-address). |
 
 ## What's logged
