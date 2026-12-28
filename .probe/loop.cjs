@@ -94,7 +94,7 @@ const examine = async () => {
 	const server = await startServer({});
 	const end = Date.now() + LOOP_MS, tally = {tries: 0, stuck: 0, odd: 0, applied: []};
 	while (Date.now() < end) {
-		const browser = await launch();
+		const browser = process.env.HYWT_SHELL ? await require('playwright').chromium.launch({executablePath: process.env.HYWT_SHELL, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required']}) : await launch();
 		for (let n = 0; n < PER_BROWSER && Date.now() < end; n++) {
 			let ana, ben;
 			try {
