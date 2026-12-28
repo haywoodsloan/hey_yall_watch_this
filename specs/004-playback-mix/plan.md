@@ -58,12 +58,17 @@ chimes, robot voice, test tones ------------------------------+      |
 The worklet measures the peak as the largest absolute sample of the two channels, one sample
 frame at a time. Its target is `c` less 0.5 dB, so a steady tone ends under the clamp. Attack
 is at once (`gain = target / peak`), release is 150 ms toward 1, and there's no lookahead, so
-it adds no delay. `c` is a k-rate `AudioParam`, `ceiling`. When it changes, the gain goes back
-to 1 and the next loud sample sets it, so a step applies within half a cycle both ways, and a
-quiet sound is never scaled. The node is explicit stereo.
+it adds no delay. `c` is a k-rate `AudioParam`, `ceiling`. When it rises, the gain goes back to
+1, and the next loud sample sets it. When it falls, the gain is kept, so lowering a step never
+makes a held-down sound louder, and attack takes it the rest of the way. A step applies within
+half a cycle both ways. The node is explicit stereo. `process` always returns true, and writes
+nothing where its input has no channels.
 
-`audioContext()` calls `addModule` when it makes the clock, at every step (AC 25). Where the
-load fails, or a browser has no `audioWorklet`, the clamp alone holds.
+`audioContext()` calls `addModule` when it makes the clock, at every step (AC 25). The load and
+the first `output(ctx)` can finish in either order, so each context notes both, and whichever
+comes second splices the worklet in. Where the load fails, or a browser has no `audioWorklet`,
+the clamp alone holds. On the node's `processorerror`, the compressor is connected to `pre`
+again.
 
 A headless probe (Chromium 159 and Firefox 159, offline renders) showed:
 
@@ -96,6 +101,9 @@ The probe didn't run a live context or Firefox's piped element. Tasks 1 and 2 te
 - Saving is apart from volume. `setPlace(person, value)` writes it, and `set` keeps whatever
   place the entry has, so `choiceOf` and `savePrefs` don't change (AC 17). `has` ignores
   `place`: a stored place alone mustn't reset a volume changed before the card came.
+- `place` joins the mic's `FIELDS`, and `valid` checks it as a number (it takes any other
+  field for a boolean, so `read` would drop it). An entry with only a place survives `read`,
+  and survives `set` when nothing else differs from the defaults.
 - `watch.js` builds the place nodes only for a number: a one-channel explicit `GainNode` (the
   mono mix), a gain for each ear, and a `ChannelMergerNode`, then the compressor. With `null`
   the volume node goes straight there, as today.
@@ -112,9 +120,11 @@ at least 40 ms apart. Three within 300 ms is talking. It returns true until 1 s 
 talking tick. `room.js` passes the watchers' `loudness`, which is read before the volume, and
 passes an empty list and resets while the switch is off.
 
-`audio.duck(on)` changes the screen bus's gain only when `on` changes: `setTargetAtTime` to
-0.251 with 50 ms, or to 1 with 150 ms. `shutdown` calls `duck(false)`. The tick comes from
-`ticker.worker.js`, so it works while the page is hidden.
+`audio.duck(on)` keeps the wanted state, and `screens(ctx)` makes the bus at that state's gain
+(0.251 or 1), so a screen that starts while a friend talks starts down. When the state changes
+and the bus exists, its gain moves with `setTargetAtTime`: to 0.251 with 50 ms, or to 1 with
+150 ms. `shutdown` calls `duck(false)`. The tick comes from `ticker.worker.js`, so it works
+while the page is hidden.
 
 ### The controls
 
@@ -123,7 +133,9 @@ passes an empty list and resets while the switch is off.
 - **Test:** a 440 Hz sine into `output(ctx)`. Its input peak is the step (at most -6 dBFS)
   less the compressor's 1.7 dB. A linear rise of 1 s, then 0.5 s held. Stopping goes through a
   second gain: 20 ms to 0, then the oscillator stops. A second press, the slider, and the
-  dialog's `closed` stop it.
+  dialog's `closed` stop it. A stop before `resumeAudio` resolves cancels the start. `done`
+  runs when the tone ends, is stopped, or can't start, so the button never stays at **Stop the
+  test**.
 - **Place row:** **Left**, a range from -100 to 100 in steps of 10 with a middle mark drawn in
   CSS, and **Right**. It shows while **Spread voices** is on and the mic row exists. Its value
   isn't rewritten while focused and equal, and it stops click and pointer events, as
@@ -156,22 +168,26 @@ with its own time limit. Watch a new test fail before the code is in, or with th
 
 1. **The stage.** The worklet, `audio.js`, `ceiling.js`.
    - `ceiling.test.mjs`: storage, unknown values, the `storage` event, refused storage, and
-     the processor's `process` run in Node (target, linked ears, release, a step change, a
-     pass-through at 1).
+     the processor's `process` run in Node (target, linked ears, release, gain reset on a rise
+     and kept on a fall, a pass-through at 1, no input channels, and a true return).
    - `sound-paths.test.mjs`: reads `web/js` and fails on a `.destination`, `new Audio`, or
      `createElement('audio')` outside a listed set (AC 2's guard).
    - `ceiling.test.cjs`, offline renders: AC 1 (also with the worklet not loaded), 3, 4, 5, 6.
+     AC 3 runs with the load finished before `output(ctx)` and after it, and a
+     `processorerror` sent to the node leaves the clamp holding.
 2. **The ceiling's control and Test.** `settings-dialog.js`, `devices.js`, CSS.
    - `ceiling.test.cjs`, live pages, measured by an analyser on `stageEnd` (a `stagePeak`
      helper): AC 2 (streamed voice with `__hywtMediaNoCall`, call voice, screen sound, robot
      voice, chimes, speaker test, ceiling test), 7, 8, 9 (with `firefoxSpeakers`, and after a
-     speaker change), 10, 11.
+     speaker change), 10, 11. Also **Test** stopped before the clock resumes plays nothing, and
+     the button resets where no sound can start.
 3. **Places.** `voice-places.js`, `person-prefs.js`, `settings.js`, `room.js`, `streams.js`,
    the engine, and the **Spread voices** switch.
    - `voice-places.test.mjs`: every row of the table, the order with eight voices, and card
      before and after a move.
-   - `person-prefs.test.mjs`: a chosen 0 is kept, `null` removes, `set` keeps the place, and
-     `has` ignores it.
+   - `person-prefs.test.mjs`: a chosen 0 is kept, `null` removes, `set` keeps the place, `has`
+     ignores it, and a place-only entry survives `read` and a `set` that puts the volume back
+     to 100%.
    - `mix.test.cjs`: AC 12, 13, 14 (mic off and on, mute, a resume, joins and leaves), 15, 18.
 4. **The slider and Auto.** `people.js`, CSS.
    - `mix.test.cjs`: AC 16 (both ways a voice arrives, and a fallback between them), 17 (also a
@@ -179,8 +195,9 @@ with its own time limit. Watch a new test fail before the code is in, or with th
 5. **Ducking.** `duck.js`, the bus, `room.js`, the switch.
    - `duck.test.mjs`: bunched ticks, two ticks, 300 ms, 0.5 s gaps, the 1 s hold, and two
      friends with one loud tick each.
-   - `mix.test.cjs`: AC 19 to 24. The mic and screen tones need different frequencies, so
-     `helpers.cjs` lets a test set the mic's, and the test reads the screen's alone.
+   - `mix.test.cjs`: AC 19 to 24, and a screen that starts while a friend already talks starts
+     down. The mic and screen tones need different frequencies, so `helpers.cjs` lets a test
+     set the mic's, and the test reads the screen's alone.
 6. **Everywhere.**
    - `mix.test.cjs`: AC 25 (WebSocket frames and data channel sends counted while each control
      changes, and no new request), 26, 27 (360x640 and 1440x900, room and full screen, the
