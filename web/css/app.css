@@ -818,6 +818,8 @@ input[type="text"]:focus, select:focus {
 /* A short tile with room across keeps its bar on one row: the count of who is watching is cut. */
 .tile-watching { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile-notice { z-index: 1; }
+/* Under "Reconnecting…", where that shows too. */
+.tile-wait:not([hidden], :empty) ~ .tile-notice { transform: translate(-50%, calc(50% + 6px)); }
 @media (prefers-contrast: more) {
 	.marks-edge { stroke-width: 8px; }
 	.thin .marks-edge { stroke-width: 7px; }

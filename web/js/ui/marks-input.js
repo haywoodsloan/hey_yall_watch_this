@@ -113,7 +113,7 @@ export const marksInput = (view, host) => {
 	});
 
 	view.addEventListener('pointermove', (event) => {
-		if (!press || press.id !== event.pointerId) return;
+		if (!press || press.over || press.id !== event.pointerId) return;
 		if (!(event.buttons & 1)) return up(event);
 		const spot = local(event);
 		if (!press.moved) {
@@ -135,6 +135,8 @@ export const marksInput = (view, host) => {
 	function up(event) {
 		down.delete(event.pointerId);
 		if (!press || press.id !== event.pointerId) return;
+		// The click that follows still reads it, and no later move is part of it.
+		press.over = true;
 		endLine();
 	}
 	view.addEventListener('pointerup', up);

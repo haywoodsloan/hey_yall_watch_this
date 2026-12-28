@@ -426,3 +426,38 @@ test('a page whose server says nothing of marks sends none', async () => {
 	assert.equal(ana.marks.takes(1), false);
 	assert.equal(room.sent.filter((each) => each.type === 'mark').length, 0);
 });
+
+test('a line whose every point was sent before it ends still ends for the others', async () => {
+	const {room, ana, ben} = await three();
+	ben.marks.keep = true;
+	const line = ben.marks.startLine(1, 0, 0);
+	for (let n = 1; n < 200; n++) {
+		room.clock.now += 50;
+		line.add(n, n);
+		if (n % 20 === 0) await room.run(100);
+	}
+	await room.run(15000);
+	const theirs = () => [...ana.marks.board.screens.get(1).people.get(2).lines.values()];
+	assert.equal(theirs()[0].points.length, 200, 'all sent');
+	line.end();
+	await room.run(1000);
+	assert.equal(theirs()[0].end, 'done');
+});
+
+test('a state box makes no screen for someone who is not in the room', async () => {
+	const {room, ana, ben} = await three();
+	const key = ben.keys.current, secret = ben.keys.secrets.get(key);
+	const box = await sealMark(key, secret, ROOM, 2, {n: 1000, top: 3, k: 'state', c: 1,
+		screens: [[99, 1, 0], [3, 1, 0]]});
+	room.deliver(ana, 2, box);
+	await room.settle();
+	assert.equal(ana.marks.board.screens.has(99), false);
+	assert.equal(ana.marks.board.screens.has(3), true, 'a member\'s is heard');
+});
+
+test('keys that are not here yet are not called too many marks', async () => {
+	const {ben} = await three();
+	Object.defineProperty(ben.keys, 'ready', {get: () => false});
+	assert.notEqual(ben.marks.why(), 'fast');
+	assert.equal(ben.marks.point(1, 1, 1), false);
+});

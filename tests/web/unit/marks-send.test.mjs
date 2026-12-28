@@ -137,3 +137,20 @@ test('the largest line a page can send fits one box, and costs what the server c
 	assert.equal(charge(4, 2, 7), JSON.stringify({type: 'mark', box: 'xxxx'}).length
 		+ 2 * JSON.stringify({type: 'mark', from: 7, box: 'xxxx'}).length);
 });
+
+test('a box asked for again keeps counting as one to send again', () => {
+	const whole = newLine(1, {points: Array.from({length: 200}, () => [0, 0]), end: 'done'});
+	const sends = [send(), send()];
+	for (const out of sends) {
+		out.add(lineEntry(whole));
+		out.tick(0, FACTS);
+		out.refused(100);
+	}
+	// A new point asks for the line's box again.
+	sends[1].add(lineEntry(whole));
+	for (let now = 2000; now < 60000; now += 100) {
+		const [once, twice] = sends.map((out) => out.blocked(now));
+		assert.equal(twice, once, `at ${now}`);
+		if (!once) return;
+	}
+});

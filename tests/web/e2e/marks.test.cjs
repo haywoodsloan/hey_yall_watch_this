@@ -250,10 +250,13 @@ scene('kept lines stay, Clear mine takes only its own, and a line follows the ed
 	near(Math.max(...lines.flat().map(([u]) => u)), 1, .01, 'it follows the edge');
 	await drag(ben, THEIRS, [[.1, .8], [.3, .8]]);
 	await has(cy, THEIRS, 3);
-	// Started outside the picture: nothing.
+	// Started outside the tile's picture, after a click with Draw on: nothing.
+	await click(ben, THEIRS, .5, .5);
+	await sleep(1500);
 	const before = await sent(ben);
 	const box = await picture(ben, THEIRS);
-	await ben.mouse.move(box.x + 100, box.y - 20);
+	const view = await ben.locator(`${THEIRS} .tile-view`).boundingBox();
+	await ben.mouse.move(box.x + 100, view.y - 20);
 	await ben.mouse.down();
 	await ben.mouse.move(box.x + 120, box.y + 80, {steps: 4});
 	await ben.mouse.up();

@@ -95,7 +95,7 @@ export class MarksSend {
 	add(entry) {
 		const at = this.queue.findIndex((each) => each.key === entry.key);
 		if (at < 0) this.queue.push(entry);
-		else this.queue[at] = {...entry, sent: this.queue[at].sent};
+		else this.queue[at] = {...entry, sent: this.queue[at].sent, again: this.queue[at].again};
 	}
 
 	drop(key) {

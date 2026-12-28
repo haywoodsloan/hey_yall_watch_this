@@ -211,6 +211,19 @@ scene('a small tile takes no Draw, a short one keeps one row, and a click still 
 	assert.equal(await count(ana, `${MINE} .tile-bar .mark-marks:not([hidden])`), 1);
 	await ben.hover(`${THEIRS} .tile-frame`);
 	await shot(ben, 'short-tile');
+	// A notice goes under the wait's words, not over them.
+	assert.equal(await ben.evaluate((selector) => {
+		const frame = document.querySelector(`${selector} .tile-frame`);
+		const notice = frame.querySelector('.tile-notice');
+		const wait = frame.querySelector('.tile-wait:not(.tile-notice)');
+		const was = [wait.hidden, wait.textContent, notice.textContent];
+		wait.hidden = false;
+		wait.textContent = 'Reconnecting…';
+		notice.textContent = 'Reconnecting. Marks aren\'t sent.';
+		const clear = wait.getBoundingClientRect().bottom <= notice.getBoundingClientRect().top;
+		[wait.hidden, wait.textContent, notice.textContent] = was;
+		return clear;
+	}, THEIRS), true);
 	await size(ben, THEIRS, 300, 190);
 	await size(ana, MINE, 300, 190);
 	await ben.waitForSelector(`${DRAW}[hidden]`, {state: 'attached'});

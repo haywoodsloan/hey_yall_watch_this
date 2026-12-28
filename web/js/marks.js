@@ -248,10 +248,11 @@ export class Marks {
 		return this.offered && !!screen && screen.on === false;
 	}
 
-	// Why no new mark can be made now: 'down', 'fast', or ''.
+// Why no new mark can be made now: 'down', 'fast', 'keys' (none here yet, which says nothing), or ''.
 	why() {
 		if (!this.env.connected) return 'down';
-		return this.send.blocked(this.clock()) || !this.env.keys.ready ? 'fast' : '';
+		if (this.send.blocked(this.clock())) return 'fast';
+		return this.env.keys.ready ? '' : 'keys';
 	}
 
 	view(sharer) {
@@ -435,7 +436,7 @@ export class Marks {
 		} else if (k === 'line') {
 			const points = decodePoints(payload.p);
 			if (screen && color(c) && id(m) && count(clears) && typeof payload.keep === 'boolean'
-				&& whole(payload.at, 0, LINE_POINTS - 1) && points && ENDS.includes(payload.end)) {
+				&& whole(payload.at, 0, LINE_POINTS) && points && ENDS.includes(payload.end)) {
 				this.counted(now, s, clears);
 				this.board.line(s, from, {c, m, clears, keep: payload.keep, at: payload.at, p: points,
 					end: payload.end}, now);
@@ -453,7 +454,8 @@ export class Marks {
 			const list = Array.isArray(payload.screens) ? payload.screens.slice(0, 64) : null;
 			if (color(c) && list && list.every((each) => Array.isArray(each) && id(each[0])
 				&& count(each[1]) && count(each[2]))) {
-				this.board.state(from, c, list, now);
+				this.board.state(from, c, list.filter(([sharer]) => sharer === this.me
+					|| this.env.member(sharer)), now);
 			}
 		}
 	}
