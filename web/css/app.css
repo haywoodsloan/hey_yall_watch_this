@@ -945,6 +945,51 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	flex: 1; min-width: 0; padding: 3px 24px 3px 6px; font-size: 12px;
 	background-position: right 6px center; background-size: 14px;
 }
+/* An emoji sign keeps its own colors, so where the theme's fill would swallow one it sits on a
+   solid backing of Dark's note-bg (`.sign-mark` holds Dark's palette): everywhere in Solarized
+   Light, on a tile in every theme, and everywhere with forced colors, where the system's
+   background may be white and Chromium draws most of these signs in the text color. The padding
+   and the equal negative margin change no size. A message of the person's own in a row, and the
+   raised button on a wider window, have words beside the sign that say the same, so no backing. */
+:is(:root[data-theme="solarized-light"], .tile)
+.sign-mark:not(.person > .status-sign.custom > .sign-mark, .tool.raised > .sign-mark) {
+	margin: -1px -2px;
+	padding: 1px 2px;
+	border-radius: 4px;
+	background: var(--note-bg);
+}
+@media (forced-colors: active) {
+	.sign-mark:not(.person > .status-sign.custom > .sign-mark, .tool.raised > .sign-mark) {
+		margin: -1px -2px;
+		padding: 1px 2px;
+		border-radius: 4px;
+		background: var(--note-bg);
+		color: var(--text);
+		forced-color-adjust: none;
+	}
+}
+/* Where the button shows its sign alone, the raised one is backed too. In Solarized Light the
+   backing fills the button, with Dark's ring, in the flow: it is all the button holds. */
+@media (max-width: 520px) and (forced-colors: none) {
+	:root[data-theme="solarized-light"] .tool.raised > .sign-mark {
+		margin: -11px -13px;
+		padding: 10px 12px;
+		border: 1px solid var(--accent);
+		border-radius: var(--radius);
+		background: var(--note-bg);
+		box-shadow: inset 0 0 0 2px var(--accent);
+	}
+}
+@media (max-width: 520px) and (forced-colors: active) {
+	.tool.raised > .sign-mark {
+		margin: -1px -2px;
+		padding: 1px 2px;
+		border-radius: 4px;
+		background: var(--note-bg);
+		color: var(--text);
+		forced-color-adjust: none;
+	}
+}
 /* The owner's ways to make this member the owner and to kick them: muted beside the owner's own
    star, and no taller than the avatar, so a row is as high with them as without. */
 .person-end .person-hand, .person-end .person-kick { width: 28px; height: 28px; margin-right: -6px; }
@@ -1495,7 +1540,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 
 @media (max-width: 860px) {
-	.brand-bar, .room-id-label, .topbar .button span:not(.unread), .divider { display: none; }
+	.brand-bar, .room-id-label, .topbar .button span:not(.unread, .sign-mark), .divider { display: none; }
 	.room-id { margin-left: 0; padding-left: 0; border-left: 0; }
 	.people {
 		position: absolute;

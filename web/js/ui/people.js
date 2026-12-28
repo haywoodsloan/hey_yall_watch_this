@@ -23,7 +23,8 @@ class Person {
 		this.name = el('span', {className: 'person-name'});
 		this.status = statusBadge('person-status');
 		// Their raised hand, beside their status.
-		this.raised = el('span', {className: 'person-raised', text: '\u270b', hidden: true});
+		this.raised = el('span', {className: 'person-raised', hidden: true},
+			el('span', {className: 'sign-mark', text: '\u270b'}));
 		this.raised.setAttribute('role', 'img');
 		this.tags = el('div', {className: 'person-tags'});
 		// This person's own row has the picker: their status is theirs to say, by hand.

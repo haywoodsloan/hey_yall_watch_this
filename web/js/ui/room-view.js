@@ -357,7 +357,11 @@ export class RoomView {
 		set(bubble, 'textContent', unread ? unreadWords(unread) : '');
 		const hands = room.queue().length;
 		set($('room-hands'), 'hidden', !hands);
-		set($('room-hands'), 'textContent', hands ? `\u270b ${hands}` : '');
+		const count = $('room-hands');
+		if (count.textContent !== (hands ? `\u270b ${hands}` : '')) {
+			count.replaceChildren(...(hands
+				? [el('span', {className: 'sign-mark', text: '\u270b'}), ` ${hands}`] : []));
+		}
 		const words = [];
 		if (hands) words.push(`${hands} ${hands === 1 ? 'hand' : 'hands'} raised`);
 		if (unread && away) words.push(`${unread} unread ${unread === 1 ? 'message' : 'messages'}`);
