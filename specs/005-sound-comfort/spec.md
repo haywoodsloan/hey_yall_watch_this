@@ -131,6 +131,7 @@ The gate silences a voice while it's below a threshold.
   within 50 ms before and after it, is at -80 dBFS or above. A voice often starts with, or
   pauses in, digital silence, and a stretch that is partly silent reads far quieter than the
   noise it starts, which would hold the threshold low and let that noise through for 5 s.
+  Stretches before the voice's first count as silent.
 - **Automatic** uses -55 dBFS while the last 5 s hold less than 1 s of heard stretches: as a
   voice starts, and again after a long silence, so a quiet friend's first word back isn't
   measured against itself.
@@ -383,11 +384,12 @@ off. Speech is the robot voice's, and noise is seeded white noise.
 
 8. **Automatic**, with speech at -24 and again at -36 dBFS RMS, each with no noise and with
    noise at -55 dBFS RMS, and -24 also with noise at -45: at least 98% of the speech stretches
-   change by less than 1 dB, the first stretch of a sentence included. A speech stretch is
+   change by less than 1 dB. The first stretches of sentences count too: toward the 98%, not
+   each required. A speech stretch is
    10 ms in which the speech alone, without the noise, is within 20 dB of its level. It holds
    also for speech that returns after earlier speech and 7 s of digital silence.
-9. In the same runs, from 2 s after the voice's sound starts, stretches more than 0.5 s from
-   any speech stretch come out at least 40 dB below their input, or below -80 dBFS.
+9. In the same runs, from 2 s after the voice's sound starts or returns after digital silence,
+   stretches more than 0.5 s from any speech stretch come out at least 40 dB below their input, or below -80 dBFS.
 10. Noise alone at -45 dBFS RMS passes with **Gentle** and is at least 40 dB down with
     **Automatic** (from 2 s after it starts) and **Strict**. **Automatic** holds that after 7 s of
     digital silence too, with the noise starting at sample offsets 0, 1, 127, 240, and 479
