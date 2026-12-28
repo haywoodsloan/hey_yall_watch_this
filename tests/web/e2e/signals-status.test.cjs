@@ -215,6 +215,35 @@ test('a note is quiet: no count, toast, or button, and a list scrolled up stays 
 	assert.equal((await notes(ana)).length, 4);
 }));
 
+test('a note moves nothing in a full list, and shows a status as it was typed', run(async () => {
+	const {ana, ben} = await pair();
+	// The list holds 200, so each note now takes the oldest message out from above.
+	for (let i = 0; i < 200; i++) {
+		await ben.evaluate((text) => window.__hywtTest.room().chat.send(text), `line ${i}`);
+		await sleep(30);
+	}
+	await ana.waitForFunction(() => document.querySelector('#chat-list').textContent
+		.includes('line 199'));
+	await ana.$eval('#chat-list', (list) => {
+		list.scrollTop = list.scrollHeight / 2;
+	});
+	await sleep(100);
+	// Where a message in view stands in the list, which a status of one's own, on a line of its
+	// own under People, moves down as a whole.
+	const place = () => ana.$eval('#chat-list', (list) => {
+		const node = [...list.querySelectorAll('.chat-text')]
+			.find((each) => each.textContent === 'line 110');
+		return Math.round(node.getBoundingClientRect().top - list.getBoundingClientRect().top);
+	});
+	const before = await place();
+	await command(ben, '/status **bold** https://example.com');
+	await noted(ana, 1);
+	assert.ok(Math.abs(await place() - before) <= 2, `moved from ${before} to ${await place()}`);
+	assert.equal(await ana.isVisible('#chat-new'), false);
+	assert.deepEqual(await notes(ana), ['set their status: **bold** https://example.com']);
+	assert.equal(await ana.locator('.chat-note a, .chat-note strong').count(), 0);
+}));
+
 test('a refused note does not come back to the box', run(async () => {
 	const {ben} = await pair();
 	await ben.evaluate(() => {
