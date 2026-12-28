@@ -27,6 +27,7 @@ differ, follow this text.
 | Point | A ripple and a name where someone clicked. |
 | Line | What one drag draws. |
 | Kept line | A line started while its person's **Keep lines** was on. |
+| Full screen | The room's own full screen, from the toolbar, where tile bars are hidden. A single tile's full screen (its own button, or a double click) keeps its bar and follows the rules for the room, on touch too. |
 | Own preview | The tile of your own shared screen (**See my screen**). |
 | Picture | A screen's picture itself, without any black beside it. |
 | Overlays, at rest, pop-out | As in the [screen view spec](../002-screen-view/spec.md#words-used-here). |
@@ -192,7 +193,7 @@ that lies over a picture. **(choice)** The 16 colors, in order:
 
 For viewers, turning marks off turns **Draw** off, and it stays in its place as an
 unavailable button with a note: "Sam turned marks off." **(choice)** A click on the picture
-does nothing.
+does nothing. If your **Draw** was on, the tile's polite live region says the same words.
 
 ### With your own screen not shown
 
@@ -288,25 +289,26 @@ passes boxes it can't open.
   to the room and the sender's member id. So a chat box never opens as a mark, and nobody's
   mark opens as someone else's.
 - A box under a secret the page doesn't hold yet waits up to 15 seconds for it, at most 32
-  boxes, in order, as chat does.
+  boxes, as in chat. Later boxes from the same sender wait behind it, so they stay in order.
 - Each box has a number that rises with every box its sender sends. A page drops a box whose
   number isn't higher than the last from that sender, so a replayed one draws nothing.
-- A page that has just joined knows no numbers yet. So it ignores everything from a member it
-  met in its welcome until that member answers its ask. An ask carries a fresh random value
-  and its answer repeats it, so an old answer can't be replayed either. A member who joins
-  later has a new id, so everything from them counts at once.
+- Each box also says the highest member id its sender has known in the room. A page drops a
+  box that names a lower id than its own, because it was made before the page joined. Ids only
+  rise, and the roster tells every sender about every newcomer, so a new box always passes.
+  A page never has to wait for someone before their marks count.
 
 ### What a box says
 
 | Kind | From | Says |
 | --- | --- | --- |
-| Point | Anyone | The screen, the color, and the place. |
+| Point | Anyone | The screen, the color, the point's number, and the place. |
 | Line | Anyone | The screen, the color, the line's number, whether it's kept, which point the first one here is, the points, and whether the line has ended or goes on in the next one. |
-| Clear | Anyone | The sender's own marks on a screen go. |
+| Clear | Anyone | The sender's own marks on a screen go, up to a mark's number. |
 | Screen | Its sharer | Whether marks are on, and how many times they've been cleared. |
-| Ask | Anyone | Please send me what you have, with a random value. |
-| Answer | Anyone | The ask's value, and the sender's color if they have one. It replaces everything known of them, and boxes of the kinds above follow with what they have. |
+| Ask | Anyone | Please send me what you have. |
+| State | Anyone | The sender's color, and for each screen, the number of the last mark they cleared and of the line they're drawing now, if any. |
 
+- A person's points and lines are numbered together, in the order they're started.
 - Each coordinate is a whole number from 0 to 65535. A whole line of 200 points fits one box
   (about 1,600 characters).
 - Points already held are skipped, and points that would leave a gap are ignored. So a line
@@ -314,7 +316,7 @@ passes boxes it can't open.
 - **Clear all**, **Marks: off**, and each `stream` message that says the sharer's screen is on
   raise the sharer's count of clears. Every point and line carries the count its sender last
   heard, and one with an older count is dropped. So a line that crosses with a **Clear all**
-  disappears everywhere.
+  disappears everywhere. One with a newer count waits, unseen, for the sharer's word.
 - Only a sharer's own box says anything about their screen. Only a person's own box adds or
   clears their marks. Anything else is ignored.
 - A page checks everything it opens: types, ranges, and the limits on lines and points. It
@@ -323,24 +325,43 @@ passes boxes it can't open.
 
 ### Catching up
 
-- A page asks everyone after every welcome, once it holds the room's keys. While someone
-  present hasn't answered, or a shared screen's sharer hasn't said whether marks are on, it
-  asks again every 5 seconds, at most 3 times in all.
-- An answer goes to the asker alone. After it come the answerer's screen's state, if they
-  share one, and their kept and unfinished lines. Fading lines and points aren't sent.
-- Every page answers, even with nothing to show, since the answer is what lets its later
-  marks count.
-- A page answers one member at most once every 2 seconds, and after 3 answers at most once
-  every 30 seconds, until that member joins as a new one or comes back from away. A later ask
-  waits its turn. While the page has less than a quarter of its allowance left, an answer's
-  lines wait too, and the rest of it goes. So a page that keeps asking can't use up others'
-  allowances.
-- A page that resumes its place also sends everyone its own answer, with no value, so a clear
-  that was lost with the connection still happens. It counts only where the sender's numbers
-  are already known.
-- A sharer sends the screen's state to everyone at each change of **Marks**, at each **Clear
-  all**, and each time the server says that screen is on. The server can turn a screen off and
-  on again with no new share, when its relay connection is down for over 15 seconds.
+A page sends **what it has** in this order: a State box, its screen's state if it shares one,
+then its kept and unfinished lines, whole. Points and lines that have ended and aren't kept
+aren't sent. A page with no color and no share has nothing to send.
+
+| When | A page sends |
+| --- | --- |
+| It gets any welcome (a join, a resume, or a rejoin), once it holds the room's keys | An Ask to everyone. |
+| It resumes its place | What it has, to everyone, before the Ask. |
+| It gets an Ask | What it has, to the asker alone. |
+| It shares, and **Marks** changes, **Clear all** is pressed, or the server says its screen is on | Its screen's state, to everyone. |
+| A box waited 15 seconds and still couldn't be opened | An Ask to its sender, at most once every 30 seconds. |
+| A screen has been on for 5 seconds with no word from its sharer, or a mark on it carries a newer count than the sharer's last word | An Ask to that sharer, again every 5 seconds, at most 3 times. The count starts over when the sharer comes back from away, the screen comes on, or this page gets a welcome. |
+
+What a page gets adds to what it holds:
+
+- A State box removes the sender's marks up to the last one cleared, and ends any unfinished
+  line but the one being drawn now and the pieces before it in the same drag. A point,
+  or a line that has ended, otherwise stays its full time.
+- Lines already held change nothing. Past the limits, the lowest numbers go.
+
+So each way to miss something has its own cure:
+
+| What happened | What puts it right |
+| --- | --- |
+| Someone was away when a page joined | They send everyone what they have when they resume. |
+| A page's connection dropped, whether or not the server noticed | Its Ask gets what it missed, and what it sends covers what others missed. |
+| A place was lost, and the page rejoined as a new member | Its old marks go with the old id. It asks as a newcomer. |
+| The room's keys changed while someone was away | Boxes wait for the key, and one that never opens is asked for again. |
+| A box was refused | It's [sent again](#limits), Asks and answers too. A refused Ask isn't counted. |
+| The server says a screen stopped, then that it's on again, with no new share (its relay connection was down for over 15 seconds) | The sharer sends the screen's state again. |
+| An older page | It never answers. Nothing waits for it but its own screen, which takes no marks. |
+
+A page answers one member at most once every 2 seconds, and after 3 answers at most once
+every 30 seconds, until that member joins as a new one or comes back from away. A later Ask
+waits its turn and is never dropped. While the page has less than a quarter of its allowance
+left, an answer's lines wait too, and the rest of it goes. So a page that keeps asking can't
+use up others' allowances.
 
 ### Limits
 
@@ -357,8 +378,8 @@ passes boxes it can't open.
   nothing left, and it fills again from there. It takes no new marks for at least 5 seconds,
   and until the count covers what must be sent again and one whole line. Then it sends again
   what it sent in the 2 seconds before the refusal and that still counts: whole lines still
-  showing, clears, and its screen's state. From then on it sends whole lines only, as with
-  any count below half. If it's refused again, it does the same again.
+  showing, clears, its screen's state, Asks, and answers. From then on it sends whole lines
+  only, as with any count below half. If it's refused again, it does the same again.
 - While it takes no marks, a press on the picture shows "Too many marks. Wait a moment." for
   3 seconds in the middle of the tile, where **Connecting…** shows. While the page's
   connection to the server is down, it shows "Reconnecting. Marks aren't sent." The same
@@ -376,6 +397,8 @@ passes boxes it can't open.
 - A member with a changed page can draw anything under their own name, and nothing under
   anyone else's. The sharer's **Clear all** removes what it drew so far, and **Marks: off**
   keeps it off every current page.
+- A dishonest server can delay or drop marks, as it can chat. To replay old ones to a
+  newcomer, it would first have to show everyone a member who isn't there.
 
 ### Hosting
 
@@ -426,7 +449,7 @@ and either may be the older one.
 - **No time pressure.** A name stays 3 seconds, and **Keep lines** keeps a drawing for as
   long as it's needed.
 - **Predictable.** A click always points, and a drag changes only with **Draw**, whose button
-  and crosshair say so. Buttons keep their place.
+  and crosshair say so. **Draw** never moves.
 - **Hard to do by accident.** A double click, a tap to find the buttons, and a click to come
   back to the window send nothing.
 - **Easy to undo.** **Clear mine** takes one press, and lines go by themselves by default.
@@ -477,8 +500,8 @@ server knows, and the allowance), [testing](../../docs/testing.md) (the hook
 1. A click on a screen shows a ring and the clicker's name to everyone, the sharer's preview
    included, and "You" to the clicker. It's gone 3 seconds later.
 2. A point and a line land within 2 pixels of the same picture point on pages with different
-   tile sizes, at 100% and 400% zoom, in full screen with the picture letterboxed, and in a
-   pop-out.
+   tile sizes, at 100% and 400% zoom, in a tile's own full screen with the picture
+   letterboxed, and in a pop-out.
 3. A double click with its clicks under 300 ms apart toggles full screen and sends no `mark`
    message, with **Draw** on and off.
 4. Two clicks a second apart from one person leave one point showing.
@@ -548,7 +571,7 @@ server knows, and the allowance), [testing](../../docs/testing.md) (the hook
 32. Stopping and starting a share leaves no old marks.
 33. With one viewer on `__hywtMediaNoMarks`, the others' marks work and that page logs no
     error. With the sharer on it, no page shows **Draw** for that screen, and no
-    page sends a point or a line for it. No page asks more than 3 times.
+    page sends a point or a line for it. No page sends more than 4 Asks in a minute.
 34. With a server that doesn't say `marks: true`, no page sends a `mark` message or offers
     marks.
 
@@ -597,13 +620,23 @@ server knows, and the allowance), [testing](../../docs/testing.md) (the hook
     either, and moving there with nothing pressed does.
 51. In the room with **Draw** on, a click and a line in the bottom strip of a picture, between
     the bar's buttons, show for everyone, and each button still works.
-52. Boxes the server kept from before a page joined, a member's answer to someone else among
-    them, draw nothing on that page, also when sent before the real answers. The marks people
-    make after it joins do show.
+52. Boxes the server kept from before a page joined, an answer to someone else among them, draw
+    nothing on that page. The marks people make after it joins do show.
 53. In a unit test, a member who asks every 2 seconds for 5 minutes gets at most 13 answers,
     and the page answering can still draw.
 54. When a sharer's screen is said to be off and then on again without a new share, viewers
     can make marks again within 5 seconds, and no old mark shows.
+55. With an older page in the room, someone joins while another member is away. That member
+    resumes 20 seconds after the join. Their kept lines, and the marks they make next, show on
+    the newcomer's page. The same holds when the member away is the sharer, and then the
+    newcomer can draw on that screen.
+56. When a page resumes, a point and an ended line that others already see from it keep their
+    full time, and marks it cleared as the connection went are gone.
+57. An Ask or an answer that's refused once still ends with the asker showing every kept line.
+58. When the sharer turns marks off, a viewer whose **Draw** was on hears it from the tile's live
+    region.
+59. Someone leaves, so the room's keys change, while a member with kept lines is away. That
+    member resumes, and a newcomer who joined meanwhile ends with those lines.
 
 ## Checks only a person can do
 
