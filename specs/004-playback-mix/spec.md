@@ -54,6 +54,11 @@ dialog's other switches (`addSwitch`), with the button before its name.
 - A voice in the middle sounds exactly as it does with the switch off. Moving a voice to one
   side keeps that ear as loud as before and turns the other one down, to silence at the far
   end. So a move never makes anything louder. **(choice)**
+- A placed voice is first mixed to mono, and only the far ear's gain changes. Don't use
+  `StereoPannerNode`: it changes a centered voice's level or moves sound between ears.
+- Place (and the [quieter screen sound](#quieter-screen-sound)) needs gain nodes of its own,
+  after the volume. Each upkeep tick rewrites the volume node's gain (`engine/index.js`), and
+  stopping a watch must disconnect the new nodes too.
 - A voice stays in its place however it arrives (call audio or the stream, direct or
   relayed), and when it changes from one to another.
 
@@ -68,6 +73,11 @@ left 60, right 60, center, left 30, right 30, left 80, right 80.
   their people joined the room. Later ones take a place when their microphone first comes on.
 - A person keeps their place until they leave the room, through their microphone going off and
   on, muting, and reconnecting. No one else's voice ever moves because someone came or went.
+- Every voice takes an automatic place, also one you've moved, and holds it while you hear it
+  somewhere else. It counts there for later voices.
+- A friend's remembered place is known only once their card arrives. If their voice is
+  already playing by then, it slides there over 0.2 s. This is the one time a voice moves
+  without you.
 
 ### The slider
 
@@ -77,9 +87,12 @@ left 60, right 60, center, left 30, right 30, left 80, right 80.
   volume does. **(choice)**
 - Moving it places the voice at once. You've then chosen that person's place, and it's
   remembered for them in this browser, across names, rejoins, and rooms, as their volume is.
-- A voice you moved has an **Auto** button on its row. It forgets your choice and gives the
-  voice an automatic place again. **(choice)** Undoing a move mustn't depend on remembering
-  where the voice was.
+- A voice you moved has an **Auto** button on its row. It forgets your choice and puts the
+  voice back in the automatic place it holds. **(choice)** Undoing a move mustn't depend on
+  remembering where the voice was.
+- **Auto** then goes away, and focus moves to that row's slider. If a focused slider or button
+  disappears because the friend's microphone goes off, focus is dropped, as for the owner's
+  buttons in the panel.
 - Turning the switch off keeps your choices for next time.
 
 ## Loudness ceiling
@@ -112,13 +125,21 @@ voice keeps it.
 - It covers all of the [site's sound](#words-used-here), on whichever speakers are chosen.
 - It's a hard limit. No sample leaves above the step's level, from the first sample of a sound,
   on either ear, with any number of sounds at once, and with any volume up to 500%.
+- Today's compressor adds about 1.7 dB of its own gain (a -36 dBFS tone comes out at
+  -34.3 dBFS), and loud sounds can leave it above 0 dBFS. That gain is part of today's sound
+  and stays the same at every step.
+- **No limit** only clips at 0 dBFS. It adds no smoothing.
+- The turn-down is the same on both ears, so a placed voice doesn't shift while it's limited.
+  Only the last-resort clip works sample by sample.
+- If the hard limit is a worklet, something that needs no loading (a `WaveShaper` clamp, say)
+  holds the ceiling from the first sound until the worklet runs.
 - Turning down the page's present limiter (`output` in `engine/audio.js`) isn't enough. A
   Web Audio compressor adds gain of its own and lets the first few milliseconds through. The
   ceiling needs a hard limit stage as the last thing before the speakers.
-- A long loud sound is turned down cleanly, not chopped flat. The hard limit only catches what
-  gets past that.
+- Below **No limit**, a long loud sound is turned down cleanly, not chopped flat. The hard
+  limit only catches what gets past that.
 - Lowering the ceiling never makes any sound louder, and a sound well under the ceiling plays
-  as it does today.
+  as it does at **No limit**.
 - It adds at most 10 ms of delay, and pictures and sound stay in step.
 - A new step applies within 0.1 s, to sounds already playing too.
 - It's stored in a key of its own, `hywt.ceiling`, so an older tab saving settings can't raise
@@ -128,7 +149,11 @@ voice keeps it.
 
 **Test** plays a soft tone of 1.5 seconds. It rises from silence over the first second to the
 step you picked, so it never starts with a jolt. At **No limit** it stops rising at -6 dBFS.
-Pressing **Test** again stops it. Moving the slider plays nothing by itself. **(choice)**
+These are levels as they leave the page, after the compressor's gain.
+
+While the tone plays, the button reads **Stop the test**, and pressing it stops the tone. So do
+moving the slider and closing Settings. Moving the slider plays nothing by itself.
+**(choice)**
 
 The tone goes through the ceiling like everything else, so what you hear is the loudest the
 page will get (except at **No limit**).
@@ -140,8 +165,8 @@ after. **(choice)**
 
 | | |
 | --- | --- |
-| A friend counts as talking | Their voice arrives at -40 dBFS or louder for 0.1 s within 0.3 s (the level `muted-talk.js` counts as sound). |
-| Screen sound goes down | Within 0.3 s of the talking starting, smoothly over 0.15 s. |
+| A friend counts as talking | Their voice arrives at -40 dBFS or louder (the level `muted-talk.js` counts as sound) on three upkeep ticks within 0.3 s. A tick is 50 ms, and each measures the last 43 ms, so one short click can show on two. |
+| Screen sound goes down | Within 0.4 s of the talking starting, smoothly over 0.15 s. |
 | It stays down | Until 1 s with no friend talking, so it doesn't pump between words. |
 | It comes back | Smoothly over 0.5 s. |
 
@@ -150,13 +175,14 @@ after. **(choice)**
 - A message read aloud and the chimes don't count, and aren't turned down. **(choice)**
 - It changes no slider and nothing stored: the volume you set is what returns.
 - It works while the page is hidden, with a screen popped out, and in full screen.
-- At very high volumes, where the page's limiter is already holding a screen down, the drop you
-  hear is smaller than 12 dB. That's accepted.
+- Where the page's limiter or the ceiling is already holding a screen down (a high volume or a
+  low ceiling), the drop you hear is smaller than 12 dB. That's accepted.
 
 ## Edge cases
 
 | Case | What happens |
 | --- | --- |
+| A loud screen under a low ceiling | The limit turns everything down together, so voices get quieter while the screen is loud. Turn the screen's volume down. |
 | Mono speakers | A moved voice is quieter, down to half at either end. The page can't tell, which is why the switch says what it needs. |
 | Hearing in one ear | A voice at the far end is silent in one ear. Leave the switch off, or move that voice. |
 | More than seven voices | They share places, the least used first. |
@@ -177,8 +203,9 @@ after. **(choice)**
   and nothing plays because a slider moved.
 - **Opt in.** Both switches start off and the ceiling starts at **No limit**, so nothing sounds
   different until you ask.
-- **Predictable.** Voices never move on their own. Screen sound drops by the same amount every
-  time and doesn't pump between words.
+- **Predictable.** Voices don't move on their own (except once, when a
+  [remembered place](#automatic-places) arrives late, and then by sliding). Screen sound drops
+  by the same amount every time and doesn't pump between words.
 - **Words, not numbers.** The ceiling's steps have names. A place is shown by the knob between
   **Left** and **Right**.
 - **Easy to undo.** **Auto** puts a voice back, and each switch turns its feature off at once.
@@ -190,9 +217,9 @@ after. **(choice)**
 | Control | Accessible name | Value read |
 | --- | --- | --- |
 | Place slider | "Left and right of Sam's mic" | "60% left", "center", or "30% right" |
-| Auto | "Put Sam's mic back in its automatic place" | |
+| Auto | "Auto: put Sam's mic back in its automatic place" | |
 | Ceiling slider | "Loudness ceiling" | The step's word |
-| Ceiling Test | "Test the loudness ceiling" | |
+| Ceiling Test | "Test the loudness ceiling", and "Stop the test" while it plays | |
 
 The two lines under the ceiling describe the slider. New controls take their colors from the
 theme (all eleven, `prefers-contrast: more`, and forced colors).
@@ -211,6 +238,7 @@ Checked against the page on this branch (3077b24).
 | "Nothing plays louder than this for you." | Computer voices play outside the page. | The two lines in [the ceiling](#loudness-ceiling). |
 | Build the ceiling on the limiter. | The limiter is a compressor at -3 dBFS, not a hard limit. | A hard limit stage after it. |
 | The toolbar. | It's simplified in the mockup. | Unchanged. |
+| All sound goes through the limiter. | A share's tap also connects straight to the speakers' node, but puts out silence (`engine/share.js`). | Only audible paths go through the ceiling. |
 
 The design's other claims hold: streams go from 0% to 500%, call audio and streamed voices
 meet in the same place (`outlet` in `engine/watch.js`), and the robot voice, the chimes, and
@@ -245,20 +273,25 @@ test that renders them (an `OfflineAudioContext` or a tap on that stage).
    for: a full-scale sine and square wave at 500%, a full-scale burst that starts after
    silence (measured from its first sample), and four such sounds at once, on both channels.
 2. The same holds for sound from each source: a streamed voice, a voice on call audio, screen
-   sound, the robot voice, each chime, the speaker test, and the ceiling's test. No path
-   reaches the speakers around the stage. A test fails if one is added.
-3. From 0.2 s after a steady full-scale 440 Hz tone at 500% starts, its peak is within 3 dB
-   under the step's level, and fewer than 1% of its samples sit at the level.
-4. A tone at -36 dBFS comes out within 1 dB of the same level at every step.
-5. At **No limit**, the output of a given input differs from today's by no more than 0.1 dB.
+   sound, the robot voice, each chime, the speaker test, and the ceiling's test. No audible
+   path reaches the speakers around the stage (a share's silent tap isn't one). A test fails if
+   one is added.
+3. At each step below **No limit**, from 0.2 s after a steady full-scale 440 Hz tone at 500%
+   starts, its peak is within 3 dB under the step's level, and fewer than 1% of its samples sit
+   at the level.
+4. A tone at -36 dBFS comes out at every step within 0.5 dB of its level at **No limit**.
+5. At **No limit**, the output of a given input differs from today's output, clipped at
+   0 dBFS, by no more than 0.1 dB.
 6. The stage adds at most 10 ms of delay.
 7. Changing the step while a loud tone plays takes effect within 0.1 s.
 8. The step survives a reload, follows in a second tab without one, and isn't changed when
    another setting is saved. An unknown stored value gives **No limit**.
 9. The ceiling holds after the speakers are changed, including where the sound goes through an
    `<audio>` element (Firefox's way).
-10. **Test** rises from silence, lasts 1.5 s, peaks at the step's level (-6 dBFS at
-    **No limit**) within 1 dB, and stops when pressed again. Moving the slider plays nothing.
+10. **Test** rises from silence, lasts 1.5 s, and peaks, measured at the output, at the
+    step's level (-6 dBFS at **No limit**) within 1 dB. While it plays the button reads
+    **Stop the test**. Pressing it, moving the slider, or closing Settings stops the tone.
+    Moving the slider plays nothing.
 11. Settings shows both lines under the slider, word for word, in a room and in the lobby.
     Choosing a step changes no voice setting.
 
@@ -275,18 +308,19 @@ test that renders them (an `OfflineAudioContext` or a tap on that stage).
     -60 dBFS. Full right mirrors it.
 16. A moved slider places the voice at once, on a call voice and on a streamed one, and the
     place holds when the voice changes from one to the other.
-17. The choice survives a reload and a rejoin under another name. **Auto** removes it, and
-    the voice takes an automatic place.
-18. Screen sound, chimes, and the robot voice have equal channels wherever voices are placed.
+17. The choice survives a reload and a rejoin under another name. **Auto** removes it, puts
+    the voice in the automatic place it held, and leaves focus on the slider.
+18. Each channel of screen sound, chimes, and the robot voice is as with **Spread voices** off,
+    wherever voices are placed.
 
 ### Quieter screen sound
 
-19. With the switch on, a friend's voice at -20 dBFS lowers a quiet screen sound at 100% by
-    12 dB (within 1 dB) within 0.3 s, and it's back to within 1 dB between 1 s and 2 s after
+19. With the switch on and the ceiling at **No limit**, a friend's voice at -20 dBFS lowers a
+    quiet screen sound at 100% by 12 dB (within 1 dB) within 0.4 s, and it's back to within 1 dB between 1 s and 2 s after
     the voice stops.
 20. It stays down through gaps of 0.5 s between words.
 21. Screen sound doesn't drop for: your own voice, a muted voice, a voice at 0%, a voice below
-    -40 dBFS, a click under 0.1 s, the robot voice, or a chime.
+    -40 dBFS, a click of 10 ms, the robot voice, or a chime.
 22. With the switch off (the start), a friend talking changes no screen sound. Turning it off
     while screens are down brings them back within 0.6 s.
 23. It works with the page hidden.
@@ -295,8 +329,8 @@ test that renders them (an `OfflineAudioContext` or a tap on that stage).
 
 ### Everywhere
 
-25. Changing any of the three sends no WebSocket or data channel message and no request, and
-    no other page in the room changes.
+25. Changing any of the three sends no WebSocket or data channel message and no request that
+    wouldn't have been sent anyway, and no other page in the room changes.
 26. Every new control has the name and value in the
     [table](#neurodivergent-accessibility), is reachable by Tab with a visible focus ring, and
     works from the keyboard.
