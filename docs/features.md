@@ -90,7 +90,7 @@ the front page. Everything applies at once.
 
 | Section | Holds |
 | --- | --- |
-| You | Your name, and "Always ask for my name before joining". |
+| You | Your name, "Always ask for my name before joining", and "Post a chat note when I pick a status". |
 | Sound | Microphone, speakers with a test tone, the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, and "Play /tts messages". |
 | Streaming | The bandwidth saver and stronger compression. |
 
@@ -261,13 +261,16 @@ The safety rules:
 
 Typing `/` at the start of a message lists the commands, and each letter narrows the list
 (`ui/commands.js`). Up and Down move, Tab, Enter, or a click writes the marked command, and
-Escape hides the list. Enter never sends while the list is open. A new command needs its
-line in `COMMANDS`.
+Escape hides the list. Enter never sends while the list is open, unless the whole box is a
+command that takes no message, such as `/away`. A new command needs its line in `COMMANDS`.
 
 | Command | Does |
 | --- | --- |
 | `/tts` | Reads the message aloud to everyone. |
 | `/code-aloud` | After `/tts`, reads its code blocks too. |
+| `/away`, `/bathroom`, `/eating`, `/busy`, `/noisy` | Sets that [status](#status). |
+| `/status <text>` | Sets a status of your own, up to 32 characters. |
+| `/here` | Sets your status back to Here. |
 
 ### Pasted code
 
@@ -306,6 +309,46 @@ sets it, and Escape cancels. The people panel shows all of it on its own line.
 You set it yourself, and nothing detects or checks it. It survives a reload, and leaving the
 room clears it. It travels in your [card](security.md#chat-and-cards), so the server never
 sees it, and someone who joins later gets it too.
+
+The [commands](#slash-commands) set it from the chat box. A refused `/status` stays in the
+box with the reason.
+
+### Chat notes
+
+A status change posts a short line in the chat, such as "Ana is eating", in italics
+(`status-note.js`). A command always posts one. A pick from your row posts one only while
+"Post a chat note when I pick a status" is on.
+
+- A note goes 3 seconds after the last change, so switching quickly posts one note, and
+  switching back posts none.
+- A note counts as no unread message, makes no sound, and is never read aloud.
+- A note refused by the server's limit is dropped.
+
+## Raised hand
+
+**Raise hand** in the toolbar asks to speak (`hand.js`, `ui/hand-queue.js`). While any hand
+is up, **Waiting to speak** above People lists them, longest wait first, and every row and
+the People button show it. The same button reads **Lower hand** and puts yours down.
+
+- The room's owner can lower anyone's hand, and that person is told. The owner is also told
+  when someone raises one, at most once every 10 seconds for each person.
+- A hand survives a dropped connection and a rejoin, keeping its place. A reload, leaving,
+  and being kicked put it down.
+- A hand posts no chat note.
+
+## Topic
+
+One line at the top of the room says what you're all doing (`topic.js`, `ui/topic-bar.js`).
+Anyone can add, edit, or remove it: **Add a topic** in the top bar, then **Edit** on the
+line. It's plain text, up to 100 characters.
+
+- Enter or **Save** sets it, and Escape or **Cancel** drops the draft. Clicking away keeps
+  the draft open.
+- If someone else saves while you're editing, your draft stays and a line shows theirs.
+  Saving yours replaces it.
+- Saving it empty removes it.
+- Someone who joins later gets it. It lasts as long as someone in the room holds it.
+- In full screen the line is hidden, and screen readers still hear each change.
 
 ## The same person across names and rooms
 

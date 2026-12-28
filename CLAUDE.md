@@ -135,6 +135,14 @@ marks a decision that isn't yours to change.
   thing kept in the browser has a cap and a row in
   [what the browser keeps](docs/security.md#what-the-browser-keeps). The CHAT allowance
   counts a message's bytes times its recipients.
+- **Card boxes.** The hand, the topic, and each status go in sealed boxes the server can
+  only measure ([protocol](docs/protocol.md#cards-and-the-topic)).
+  - A new field keeps every preset state the same length (`CARD_WIDTH`, `HAND_WIDTH`, and
+    `TOPIC_WIDTH` in `pad.js`, `signals-cards.test.mjs`). A full topic box is 1023
+    characters of the 1024 the server takes, so it has no room for anything more.
+  - Every box goes through `post` in `cards.js`, which holds a page to `MOST_A_SECOND`, and
+    anything asked or sent again runs from `tick`, never a timer. `signals-cost.test.mjs`
+    holds what that costs.
 - **Chat box.** `#chat-input` is an editable element, not a textarea (`ui/plain-box.js`),
   so its last line can wrap around Send. Read and set its text through `value`
   (`plainOf`), never `textContent` or `innerText`: a browser keeps a line break as a line

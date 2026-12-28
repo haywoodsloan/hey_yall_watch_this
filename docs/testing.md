@@ -208,6 +208,7 @@ The page reads these globals. They exist only for the tests.
 | `__hywtMediaRise` | Adds to a watch's measured delay. |
 | `__hywtMediaDecodeQueue` | Makes a decoder look busier than it is. |
 | `__hywtMediaLaneDrop`, `__hywtMediaPicsDrop` | Lose a share of the sound lane's or picture lane's messages. |
+| `__hywtMediaNoSignals` | Makes a page one from before the raised hand, the topic, chat notes, and padding. |
 | `__hywtMediaNoCheck`, `__hywtMediaNoCall`, `__hywtMediaNoLane`, `__hywtMediaNoApart`, `__hywtMediaNoPics`, `__hywtMediaNoPicsOffer`, `__hywtMediaNoScreens` | Make a page behave like one from before that feature, to test mixed rooms. |
 
 ## Continuous integration

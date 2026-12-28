@@ -60,7 +60,11 @@ server can't see it to check it.
   server that actively swapped public keys could put itself in the middle and read
   everything. For rooms where that matters, set a password and share it some other way.
 - **The server always knows** who is in a room, their names, who shares and when, and how
-  much data flows through the relay.
+  much data flows through the relay. From the sizes and times of boxes it can also tell that
+  something changed, and about how long a status of your own or a topic is. An owner's
+  Lower makes a card of another length.
+- **Another member can set things wrongly.** Anyone in the room can write any topic and
+  name anyone as its writer, or claim their hand has been up longer.
 - **Members are trusted.** Anyone in the room holds its keys and can record what they see.
   The protection is against outsiders, not against the people you invited.
 
@@ -90,6 +94,7 @@ person.
 | --- | --- | --- |
 | Pictures and sound | Never opened. Direct streams don't pass through at all. | Never |
 | Chat messages | Never opened. The last ones are held encrypted for 40 seconds for a member that reconnects. | Never |
+| Status, raised hand, and topic | Never opened. Passed on as sealed boxes. | Never |
 | A person's lasting ID | Never seen. | Never |
 | A room's password | Never. Only a SHA-256 of its verifier, while the room exists. | Never |
 | Network addresses | Never kept. Only a keyed hash of each, for the limits below. | Never |
@@ -142,7 +147,7 @@ The page stores these in the browser and sends them to nobody:
 | --- | --- | --- |
 | `hywt.settings.v1` (`localStorage`) | Settings. | |
 | `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
-| `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, as plain text. | 200 messages a room, six rooms, seven days. |
+| `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, status notes included, as plain text. | 200 messages a room, six rooms, seven days. |
 | `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people. | 200 people. |
 | `hywt.mic` (`sessionStorage`) | The room this tab's microphone is on in. | One. |
 | `hywt.seat` (`sessionStorage`) | The place this tab held, for a reload. | One, for a minute. |

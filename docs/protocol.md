@@ -107,7 +107,7 @@ Messages are JSON objects with a `type`. The protocol version is `VERSION` in
 | `kick {to}` | Owner only: kick another present member. |
 | `key {to, box}`, `key_request` | An encrypted key box for one member, and a member asking the owner for one. |
 | `chat {box}` | An encrypted message for the room: base64url, at most 8192 characters. |
-| `card {to, box}` | An encrypted card (identity and status) for one member: base64url, at most 1024 characters. |
+| `card {to, box}` | An encrypted [card or topic box](#cards-and-the-topic) for one member: base64url, at most 1024 characters. |
 | `media_ticket {sharer, kind, role}` | Ask for a one-use relay ticket to share or watch a stream. |
 | `media_signal {sharer, kind, to, signal, …}` | Stream setup between a viewer and a source. The signals are below. |
 | `peer_signal {to, signal, …}` | The WebRTC handshake between two members: `call`, `offer`, `answer`, `candidate`, or `bye`. |
@@ -146,6 +146,42 @@ Refusals leave everything as it was:
 | A chat message or card | `chat_too_fast`, `invalid_message` |
 
 A new refusal for a join or a rename needs its words in `ERROR_TEXT` on the page.
+
+## Cards and the topic
+
+What a page says about itself travels in [card boxes](security.md#identity-across-rooms)
+between two members (`cards.js`). The server can't read them. A box is one of two kinds.
+
+| Box | Holds |
+| --- | --- |
+| Card | `{pub, sig, want?, wantTopic?, status?, hand?, mark?, lower?, pad}` |
+| Topic | `{status?, topic: {rev, by, name, text}, pad?}` |
+
+A card with `pub` is its sender's whole state: a field that's absent is off.
+
+- `status` is a code from `status.js`, or `custom:` and the person's own message.
+- `hand: {n, ms}` says which raise this is and how long it's been up. A receiver keeps the
+  first start it works out for a raise. `lower: n` is the owner lowering raise `n`, and only
+  the owner's counts. A page that gets one for another raise answers with its card.
+- `mark: [rev, by]` says which topic the sender holds. The higher `rev` wins, then the
+  higher `by`, so every page agrees. A removed topic is one with empty `text`.
+- A topic box repeats `status`, so a page from before the topic, which reads it as a card,
+  keeps the status.
+
+### Asking
+
+A page sends its card to everyone when it joins or resumes, and to a member who joins or
+comes back from away. A member whose card is missing, or whose box didn't open, is asked
+with `want`, every 3 seconds, up to 3 times. A page that sees a newer `mark` than its own
+waits a second, then asks one holder with `wantTopic`, then the next every 3 seconds, up to 3
+times. A page answers one member at most once every 2 seconds.
+
+### Padding and pacing
+
+The server sees how long each box is, so `pad`, a run of zeros, makes every preset status
+and hand state the same length (`pad.js`). A status of your own isn't padded. A page sends
+at most 32 card and topic boxes a second, and at most one of each kind waits for each
+member, sealed when it goes, so it says the newest state.
 
 ## Passwords
 

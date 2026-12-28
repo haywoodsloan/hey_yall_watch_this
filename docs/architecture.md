@@ -117,10 +117,11 @@ or style, which is why workers and audio worklets are separate files.
 | `crypto/`, `room-keys.js` | Key exchange, the room's secrets, generated passwords, and the person key. |
 | `capture.js`, `devices.js` | The screen picker, the microphone, and the device lists. |
 | `chat.js`, `chat-store.js`, `cards.js`, `person-prefs.js`, `status.js` | Chat, its local history, who is who, what this person set for others, and statuses. |
+| `status-note.js`, `hand.js`, `topic.js`, `pad.js` | When a status posts a chat note, the raised hand, the topic line, and the padding of sealed boxes. |
 | `auto-quality.js`, `return.js` | Stepping a share's quality down and back, and returning from the relay. |
 | `settings.js` | Everything remembered in `localStorage`. |
 | `awake.js`, `version.js`, `chimes.js`, `muted-talk.js`, `report.js` | Small features: staying awake, reloading after a deployment, sounds, the muted-talk warning, and the connection report. |
-| `ui/` | The lobby, the stage and its tiles, the people panel, chat (with slash commands, pasted code, and reading aloud), settings, and full screen. |
+| `ui/` | The lobby, the stage and its tiles, the people panel, the speaker queue (`hand-queue.js`), the topic line (`topic-bar.js`), chat (with slash commands, pasted code, and reading aloud), settings, and full screen. |
 | `ui/robot/` | The robot voice, made in a worker. |
 | `engine/` | The streaming engine, below. |
 
