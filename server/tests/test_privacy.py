@@ -304,7 +304,7 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
                 await self.get("/", headers)
             service.transport._report_limits()
             for _ in range(200):
-                if out.getvalue().count("\n") >= 9:
+                if out.getvalue().count("\n") >= 10:
                     break
                 await asyncio.sleep(0.01)
             del service.rooms.closed  # type: ignore[method-assign]
@@ -325,7 +325,7 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
             r" marks 0, relayed streams 0, sockets 0\)$",
         ):
             self.assertRegex(log, re.compile(expected, re.M))
-        self.assertEqual(log.count("signaling message failed"), 4)
+        self.assertEqual(log.count("signaling message failed"), 5)
         for line in log.splitlines():
             self.assertRegex(line, f"^{LINE.pattern}$")
             self.assertIsNone(ADDRESS.search(line), line)
