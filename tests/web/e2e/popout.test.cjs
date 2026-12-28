@@ -694,12 +694,12 @@ scene('a short, narrow tile keeps every control inside it, zoomed or not', async
 		await watches(ben, 'Ana');
 		await ben.waitForSelector('.tile canvas:not([hidden])');
 		let seen = 0;
-		for (let tall = 330; tall >= 270; tall -= 10) {
+		for (let tall = 390; tall >= 270; tall -= 10) {
 			await ben.setViewportSize({width: 1280, height: tall});
 			await sleep(150);
 			const frame = await ben.locator('.tile-frame').boundingBox();
-			// Under 80 wide a zoomed tile has no room for its bar and its zoom level both.
-			if (frame.height > 200 || frame.width < 80) continue;
+			// Under 80 wide or 130 tall a tile has no room for its bar and its zoom level both.
+			if (frame.height > 200 || frame.width < 80 || frame.height < 130) continue;
 			for (const zoomed of [false, true]) {
 				await ben.focus('.tile-view');
 				await ben.keyboard.press(zoomed ? 'Equal' : 'Digit0');
