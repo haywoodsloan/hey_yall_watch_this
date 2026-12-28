@@ -443,7 +443,13 @@ const pickQuality = async (page, label) => {
 
 const room = (page, read) => page.evaluate(read);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A computed color as [r, g, b] in 0 to 255: Chromium writes a `color-mix` as `color(srgb ...)`.
+const rgb = (color) => {
+	const srgb = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(color);
+	if (srgb) return srgb.slice(1).map((part) => Math.round(part * 255));
+	return /^rgba?\((\d+), (\d+), (\d+)/.exec(color).slice(1).map(Number);
+};
 
 module.exports = {WAIT_MS, asFirefox, closeAll, create, fakeGame, fakeMic, fakeNoisyMic, fakeTabWithSound,
-	firefoxSpeakers, join, launch, loudness, person, pickQuality, pictured, pooled, room, sleep,
+	firefoxSpeakers, join, launch, loudness, person, pickQuality, pictured, pooled, rgb, room, sleep,
 	startServer, turnServer, watches, watching};

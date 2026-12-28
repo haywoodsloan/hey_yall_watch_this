@@ -330,8 +330,8 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .button.primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
 .button.quiet { background: transparent; border-color: transparent; color: var(--muted); }
 .button.quiet:hover { background: var(--raised); color: var(--text); }
-.button.danger { background: var(--danger-bg); border-color: #5a2a30; color: #ffb4b4; }
-.button.danger:hover { background: #4a2228; }
+.button.danger { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+.button.danger:hover { background: var(--danger-hover); }
 .button.danger-quiet { background: transparent; border-color: transparent; color: var(--danger); }
 .button.danger-quiet:hover { background: var(--danger-bg); }
 .link {
@@ -350,24 +350,25 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .field-row input { flex: 1; min-width: 0; }
 input[type="text"], select {
 	width: 100%;
-	border: 1px solid var(--border);
+	border: 1px solid var(--control-border);
 	border-radius: var(--radius);
 	background: var(--bg);
 	color: var(--text);
 	font: inherit;
 	padding: 10px 12px;
 }
-/* A list draws its own arrow, in the icons' stroke and the muted colour (a picture cannot read
-   --muted). The browser's own arrow is a stub against the edge that padding does not move. */
+/* A list draws its own arrow, in the icons' stroke and the muted colour, each theme with a
+   picture of its own (`--arrow`: a picture cannot read --muted). The browser's own arrow is a
+   stub against the edge that padding does not move. */
 select {
 	appearance: none;
 	padding-right: 38px;
-	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2399a2b3' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+	background-image: var(--arrow);
 	background-repeat: no-repeat;
 	background-position: right 12px center;
 	background-size: 16px;
 }
-input::placeholder { color: #5f6878; }
+input::placeholder { color: var(--muted); }
 input[type="text"]:focus, select:focus {
 	outline: none;
 	border-color: var(--accent);
@@ -380,21 +381,21 @@ input[type="text"]:focus, select:focus {
 .notice {
 	margin-bottom: 18px;
 	padding: 10px 12px;
-	border: 1px solid #5c4a1d;
+	border: 1px solid var(--note-border);
 	border-radius: var(--radius);
-	background: #2a2210;
-	color: #ffd88a;
+	background: var(--note-bg);
+	color: var(--note-text);
 	font-size: 14px;
 }
 /* A notice the person can act on (the lobby's help for the stronger codecs): its words, a
    smaller line on how, then a button and a way to put it away. */
 .notice p + p { margin-top: 8px; }
-.notice .notice-fine { color: #d9bd83; font-size: 13px; }
-.notice code { color: #ffe9bd; overflow-wrap: anywhere; }
+.notice .notice-fine { color: var(--note-text); font-size: 13px; }
+.notice code { color: var(--note-text); overflow-wrap: anywhere; }
 .notice .link { color: inherit; }
 .notice .notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
-.notice .button { padding: 7px 12px; border-color: #7a6226; background: #3b3015; color: #ffe9bd; font-size: 14px; text-decoration: none; }
-.notice .button:hover { background: #4a3d1c; }
+.notice .button { padding: 7px 12px; border-color: var(--note-border); background: var(--note-btn); color: var(--note-text); font-size: 14px; text-decoration: none; }
+.notice .button:hover { background: var(--note-btn-hover); }
 .notice .notice-hide { font-size: 13px; }
 
 /* Lobby */
@@ -408,7 +409,7 @@ input[type="text"]:focus, select:focus {
 	gap: 18px;
 	padding: 24px;
 	overflow: auto;
-	background: radial-gradient(900px 500px at 50% -10%, #23201a 0%, transparent 70%), var(--bg);
+	background: radial-gradient(900px 500px at 50% -10%, var(--glow) 0%, transparent 70%), var(--bg);
 }
 .card {
 	width: min(440px, 100%);
@@ -450,7 +451,7 @@ input[type="text"]:focus, select:focus {
 .actions { display: grid; gap: 10px; margin-top: 4px; }
 .actions .button { padding: 12px 14px; }
 .or { color: var(--muted); font-size: 13px; text-align: center; }
-.fine { color: #6c7586; font-size: 13px; text-align: center; max-width: 440px; }
+.fine { color: var(--muted); font-size: 13px; text-align: center; max-width: 440px; }
 
 /* Room */
 
@@ -499,12 +500,12 @@ input[type="text"]:focus, select:focus {
 	font-weight: 600;
 	white-space: nowrap;
 }
-.pill.warn { background: #3a2e10; color: #ffd88a; }
+.pill.warn { background: var(--note-bg); color: var(--note-text); }
 
 .body { display: flex; min-height: 0; }
 .top { min-width: 0; }
 /* The topic line (ui/topic-bar.js): all of it shows, wrapping where it must. */
-.topic { padding: 8px 14px; border-bottom: 1px solid var(--accent); background: #2a2210; }
+.topic { padding: 8px 14px; border-bottom: 1px solid var(--accent); background: var(--note-bg); }
 .topic-view, .topic-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .topic-label { color: var(--accent); font-size: 14px; }
 .topic-text { flex: 1 1 200px; min-width: 0; font-size: 16px; overflow-wrap: anywhere; }
@@ -680,9 +681,9 @@ input[type="text"]:focus, select:focus {
 	pointer-events: none;
 }
 .tip strong { display: block; margin-bottom: 4px; font-size: 14px; }
-.tip p { margin: 0 0 8px; color: #c9cedb; }
+.tip p { margin: 0 0 8px; color: var(--soft); }
 .tip .tip-lead { margin-bottom: 2px; color: var(--text); font-weight: 600; }
-.tip ul { margin: 0 0 8px; padding-left: 18px; color: #c9cedb; }
+.tip ul { margin: 0 0 8px; padding-left: 18px; color: var(--soft); }
 .tip li { margin: 2px 0; }
 /* People's names, set apart from the sentences around them (ui/plain-badge.js). */
 .tip .tip-names { margin: 10px 0 12px; padding-left: 22px; color: var(--text); font-weight: 600; }
@@ -702,7 +703,7 @@ input[type="text"]:focus, select:focus {
 	font-size: 13px;
 	white-space: normal;
 }
-.tip .tip-action:hover { background: #323846; }
+.tip .tip-action:hover { background: var(--tip-hover); }
 
 .icon-button {
 	display: inline-flex;
@@ -713,11 +714,11 @@ input[type="text"]:focus, select:focus {
 	flex: none;
 	border: 0;
 	border-radius: 8px;
-	background: rgba(255, 255, 255, .1);
+	background: var(--raised);
 	color: var(--text);
 	cursor: pointer;
 }
-.icon-button:hover { background: rgba(255, 255, 255, .2); }
+.icon-button:hover { background: var(--hover); }
 .icon-button.off { color: var(--danger); }
 .people .icon-button { background: transparent; color: var(--muted); }
 .people .icon-button:hover { background: var(--hover); color: var(--text); }
@@ -744,7 +745,7 @@ input[type="range"] {
 	appearance: none;
 	height: 4px;
 	border-radius: 2px;
-	background: #3a4150;
+	background: var(--control-border);
 	accent-color: var(--accent);
 	cursor: pointer;
 }
@@ -784,7 +785,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	padding: 6px 12px;
 	border-radius: 999px;
 	font-size: 13px;
-	background: rgba(22, 25, 32, .92);
+	background: var(--surface);
 }
 #stage-hidden { right: 16px; top: 16px; }
 #stage-sound { left: 50%; top: 16px; transform: translateX(-50%); }
@@ -898,7 +899,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	width: 1px;
 	height: 16px;
 	margin: 0 2px 0 4px;
-	background: #4a5263;
+	background: var(--control-border);
 }
 .person-warnings:has(+ .person-tags:empty)::after { display: none; }
 .person-tags:empty { display: none; }
@@ -978,7 +979,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
    long word or address wraps anywhere, so nothing ever scrolls sideways. */
 .chat-text {
 	margin-top: 1px;
-	color: #c9cedb;
+	color: var(--soft);
 	overflow-wrap: anywhere;
 	tab-size: 4;
 }
@@ -1059,7 +1060,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .chat-form { padding: 8px 16px 16px; }
 .chat-box {
 	position: relative;
-	border: 1px solid var(--border);
+	border: 1px solid var(--control-border);
 	border-radius: var(--radius);
 	background: var(--bg);
 }
@@ -1099,7 +1100,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	left: 13px;
 	font-size: 14px;
 	line-height: 20px;
-	color: #5f6878;
+	color: var(--muted);
 	pointer-events: none;
 }
 .chat-box:not(.blank) .chat-placeholder { display: none; }
@@ -1112,7 +1113,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	right: 3px;
 	width: 4px;
 	border-radius: 2px;
-	background: #3a4150;
+	background: var(--control-border);
 	cursor: default;
 	touch-action: none;
 	display: none;
@@ -1233,11 +1234,11 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tool.raised { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
 .tool.raised:hover { background: var(--accent-strong); }
 /* The raised hands counted on People: a yellow sign, so not on the unread count's yellow. */
-#room-hands { border: 1px solid var(--accent); background: #2a2210; color: var(--text); }
-.tool[aria-pressed="true"] { border-color: #2f6b48; background: #16301f; color: #a5f0c5; }
-.tool[aria-pressed="true"]:hover { background: #1b3b27; }
-.tool.sharing, .tool.muted { border-color: #5a2a30; background: var(--danger-bg); color: #ffb4b4; }
-.tool.sharing:hover, .tool.muted:hover { background: #4a2228; }
+#room-hands { border: 1px solid var(--accent); background: var(--note-bg); color: var(--text); white-space: pre; }
+.tool[aria-pressed="true"] { border-color: var(--on-border); background: var(--on-bg); color: var(--on-text); }
+.tool[aria-pressed="true"]:hover { background: var(--on-hover); }
+.tool.sharing, .tool.muted { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger-text); }
+.tool.sharing:hover, .tool.muted:hover { background: var(--danger-hover); }
 /* Quality: its name in the muted colour, the quality in use, a mark for what encodes it here
    (the GPU or the CPU), and an arrow for the menu it opens. */
 .tool.quality { gap: 6px; padding-right: 10px; }
@@ -1245,15 +1246,15 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .quality-arrow { width: 16px; height: 16px; color: var(--muted); }
 .place-icon { width: 17px; height: 17px; }
 /* The GPU's mark in the colour of things that are on, the CPU's in the accent's, as a caution. */
-.place-icon.gpu, .place-tag.gpu { color: #7fcfa0; }
+.place-icon.gpu, .place-tag.gpu { color: var(--green); }
 .place-icon.cpu, .place-tag.cpu { color: var(--accent); }
-.divider { width: 1px; height: 32px; background: #4a5263; margin: 0 4px; }
+.divider { width: 1px; height: 32px; background: var(--control-border); margin: 0 4px; }
 /* A second, smaller line under a button's name (which level noise cancelling is on at). The
    button keeps the height of the others: two tighter lines in less padding. */
 .tool-lines { display: flex; flex-direction: column; align-items: flex-start; }
 .tool.two-lines { padding-top: 5px; padding-bottom: 5px; }
 .tool.two-lines .tool-lines { line-height: 1.18; }
-.tool-sub { color: #7fcfa0; font-size: 12px; font-weight: 500; }
+.tool-sub { color: var(--green); font-size: 12px; font-weight: 500; }
 
 /* The menu a toolbar button opens (ui/menu.js): above the button, inside the toolbar, so in
    full screen it floats with it. */
@@ -1292,7 +1293,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .menu-item-name { font-weight: 600; }
 .menu-item-note { color: var(--muted); font-size: 13px; line-height: 1.4; text-wrap: pretty; }
 /* A smaller, dimmer line under the note, set a little apart (Advanced's first download). */
-.menu-item-sub { margin-top: 2px; color: #7b8394; font-size: 12px; line-height: 1.35; }
+.menu-item-sub { margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.35; }
 /* The quality menu: a check by the quality in use, its name, and its GPU or CPU mark, then
    a few lines on what the marks mean. */
 .quality-items { display: flex; flex-direction: column; gap: 2px; }
@@ -1332,7 +1333,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .quality-legend b { color: var(--text); font-weight: 600; }
 .legend-line { display: flex; align-items: center; gap: 6px; }
 .legend-line .icon { width: 14px; height: 14px; }
-.legend-codec { margin-top: 2px; color: #7b8394; white-space: normal; }
+.legend-codec { margin-top: 2px; color: var(--muted); white-space: normal; }
 
 /* A sharing control this browser cannot use: it looks switched off, but can still be pointed
    at and focused so its note (ui/tip.js) can say why. */
@@ -1383,8 +1384,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	position: absolute;
 	border: 1px solid var(--border);
 	border-radius: 16px;
-	background: rgba(22, 25, 32, .88);
-	backdrop-filter: blur(14px);
+	background: var(--surface);
 	box-shadow: 0 16px 48px rgba(0, 0, 0, .6);
 	opacity: 0;
 	pointer-events: none;
@@ -1455,7 +1455,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	font-size: 14px;
 	animation: toast-in .18s ease-out;
 }
-.toast.bad { border-color: #5a2a30; color: #ffb4b4; }
+.toast.bad { border-color: var(--danger-border); color: var(--danger-text); }
 .toast.leaving { opacity: 0; transition: opacity .3s; }
 @keyframes toast-in {
 	from { opacity: 0; transform: translateY(6px); }
@@ -1493,7 +1493,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	.tool .tool-sign { display: inline; }
 	/* The sign, a yellow one, is all the button shows here: a dark fill keeps it in sight. */
 	.tool.raised, .tool.raised:hover {
-		background: #2a2210;
+		background: var(--note-bg);
 		color: var(--text);
 		box-shadow: inset 0 0 0 2px var(--accent);
 	}
@@ -1531,13 +1531,13 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .settings-section { display: grid; gap: 12px; }
 .settings-title {
 	margin: 12px 0;
-	color: #7b8394;
+	color: var(--muted);
 	font-size: 12px;
 	font-weight: 700;
 	letter-spacing: .08em;
 	text-transform: uppercase;
 }
-.settings-note { color: #7b8394; font-size: 12px; line-height: 1.35; }
+.settings-note { color: var(--muted); font-size: 12px; line-height: 1.35; }
 .field-row select { flex: 1; min-width: 0; }
 
 /* A switch (`addSwitch`): the button, then its name and a dimmer line on what it does. */
@@ -1554,7 +1554,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	height: 24px;
 	margin-top: 1px;
 	padding: 0;
-	border: 1px solid var(--border);
+	border: 1px solid var(--control-border);
 	border-radius: 999px;
 	background: var(--bg);
 	cursor: pointer;
@@ -1585,5 +1585,5 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .switch-warning .icon { flex: none; width: 15px; height: 15px; margin-top: 1.5px; stroke-width: 2; }
 .switch:disabled { opacity: .45; cursor: default; }
 .switch:disabled + .switch-text .switch-label { cursor: default; }
-.switch[aria-checked="true"] { border-color: #2f6b48; background: #16301f; }
+.switch[aria-checked="true"] { border-color: var(--on); background: var(--on-bg); }
 .switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--on); }

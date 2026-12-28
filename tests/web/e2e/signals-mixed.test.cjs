@@ -4,7 +4,7 @@
 
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {sleep} = require('./helpers.cjs');
+const {rgb, sleep} = require('./helpers.cjs');
 const {queueIs, rooms, saveTopic, topicIs} = require('./signals-room.cjs');
 
 const {run, room} = rooms();
@@ -207,9 +207,11 @@ test('at 360 pixels wide nothing scrolls sideways, and the count and names stay'
 				style.boxShadow.includes(yellow)];
 		});
 	});
-	const dark = 'rgb(42, 34, 16)';
+	// Dark's note-bg.
+	const dark = [38, 36, 32];
 	// The button, which may show the sign alone, has a ring too: a border of 1 px says little.
-	assert.deepEqual(fills, [['tool-hand', dark, true, true], ['room-hands', dark, true, false]]);
+	assert.deepEqual(fills.map(([id, fill, ...rest]) => [id, rgb(fill), ...rest]),
+		[['tool-hand', dark, true, true], ['room-hands', dark, true, false]]);
 	await Ana.click('#topic-edit');
 	await fits('editing');
 	await Ana.click('#topic-cancel');
