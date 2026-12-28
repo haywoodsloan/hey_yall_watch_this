@@ -44,7 +44,7 @@ const turnServer = () => {
 // What the server refuses a page that went past a visitor's allowance (`limits.py`), as
 // `/healthz` counts it. No test here means to: a page refused a file or a room only looks broken.
 const REFUSED = ['requests', 'page_bytes', 'new_rooms', 'signaling', 'signal_sockets',
-	'media_sockets'];
+	'media_sockets', 'marks'];
 
 // Starts the server; resolves with {url, stop}. It is told it stands behind one proxy, as on the
 // virtual machine, so `person` can give each page an address of its own. `stop` throws if the

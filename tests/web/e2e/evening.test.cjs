@@ -197,6 +197,22 @@ const evening = async (number) => {
 		pop: (one) => [`${one.name} pops a screen out`,
 			() => press(one, '#grid .tile [aria-label^="Pop out"]')],
 		back: (one) => [`${one.name} brings a screen back`, () => press(one, '#stage-back .chip')],
+		point: (one) => [`${one.name} points at a screen`, () => byHand(one, async () => {
+			const picture = one.page.locator('#grid .tile-view').first();
+			if (await picture.count()) {
+				await picture.click({position: {x: 30, y: 60}, timeout: 2000}).catch(() => {});
+			}
+		})],
+		draw: (one) => [`${one.name} draws on a screen`, () => byHand(one, async () => {
+			// By the keys, which need no button to be showing.
+			const picture = one.page.locator('#grid .tile:not(.mine) .tile-view').first();
+			if (!await picture.count()) return;
+			for (const key of ['d', 'Space', 'ArrowRight', 'ArrowDown', 'Space']) {
+				await picture.press(key, {timeout: 2000}).catch(() => {});
+			}
+		})],
+		clear: (one) => [`${one.name} clears marks`,
+			() => press(one, '#grid .tile .tile-bar :is(.mark-clear-mine, .mark-clear-all)')],
 	};
 	const whole = async () => {
 		const wanted = everyone.map(({name, screen, mic}) => ({name, screen, mic}));
