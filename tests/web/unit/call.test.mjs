@@ -34,6 +34,8 @@ globalThis.AudioContext = class {
 
 	createDynamicsCompressor() { return node(this, 'limiter'); }
 
+	createWaveShaper() { return node(this, 'clamp'); }
+
 	createMediaStreamSource(stream) { return {...node(this, 'call source'), stream}; }
 
 	createMediaStreamDestination() {

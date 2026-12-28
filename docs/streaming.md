@@ -127,6 +127,32 @@ than is sent.
 `AudioContext`, and draws each picture on its tile's canvas when the sound clock says it's
 due.
 
+### The sound's path
+
+Everything the page plays goes through one limiter and the
+[loudness ceiling](features.md#loudness-ceiling) behind it (`audio.js`):
+
+```text
+screen:  decoder -> volume ---------------+
+voice:   gauge -> volume -----------------+-> limiter (a compressor)
+chimes, robot voice, test tones ----------+      |
+    [ceiling worklet] -> pre (1/c) -> clamp [-1, 1] -> post (c) -> speakers
+```
+
+`c` is the ceiling as an amplitude, 1 at **No limit**. The speakers are the clock's own
+output, or in Firefox a stream that an `<audio>` element plays on the chosen device.
+
+The compressor alone is no ceiling: it adds gain of its own and lets the first few
+milliseconds through. So two things follow it:
+
+| Part | Does |
+| --- | --- |
+| Clamp (`pre`, a `WaveShaper`, and `post`) | Cuts every sample at the ceiling. It loads nothing, so it holds from the first sample, and it's the last resort. |
+| Worklet (`ceiling.worklet.js`) | Below **No limit**, turns both ears down together, to 0.5 dB under the ceiling, before the clamp has to. It acts at once, releases over 150 ms, and adds no delay. At **No limit** it copies its input. |
+
+The worklet loads with the sound clock at every step, so choosing a step fetches nothing.
+Where it can't load, or its processor stops, the clamp holds alone.
+
 ### Playing in step
 
 Viewers of one screen play in step with each other (`sync.js`, `timing.js`). Each measures

@@ -4,7 +4,7 @@
 // How many samples a gauge listens over: 43 ms at 48 kHz, longer than a display frame lasts.
 const WINDOW = 2048;
 
-let context = null, limiter = null, heard = null;
+let context = null, heard = null;
 // The speakers the page's sound goes to, by device id ('' for the system default): set from
 // Settings (devices.js), and applied to the context when it is made and whenever it changes.
 let sink = '';
@@ -40,6 +40,9 @@ export const audioContext = () => {
 		}
 	}
 	if (context && sink) toSink(context, sink);
+	// The ceiling's limiter loads with the clock, whatever the step, so choosing one fetches
+	// nothing.
+	if (context) loadCeiling(context);
 	return context;
 };
 
@@ -103,13 +106,15 @@ const toSink = async (ctx, id) => {
 	}
 };
 
-// Where the limiter's sound goes: into the stream once its element plays, else to the
-// context's own output. `route` moves a limiter that is already made.
-const exit = (ctx) => (piped && piped.live ? piped.node : ctx.destination);
+// Where the ceiling stage's sound goes: into the stream once its element plays, else to the
+// context's own output. `route` moves a stage that is already made.
+const exit = (ctx) => (piped && piped.live && piped.node.context === ctx ? piped.node
+	: ctx.destination);
 const route = (ctx) => {
-	if (!limiter || limiter.context !== ctx) return;
-	limiter.disconnect();
-	limiter.connect(exit(ctx));
+	const stage = stages.get(ctx);
+	if (!stage) return;
+	stage.post.disconnect();
+	stage.post.connect(exit(ctx));
 };
 
 // Back to the context's own output, on the system default device.
@@ -221,19 +226,109 @@ export const resumeAudio = async () => {
 	return ctx.state === 'running';
 };
 
-// Where every stream's sound goes: a limiter ahead of the speakers, so a stream turned up to
-// 500% is loud rather than clipped.
-export const output = (ctx) => {
-	if (limiter && limiter.context === ctx) return limiter;
-	limiter = ctx.createDynamicsCompressor();
+// The loudness ceiling: nothing the page plays is louder than the step chosen (ceiling.js).
+// Every sound goes into `output`, `screens`, or a watch's `outlet` (watch.js), which all end at
+// the limiter, and from there through the ceiling stage, the last thing before the speakers:
+//
+//   limiter -> [hywt-ceiling worklet] -> pre (1/c) -> WaveShaper [-1, 1] -> post (c) -> exit
+//
+// The clamp (`pre`, the shaper, `post`) needs no loading, so it holds from the first sample. The
+// worklet, once it runs, turns both ears down together before the clamp has to.
+let ceiling = 1;
+const stages = new WeakMap();
+// Which contexts have the worklet loaded, and each one's load.
+const loaded = new WeakSet(), loads = new WeakMap();
+
+const stageOf = (ctx) => {
+	let stage = stages.get(ctx);
+	if (stage) return stage;
+	const limiter = ctx.createDynamicsCompressor();
 	limiter.threshold.value = -3;
 	limiter.knee.value = 0;
 	limiter.ratio.value = 20;
 	limiter.attack.value = 0.003;
 	limiter.release.value = 0.15;
-	limiter.connect(exit(ctx));
-	return limiter;
+	const pre = ctx.createGain(), shaper = ctx.createWaveShaper(), post = ctx.createGain();
+	// Two points are an exact clamp: everything past them is held at them.
+	shaper.curve = new Float32Array([-1, 1]);
+	pre.gain.value = 1 / ceiling;
+	post.gain.value = ceiling;
+	limiter.connect(pre);
+	pre.connect(shaper);
+	shaper.connect(post);
+	post.connect(exit(ctx));
+	stage = {limiter, pre, post, node: null, failed: false};
+	stages.set(ctx, stage);
+	splice(ctx);
+	return stage;
 };
+
+// Puts the worklet in front of the clamp, once both the stage is made and the module loaded,
+// in whichever order they came.
+const splice = (ctx) => {
+	const stage = stages.get(ctx);
+	if (!stage || stage.node || stage.failed || !loaded.has(ctx)) return;
+	// Made, at the present step, before the limiter's edge to the clamp is cut: where it cannot
+	// be made the clamp stays as it was.
+	let node;
+	try {
+		node = new AudioWorkletNode(ctx, 'hywt-ceiling', {numberOfInputs: 1, numberOfOutputs: 1,
+			outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit',
+			channelInterpretation: 'speakers', parameterData: {ceiling}});
+		node.connect(stage.pre);
+	} catch (e) {
+		stage.failed = true;
+		return;
+	}
+	// A processor that stops leaves the clamp holding alone.
+	node.onprocessorerror = () => {
+		if (stage.node !== node) return;
+		stage.node = null;
+		stage.failed = true;
+		stage.limiter.disconnect(node);
+		node.disconnect();
+		stage.limiter.connect(stage.pre);
+	};
+	stage.limiter.disconnect(stage.pre);
+	stage.limiter.connect(node);
+	stage.node = node;
+};
+
+// Loads the ceiling's worklet on `ctx`, once. Resolves false where it cannot be loaded, and the
+// clamp alone then holds.
+export const loadCeiling = (ctx) => {
+	let load = loads.get(ctx);
+	if (!load) {
+		load = ctx.audioWorklet
+			? ctx.audioWorklet.addModule(new URL('./ceiling.worklet.js', import.meta.url)).then(() => {
+				loaded.add(ctx);
+				splice(ctx);
+				return true;
+			}).catch(() => false)
+			: Promise.resolve(false);
+		loads.set(ctx, load);
+	}
+	return load;
+};
+
+// The step, as an amplitude (1 is No limit), from now on: on the page's stage if it is made,
+// else when it is.
+export const setCeiling = (amplitude) => {
+	ceiling = amplitude;
+	const stage = context && stages.get(context);
+	if (!stage) return;
+	const at = context.currentTime;
+	stage.pre.gain.setValueAtTime(1 / ceiling, at);
+	stage.post.gain.setValueAtTime(ceiling, at);
+	if (stage.node) stage.node.parameters.get('ceiling').setValueAtTime(ceiling, at);
+};
+
+// Where every stream's sound goes: a limiter ahead of the speakers, so a stream turned up to
+// 500% is loud rather than clipped, with the ceiling behind it.
+export const output = (ctx) => stageOf(ctx).limiter;
+
+// The last node before the speakers, for measuring what leaves the page.
+export const stageEnd = (ctx) => stageOf(ctx).post;
 
 // A node that measures the sound flowing through it, for `loudness`, and passes it on
 // unchanged. It measures with nothing connected after it too.

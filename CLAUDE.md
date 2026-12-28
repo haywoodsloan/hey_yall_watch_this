@@ -221,6 +221,10 @@ marks a decision that isn't yours to change.
     that draws 30 a second at a 60 rung uses half its rate.
   - Play a change through `boost.test.mjs`, `boost.test.cjs`, and a narrow upload in the
     router kit (`quality-dec27/` in the project's files).
+- **Loudness ceiling.** Every sound the page plays enters at `output(ctx)`, `screens(ctx)`,
+  or a watch's `outlet`, so it goes through the ceiling (`audio.js`). Nothing else may reach
+  a clock's `destination` or play in an element (`sound-paths.test.mjs` lists the ones
+  allowed).
 - **Sound clock.** A stream is stamped and played on the page's `AudioContext`, and
   Chromium runs a context that has been silent for 30 seconds from a timer, which on
   Windows can be a third slow. While any share or watch exists the page keeps an analyser

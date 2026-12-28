@@ -2,6 +2,8 @@
 // room is lost. Settings opens over either.
 
 import {awakeTick, stayAwake} from './awake.js';
+// For its side effect: the loudness ceiling chosen before holds from the first sound.
+import './ceiling.js';
 import {chime} from './chimes.js';
 import {resumeAudio} from './engine/audio.js';
 import {KICKED} from './net/protocol.js';
