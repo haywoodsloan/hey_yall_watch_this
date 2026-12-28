@@ -21,6 +21,7 @@ import {noSignals} from '../pad.js';
 import {settings, strongOn} from '../settings.js';
 import {$, el, icon} from './dom.js';
 import {SYSTEM_VOICE, Speaker, canSpeak, canUseSystem, voiceChoices} from './speech.js';
+import {themePicker} from './theme-picker.js';
 import {toast} from './toast.js';
 
 const SYSTEM_DEFAULT = 'System default';
@@ -130,6 +131,7 @@ export class SettingsDialog {
 		this.pressedOutside = false;
 		// Whether Done or the close button is being pressed (see `bind`).
 		this.finishing = false;
+		themePicker($('settings-section-appearance'));
 		addSwitch($('settings-section-you'), {
 			id: 'settings-ask-name',
 			label: 'Always ask for my name before joining',

@@ -336,6 +336,38 @@
 			</div>
 		</section>
 
+		<!-- The color theme (js/theme.js applies it; ui/theme-picker.js checks and chooses). Each
+		     choice is drawn in its own theme's colors. -->
+		<section id="settings-section-appearance" class="settings-section theme-picker" aria-labelledby="settings-appearance">
+			<h3 id="settings-appearance" class="settings-title">Appearance</h3>
+			<fieldset>
+				<legend>Calm</legend>
+				<div class="theme-choices">
+					<label class="theme-choice" data-theme="dark"><input class="visually-hidden" type="radio" name="theme" value="dark"><span class="theme-dot" aria-hidden="true"></span><span>Dark</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></label>
+					<label class="theme-choice" data-theme="soft-dark"><input class="visually-hidden" type="radio" name="theme" value="soft-dark"><span class="theme-dot" aria-hidden="true"></span><span>Soft dark</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></label>
+				</div>
+			</fieldset>
+			<fieldset>
+				<legend>Editor</legend>
+				<div class="theme-choices">
+					<label class="theme-choice" data-theme="monokai"><input class="visually-hidden" type="radio" name="theme" value="monokai"><span class="theme-dot" aria-hidden="true"></span><span>Monokai</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></label>
+					<label class="theme-choice" data-theme="dracula"><input class="visually-hidden" type="radio" name="theme" value="dracula"><span class="theme-dot" aria-hidden="true"></span><span>Dracula</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></label>
+					<label class="theme-choice" data-theme="one-dark"><input class="visually-hidden" type="radio" name="theme" value="one-dark"><span class="theme-dot" aria-hidden="true"></span><span>One Dark</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></label>
+					<label class="theme-choice" data-theme="solarized-dark"><input class="visually-hidden" type="radio" name="theme" value="solarized-dark"><span class="theme-dot" aria-hidden="true"></span><span>Solarized Dark</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></label>
+					<label class="theme-choice" data-theme="solarized-light"><input class="visually-hidden" type="radio" name="theme" value="solarized-light"><span class="theme-dot" aria-hidden="true"></span><span>Solarized Light</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></label>
+				</div>
+			</fieldset>
+			<fieldset>
+				<legend>Colorful</legend>
+				<div class="theme-choices">
+					<label class="theme-choice" data-theme="synthwave"><input class="visually-hidden" type="radio" name="theme" value="synthwave"><span class="theme-dot" aria-hidden="true"></span><span>Synthwave</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></label>
+					<label class="theme-choice" data-theme="forest"><input class="visually-hidden" type="radio" name="theme" value="forest"><span class="theme-dot" aria-hidden="true"></span><span>Forest</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></label>
+					<label class="theme-choice" data-theme="ocean"><input class="visually-hidden" type="radio" name="theme" value="ocean"><span class="theme-dot" aria-hidden="true"></span><span>Ocean</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></label>
+					<label class="theme-choice" data-theme="sunset"><input class="visually-hidden" type="radio" name="theme" value="sunset"><span class="theme-dot" aria-hidden="true"></span><span>Sunset</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></label>
+				</div>
+			</fieldset>
+		</section>
+
 		<section id="settings-section-sound" class="settings-section" aria-labelledby="settings-sound">
 			<h3 id="settings-sound" class="settings-title">Sound</h3>
 			<p id="settings-devices-note" class="settings-note" hidden>Devices are listed by name once the browser is allowed to use the microphone. <button type="button" id="settings-devices-allow" class="link">Allow</button></p>
