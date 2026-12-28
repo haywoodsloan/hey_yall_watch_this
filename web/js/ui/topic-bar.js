@@ -10,6 +10,10 @@ import {MAX_TOPIC_LENGTH, cleanTopic} from '../topic.js';
 import {$, set} from './dom.js';
 
 const points = (text) => [...text].length;
+// A held key acts once: the focus moves between the box and the buttons that open it.
+const once = (event) => {
+	if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+};
 
 export class TopicBar {
 	constructor() {
@@ -29,6 +33,8 @@ export class TopicBar {
 		// The mark of the topic the editor opened on, and of the last one said aloud.
 		this.from = '';
 		this.announced = '';
+		// Whether a topic with text was said here, so that its removal is worth saying.
+		this.saidText = false;
 		this.bind();
 	}
 
@@ -36,6 +42,7 @@ export class TopicBar {
 		this.room = room;
 		this.editing = false;
 		this.announced = '';
+		this.saidText = false;
 		this.said.textContent = '';
 		this.render();
 	}
@@ -49,6 +56,8 @@ export class TopicBar {
 	bind() {
 		this.add.addEventListener('click', () => this.startEditing());
 		this.edit.addEventListener('click', () => this.startEditing());
+		this.add.addEventListener('keydown', once);
+		this.edit.addEventListener('keydown', once);
 		$('topic-cancel').addEventListener('click', () => this.stopEditing());
 		this.form.addEventListener('submit', (event) => {
 			event.preventDefault();
@@ -59,7 +68,7 @@ export class TopicBar {
 			if (event.isComposing || event.keyCode === 229) return;
 			if (event.key === 'Enter') {
 				event.preventDefault();
-				this.save();
+				if (!event.repeat) this.save();
 			} else if (event.key === 'Escape') {
 				event.preventDefault();
 				// Not also the way out of a full window (immersive.js).
@@ -142,12 +151,17 @@ export class TopicBar {
 		const off = noSignals();
 		const topic = off ? null : room.topic;
 		const text = topic ? topic.text : '';
+		// Read before anything is hidden, which drops the focus.
+		const focus = document.activeElement;
 		set(this.add, 'hidden', off || this.editing || !!text);
 		set(this.bar, 'hidden', !this.editing && !text);
 		set(this.view, 'hidden', this.editing);
 		set(this.form, 'hidden', !this.editing);
 		set(this.text, 'textContent', text);
 		set(this.by, 'textContent', text ? `written by ${this.writer(topic)}` : '');
+		// Someone else added or removed the topic under the focus: it moves to the other button.
+		if (!this.editing && focus === this.add && text) this.edit.focus();
+		else if (!this.editing && focus === this.edit && !text && !off) this.add.focus();
 		const mark = topic ? `${topic.rev}:${topic.by}` : '';
 		const changed = this.editing && mark !== this.from && topic.by !== room.me;
 		set(this.conflict, 'hidden', !changed);
@@ -155,8 +169,9 @@ export class TopicBar {
 			? `${topic.name} changed the topic: ${text}` : `${topic.name} removed the topic.`);
 		if (mark !== this.announced) {
 			this.announced = mark;
-			this.said.textContent = text ? `Topic: ${text}, written by ${this.writer(topic)}`
-				: 'The topic was removed.';
+			if (text) this.said.textContent = `Topic: ${text}, written by ${this.writer(topic)}`;
+			else if (this.saidText) this.said.textContent = 'The topic was removed.';
+			this.saidText = !!text;
 		}
 	}
 }

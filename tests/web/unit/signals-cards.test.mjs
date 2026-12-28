@@ -243,6 +243,29 @@ test('a new key starts the asking of the stale afresh', async () => {
 	assert.equal(boxes(room, 1, 2).length, spent + 2, 'and again, as that brought nothing');
 });
 
+test('a topic saved while reconnecting, with another saved meanwhile, ends the same everywhere', async () => {
+	for (const noticed of [true, false]) {
+		for (const [offline, online] of [[3, 2], [2, 3]]) {
+			const room = hub();
+			for (const id of [1, 2, 3]) await room.join(id);
+			room.pages.get(1).cards.saveTopic('base', 'Ana');
+			await room.settle();
+			await room.tick(ASK_MS);
+			if (noticed) await room.away(offline);
+			else room.pages.get(offline).away = true;
+			room.pages.get(offline).cards.saveTopic('while away', 'Offline');
+			room.pages.get(online).cards.saveTopic('meanwhile', 'Online');
+			await room.settle();
+			await room.back(offline, {noticed});
+			for (let i = 0; i < 4; i++) await room.tick(ASK_MS);
+			// Both are the same `rev`, so the higher writer's wins.
+			const wins = offline > online ? 'while away' : 'meanwhile';
+			assert.deepEqual(room.present().map((page) => page.cards.topic.text), [wins, wins, wins],
+				`noticed ${noticed}, ${offline} away`);
+		}
+	}
+});
+
 test('a hand is kept in place by its number, ages on the viewer\'s clock, and goes without it', async () => {
 	const room = hub();
 	const ana = await room.join(1), ben = await room.join(2, {offset: 3600000});

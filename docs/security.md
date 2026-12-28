@@ -47,7 +47,13 @@ the room and the sender's member id, so a message replayed under another member'
 doesn't open. It travels over the signaling socket.
 
 A card, which says [who someone is across rooms](#identity-across-rooms), is sealed for
-one member at a time. It also carries that member's [status](features.md#status).
+one member at a time. It also carries that member's [status](features.md#status), their
+[raised hand](features.md#raised-hand), and which [topic](features.md#topic) they hold. The
+topic itself goes in a box of the same kind, with its writer's name, so unlike chat both
+reach people who join later. A status's chat note is a chat message, so it leaves a timed
+record in each member's browser, which a status sign doesn't.
+[Padding](protocol.md#padding-and-pacing) keeps a preset status, a hand, and a preset note
+from showing in a box's length.
 
 Text is cleaned on the page on the way out and on the way in (`cleanChat`), because the
 server can't see it to check it.
@@ -61,10 +67,14 @@ server can't see it to check it.
   everything. For rooms where that matters, set a password and share it some other way.
 - **The server always knows** who is in a room, their names, who shares and when, and how
   much data flows through the relay. From the sizes and times of boxes it can also tell that
-  something changed, and about how long a status of your own or a topic is. An owner's
-  Lower makes a card of another length.
+  something changed, and about how long a status of your own or a topic is. A topic box is
+  unlike a card, so it can tell that a topic was set or passed on, and by whom. An owner's
+  Lower makes a card of another length, so it can tell that the owner lowered a hand, and
+  whose.
 - **Another member can set things wrongly.** Anyone in the room can write any topic and
-  name anyone as its writer, or claim their hand has been up longer.
+  name anyone as its writer, or claim their hand has been up longer. A changed page can
+  also give its topic the highest revision there is, which stops others' edits for as long
+  as someone holds it.
 - **Members are trusted.** Anyone in the room holds its keys and can record what they see.
   The protection is against outsiders, not against the people you invited.
 

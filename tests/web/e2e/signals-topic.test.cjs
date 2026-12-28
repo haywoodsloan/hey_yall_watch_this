@@ -63,9 +63,41 @@ test('a topic is added, edited, and removed by anyone, and a newcomer sees it', 
 	await Ben.press('#topic-input', 'Enter');
 	assert.equal(await focused(Ben), 'room-topic-add');
 	for (const page of [Ben, Cy, Dee]) await topicIs(page, '');
+	assert.equal(await Cy.textContent('#topic-said'), 'The topic was removed.');
 	const Eve = await join(code, 'Eve');
 	await sleep(2500);
 	await topicIs(Eve, '');
+	assert.ok(await Eve.evaluate(() => window.__hywtTest.room().topic), 'it holds the removal');
+	assert.equal(await Eve.textContent('#topic-said'), '', 'and never saw a topic to lose');
+}));
+
+test('a held Enter acts once on the topic box, Edit, and Add a topic', run(async () => {
+	const {Ana} = await room(['Ana']);
+	const held = async () => {
+		await Ana.keyboard.down('Enter');
+		await Ana.keyboard.down('Enter');
+		await Ana.keyboard.up('Enter');
+	};
+	await Ana.focus('#room-topic-add');
+	await held();
+	assert.equal(await Ana.isVisible('#topic-input'), true, 'Add a topic, held, leaves it open');
+	await Ana.keyboard.type('held');
+	await held();
+	assert.equal(await Ana.isVisible('#topic-input'), false, 'the box, held, saves and stays shut');
+	assert.equal(await focused(Ana), 'topic-edit');
+	await held();
+	assert.equal(await Ana.isVisible('#topic-input'), true, 'Edit, held, leaves it open');
+}));
+
+test('focus on Add a topic or Edit moves to the other when someone else changes the topic', run(async () => {
+	const {Ana, Ben} = await room(['Ana', 'Ben']);
+	await Ben.focus('#room-topic-add');
+	await saveTopic(Ana, 'Arrived');
+	await topicIs(Ben, 'Arrived');
+	assert.equal(await focused(Ben), 'topic-edit');
+	await saveTopic(Ana, '');
+	await topicIs(Ben, '');
+	assert.equal(await focused(Ben), 'room-topic-add');
 }));
 
 test('a draft stays through someone else\'s save, and Cancel shows theirs', run(async () => {

@@ -191,6 +191,22 @@ test('at 360 pixels wide nothing scrolls sideways, and the count and names stay'
 	}
 	await Ana.click('#tool-hand');
 	await fits('hand up');
+	// The sign is a yellow one, so it stands on a dark fill, on the button and in the count.
+	await Ana.mouse.move(0, 0);
+	// The button's colors ease in.
+	await sleep(400);
+	const fills = await Ana.evaluate(() => {
+		const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent');
+		const probe = document.body.appendChild(document.createElement('i'));
+		probe.style.color = accent;
+		const yellow = getComputedStyle(probe).color;
+		probe.remove();
+		return ['tool-hand', 'room-hands'].map((id) => {
+			const style = getComputedStyle(document.getElementById(id));
+			return [id, style.backgroundColor === yellow, style.borderTopColor === yellow];
+		});
+	});
+	assert.deepEqual(fills, [['tool-hand', false, true], ['room-hands', false, true]]);
 	await Ana.click('#topic-edit');
 	await fits('editing');
 	await Ana.click('#topic-cancel');

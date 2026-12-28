@@ -991,6 +991,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 /* A raised hand: the button that lowers it stands out. */
 .tool.raised { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
 .tool.raised:hover { background: var(--accent-strong); }
+/* The raised hands counted on People: a yellow sign, so not on the unread count's yellow. */
+#room-hands { border: 1px solid var(--accent); background: #2a2210; color: var(--text); }
 .tool[aria-pressed="true"] { border-color: #2f6b48; background: #16301f; color: #a5f0c5; }
 .tool[aria-pressed="true"]:hover { background: #1b3b27; }
 .tool.sharing, .tool.muted { border-color: #5a2a30; background: var(--danger-bg); color: #ffb4b4; }
@@ -1248,6 +1250,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	.tool span { display: none; }
 	.tool .quality-level { display: inline; }
 	.tool .tool-sign { display: inline; }
+	/* The sign, a yellow one, is all the button shows here: a dark fill keeps it in sight. */
+	.tool.raised, .tool.raised:hover { background: #2a2210; color: var(--text); }
 	.topbar { flex-wrap: wrap; gap: 4px; padding: 6px 8px; }
 	.topbar .button { padding: 6px 7px; }
 	.room-id { margin-left: 0; }
