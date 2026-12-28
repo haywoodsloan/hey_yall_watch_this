@@ -1,6 +1,8 @@
 // The page's one sound clock. Every stream plays through it and every share is stamped on it,
 // so a picture and its sound stay together. A browser starts it only after a click or a key.
 
+import {addModule} from './worklet.js';
+
 // How many samples a gauge listens over: 43 ms at 48 kHz, longer than a display frame lasts.
 const WINDOW = 2048;
 
@@ -302,7 +304,7 @@ export const loadCeiling = (ctx) => {
 	let load = loads.get(ctx);
 	if (!load) {
 		load = ctx.audioWorklet
-			? ctx.audioWorklet.addModule(new URL('./ceiling.worklet.js', import.meta.url)).then(() => {
+			? addModule(ctx, new URL('./ceiling.worklet.js', import.meta.url)).then(() => {
 				loaded.add(ctx);
 				splice(ctx);
 				return true;

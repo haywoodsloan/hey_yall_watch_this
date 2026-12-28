@@ -144,6 +144,7 @@ style, which is why it, workers, and audio worklets are separate files.
 | The viewer tree | `direct.js`, `joins.js`, `capacity.js`, `seats.js`, `rescue.js`, `screens.js` |
 | Converting | `convert.js`, `cover.js`, `codecs.js`, `gpu.js` |
 | Encryption | `seal.js` |
+| Loading worklets | `worklet.js` |
 | Noise cancelling | `denoise.js`, `denoise.worklet.js`, `deepfilter.js`, `deepfilter.worker.js`, `deepfilter.worklet.js` |
 
 Three files are large and central: `direct.js` (direct links, reports, and the planner's

@@ -308,12 +308,10 @@ class Mic {
 
 	// Resolves once noise cancelling is `on` at `level`, or as near as this page gets, or the
 	// microphone has ended. Switching again while it switches just changes where it ends up.
-	// `chosen` is the person choosing it: Advanced, given up on earlier, is tried again.
+	// `chosen` is the person choosing it: a level given up on earlier is tried again.
 	denoise(on, level = this.wanted.level, chosen = false) {
 		this.wanted = {on: !!on, level: level === 'advanced' ? 'advanced' : 'standard'};
-		if (chosen && this.wanted.on && this.wanted.level === 'advanced') {
-			this.can.advanced = this.canRun;
-		}
+		if (chosen && this.wanted.on) this.can[this.wanted.level] = this.canRun;
 		if (!this.switching) this.queue(Promise.resolve());
 		return this.switching;
 	}

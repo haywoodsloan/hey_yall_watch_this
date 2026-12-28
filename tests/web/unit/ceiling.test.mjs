@@ -161,8 +161,8 @@ test('an input with no channels writes nothing', () => {
 });
 
 // The page's stage (engine/audio.js) on a stand-in clock that notes when each gain is set and
-// whether the worklet was asked for.
-const gains = [], loads = [];
+// whether the worklet was asked for. As in Chromium, a module URL that failed once never loads.
+const gains = [], loads = [], broken = new Set();
 let failLoad = true;
 const param = () => ({value: 0, sets: [], setValueAtTime(value, at) { this.sets.push([value, at]); }});
 const node = () => ({connect() {}, disconnect() {}, start() {}, threshold: param(), knee: param(),
@@ -172,9 +172,10 @@ globalThis.AudioContext = class {
 		this.currentTime = 3;
 		this.state = 'running';
 		this.destination = node();
-		this.audioWorklet = {addModule: async () => {
+		this.audioWorklet = {addModule: async (url) => {
 			loads.push(failLoad);
-			if (failLoad) throw new Error('no network');
+			if (failLoad) broken.add(url.href);
+			if (broken.has(url.href)) throw new Error('no network');
 		}};
 	}
 	createGain() {

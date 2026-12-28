@@ -5,6 +5,7 @@ const browser = Object.fromEntries([
 	'crypto', 'console', 'fetch', 'URL', 'URLSearchParams', 'Blob', 'TextEncoder', 'TextDecoder',
 	'WebSocket', 'Worker', 'MessageChannel', 'RTCPeerConnection', 'AudioContext',
 	'OfflineAudioContext',
+	'AudioWorklet', 'DOMException',
 	'AudioWorkletNode', 'HTMLMediaElement', 'MediaStream', 'MediaStreamTrackProcessor', 'VideoEncoder',
 	'VideoDecoder', 'AudioEncoder', 'AudioDecoder', 'EncodedVideoChunk', 'EncodedAudioChunk',
 	'VideoFrame', 'AudioData', 'createImageBitmap', 'requestAnimationFrame',

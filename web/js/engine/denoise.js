@@ -4,6 +4,7 @@
 // browser then keeps. Advanced is DeepFilterNet 3 (deepfilter.js), for loud places.
 
 import {deepFilter} from './deepfilter.js';
+import {addModule} from './worklet.js';
 
 export const LEVELS = ['standard', 'advanced'];
 
@@ -14,27 +15,41 @@ const RATE = 48000;
 // How long a suppressor has to start.
 const START_MS = 5000;
 
-const loading = new WeakMap();
+// The compiled module, for every context, and each context's worklet: a failed one of the two is
+// the only one asked for again.
+let code = null;
+const worklets = new WeakMap();
 
 // Whether this page could run either: a worklet, WebAssembly and a 48 kHz clock.
 export const canDenoise = (ctx) => !!ctx && !!ctx.audioWorklet
 	&& typeof WebAssembly === 'object' && typeof AudioWorkletNode === 'function'
 	&& ctx.sampleRate === RATE;
 
-// The worklet and the compiled module, once per audio context; a failure is tried again on
-// the next call.
-const load = (ctx) => {
-	let ready = loading.get(ctx);
-	if (!ready) {
-		const code = fetch(WASM).then((answer) => {
+const compiled = () => {
+	if (!code) {
+		code = fetch(WASM).then((answer) => {
 			if (!answer.ok) throw new Error('no suppressor');
 			return answer.arrayBuffer();
 		}).then((bytes) => WebAssembly.compile(bytes));
-		ready = Promise.all([ctx.audioWorklet.addModule(WORKLET), code]).then(([, module]) => module);
-		ready.catch(() => loading.delete(ctx));
-		loading.set(ctx, ready);
+		code.catch(() => { code = null; });
+	}
+	return code;
+};
+
+const worklet = (ctx) => {
+	let ready = worklets.get(ctx);
+	if (!ready) {
+		ready = addModule(ctx, WORKLET);
+		ready.catch(() => worklets.delete(ctx));
+		worklets.set(ctx, ready);
 	}
 	return ready;
+};
+
+// The worklet on `ctx` and the compiled module; a failure is tried again on the next call.
+const load = async (ctx) => {
+	const [, module] = await Promise.all([worklet(ctx), compiled()]);
+	return module;
 };
 
 // RNNoise: a node that suppresses the noise in what goes through it, while `on`; otherwise it
@@ -46,19 +61,29 @@ const rnnoise = async (ctx, on) => {
 		channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers',
 		processorOptions: {module, on},
 	});
+	// Ends the processor, which otherwise runs for good, and takes the node out.
+	const stop = () => {
+		node.port.postMessage({type: 'stop'});
+		try { node.disconnect(); } catch (e) { /* already gone */ }
+	};
 	// The processor says when it runs, or fails where its module cannot start.
-	await new Promise((resolve, reject) => {
-		const timer = setTimeout(() => reject(new Error('no suppressor')), START_MS);
-		node.port.onmessage = ({data}) => {
-			if (!data || data.type !== 'ready') return;
-			clearTimeout(timer);
-			resolve();
-		};
-		node.onprocessorerror = () => {
-			clearTimeout(timer);
-			reject(new Error('no suppressor'));
-		};
-	});
+	try {
+		await new Promise((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error('no suppressor')), START_MS);
+			node.port.onmessage = ({data}) => {
+				if (!data || data.type !== 'ready') return;
+				clearTimeout(timer);
+				resolve();
+			};
+			node.onprocessorerror = () => {
+				clearTimeout(timer);
+				reject(new Error('no suppressor'));
+			};
+		});
+	} catch (e) {
+		stop();
+		throw e;
+	}
 	const made = {
 		node,
 		level: 'standard',
@@ -66,10 +91,7 @@ const rnnoise = async (ctx, on) => {
 		onfail: () => {},
 		onslow: () => {},
 		on(value) { node.port.postMessage({type: 'on', on: !!value}); },
-		stop() {
-			node.port.postMessage({type: 'stop'});
-			try { node.disconnect(); } catch (e) { /* already gone */ }
-		},
+		stop,
 	};
 	node.onprocessorerror = () => made.onfail();
 	return made;

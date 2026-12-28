@@ -9,6 +9,8 @@
 // The network runs in a worker (deepfilter.worker.js), and the audio thread only carries the
 // sound to it and back (deepfilter.worklet.js).
 
+import {addModule} from './worklet.js';
+
 const WORKLET = new URL('./deepfilter.worklet.js', import.meta.url);
 const WORKER = new URL('./deepfilter.worker.js', import.meta.url);
 // The files, their sizes and their SHA-256 (web/vendor/deepfilternet/README.md;
@@ -195,7 +197,7 @@ export const loadAdvanced = () => {
 const addWorklet = (ctx) => {
 	let ready = worklets.get(ctx);
 	if (!ready) {
-		ready = ctx.audioWorklet.addModule(WORKLET);
+		ready = addModule(ctx, WORKLET);
 		ready.catch(() => worklets.delete(ctx));
 		worklets.set(ctx, ready);
 	}
