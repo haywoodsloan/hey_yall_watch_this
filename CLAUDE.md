@@ -68,6 +68,14 @@ marks a decision that isn't yours to change.
 - **CSP.** The server sends `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`. No
   inline scripts or styles, and no `setAttribute('style')`: set styles through
   `element.style`. Workers and worklets are real files.
+- **The picture isn't an overlay.** `div.tile-view` is a child of `.tile-frame` like the
+  badges and the bar. Every selector for "what lies over the picture" (`OVERLAY` in
+  `rest.js` and `app.css`) excludes it, or the picture fades and the pointer on it never
+  rests.
+- **Popped-out screens.** A tile moves into its window and back (`ui/popouts.js`). What it
+  uses of `document` or `window` comes from its own `ownerDocument`, and nothing in it may
+  wait on a timer of the main page, which is often hidden then. Never read a moved canvas
+  back with `getImageData` in a loop: it crashed Chrome's renderer.
 - **Hidden tabs.** Room upkeep runs from `ticker.worker.js`, because a hidden page's own
   timers are throttled and the sharer is usually looking at another window. That includes
   the signaling keep-alive (`tick` in `net/signaling.js`): Chrome runs a repeating timer of
@@ -174,9 +182,10 @@ marks a decision that isn't yours to change.
     software encoder's configuration stays as it was.
   - Use the GPU only for the sizes and rates the browser lists it for. No workaround that
     tells an encoder another frame rate to get the GPU (Sloan, 2026-12-14).
-  - A page hidden for `AWAY_MS` (`away` in `watch.js`) asks for the world layer and names
-    no form, so it never holds a share to H.264. Its report keeps `OWN_FULL`, or the
-    planner would move people each time someone minimized.
+  - A screen whose window (the page, or its pop-out) is hidden for `AWAY_MS` (`away` in
+    `watch.js`) asks for the world layer and names no form, so it never holds a share to
+    H.264. Its report keeps `OWN_FULL`, or the planner would move people each time someone
+    minimized.
 - **HEVC.**
   - A rung's strong plan is the first of AV1 on the GPU, HEVC on the GPU, and AV1 on the
     CPU (`strongPick` in `encoder.worker.js`, mirrored by `strongPlace` in
@@ -479,6 +488,7 @@ marks a decision that isn't yours to change.
   a person closes it (Sloan, 2026-12-20).
 - **Staying awake.** In a room the computer and its screen stay awake until the person
   leaves (Sloan, 2026-12-18; `awake.js`, from `main.js`'s join to `onClosed`).
+  - A popped-out screen's window holds a wake lock of its own (`windowLock`).
   - The screen is a wake lock, which a browser gives only to a showing page and takes back
     when it hides. Ask again on `visibilitychange`, and never assume it's held.
   - The computer is that same silent sound source, held for the room too

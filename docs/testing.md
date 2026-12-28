@@ -104,8 +104,8 @@ A new planning rule or tie-break gets a row in the matching `*-rules.test.mjs`.
 
 Several Chromium pages in one room, through the real server. They cover the features end
 to end: direct, forwarded, and relayed watching, TURN, passwords, key changes, chat,
-settings, noise cancelling, full screen, stronger compression, converters, and recovery
-from failures. Each file is named for what it covers.
+settings, noise cancelling, full screen, zoom, popped-out windows, overlays at rest,
+stronger compression, converters, and recovery from failures. Each file is named for what it covers.
 
 Each test file starts a server of its own with the limits the real site runs under, and
 each person comes from an address of their own (`person` in `helpers.cjs`). Open pages

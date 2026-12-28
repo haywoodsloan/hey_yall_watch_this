@@ -123,7 +123,8 @@ style, which is why it, workers, and audio worklets are separate files.
 | `settings.js` | What's remembered in `localStorage`, except what has a key of its own (the theme, chat, and others' volumes). |
 | `theme.js` | The color theme: read, applied, and kept. |
 | `awake.js`, `version.js`, `chimes.js`, `muted-talk.js`, `report.js` | Small features: staying awake, reloading after a deployment, sounds, the muted-talk warning, and the connection report. |
-| `ui/` | The lobby, the stage and its tiles, the people panel, the speaker queue (`hand-queue.js`), the topic line (`topic-bar.js`), chat (with slash commands, pasted code, and reading aloud), settings and the theme picker (`theme-picker.js`), and full screen. |
+| `popout.html` | The empty page a popped-out screen's tile moves into. It has no script of its own. |
+| `ui/` | The lobby, the stage and its tiles (with zoom, pop-outs, the rest timer, and the chips' rules), the people panel, the speaker queue (`hand-queue.js`), the topic line (`topic-bar.js`), chat (with slash commands, pasted code, and reading aloud), settings and the theme picker (`theme-picker.js`), and full screen. |
 | `ui/robot/` | The robot voice, made in a worker. |
 | `engine/` | The streaming engine, below. |
 

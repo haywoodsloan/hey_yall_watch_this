@@ -52,6 +52,47 @@ edge.
 Volume runs from 0% to 500% per stream. Everything plays through a limiter, so 500% is
 loud and not clipped.
 
+### Overlays at rest
+
+What a tile draws over its picture (the name, badges, and bar) and the stage's chips fade
+after 2.5 seconds without the pointer moving, and come back when it moves (`ui/rest.js`).
+This is in the room, in full screen, and in a popped-out window, each by its own pointer.
+They stay while the pointer is on one, a drag is under way, a note is open, or the
+keyboard's focus is in the tile. **Connecting…**, **Reconnecting…**, and **Click to turn
+sound on** never fade, and nor do the chips while no tile is on the stage.
+
+On a touch screen, a tap shows a tile's overlays for 2.5 seconds, and a tap on a control
+that isn't showing only shows it.
+
+### Zoom and pan
+
+Someone else's screen zooms from 100% to 800% (`ui/zoom.js`). Your own tile doesn't.
+
+| Input | Does |
+| --- | --- |
+| Scroll wheel or pinch | Zooms toward the pointer. |
+| Drag, or two fingers | Moves a zoomed picture. |
+| `+` or `=`, and `-`, with the picture focused | Zooms around the center, 1.25 times a press. |
+| Arrow keys, with the picture focused and zoomed | Moves a tenth of what's in view. |
+| `0` with the picture focused, or **Reset zoom** | Back to 100%. |
+
+A tile zoomed past the small picture asks for the full-quality layer. Each screen keeps its
+zoom until you hide it or the share stops.
+
+### Pop out
+
+**Pop out** on a screen's tile bar moves it into a browser window of its own
+(`popout.html`, `ui/popouts.js`), which you can put on another monitor. It's there only
+with a pointer that can hover. No new stream starts, and nobody is told.
+
+The tile itself moves into the window, and the page that opened it drives it. A chip at the
+bottom left of the stage, or **Bring back** in the window, returns it. Closing or reloading
+the window does too. The window closes when the share stops, when you hide that screen, and
+when you leave the room. All sound stays on the main page.
+
+A visible window holds its own screen wake lock. Whether a popped-out screen is
+[away](streaming.md#hidden-and-away-pages) follows its window, not the page.
+
 ### Badges
 
 A badge on a tile, or a compact chip in the people panel, tells one person something about
@@ -396,8 +437,11 @@ shared screen then fills the display the way the sharer's own monitor would.
 The toolbar and the people panel become floating panels that stay out of sight until asked
 for. Moving the pointer to the bottom edge brings the toolbar, and to the right side
 brings the people panel. On a touch screen, a tap brings both. They leave again when the
-pointer does, or after 2.5 seconds without it moving. Esc, **Exit full screen**, or a
-double click on a picture leaves full screen.
+pointer does, or after 2.5 seconds without it moving, and the pointer itself then hides.
+Esc, **Exit full screen**, or a double click on a picture leaves full screen.
+
+Tile bars are hidden here, so a zoomed screen shows **Reset zoom** alone, above where the
+toolbar comes.
 
 A tile's own full-screen button shows that one screen alone.
 

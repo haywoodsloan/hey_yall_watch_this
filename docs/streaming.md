@@ -181,10 +181,14 @@ Two things keep that judgment honest:
 
 ### Hidden and away pages
 
-A page hidden for ten seconds (`AWAY_MS`) is away. Each of its screen watches asks only
-for the world layer, so a page nobody is looking at neither costs anyone a full copy nor
-holds a share in H.264. It asks as before on the first tick after it shows again, and the
-full picture is back within about a second.
+A screen is away once the window that shows it has been hidden for ten seconds
+(`AWAY_MS`): the page, or the screen's own window if it's
+[popped out](features.md#pop-out). An away watch asks only for the world layer, so a
+screen nobody is looking at neither costs anyone a full copy nor holds a share in H.264.
+It asks as before on the first tick after its window shows again, and the full picture is
+back within about a second. Slow pictures are judged the same way, window by window. The
+person is at the page while any of its windows has focus, so moving between them isn't a
+return.
 
 A hidden page keeps working because everything that must run goes on the upkeep tick,
 which `ticker.worker.js` drives 20 times a second. That includes the signaling

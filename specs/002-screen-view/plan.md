@@ -126,7 +126,7 @@ swallows errors.
 **If any browser fails or is unproven, stop and ask**, with the numbers. No second stream, and
 nothing else gets built. Report the results either way, then delete the patch.
 
-#### Result, 2026-12-28: unproven in Chrome and Edge, so nothing is built
+#### Result, 2026-12-28: unproven in Chrome and Edge
 
 The PC was locked for every run. Chrome and Edge then report each page `hidden`, minimized or
 not, so unmodified they never open the pop-out. They were measured with
