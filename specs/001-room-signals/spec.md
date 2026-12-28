@@ -28,7 +28,7 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
   with a short line such as "Set your status to Eating". **(choice)** Command names ignore
   case.
 - A command isn't sent as a message. It sets the status, empties the box, and posts a note.
-- **(choice)** When a command with no message is typed in full, one Enter runs it, though the
+- **(choice)** When a command that takes no message is typed in full, one Enter runs it, though the
   list is open. Today `CommandList.key` spends the first Enter writing it in the box. Tab
   still only writes it.
 - **(choice)** A command without a message runs only when it's the whole message, apart from
@@ -40,8 +40,9 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
   4. If more than `MAX_STATUS_TEXT` (32) code points are left, stop.
   5. Set it (`customStatus`, which by itself would cut, and would give Here for invisible
      text).
-- A refused `/status`, with or without a message, changes nothing and stays in the box. Over
-  32, the chat's error line says "A status holds 32 characters."
+- A refused `/status` changes nothing and stays in the box. The chat's error line says why:
+  "Type a message after /status." when nothing visible follows it, or "A status holds 32
+  characters."
 - Choosing the status you already have changes nothing and posts nothing.
 
 ### Notes
@@ -138,7 +139,7 @@ panel open too, because decision 7 says everyone sees it.
 | --- | --- |
 | Someone joins | They get the queue with the cards. |
 | Someone leaves or is kicked | Their hand leaves the queue. |
-| Their connection drops and resumes | The hand stays, in the same place. The owner's Lower for it is hidden meanwhile. |
+| Their connection drops and resumes | The hand stays, in the same place. The owner's Lower for it is hidden meanwhile. Their page [catches up](#catching-up). |
 | They reload the page | The hand is down. **(choice)** |
 | They lose their place and rejoin | Their page keeps the hand up, at its age. **(choice)** |
 
@@ -150,8 +151,9 @@ panel open too, because decision 7 says everyone sees it.
 - With a topic, a bar under the top bar shows **Topic**, the text, "written by Priya" (or
   "written by you"), and **Edit**. The button in the top bar is gone.
 - Anyone can edit. The newest edit wins and shows who wrote it.
-- The topic is one line of at most **100 characters**, cleaned as names are, and counted by
-  code point. It is plain text: no Markdown and no links.
+- The topic is one line of at most **100 characters**, counted by code point. It is plain
+  text: no Markdown and no links. On the way out and on the way in, line breaks and tabs turn
+  into spaces, and then it's cleaned as a name is.
 - **(choice)** Editing happens in the bar, with **Save** and **Cancel**. Enter saves and
   Escape cancels. Clicking away neither saves nor discards. The box stops at 100 characters,
   and a paste that is cut says "A topic holds 100 characters."
@@ -173,59 +175,111 @@ panel open too, because decision 7 says everyone sees it.
 ### How it travels
 
 The topic goes in a **card box of its own**, `{status, topic: {rev, by, name, text}}`. Every
-page that holds a topic passes it on, not only its writer, so it outlasts the writer. A page
-sends it:
+page that holds a topic can pass it on, not only its writer, so it outlasts the writer. A
+topic box is sent only:
 
-- to each member present, when its person saves,
-- to each member present, after any welcome, as cards are, so a topic saved while
-  reconnecting goes out,
-- to a member who joins or comes back,
-- to each member present, when this page's `kex` changes (below),
-- to a member whose card asks for one (`want`), and
-- in answer to a member who sent an older one, at most once every `ANSWER_MS` (2 seconds)
-  for one member.
+- to each member present, when its person saves, and
+- to one member whose card asks for it (`wantTopic`).
+
+Each card says which topic its sender holds, as `mark: [rev, by]`. No `mark` means none.
+
+- A page that sees a newer mark than its own asks for that topic. After 1 second, it sends a
+  card with `want` and `wantTopic` to the lowest present member id that has the newest mark.
+- With no answer in `ASK_MS` (3 seconds), it asks the next one that has that mark, up to
+  `ASK_TRIES` times.
+- So a newcomer, or a page that missed a save, gets one topic box, not one from every member.
 
 The order:
 
 - `rev` is one more than the highest the writer's page has seen. The higher `rev` wins. Two
-  edits with the same `rev` go to the higher `by`, so every page agrees. **(choice)** "Older"
-  means the one that loses.
+  edits with the same `rev` go to the higher `by`, so every page agrees. **(choice)** "Newer"
+  means the one that wins.
 - A removed topic travels as empty text, so an old copy can't bring it back.
+- A topic saved while reconnecting goes out too: the resumed page's card has the new mark,
+  and the others ask for it.
 - An edit saved before your page has heard a newer one loses. The bar then shows the winner.
+- A page that rejoins the same room keeps the topic it holds.
 
-On the way in, `rev` and `by` must be whole numbers from 1 to 2147483647, and `text` a
-string, or the whole topic is ignored. `text` is cleaned and cut at 100, and `name` is cleaned
-as a name, with "Someone" for none. `status` is in the box because a page from before this
-feature reads a card without one as Here.
+On the way in, `rev` and `by` (in a topic or a `mark`) must be whole numbers from 1 to
+2147483647, and `text` a string, or the whole topic or mark is ignored. `text` is cut at 100,
+and `name` is cleaned as a name, with "Someone" for none. `status` is in the box because a
+page from before this feature reads a card without one as Here.
 
-### After a password change
+### Catching up
 
-Cards and topic boxes are sealed with `kex`, which a password change replaces. Pages get the
-new one at different moments, and a box sealed under the other one is dropped. So when a
-page's `kex` changes (seen in `RoomKeys.onChange`, which also fires when `kex` stays the
-same), it sends everyone present its card with `want`, and its topic. A card that says `want`
-is answered with the card and the topic, within the existing `ANSWER_MS` limit.
+A box can be lost: the server sends nothing to a member it can't reach, and a box sealed
+under another `kex` doesn't open. A page asks only for what it may have missed, with the
+existing card `want`:
 
-A page that was away for the change itself is a limit that exists today and stays. The key
+| What happened | What the page does |
+| --- | --- |
+| A resumed welcome | Marks every present member stale. A card from one clears it. Those still stale after `ASK_MS` get a card with `want`. |
+| A box from a member doesn't open | Marks that member stale. |
+| This page's `kex` changes | Sends a card with `want` at once to each stale member, and starts their tries over. |
+
+A stale member is asked as a member with a missing card is today (`Cards.tick`): every
+`ASK_MS`, up to `ASK_TRIES` times. `RoomKeys.onChange` also fires when `kex` stays the same,
+so compare it.
+
+- The server resends cards only for a member it had marked away. A socket that drops and
+  resumes before the server notices gets none (`Rooms._resume` in `rooms.py`), which the
+  first row covers. When the member was marked away, the others' cards arrive by themselves
+  and nothing extra is sent.
+- A password change sends nothing extra unless a box failed to open.
+- A card that says `want` is answered with a card, at most once every `ANSWER_MS`
+  (2 seconds) for one member. An answer that limit blocks is remembered and sent when the
+  2 seconds are up, not dropped. With `wantTopic`, the topic box goes with it.
+
+A page that was away for a password change is a limit that exists today and stays. The key
 boxes it can be sent later are sealed with a `kex` or a secret it doesn't hold
 (`room-keys.js`), so it gets no new keys, and no new signals, until it reloads and joins
 with the password.
 
+### Pacing and cost
+
+The server closes a socket that sends more than 128 messages in a second, or whose address
+has spent its signaling allowance: 4 MB (4,194,304 bytes) saved up, and 8 KB a second back.
+The allowance counts what a page sends and what the server passes on.
+
+- A page sends at most **32** card and topic boxes in any second, after a welcome too. The
+  rest wait for later upkeep ticks. Rooms of 16 never wait.
+- At most one card waits for each member, and it's sealed when sent, so it says the newest
+  state.
+- Chat isn't paced, so in a large room a message can overtake its sender's card. The card
+  then renames it, as now.
+
+A card costs about 820 bytes of the allowance (today about 650), and a topic box about 2,100.
+For one whole room, in thousands of bytes:
+
+| | 16 members | 64 members |
+| --- | --- | --- |
+| Everyone joins | 196 (today 157) | 3,300 (today 2,640) |
+| One status or hand change | 12 | 52 |
+| Saving a topic | 32 | 133 |
+| Password change, nothing lost | 0 | 0 |
+| Password change, every card lost (the worst) | 400 | 6,700 |
+| One resume the server didn't notice | 25 | 105 |
+
+- **16 members at one address** can change the password with every card lost ten times back
+  to back, and then once every 49 seconds. With nothing lost, changes cost no cards.
+- **64 members at one address** is close to the limit when they all join at once, today too.
+  The worst password change would pass it, and pacing doesn't lower the bytes. It needs all
+  64 to lose every card. The default room holds 16 (`HYWT_MAX_MEMBERS`).
+
 ## Padding
 
 Boxes are exactly as long as what's in them, so without padding the server could tell Bathroom
-from Away by the note (130 characters against 115). Each of these carries `pad`, a run of
-`0`s that brings its JSON to a fixed number of UTF-8 bytes:
+from Away by the note (130 characters against 115). `pad` is a run of `0`s that evens out only
+what the server mustn't tell apart:
 
-| Box | JSON bytes | Box characters |
-| --- | --- | --- |
-| Card (every one) | 512 | 720 |
-| Topic | 736 | 1019 |
-| Status note | 256 | 384 |
+| Box | What `pad` evens out |
+| --- | --- |
+| Card | The `status`, `hand`, and `pad` fields together take the same number of bytes (64) for every preset status, Here too, with a hand up or down. |
+| Topic | The `status` and `pad` fields together, for every preset status. |
+| Status note | The text and `pad` together, for every preset note. |
 
-A topic box too long to take a `pad` goes as it is (at most 1023 characters). Only an extreme
-topic is that long, never because of a preset status. Typed messages aren't padded. Older
-pages ignore `pad`: they read named fields only (`readCard`, `Chat.accept`, and
+A custom status and its note aren't padded, so their length shows, as a typed message's does.
+Older pages ignore `pad`: they read named fields only (`readCard`, `Chat.accept`, and
 `chat-store.js`).
 
 ## Server and compatibility
@@ -235,7 +289,7 @@ pages ignore `pad`: they read named fields only (`readCard`, `Chat.accept`, and
 
 | Card box | Characters | Limit |
 | --- | --- | --- |
-| Signature, status, hand, and lower, padded | 720 | 1024 |
+| Signature, status, hand, mark, lower, and `want` | about 650 | 1024 |
 | Status and topic | 1023 | 1024 |
 | Everything in one box | about 1360, so it would be dropped | 1024 |
 
@@ -247,8 +301,8 @@ topic. It breaks nothing. A new owner's Lower does nothing to it, since it can't
 hand. `window.__hywtMediaNoSignals` makes a page as one from before it, for the tests, like
 the other `__hywtMediaNo…` hooks.
 
-Card changes share the existing `STATUS_GAP_MS` throttle, and the existing signaling and chat
-limits count them. Padding makes a card about 400 characters longer, well within those limits.
+Card changes share the existing `STATUS_GAP_MS` throttle. [Pacing and cost](#pacing-and-cost)
+covers the server's limits.
 
 ## Privacy
 
@@ -260,7 +314,7 @@ Update [security.md](../../docs/security.md) to say this plainly:
 | Status notes | Members. Sealed like any message. | **As chat: in each member's browser for up to seven days.** |
 
 - Padding means a box's length doesn't say which preset status you set, or whether a card
-  carries a hand. The server can still tell when boxes went by and to whom, a note from most
+  carries a hand. A custom status's length does show. The server can still tell when boxes went by and to whom, a note from most
   messages by its length, and so roughly that someone changed their status or did something
   else.
 - A topic box has its own length, so the server can tell that a topic is set or passed on,
@@ -329,8 +383,9 @@ Unless a line says otherwise, "everyone" means every page of this version in the
    italics, under the sender's name, on every page.
 4. `/status Back at 3` shows "Back at 3" in the people list and posts "set their status: Back
    at 3". `/status Back`, a line break, and `at 3` does the same.
-5. `/status` alone, or with only invisible characters, changes nothing and posts nothing. A
-   33-character message changes nothing, stays in the box, and shows the error.
+5. `/status` alone, or with only invisible characters, changes nothing, posts nothing, stays
+   in the box, and shows "Type a message after /status." A 33-character message does the same
+   with "A status holds 32 characters."
 6. `/away for lunch` and `/tts /away` are sent as messages and change no status.
 7. Five status changes within 3 seconds post at most one note. Away and back to Here within 3
    seconds posts none.
@@ -373,41 +428,57 @@ Unless a line says otherwise, "everyone" means every page of this version in the
 
 ### Topic
 
-28. A status, hand, or topic changed just before one page gets a new password's keys reaches
-    that page: the test delays its key box past the change.
-29. With no topic there is no bar, and there is an Add a topic button.
-30. A saved topic shows on every page with its writer, the button is gone, and the change is
+28. With no topic there is no bar, and there is an Add a topic button.
+29. A saved topic shows on every page with its writer, the button is gone, and the change is
     announced politely.
-31. Anyone can edit it. After two edits at once, every page shows the same one.
-32. A topic saved while the page is reconnecting, with another saved by someone else
+30. Anyone can edit it. After two edits at once, every page shows the same one.
+31. A topic saved while the page is reconnecting, with another saved by someone else
     meanwhile, ends with every page showing the same one.
-33. A newcomer sees the topic, also after its writer has left.
-34. The writer's name follows a rename. After they leave or rejoin, the last name stays.
-35. Saving an empty topic removes it everywhere, and a newcomer doesn't get the old one back.
-36. A draft survives someone else's save, and the line says who changed it. After a removal it
+32. A newcomer sees the topic, also after its writer has left.
+33. The writer's name follows a rename. After they leave or rejoin, the last name stays.
+34. Saving an empty topic removes it everywhere, and a newcomer doesn't get the old one back.
+35. A draft survives someone else's save, and the line says who changed it. After a removal it
     says "Jordan removed the topic."
-37. Opening the editor focuses the box. Save or Cancel moves focus to Edit, or to Add a topic
+36. Opening the editor focuses the box. Save or Cancel moves focus to Edit, or to Add a topic
     when there is no topic.
-38. A topic with markup shows as plain text, and it holds at most 100 characters.
-39. A card box with the longest status, name, and topic in four-byte characters is at most
+37. A topic with markup shows as plain text, and it holds at most 100 characters.
+38. A card box with the longest status, name, and topic in four-byte characters is at most
     1024 characters, and it arrives.
+39. A topic with a line break or tab shows a space there, also when another page sent it
+    unclean.
+
+### Catching up and limits
+
+40. A status, hand, or topic changed just before one page gets a new password's keys reaches
+    that page: the test delays its key box past the change.
+41. A viewer's socket drops and resumes before the server marks it away. Meanwhile someone
+    raises a hand and saves the room's first topic. Within 5 seconds of the resume, the viewer
+    shows both.
+42. An answer blocked by `ANSWER_MS` is sent once 2 seconds have passed.
+43. In a unit test with 16 members and a counted `send`: a password change with nothing lost
+    sends no card or topic boxes. With every card lost, the room sends at most 480 cards and
+    450,000 bytes, counted in and out, and every page ends up current.
+44. In a unit test with 64 members: no page sends more than 32 card and topic boxes in any
+    second, after a welcome or a status change. A newcomer gets one topic box. A resume the
+    server marked away sends no card with `want`, and one it didn't sends at most 63.
 
 ### Privacy
 
-40. Card boxes for every preset status, with a hand up or down, are the same length. So are
-    topic boxes that differ only in preset status, and the notes for every preset.
-41. No status, note, hand, or topic text appears in the clear in anything sent to the server.
+45. Cards that differ only in preset status, Here too, or in whether a hand is up, are the
+    same length. So are topic boxes that differ only in preset status, and the notes for every
+    preset.
+46. No status, note, hand, or topic text appears in the clear in anything sent to the server.
 
 ### Compatibility and quality
 
-42. Nothing under `server/` or `infra/` changes.
-43. In a browser test with one page on `__hywtMediaNoSignals`, that page keeps showing a
+47. Nothing under `server/` or `infra/` changes.
+48. In a browser test with one page on `__hywtMediaNoSignals`, that page keeps showing a
     person's status after they save a topic, and shows notes as messages with no errors.
-44. Every new control works by keyboard alone and has the accessible name in the table above.
-45. At 360 pixels wide, the top bar, the toolbar, the topic bar, and the queue fit without
+49. Every new control works by keyboard alone and has the accessible name in the table above.
+50. At 360 pixels wide, the top bar, the toolbar, the topic bar, and the queue fit without
     sideways scrolling. The hand count shows, and each icon-only button keeps its accessible
     name.
-46. `docs/features.md`, `docs/protocol.md`, and `docs/security.md` describe the feature,
+51. `docs/features.md`, `docs/protocol.md`, and `docs/security.md` describe the feature,
     `docs/testing.md` lists `__hywtMediaNoSignals`, `docs/architecture.md` lists any new file,
     and the lint, unit, server, and browser tests pass.
 
