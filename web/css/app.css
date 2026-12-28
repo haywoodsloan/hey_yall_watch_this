@@ -1835,6 +1835,12 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 }
 .settings-note { color: var(--muted); font-size: 12px; line-height: 1.35; }
 .field-row select { flex: 1; min-width: 0; }
+.field-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.field-word { color: var(--muted); font-size: 13px; }
+.field-row input[type="range"] { align-self: center; }
+/* Wide enough for both of its words, so the slider beside it does not move. */
+#settings-ceiling-test { min-width: 9em; }
+#settings-ceiling-note span { display: block; }
 
 /* Appearance (ui/theme-picker.js): each choice in its own theme's colors, with the page's accent
    and border around it. */

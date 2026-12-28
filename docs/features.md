@@ -169,7 +169,7 @@ the front page. Everything applies at once.
 | --- | --- |
 | You | Your name, "Always ask for my name before joining", and "Post a chat note when I pick a status". |
 | Appearance | The [color theme](#themes). |
-| Sound | Microphone, speakers with a test tone, the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, and "Play /tts messages". |
+| Sound | Microphone, speakers with a test tone, the [loudness ceiling](#loudness-ceiling) with its own test, the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, and "Play /tts messages". |
 | Streaming | The bandwidth saver and stronger compression. |
 
 - **Renaming** in a room asks the server. The new name is yours, here and for everyone,
@@ -210,6 +210,29 @@ frame rate, delay, freezes, route changes, keyframes asked for, and how the soun
 
 The report lives in memory only. It names people as the page shows them and holds no room
 code, password, address, or chat.
+
+## Loudness ceiling
+
+A slider under **Speakers** with five steps, kept in `hywt.ceiling` (`ceiling.js`). Nothing
+the site's own sound plays is louder than the level you pick: voices, screen sound, the
+robot voice, the chimes, and the test sounds. It doesn't cover your computer's own voices,
+which play outside the page. Use **Reading volume** for those.
+
+| Step | No sample is above |
+| --- | --- |
+| **Quietest** | -24 dBFS |
+| **Quiet** | -18 dBFS |
+| **Medium** | -12 dBFS |
+| **Loud** | -6 dBFS |
+| **No limit** (the start) | 0 dBFS, which is the sound without a ceiling |
+
+- A new step applies at once, to sounds already playing too, and your other open tabs
+  follow.
+- **Test** plays a soft tone of 1.5 seconds that rises from silence to the step you picked
+  (-6 dBFS at **No limit**), so it never starts with a jolt. It reads **Stop the test**
+  while it plays. Pressing it, moving the slider, or closing Settings stops the tone.
+  Moving the slider plays nothing.
+- How it holds is in [the sound's path](streaming.md#the-sounds-path).
 
 ## Microphone
 

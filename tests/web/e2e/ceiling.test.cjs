@@ -4,7 +4,10 @@
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
-const {closeAll, launch, person, startServer} = require('./helpers.cjs');
+const {
+	closeAll, create, fakeMic, fakeTabWithSound, firefoxSpeakers, join, launch, meterStage, person,
+	sleep, stagePeak, startServer, watches,
+} = require('./helpers.cjs');
 
 // The levels of the five steps, quietest first (ceiling.js's STEPS): dBFS.
 const STEPS = [-24, -18, -12, -6, 0];
@@ -15,6 +18,23 @@ before(async () => {
 	browser = await launch();
 });
 after(() => closeAll(visitor, browser, server));
+
+const pages = [];
+// A test of a running page or room: its pages are closed after it, and none may have thrown.
+const scene = (name, run) => test(name, async () => {
+	try {
+		await run();
+	} finally {
+		const errors = pages.flatMap((each) => each.errors);
+		await Promise.all(pages.splice(0).map((each) => each.close()));
+		assert.deepEqual(errors, [], 'no page threw');
+	}
+});
+const visit = async (options) => {
+	const made = await person(browser, server.url, options);
+	pages.push(made);
+	return made;
+};
 
 // A page to render in: the lobby, with the engine imported, and every AudioWorkletNode made
 // listed in `__hywtNodes`.
@@ -201,3 +221,286 @@ test('the stage adds no more than 10 ms of delay', async () => {
 	});
 	for (const samples of delay) assert.ok(samples >= 0 && samples <= 480, `${delay} samples`);
 });
+
+const db = (peak) => 20 * Math.log10(peak);
+const setStep = (page, index) => page.evaluate(async (at) => {
+	(await import('/js/ceiling.js')).ceiling.set(at);
+}, index);
+const stepOf = (page) => page.evaluate(async () => (await import('/js/ceiling.js')).ceiling.step.id);
+
+// Runs `play`, listens for `ms`, and holds what left the page to the step: heard, and not above.
+const heldWhile = async (page, ms, step, what, play = () => {}) => {
+	await stagePeak(page);
+	await play();
+	await sleep(ms);
+	const peak = db(await stagePeak(page));
+	assert.ok(peak > step - 6 && peak <= step + 0.01, `${what}: ${peak} dBFS under ${step}`);
+};
+
+// The volume of Ana's watch of Ben's `kind`, at its most.
+const loudest = (page, kind) => page.evaluate((what) => {
+	const room = window.__hywtTest.room();
+	for (const watcher of room.streams.watchers.values()) {
+		if (watcher.kind === what) watcher.level = 5;
+	}
+}, kind);
+
+for (const [route, init] of [['streamed', () => { window.__hywtMediaNoCall = true; }],
+	['call audio', undefined]]) {
+	scene(`a friend's voice (${route}) and their screen's sound stay under the step`, async () => {
+		const ana = await visit({init});
+		const ben = await visit({init});
+		const code = await create(ana.page, 'Ana');
+		await ben.page.evaluate(fakeMic);
+		await ben.page.evaluate(fakeTabWithSound);
+		assert.equal(await join(ben.page, 'Ben', {code}), '');
+		await setStep(ana.page, 0);
+		await meterStage(ana.page);
+		await ben.page.click('#tool-mic');
+		await watches(ana.page, 'Ben', 'mic');
+		await loudest(ana.page, 'mic');
+		await sleep(500);
+		const call = await ana.page.evaluate(async () => {
+			const {links} = await import('/js/engine/state.js');
+			return [...links.values()].some((link) => link.voice && !!link.call);
+		});
+		assert.equal(call, route === 'call audio');
+		await heldWhile(ana.page, 1000, -24, `a voice on ${route}`);
+		// The screen's alone: the voice muted.
+		await ben.page.click('#tool-mic');
+		await ben.page.click('#tool-screen');
+		await watches(ana.page, 'Ben');
+		await loudest(ana.page, 'screen');
+		await sleep(500);
+		await heldWhile(ana.page, 1000, -24, 'a screen\'s sound');
+	});
+}
+
+scene('the robot voice, the chimes, and both tests stay under the step', async () => {
+	const ana = await visit();
+	await ana.page.click('#lobby-settings');
+	await setStep(ana.page, 0);
+	await meterStage(ana.page);
+	await heldWhile(ana.page, 2500, -24, 'the robot voice',
+		() => ana.page.click('#settings-voice-test'));
+	for (const name of await ana.page.evaluate(async () =>
+		Object.keys((await import('/js/chimes.js')).SOUNDS))) {
+		await heldWhile(ana.page, 900, -24, `the ${name} chime`, () => ana.page.evaluate(
+			async (sound) => (await import('/js/chimes.js')).chime(sound), name));
+	}
+	await heldWhile(ana.page, 900, -24, 'the speaker test',
+		() => ana.page.click('#settings-speaker-test'));
+	await heldWhile(ana.page, 1800, -24, 'the ceiling\'s test',
+		() => ana.page.click('#settings-ceiling-test'));
+});
+
+// A tone at 500% straight into the page's limiter, until `__hywtDrone` is stopped.
+const drone = (page) => page.evaluate(async () => {
+	const {output, resumeAudio, audioContext} = await import('/js/engine/audio.js');
+	await resumeAudio();
+	const ctx = audioContext(), tone = ctx.createOscillator(), level = ctx.createGain();
+	tone.frequency.value = 440;
+	level.gain.value = 5;
+	tone.connect(level).connect(output(ctx));
+	tone.start();
+	window.__hywtDrone = tone;
+});
+
+scene('a new step holds within 0.1 s, on sound already playing', async () => {
+	const ana = await visit();
+	await ana.page.click('#lobby-settings');
+	await drone(ana.page);
+	await meterStage(ana.page);
+	await sleep(500);
+	assert.ok(db(await stagePeak(ana.page)) > -3, 'loud before');
+	for (const [index, step] of [[0, -24], [2, -12], [1, -18]]) {
+		const peak = await ana.page.evaluate(async (at) => {
+			const {audioContext, stageEnd} = await import('/js/engine/audio.js');
+			const {ceiling} = await import('/js/ceiling.js');
+			const ctx = audioContext(), meter = ctx.createAnalyser();
+			meter.fftSize = 2048;
+			stageEnd(ctx).connect(meter);
+			const from = ctx.currentTime;
+			ceiling.set(at);
+			// Until all of the 43 ms read is later than 0.1 s after the change.
+			while (ctx.currentTime < from + 0.1 + 2048 / ctx.sampleRate) {
+				await new Promise((resolve) => setTimeout(resolve, 5));
+			}
+			const samples = new Float32Array(2048);
+			meter.getFloatTimeDomainData(samples);
+			stageEnd(ctx).disconnect(meter);
+			return Math.max(...samples.map(Math.abs));
+		}, index);
+		assert.ok(db(peak) <= step + 0.01 && db(peak) > step - 3, `${db(peak)} under ${step}`);
+	}
+});
+
+scene('the step survives a reload, follows in another tab, and outlasts other settings',
+	async () => {
+		const ana = await visit();
+		const other = await ana.context.newPage();
+		await other.goto(server.url);
+		await other.click('#lobby-settings');
+		await ana.page.click('#lobby-settings');
+		await ana.page.fill('#settings-ceiling', '2');
+		assert.equal(await ana.page.getAttribute('#settings-ceiling', 'aria-valuetext'), 'Medium');
+		await other.waitForFunction(() =>
+			document.getElementById('settings-ceiling').value === '2');
+		assert.equal(await other.textContent('#settings-ceiling-field .field-word'), 'Medium');
+		// Another setting saved from the other tab, which holds its own copy of them.
+		await other.click('#settings-sounds');
+		await ana.page.reload();
+		assert.equal(await stepOf(ana.page), 'medium');
+		await ana.page.evaluate(() => localStorage.setItem('hywt.ceiling', 'ear-splitting'));
+		await ana.page.reload();
+		assert.equal(await stepOf(ana.page), 'none');
+		await ana.page.click('#lobby-settings');
+		assert.equal(await ana.page.inputValue('#settings-ceiling'), '4');
+		assert.equal(await ana.page.textContent('#settings-ceiling-field .field-word'),
+			'No limit');
+	});
+
+scene('the step holds after the speakers change, also through an <audio> element', async () => {
+	const ana = await visit({init: firefoxSpeakers});
+	await setStep(ana.page, 1);
+	await drone(ana.page);
+	const speakers = await ana.page.evaluate(async () =>
+		(await (await import('/js/devices.js')).listDevices()).speakers.map((each) => each.id));
+	for (const id of [speakers[1], speakers[0], '']) {
+		assert.equal(await ana.page.evaluate(async (which) =>
+			(await import('/js/devices.js')).setSpeaker(which), id), true);
+		await sleep(300);
+		if (id) {
+			// What reaches the element that plays on the chosen speakers.
+			const peak = await ana.page.evaluate(async () => {
+				const {audioContext} = await import('/js/engine/audio.js');
+				const ctx = audioContext(), meter = ctx.createAnalyser();
+				meter.fftSize = 2048;
+				ctx.createMediaStreamSource(window.__hywtPlayer.srcObject).connect(meter);
+				await new Promise((resolve) => setTimeout(resolve, 500));
+				const samples = new Float32Array(2048);
+				meter.getFloatTimeDomainData(samples);
+				return Math.max(...samples.map(Math.abs));
+			});
+			assert.ok(db(peak) > -21 && db(peak) <= -18 + 0.05, `${db(peak)} in the element`);
+		} else {
+			await meterStage(ana.page);
+			await heldWhile(ana.page, 500, -18, 'on the default speakers');
+		}
+	}
+});
+
+// Records what leaves the page from now on: [seconds on the clock, peak] every 20 ms.
+const record = (page) => page.evaluate(async () => {
+	const {audioContext, resumeAudio, stageEnd} = await import('/js/engine/audio.js');
+	await resumeAudio();
+	const ctx = audioContext(), meter = ctx.createAnalyser();
+	meter.fftSize = 1024;
+	stageEnd(ctx).connect(meter);
+	const samples = new Float32Array(1024);
+	window.__hywtRecord = [];
+	clearInterval(window.__hywtRecorder);
+	window.__hywtRecorder = setInterval(() => {
+		meter.getFloatTimeDomainData(samples);
+		window.__hywtRecord.push([ctx.currentTime, Math.max(...samples.map(Math.abs))]);
+	}, 20);
+});
+const recorded = (page) => page.evaluate(() => window.__hywtRecord.splice(0));
+const heard = (rows) => rows.filter(([, peak]) => peak > 0.001);
+const testButton = (page) => page.textContent('#settings-ceiling-test');
+
+scene('the test rises from silence for 1.5 s to the step, and stops when asked', async () => {
+	const ana = await visit();
+	await ana.page.click('#lobby-settings');
+	await record(ana.page);
+	for (const [index, step] of [[0, -24], [2, -12], [4, -6]]) {
+		await ana.page.fill('#settings-ceiling', String(index));
+		await sleep(300);
+		assert.deepEqual(heard(await recorded(ana.page)), [], 'a slider moved plays nothing');
+		await ana.page.click('#settings-ceiling-test');
+		assert.equal(await testButton(ana.page), 'Stop the test');
+		assert.equal(await ana.page.getAttribute('#settings-ceiling-test', 'aria-label'),
+			'Stop the test');
+		await ana.page.waitForFunction(() => document.getElementById('settings-ceiling-test')
+			.textContent === 'Test', null, {timeout: 5000});
+		await sleep(200);
+		assert.equal(await ana.page.getAttribute('#settings-ceiling-test', 'aria-label'),
+			'Test the loudness ceiling');
+		const rows = heard(await recorded(ana.page));
+		const peak = Math.max(...rows.map((row) => row[1]));
+		assert.ok(Math.abs(db(peak) - step) <= 1, `peaks at ${db(peak)}, not ${step}`);
+		const lasted = rows.at(-1)[0] - rows[0][0];
+		assert.ok(lasted > 1.3 && lasted < 1.75, `lasted ${lasted} s`);
+		assert.ok(rows[0][1] < peak / 5, 'it rises from silence');
+		const early = rows.filter((row) => row[0] < rows[0][0] + 0.5);
+		assert.ok(Math.max(...early.map((row) => row[1])) < peak * 0.7, 'still rising at half');
+	}
+	// A second press, the slider, and closing Settings each stop it.
+	const stops = [
+		() => ana.page.click('#settings-ceiling-test'),
+		() => ana.page.fill('#settings-ceiling', '3'),
+		() => ana.page.click('#settings-done'),
+	];
+	for (const stop of stops) {
+		await ana.page.click('#settings-ceiling-test');
+		await sleep(600);
+		await stop();
+		await sleep(150);
+		await recorded(ana.page);
+		await sleep(400);
+		assert.deepEqual(heard(await recorded(ana.page)), [], 'silent once stopped');
+	}
+	await ana.page.click('#lobby-settings');
+	assert.equal(await testButton(ana.page), 'Test');
+});
+
+scene('a test stopped before the clock runs plays nothing, and one that cannot start resets',
+	async () => {
+		const ana = await visit();
+		await ana.page.click('#lobby-settings');
+		await record(ana.page);
+		await ana.page.evaluate(async () => {
+			const ctx = (await import('/js/engine/audio.js')).audioContext();
+			await ctx.suspend();
+			const resume = ctx.resume.bind(ctx);
+			ctx.resume = () => new Promise((resolve) => {
+				window.__hywtResume = () => resume().then(resolve);
+			});
+		});
+		await ana.page.click('#settings-ceiling-test');
+		await ana.page.click('#settings-ceiling-test');
+		assert.equal(await testButton(ana.page), 'Test');
+		await ana.page.evaluate(() => window.__hywtResume());
+		await recorded(ana.page);
+		await sleep(600);
+		assert.deepEqual(heard(await recorded(ana.page)), []);
+		// A browser that will not start the clock: the button is Test again.
+		await ana.page.evaluate(async () => {
+			const ctx = (await import('/js/engine/audio.js')).audioContext();
+			await ctx.suspend();
+			ctx.resume = () => Promise.resolve();
+		});
+		await ana.page.click('#settings-ceiling-test');
+		await ana.page.waitForFunction(() => document.getElementById('settings-ceiling-test')
+			.textContent === 'Test', null, {timeout: 5000});
+	});
+
+scene('Settings says what the ceiling covers, in the lobby and in a room, and keeps the voice',
+	async () => {
+		const ana = await visit();
+		const lines = ['Nothing the site\'s own sound plays is louder than the level you pick.',
+			'Doesn\'t cover your computer\'s voices. Use Reading volume.'];
+		const said = () => ana.page.$$eval('#settings-ceiling-note span',
+			(spans) => spans.map((span) => span.textContent));
+		await ana.page.click('#lobby-settings');
+		assert.deepEqual(await said(), lines);
+		const voice = () => ana.page.inputValue('#settings-voice');
+		const before = await voice();
+		for (const index of ['0', '3', '4']) await ana.page.fill('#settings-ceiling', index);
+		assert.equal(await voice(), before);
+		await ana.page.click('#settings-done');
+		await create(ana.page, 'Ana');
+		await ana.page.click('#room-settings');
+		assert.deepEqual(await said(), lines);
+		assert.equal(await voice(), before);
+	});

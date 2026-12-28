@@ -14,6 +14,7 @@
 // it: on a later visit the leave comes back without a prompt, but only when asked for from a
 // click or a key, so `regain` asks at the first one.
 
+import {ceiling} from './ceiling.js';
 import {
 	audioContext, canChooseOutput, output, outputIsPiped, resumeAudio, setOutput,
 } from './engine/audio.js';
@@ -131,6 +132,50 @@ export const testSpeaker = async () => {
 	tone.start(at);
 	tone.stop(at + TONE_S);
 	return true;
+};
+
+// The loudness ceiling's test: a soft tone of 1.5 s that rises from silence over its first
+// second to the level of the step chosen (at No limit, -6 dBFS), and holds it. Levels as they
+// leave the page, so the tone goes in as much lower as the compressor raises it. `done` runs
+// once, never before this returns, when the tone ends, is stopped, or cannot start. Call it
+// from a click, and stop it with the function returned.
+const RISE_S = 1, CEILING_TEST_S = 1.5, FADE_S = 0.02, COMPRESSOR_DB = 1.7;
+export const testCeiling = (done) => {
+	let over = false, tone = null, fade = null;
+	const finish = () => {
+		if (over) return;
+		over = true;
+		queueMicrotask(done);
+	};
+	const start = async () => {
+		const ctx = audioContext();
+		if (!ctx || !(await resumeAudio()) || over) return finish();
+		const peak = 10 ** ((Math.min(ceiling.step.db, -6) - COMPRESSOR_DB) / 20);
+		const at = ctx.currentTime, level = ctx.createGain();
+		tone = ctx.createOscillator();
+		fade = ctx.createGain();
+		tone.frequency.value = 440;
+		level.gain.setValueAtTime(0, at);
+		level.gain.linearRampToValueAtTime(peak, at + RISE_S);
+		tone.connect(level).connect(fade).connect(output(ctx));
+		tone.onended = () => {
+			fade.disconnect();
+			finish();
+		};
+		tone.start(at);
+		tone.stop(at + CEILING_TEST_S);
+	};
+	start().catch(finish);
+	return () => {
+		if (over) return;
+		finish();
+		if (!tone) return;
+		// A short fade, so stopping it does not click.
+		const at = tone.context.currentTime;
+		fade.gain.setValueAtTime(1, at);
+		fade.gain.linearRampToValueAtTime(0, at + FADE_S);
+		tone.stop(at + FADE_S);
+	};
 };
 
 // Calls `callback` whenever a device is plugged in or out, once the speakers have followed the

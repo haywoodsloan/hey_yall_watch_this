@@ -228,6 +228,30 @@ const loudness = (page) => page.evaluate(async () => {
 	return peak;
 });
 
+// Measures what leaves the page's last sound stage (engine/audio.js's `stageEnd`), where the
+// speakers would be: its loudest sample from `meterStage` to each `stagePeak`, which forgets it.
+// Measure again after the speakers are moved, which remakes the stage's last connection.
+const meterStage = (page) => page.evaluate(async () => {
+	const {audioContext, stageEnd} = await import('/js/engine/audio.js');
+	const meter = audioContext().createAnalyser();
+	meter.fftSize = 2048;
+	stageEnd(audioContext()).connect(meter);
+	const samples = new Float32Array(2048);
+	clearInterval(window.__hywtStageTimer);
+	window.__hywtStagePeak = 0;
+	window.__hywtStageTimer = setInterval(() => {
+		meter.getFloatTimeDomainData(samples);
+		for (const sample of samples) {
+			window.__hywtStagePeak = Math.max(window.__hywtStagePeak, Math.abs(sample));
+		}
+	}, 15);
+});
+const stagePeak = (page) => page.evaluate(() => {
+	const peak = window.__hywtStagePeak;
+	window.__hywtStagePeak = 0;
+	return peak;
+});
+
 // Stands in for the browser's picker with a moving picture that has a steady tone for its
 // sound, as a shared tab playing something would.
 const fakeTabWithSound = () => {
@@ -451,5 +475,6 @@ const rgb = (color) => {
 };
 
 module.exports = {WAIT_MS, asFirefox, closeAll, create, fakeGame, fakeMic, fakeNoisyMic, fakeTabWithSound,
-	firefoxSpeakers, join, launch, loudness, person, pickQuality, pictured, pooled, rgb, room, sleep,
-	startServer, turnServer, watches, watching};
+	firefoxSpeakers, join, launch, loudness, meterStage, person, pickQuality, pictured, pooled,
+	rgb, room, sleep,
+	stagePeak, startServer, turnServer, watches, watching};

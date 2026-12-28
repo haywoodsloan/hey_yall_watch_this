@@ -10,8 +10,9 @@
 // second line, marked as one, shown while it has words.
 
 import {SCREEN_SHARING_ONLY, mayShareScreen} from '../browser.js';
+import {STEPS, ceiling} from '../ceiling.js';
 import {
-	allowDevices, canPickSpeaker, listDevices, onDevicesChanged, setSpeaker, testSpeaker,
+	allowDevices, canPickSpeaker, listDevices, onDevicesChanged, setSpeaker, testCeiling, testSpeaker,
 } from '../devices.js';
 import {outputId} from '../engine/audio.js';
 import {engine} from '../engine/index.js';
@@ -48,6 +49,8 @@ const NO_STRONG = 'This browser cannot encode AV1 or HEVC.';
 const STRONG_NO_SHARE = `Applies to a screen you share. ${SCREEN_SHARING_ONLY}`;
 const REPORT_COPIED = 'Connection report copied. Paste it to whoever is looking into a problem.';
 const REPORT_SAVED = 'The browser would not copy the report, so it was saved as a file.';
+const CEILING_LINES = ['Nothing the site\'s own sound plays is louder than the level you pick.',
+	'Doesn\'t cover your computer\'s voices. Use Reading volume.'];
 const BLOCKED = 'The microphone is blocked for this site. Allow it in the browser\'s address bar '
 	+ 'and try again.';
 
@@ -148,6 +151,7 @@ export class SettingsDialog {
 				set: (on) => settings.set('statusNotes', on),
 			});
 		}
+		this.addCeiling($('settings-section-sound'));
 		addSwitch($('settings-section-sound'), {
 			id: 'settings-sounds',
 			label: 'Join and stream sounds',
@@ -342,6 +346,7 @@ export class SettingsDialog {
 	}
 
 	closed() {
+		this.stopCeilingTest();
 		if (this.unwatch) this.unwatch();
 		this.unwatch = null;
 		this.listing++;
@@ -363,6 +368,59 @@ export class SettingsDialog {
 		const room = this.room();
 		const me = room && room.members.get(room.me);
 		return cleanName(me ? me.name : settings.get('name'));
+	}
+
+	// The loudness ceiling (ceiling.js): a slider over its five steps, with a test sound. The
+	// word for the step shows beside its name; moving the slider plays nothing.
+	addCeiling(section) {
+		const slider = el('input', {type: 'range', id: 'settings-ceiling', min: '0',
+			max: String(STEPS.length - 1), step: '1'});
+		slider.setAttribute('aria-describedby', 'settings-ceiling-note');
+		const word = el('span', {className: 'field-word'});
+		const button = el('button', {type: 'button', id: 'settings-ceiling-test',
+			className: 'button'});
+		let stop = null;
+		const show = (playing) => {
+			button.textContent = playing ? 'Stop the test' : 'Test';
+			button.setAttribute('aria-label',
+				playing ? 'Stop the test' : 'Test the loudness ceiling');
+		};
+		this.stopCeilingTest = () => {
+			if (stop) stop();
+			stop = null;
+			show(false);
+		};
+		button.addEventListener('click', () => {
+			if (stop) return this.stopCeilingTest();
+			show(true);
+			const mine = testCeiling(() => {
+				if (stop !== mine) return;
+				stop = null;
+				show(false);
+			});
+			stop = mine;
+		});
+		const refresh = () => {
+			const {index, step} = ceiling;
+			if (slider.value !== String(index)) slider.value = String(index);
+			slider.setAttribute('aria-valuetext', step.word);
+			word.textContent = step.word;
+		};
+		slider.addEventListener('input', () => {
+			this.stopCeilingTest();
+			ceiling.set(Number(slider.value));
+		});
+		ceiling.onChange(refresh);
+		show(false);
+		refresh();
+		switches.push(refresh);
+		section.append(el('div', {className: 'field', id: 'settings-ceiling-field'},
+			el('div', {className: 'field-head'},
+				el('label', {className: 'field-label', htmlFor: 'settings-ceiling',
+					text: 'Loudness ceiling'}), word),
+			el('div', {className: 'field-row'}, slider, button),
+			el('p', {id: 'settings-ceiling-note', className: 'settings-note'},
+				...CEILING_LINES.map((text) => el('span', {text})))));
 	}
 
 	// The voice a chat message is read aloud in: the robot voice, the computer's default, or any
