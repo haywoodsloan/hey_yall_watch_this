@@ -141,6 +141,9 @@ export class ScreenTile extends Tile {
 				dblclick: (event) => event.stopPropagation(),
 			}});
 		this.reset = reset('tile-reset');
+		// A short tile's bar says only "Reset" (app.css); the button keeps its whole name.
+		this.reset.setAttribute('aria-label', 'Reset zoom');
+		this.reset.replaceChildren('Reset', el('span', {className: 'reset-more', text: ' zoom'}));
 		// Where tile bars are hidden, in full screen, Reset zoom shows alone.
 		this.corner = reset('tile-corner-reset');
 		this.live = el('div', {className: 'visually-hidden tile-live'});

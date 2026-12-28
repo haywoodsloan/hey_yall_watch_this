@@ -632,7 +632,7 @@ scene('four screens at 360 wide: no tile\'s bar covers its name or zoom, above a
 		const win = await popOut(ben, 'Ana');
 		await sleep(700);
 		// Shorter windows too, for smaller tiles: other fonts make the toolbar taller.
-		for (const height of [700, 660, 620]) {
+		for (const height of [700, 660, 620, 580]) {
 			await ben.setViewportSize({width: 360, height});
 			await sleep(700);
 			assert.deepEqual(await crowded(ben), [], `three above a chip, ${height} tall`);

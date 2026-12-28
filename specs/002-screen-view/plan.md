@@ -223,4 +223,5 @@ P3 need a Mac and a phone.
   (`any-pointer: coarse`, or no hover). A mouse moves before it presses.
 - The new moments in `evening.test.cjs` have dice of their own, so the fixed evenings play
   their other moments as before.
-
+- A tile 200 pixels tall or less hides the bar's volume slider and figure, and **Reset zoom**
+  reads **Reset**, so that the bar stays one row and clears the name even above a chip.

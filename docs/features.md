@@ -52,6 +52,9 @@ edge.
 Volume runs from 0% to 500% per stream. Everything plays through a limiter, so 500% is
 loud and not clipped.
 
+A tile 200 pixels tall or less keeps its bar to one row: mute without the volume slider
+(the people panel has it), and **Reset zoom** reads **Reset**.
+
 ### Overlays at rest
 
 What a tile draws over its picture (the name, badges, and bar) and the stage's chips fade

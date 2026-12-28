@@ -604,8 +604,9 @@ input[type="text"]:focus, select:focus {
 @container (max-height: 200px) {
 	.tile-bar .volume input[type="range"], .tile-bar .volume-value { display: none; }
 	/* And no height to spare: a chip below may lift the bar towards the name. */
-	.tile-bar { gap: 0 2px; padding: 4px; background: var(--bar-backing); }
+	.tile-bar { flex-wrap: nowrap; gap: 2px; padding: 4px; background: var(--bar-backing); }
 	.tile-bar .tile-reset { padding: 4px 6px; font-size: 12px; }
+	.tile-bar .reset-more { display: none; }
 }
 /* The bar shows under a pointer that can rest there, while the keyboard is in the tile, and
    while the tile is kept: tapped, or zoomed or panned by a key (ui/rest.js). */
