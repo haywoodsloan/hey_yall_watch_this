@@ -186,6 +186,51 @@ scene('the people switch says which way it moves the panel, and the choice is ke
 	assert.deepEqual(await people(ben.page), out);
 });
 
+scene('the top bar\'s words never run into each other, however wide the window', async () => {
+	const ana = await visit();
+	await create(ana.page, 'Ana');
+	// The bar at its fullest: the longest words each button takes, a count of unread messages,
+	// and the notice that the room is being reached again.
+	const states = [
+		{lock: 'Set a password', people: 'Just you'},
+		{lock: 'Password protected', people: 'People · 12', unread: '9+'},
+		{lock: 'Set a password', people: 'People · 4', lost: true},
+		{lock: 'Password protected', people: 'People · 12', unread: '9+', lost: true},
+	];
+	// How far the bar's words reach past the room they have, in pixels.
+	const over = (state) => ana.page.evaluate((state) => {
+		const $ = (id) => document.getElementById(id);
+		$('room-lock-text').textContent = state.lock;
+		$('room-people-count').textContent = state.people;
+		$('room-connection').hidden = !state.lost;
+		$('room-chat-unread').hidden = !state.unread;
+		$('room-chat-unread').textContent = state.unread || '';
+		const id = document.querySelector('.room-id');
+		const bar = document.querySelector('.topbar');
+		return Math.max(id.scrollWidth - id.clientWidth, bar.scrollWidth - bar.clientWidth);
+	}, state);
+	// Every width from a small window to a wide one, and each side of the widths the layout
+	// changes at.
+	const widths = [860, 861, 1100, 1101, 1220, 1221];
+	for (let width = 560; width <= 1400; width += 24) widths.push(width);
+	for (const width of widths.sort((a, b) => a - b)) {
+		await ana.page.setViewportSize({width, height: 700});
+		for (const state of states) {
+			assert.equal(await over(state), 0, `at ${width} px wide with ${JSON.stringify(state)}`);
+		}
+	}
+	// A window with room for them shows the site's name and every button's words.
+	await ana.page.setViewportSize({width: 1280, height: 700});
+	await over(states[1]);
+	assert.ok(await ana.page.isVisible('.brand-bar'));
+	assert.ok(await ana.page.isVisible('#room-lock-text'));
+	// Half a screen drops the site's name first and keeps the words.
+	await ana.page.setViewportSize({width: 960, height: 700});
+	assert.ok(await ana.page.isHidden('.brand-bar'));
+	assert.ok(await ana.page.isVisible('#room-lock-text'));
+	assert.ok(await ana.page.isVisible('#room-people-count'));
+});
+
 scene('a room everyone left stays open for a while, for them to come back to', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');

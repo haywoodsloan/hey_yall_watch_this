@@ -1188,11 +1188,22 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 .noscript { padding: 24px; text-align: center; }
 
+/* The top bar holds all its words from about 1,080 px. Below that the site's name and "Room"
+   go first. "Reconnecting…" needs about 130 px more, so while it shows on a window that
+   can't spare them, the invite and password buttons keep only their icons. */
+
+@media (max-width: 1220px) {
+	.topbar:has(.pill:not([hidden])) .room-id .button span { display: none; }
+}
+@media (max-width: 1100px) {
+	.brand-bar, .room-id-label { display: none; }
+	.room-id { margin-left: 0; padding-left: 0; border-left: 0; }
+}
+
 /* Narrow screens: the people panel covers the stage instead of squeezing it. */
 
 @media (max-width: 860px) {
-	.brand-bar, .room-id-label, .topbar .button span:not(.unread), .divider { display: none; }
-	.room-id { margin-left: 0; padding-left: 0; border-left: 0; }
+	.topbar .button span:not(.unread), .divider { display: none; }
 	.people {
 		position: absolute;
 		right: 0;
