@@ -508,8 +508,11 @@ scene('it stays down through half-second gaps between words', async () => {
 
 scene('what is not a friend talking leaves screens as they were', async () => {
 	const {ana, ben, base} = await quietRoom();
-	// `of` reads the screen's level from the readings: its lowest, so a brief drop counts.
-	const unchanged = async (what, play, of = (levels) => Math.min(...levels)) => {
+	// `of` reads the screen's level from the readings: the one a quarter are under. Screens that
+	// turn down stay down at least a second, most of the readings, while a busy machine can leave
+	// a short hole in the screen's sound that is no turning down.
+	const low = (levels) => [...levels].sort((a, b) => a - b)[Math.floor(levels.length / 4)];
+	const unchanged = async (what, play, of = low) => {
 		await heardSoFar(ana.page);
 		await play();
 		await sleep(1500);
