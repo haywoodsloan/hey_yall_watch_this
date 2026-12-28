@@ -16,10 +16,9 @@ its n-th check only a person can do.
 | `web/js/marks-sync.js` | New, pure: replay, catching up, answering, screen asks, and the key check's timing. |
 | `web/js/marks-board.js` | New, pure: each screen's marks, authorship, limits, clears, expiry, and colors. |
 | `web/js/marks-send.js` | New, pure: the page's allowance, the rate caps, what waits, and resending. |
-| `web/js/marks.js` | New: box formats, checking, sealing, opening, held boxes, and the API the UI calls. |
-| `web/js/room-keys.js` | `ask()`, `onAnswer`, and no change for an identical answer (below). |
-| `web/js/room.js` | Makes `Marks`, and passes it welcomes, roster changes, `stream`, `mark`, its error, keys, connection state, and ticks. |
-| `web/js/settings.js` | `marks: true`. |
+| `web/js/marks.js` | New: box formats, checking, sealing, opening, held boxes, the Marks choice (`hywt.marks`), and the API the UI calls. |
+| `web/js/room-keys.js` | `ask()`, `onAnswer`, and no change for an identical answer (below). `settings.js` doesn't change. |
+| `web/js/room.js` | Makes `Marks`, and passes it welcomes, roster and owner changes, `stream`, a new screen capture, `mark`, its error, keys, connection state, and ticks. |
 | `web/js/ui/marks-place.js` | New, pure: picture shares to pixels and back, the crosshair, and label placement. |
 | `web/js/ui/marks-layer.js` | New: the SVG and labels in a tile's frame. |
 | `web/js/ui/marks-input.js` | New: pointer and key input on `.tile-view`. |
@@ -76,9 +75,10 @@ allowance left.
 
 | In | Out |
 | --- | --- |
-| `welcomed({me, resumed, supported, members, screens})` | New member: an Ask once a key is held. Resumed: `key` (unless owner), then `have` and `ask` when answered or after 2 s. |
-| `keyAnswered(isNew)` | Ends the wait. A new key from a check after the 2 s sends `have` and `ask` again. |
-| `held(from, at)`, `gaveUp(from)` | `key` after 2 s held, then every 6 s, and after 3 with nothing new every 60 s. `ask` that sender after 15 s, once every 30 s. |
+| `welcomed({me, resumed, supported, members, screens})` | New member: an Ask once a key is held. Resumed: opens a key check, then `have` and `ask` when answered or after 2 s. |
+| `keyAnswered(isNew)` | Nothing unless a check is open. Closes it. If it was open over 2 s and `isNew`, `have` and `ask` again. |
+| `owner(id)` | A new owner while a check is open: `key` at once. If it's this page, no more asks. |
+| `held(from, at)`, `gaveUp(from)` | Opens a key check 2 s after the first box that's still unopened. `ask` that sender after 15 s, once every 30 s. |
 | `asked(from)` | `have to from`, at most one each 2 s, after 3 one each 30 s. One pending, never dropped. `lines: false` while `share < 1/4`. |
 | `screen(sharer, on)`, `sharerSpoke(sharer, clears)`, `newerCount(sharer, clears)` | `ask to sharer` after 5 s without a word, every 5 s, at most 3 times. |
 | `joined`, `left`, `away(id, away)` | Reset that member's answer count, screen asks, and box numbers as the spec says. |
@@ -87,13 +87,22 @@ allowance left.
 
 `supported: false` stops every mark action but not `key`, which mends chat on any server.
 
+**The key check** stays open until the owner answers, so a lost request or answer (the owner
+changed, or its dead socket isn't noticed yet) is asked again. An open check returns `key` at
+once, again 6 s later, and after 3 asks that bring no new key every 60 s. Resume and held
+boxes share that count and the last send's time, so bad boxes make at most 3 asks in 20 s. A
+resumed owner's check sends no `key`: it waits up to 2 s for its stand-in's handover.
+
+Held boxes are capped. A box pushed out counts as `gaveUp`, and the 2 s runs from the first
+unopened box, so a flood can't keep the check from opening.
+
 ### A missed key
 
 `RoomKeys.ask()` sends `key_request` unless this page is the owner. It never calls `repair` or
 `rotate`. `received()` then does two new things, for every page:
 
-1. It calls `onAnswer(isNew)` for any box it takes from the owner. `isNew` means an ID it
-   didn't hold.
+1. It calls `onAnswer(isNew)` for any box it takes from the owner, and for a handover box that
+   a resumed owner accepts. `isNew` means an ID it didn't hold.
 2. It returns without `changed()` when the current ID, epoch, `kex`, and every secret match
    what it holds. Without this, each resume would raise `version`, make `keysFor` return
    `null` until the keys are derived again, and re-key every link for nothing.
@@ -125,7 +134,9 @@ never fires, and nothing changes.
   never brings one back.
 - `stream off` drops the screen's marks and the sharer's word. `stream` and `mark` messages go
   through one queue in `marks.js`, so a box still opening can't bring back a screen that went off.
-- `stream on` for this page's own screen raises its count and sends `screen`.
+- `stream on` for this page's own screen, and a new screen capture, raise its count and send
+  `screen`. A quick re-share may bring no `stream` message: the relay hands the channel to the
+  new socket (`_restart`).
 - Colors: `id % 16`, then the next one nobody is known to hold.
 - `marks-send.js` builds a payload when it sends it, so a resend says the newest state and takes
   a new `n`. It holds the bucket, the caps (16 boxes, 5 line, and 5 point boxes a second, 20
@@ -155,7 +166,9 @@ clock's state, the bar's opacity (`rest.js` keeps the tile on the click), and th
 | Touch, Draw off, bar at opacity 0, or `immersive` | No point. |
 | Touch, Draw on | `click` stops at the view, so `Immersive.tapped` never sees it. `Rest`'s capture still holds the tile. |
 
-`zoom.js` already swallows the `click` after a drag. Keys are on `.tile-view`, so the chat box
+`zoom.js` swallows the `click` after a drag only where `zoomInput` is attached, and the own
+preview has none. So `marks-input.js` swallows the `click` after any drag of 4 px or more, and
+a drag never points. Keys are on `.tile-view`, so the chat box
 never sees them.
 
 `immersive.js` notes a press that began on a `.tile-view` from its document `pointerdown` and
@@ -165,8 +178,9 @@ also fixes the zoomed drag (AC 50).
 
 ### Drawing and layout
 
-- The layer is an `svg.tile-marks` and a label box, over the picture and under `.tile-wait`,
-  with `pointer-events: none` and `aria-hidden`. Each line is two paths, edge then color, in
+- The layer is one `.tile-marks` wrapper around the SVG and the label box, over the picture
+  and under `.tile-wait`, with `pointer-events: none` and `aria-hidden`. A label box beside
+  the SVG would match `OVERLAY` and the rest rules. Each line is two paths, edge then color, in
   frame pixels, so the width stays 4 px at any zoom. Colors and places are set with
   `element.style` and SVG attributes. DOM, not canvas, so tests can read it.
 - Exclude `.tile-marks` wherever `.tile-view` is excluded: `rest.js`'s `OVERLAY` and the three
@@ -195,8 +209,11 @@ also fixes the zoomed drag (AC 50).
 
 - The server sees who sends a box, when, its size, and `to`, a member ID, as for a card.
   Places, colors, names, and screens are inside the box.
-- No new log line. `/healthz` gets `refused_marks`. Only the `marks` setting is stored.
-- `MARKS` is per visitor, inside `SIGNALING`.
+- No new log line. `/healthz` gets `refused_marks`. Only the Marks choice is stored, under its own key,
+  `hywt.marks`, as the theme is: `settings.js` rewrites all its values, so an older open tab
+  would undo it. It's read as each share starts, and it's on if unset or storage is refused.
+- `MARKS` is per visitor, inside `SIGNALING`. It joins `KINDS` in `limits.py` (else `refuse`
+  has no counter for it), and the positional `UNLIMITED` takes one more `None`.
 - Names reach the DOM only through `textContent`.
 
 ## Tasks
@@ -206,16 +223,18 @@ Each starts with its tests where the code is pure. Commit after each.
 1. Server: constants, allowance, `_mark`, welcome flag, log sentence, and `protocol.js`.
    Tests first: `test_rooms.py`, `test_limits.py`, drift, and privacy.
 2. `keys.js` mark boxes and `room-keys.js` (`ask`, `onAnswer`, identical answer), with
-   `keys.test.mjs` and `room-keys.test.mjs`.
+   `keys.test.mjs` and `room-keys.test.mjs`. Include an owner change with a `key_request` out
+   (the new owner answers the repeat, and `onAnswer` fires) and a resumed owner's handover.
 3. `marks-sync.js` with `marks-sync.test.mjs`: walk join, away, resume, rejoin, key change,
-   refusal, screen off and on, and an older page.
+   refusal, screen off and on, and an older page. Include a lost request, a lost answer, and an
+   owner change while the key check is open.
 4. `marks-board.js` with `marks-board.test.mjs`.
 5. `marks-send.js` with `marks-send.test.mjs`.
 6. `marks.js` and `room.js` wiring, with `marks.test.mjs`: several pages on a fake server and
    clock with real crypto. Add `__hywtMediaNoMarks`.
 7. `marks-place.js` and its test, then the layer, input, `zoom.js`, and tile buttons for
    others' screens. `marks.test.cjs`.
-8. Own preview: **Clear all**, **Marks**, the setting, the note, and **Show it**.
+8. Own preview: **Clear all**, **Marks**, the `hywt.marks` key, the note, and **Show it**.
 9. Full screen corner, `immersive.js` fix (failing test first), pop-outs, focus, small tiles,
    themes, forced colors. `marks-ui.test.cjs`.
 10. Mixed rooms, resume, and refusal: `marks-room.test.cjs`. Add marks to `evening.test.cjs`'s
@@ -256,6 +275,9 @@ back once to see its test fail.
 | `marks-room.test.cjs` | 29-34, 38, 40, 52, 54-57, 59, 63 |
 | `evening.test.cjs`, and the recorder in every file | 49 |
 
+Also covered: a drag on the own preview leaves no point, and stopping and sharing again at
+once clears the old marks (`marks.test.cjs`).
+
 P 1-6 are the spec's person checks. Add them to the run's `for-you.md`.
 
 ## Docs
@@ -264,7 +286,7 @@ P 1-6 are the spec's person checks. Add them to the run's `for-you.md`.
 | --- | --- |
 | `docs/features.md` | A marks section, the tile bar, keys, and full screen. |
 | `docs/protocol.md` | `mark`, `marks: true`, `marks_too_fast`, box contents, and catching up. |
-| `docs/security.md` | Mark boxes, the key check, what the server knows, the `MARKS` row, and the setting. |
+| `docs/security.md` | Mark boxes, the key check, what the server knows, the `MARKS` row, and a `hywt.marks` row (`localStorage`, one) in [what the browser keeps](../../docs/security.md#what-the-browser-keeps). |
 | `docs/testing.md` | `__hywtMediaNoMarks`. |
 | `docs/architecture.md` | The new modules. |
 | `CLAUDE.md` | Marks: boxes only; no marks timers; every mark message goes through `marks-send.js`; replay and catching up live in `marks-sync.js`; never `repair` for a missed key; `.tile-marks` is excluded where `.tile-view` is. |

@@ -188,8 +188,9 @@ that lies over a picture. **(choice)** The 16 colors, in order:
   the next press.
 - **Marks: off** removes every mark and stops new ones, yours too. On your preview, **Draw**,
   **Keep lines**, **Clear mine**, and **Clear all** go until you turn marks on again.
-- Marks start on. Your choice is remembered in Settings' stored values (`settings.js`), as
-  **See my screen** is, and the next share starts with it. **(choice)**
+- Marks start on. Your choice is remembered under its own `localStorage` key (`hywt.marks`),
+  as the theme is, so an older open tab that rewrites Settings' values can't undo it. Each
+  share reads it as it starts. **(choice)**
 
 For viewers, turning marks off turns **Draw** off, and it stays in its place as an
 unavailable button with a note: "Sam turned marks off." **(choice)** A click on the picture
@@ -335,7 +336,7 @@ aren't sent. A page with no color and no share has nothing to send.
 | It resumes its place, once the [key check](#a-missed-key) is done | What it has, then an Ask, to everyone. |
 | A key check brings it a key it didn't hold | The same again. |
 | It gets an Ask | What it has, to the asker alone. |
-| It shares, and **Marks** changes, **Clear all** is pressed, or the server says its screen is on | Its screen's state, to everyone. |
+| It shares a screen (a new one too), and **Marks** changes, **Clear all** is pressed, or the server says its screen is on | Its screen's state, to everyone. |
 | A box waited 15 seconds and still couldn't be opened | An Ask to its sender, at most once every 30 seconds. |
 | A screen has been on for 5 seconds with no word from its sharer, or a mark on it carries a newer count than the sharer's last word | An Ask to that sharer, again every 5 seconds, at most 3 times. The count starts over when the sharer comes back from away, the screen comes on, or this page gets a welcome. |
 
@@ -373,7 +374,9 @@ only shares would never see marks, and after three changes (`KEPT_SECRETS`) thei
 all** and **Marks: off** would reach nobody. So this branch adds a key check:
 
 - A page that resumes sends the owner a `key_request` at once. It waits for the answer up to
-  2 seconds before it sends what it has, so that goes out under the newest key.
+  2 seconds before it sends what it has, so that goes out under the newest key. Until the
+  owner answers, it asks again on the schedule below, and at once if the owner changes. An
+  owner that resumes asks nobody, and waits as long for its stand-in's handover.
 - A page that has held a mark box for 2 seconds without its key also sends a `key_request`:
   every 6 seconds at most, and after 3 that bring no new key, every 60 seconds at most.
 - When the key comes, the waiting boxes open.
@@ -418,7 +421,7 @@ share still removes every mark on their screen.
 - The server can tell who sends marks, when, about how much, and who is sent an answer. It
   can't tell which screen, where on it, or a color.
 - Marks are never stored: not by the server, not in the browser, and not in the connection
-  report. Only the **Marks** choice is, in the settings already listed in
+  report. Only the **Marks** choice is, under a key of its own, with a row in
   [what the browser keeps](../../docs/security.md#what-the-browser-keeps).
 - No log line is added. `/healthz` counts refusals of `MARKS`, as it does for every
   allowance.
