@@ -56,6 +56,37 @@ On a tile 200 pixels tall or less, the bar has mute without the volume slider (t
 panel has it), and **Reset zoom** reads **Reset**. It stays on one row where the tile is at
 least 220 pixels wide, and wraps on a narrower one.
 
+### Marks
+
+Anyone can point and draw on a shared screen, their own included (`marks.js`, `ui/marks-*.js`).
+Everyone who shows that screen sees each mark with its maker's name, at the same spot on the
+picture, whatever the size or zoom. Marks are drawn over the picture by each page. They're
+never on the real desktop or in the picture that's sent.
+
+| Input | Does |
+| --- | --- |
+| Click or tap | Points: a ring and your name for 3 seconds. |
+| **Draw**, then drag | Draws a line, which goes 5 seconds after you let go. |
+| **Keep lines** | Lines you start stay until cleared. |
+| **Clear mine** | Removes your marks from that screen, for everyone. |
+| **Clear all** (your preview) | Removes everyone's marks from your screen. |
+| **Marks: on** or **off** (your preview) | Turns marks on your screen on or off. The browser remembers it. |
+| `D` with the picture focused | Turns **Draw** on or off. |
+| With **Draw** on: arrows, Enter, and Space | Move a crosshair, point, and start or end a line. |
+
+- A click waits 300 ms for a second one, so a double click still fills the screen and points
+  at nothing. A click on black, on an overlay, one that closes a note or menu, and one that
+  only brings the window forward point at nothing.
+- On a touch screen with **Draw** off, the first tap shows the overlays and a tap while they
+  show points. In full screen, taps only show and hide the panels.
+- With **Draw** on, one finger draws, two zoom, and a drag no longer moves a zoomed picture.
+- A tile in the room that's at most 200 pixels tall and under 320 wide, or in full screen at
+  most 200 tall, has no **Draw**. A click still points.
+- With **See my screen** off, a note at the bottom of the stage says who's marking your
+  screen, and **Show it** brings it up.
+- In full screen, the mark buttons are at each tile's bottom right. While **Draw** is on, the
+  pointer over that tile brings no panel, and no press that began on a picture does.
+
 ### Overlays at rest
 
 What a tile draws over its picture (the name, badges, and bar) and the stage's chips fade
@@ -70,7 +101,8 @@ that isn't showing only shows it.
 
 ### Zoom and pan
 
-Someone else's screen zooms from 100% to 800% (`ui/zoom.js`). Your own tile doesn't.
+Someone else's screen zooms from 100% to 800% (`ui/zoom.js`). Your own tile doesn't. With
+[**Draw**](#marks) on, a drag and the arrow keys draw instead of moving the picture.
 
 | Input | Does |
 | --- | --- |
@@ -377,7 +409,7 @@ Or pick **Custom…** and type your own message, up to 32 characters. Enter or c
 sets it, and Escape cancels. The people panel shows all of it on its own line.
 
 You set it yourself, and nothing detects or checks it. It survives a reload, and leaving the
-room clears it. It travels in your [card](security.md#chat-and-cards), so the server never
+room clears it. It travels in your [card](security.md#chat-cards-and-marks), so the server never
 sees it, and someone who joins later gets it too.
 
 The [commands](#slash-commands) set it from the chat box. A refused `/status` stays in the
@@ -444,8 +476,8 @@ brings the people panel. On a touch screen, a tap brings both. They leave again 
 pointer does, or after 2.5 seconds without it moving, and the pointer itself then hides.
 Esc, **Exit full screen**, or a double click on a picture leaves full screen.
 
-Tile bars are hidden here, so a zoomed screen shows **Reset zoom** alone, above where the
-toolbar comes.
+Tile bars are hidden here, so **Reset zoom** and the buttons for [marks](#marks) are in a
+group at the tile's bottom right, above where the toolbar comes.
 
 A tile's own full-screen button shows that one screen alone.
 

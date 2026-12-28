@@ -161,6 +161,12 @@ marks a decision that isn't yours to change.
   (`plainOf`), never `textContent` or `innerText`: a browser keeps a line break as a line
   feed, a `<br>`, or a `<div>`. A test reads it with `$eval`, because Playwright's
   `inputValue` takes fields only.
+- **Marks.** Points and lines on screens travel only as sealed `mark` boxes and never touch a
+  stream or an encoder. Every one goes through `marks-send.js`, which counts the allowance.
+  Replay and catching up live in `marks-sync.js`, and a missed key is only ever asked for,
+  never repaired. Marks code starts no timers: waits, holds, and fades are times checked by a
+  window's frames and the upkeep tick. `.tile-marks` is left out wherever `.tile-view` is left
+  out of the overlay and rest rules.
 - **One server.** Rooms are in memory. Don't add a second machine or scaling rules.
 
 ### Sharing and codecs

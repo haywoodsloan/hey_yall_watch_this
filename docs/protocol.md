@@ -108,6 +108,7 @@ Messages are JSON objects with a `type`. The protocol version is `VERSION` in
 | `key {to, box}`, `key_request` | An encrypted key box for one member, and a member asking the owner for one. |
 | `chat {box}` | An encrypted message for the room: base64url, at most 8192 characters. |
 | `card {to, box}` | An encrypted [card or topic box](#cards-and-the-topic) for one member: base64url, at most 1024 characters. |
+| `mark {box, to?}` | An encrypted [mark box](#marks) for everyone else present, or for one member: base64url, at most 2048 characters. |
 | `media_ticket {sharer, kind, role}` | Ask for a one-use relay ticket to share or watch a stream. |
 | `media_signal {sharer, kind, to, signal, …}` | Stream setup between a viewer and a source. The signals are below. |
 | `peer_signal {to, signal, …}` | The WebRTC handshake between two members: `call`, `offer`, `answer`, `candidate`, or `bye`. |
@@ -127,12 +128,13 @@ The media signals:
 
 | Message | Meaning |
 | --- | --- |
-| `welcome` | The roster, the streams being shared, STUN servers, a TURN pass where there is one, a resume token, and flags for what this server supports (`replaces`, `set_owner`, `kick`). |
+| `welcome` | The roster, the streams being shared, STUN servers, a TURN pass where there is one, a resume token, and flags for what this server supports (`replaces`, `set_owner`, `kick`, `marks`). |
 | `member_joined`, `member_left`, `member_away`, `member_renamed` | Roster changes. `member_joined` carries `back: true` for a reload. `member_left` carries `kicked: true` and `by` for a kick. `member_renamed` goes to the sender too. |
 | `room` | The owner and whether the room is locked, with `given: true` when the owner handed the room on. |
 | `stream` | Someone started or stopped sharing. |
 | `chat` | A message, sent to everyone present including the sender, so every page shows the same order. |
 | `key`, `key_request`, `card` | Passed to one member, with who sent it. |
+| `mark` | A box for marks, with who sent it. Never sent back to its sender, and never held for a resume. A `to` that names nobody present is dropped. |
 | `error` | A refusal, with a code. |
 
 Refusals leave everything as it was:
@@ -144,6 +146,7 @@ Refusals leave everything as it was:
 | A change of owner | `not_owner`, `owner_away`, `owner_too_often` |
 | A kick | `not_owner`, `kick_away`, `kick_too_often` |
 | A chat message or card | `chat_too_fast`, `invalid_message` |
+| A mark | `marks_too_fast`, `invalid_message` |
 
 A new refusal for a join or a rename needs its words in `ERROR_TEXT` on the page.
 
@@ -182,6 +185,35 @@ The server sees how long each box is, so `pad`, a run of zeros, makes every pres
 and hand state the same length (`pad.js`). A status of your own isn't padded. A page sends
 at most 32 card and topic boxes a second, and at most one of each kind waits for each
 member, sealed when it goes, so it says the newest state.
+
+## Marks
+
+Points and lines on shared screens travel in mark boxes, [sealed like chat](security.md#chat-cards-and-marks)
+(`marks.js`). A box opens to `{n, top, k, ...}`: `n` rises with every box its sender sends, so
+a replayed one is dropped, `top` is the highest member id the sender has known, so a box from
+before you joined is dropped, and `k` is its kind. `s` is the sharer's id.
+
+| `k` | Fields | Says |
+| --- | --- | --- |
+| `point` | `s, c, m, clears, u, v` | A point at `u`, `v`, shares of the picture from 0 to 65535. |
+| `line` | `s, c, m, clears, keep, at, p, end` | Points of line `m` from index `at`: `p` is base64url of little-endian 16-bit pairs, and `end` is `open`, `done`, or `more` (the next line goes on from this one). |
+| `clear` | `s, upto` | The sender removed its marks on that screen up to number `upto`. |
+| `screen` | `on, clears` | The sharer's word on its own screen: whether marks are on, and how often all were cleared. |
+| `ask` | | Asks for what others have. |
+| `state` | `c, screens: [[s, cleared, drawing]]` | The sender's color, and what it cleared and is drawing. |
+
+`c` is one of 16 colors. A screen takes marks once its sharer has said they're on, and a mark
+counts only under the `clears` its screen has now.
+
+**Sending** (`marks-send.js`). A page counts the server's charge itself and sends no more than
+16 boxes, 5 of them lines and 5 points, a second. After a refusal it sends what it sent in the
+last 2 seconds again.
+
+**Catching up** (`marks-sync.js`). Nothing is stored on the server. A page that joins, or
+resumes, asks, and others answer with their kept lines and the lines they're drawing. A page
+that resumes also sends its own, and first asks the owner for the room's key, in case it
+changed meanwhile. A box under a key the page doesn't hold waits for it, as chat does, and
+makes the page ask for the key.
 
 ## Passwords
 

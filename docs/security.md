@@ -40,7 +40,7 @@ subtle bugs were. Two rules cover it:
 When the owner makes someone else the owner, the secrets stay as they are and no stream
 changes its key.
 
-### Chat and cards
+### Chat, cards, and marks
 
 A chat message is sealed under a key derived from the room's current secret and bound to
 the room and the sender's member id, so a message replayed under another member's id
@@ -57,6 +57,14 @@ from showing in a box's length.
 
 Text is cleaned on the page on the way out and on the way in (`cleanChat`), because the
 server can't see it to check it.
+
+A [mark](protocol.md#marks) is sealed like a chat message, under a key of its own derived from
+the same secret, so neither opens as the other. Places, colors, and which screen are all
+inside the box. Every number in it is checked after it opens.
+
+A member who was away while the room's keys changed asks the owner for the current key when it
+resumes, or when boxes don't open. The owner only answers with the keys it has; asking never
+makes it change them.
 
 ### What the encryption promises
 
@@ -105,6 +113,7 @@ person.
 | Pictures and sound | Never opened. Direct streams don't pass through at all. | Never |
 | Chat messages | Never opened. The last ones are held encrypted for 40 seconds for a member that reconnects. | Never |
 | Status, raised hand, and topic | Never opened. Passed on as sealed boxes. | Never |
+| Marks on screens | Never opened. Passed on as sealed boxes, so only who sent one, when, and how long it is. | Never |
 | A person's lasting ID | Never seen. | Never |
 | A room's password | Never. Only a SHA-256 of its verifier, while the room exists. | Never |
 | Network addresses | Never kept. Only a keyed hash of each, for the limits below. | Never |
@@ -157,6 +166,7 @@ The page stores these in the browser and sends them to nobody:
 | --- | --- | --- |
 | `hywt.settings.v1` (`localStorage`) | Settings. | |
 | `hywt.theme` (`localStorage`) | The color theme. | One. |
+| `hywt.marks` (`localStorage`) | Whether marks are on for screens you share. | One. |
 | `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
 | `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, status notes included, as plain text. | 200 messages a room, six rooms, seven days. |
 | `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people. | 200 people. |
@@ -182,6 +192,7 @@ steadily:
 | Rooms created | 30 | One every 20 seconds | `slow_down` |
 | Renames, owner changes, and kicks | 30 | One every 10 seconds | `too_many_renames`, `owner_too_often`, `kick_too_often` |
 | Chat: a message's bytes times its recipients | 1 MB | 4 KB a second | `chat_too_fast` |
+| Marks: a message's bytes plus every copy (counted in signaling too) | 1 MB | 1.5 KB a second | `marks_too_fast` |
 | Relayed stream data received | 15 GB | 5 GB a day | Not relayed until 5% is back |
 | Stream data received through TURN | 15 GB | All of it, three days after the first byte | Dropped. The page carries on over the relay. |
 

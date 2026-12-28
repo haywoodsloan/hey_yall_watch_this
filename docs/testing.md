@@ -104,7 +104,7 @@ A new planning rule or tie-break gets a row in the matching `*-rules.test.mjs`.
 
 Several Chromium pages in one room, through the real server. They cover the features end
 to end: direct, forwarded, and relayed watching, TURN, passwords, key changes, chat,
-settings, noise cancelling, full screen, zoom, popped-out windows, overlays at rest,
+settings, noise cancelling, full screen, zoom, popped-out windows, overlays at rest, marks,
 stronger compression, converters, and recovery from failures. Each file is named for what it covers.
 
 Each test file starts a server of its own with the limits the real site runs under, and
@@ -209,6 +209,7 @@ The page reads these globals. They exist only for the tests.
 | `__hywtMediaDecodeQueue` | Makes a decoder look busier than it is. |
 | `__hywtMediaLaneDrop`, `__hywtMediaPicsDrop` | Lose a share of the sound lane's or picture lane's messages. |
 | `__hywtMediaNoSignals` | Makes a page one from before the raised hand, the topic, chat notes, and padding. |
+| `__hywtMediaNoMarks` | Makes a page one from before marks. |
 | `__hywtMediaNoCheck`, `__hywtMediaNoCall`, `__hywtMediaNoLane`, `__hywtMediaNoApart`, `__hywtMediaNoPics`, `__hywtMediaNoPicsOffer`, `__hywtMediaNoScreens` | Make a page behave like one from before that feature, to test mixed rooms. |
 
 ## Continuous integration
