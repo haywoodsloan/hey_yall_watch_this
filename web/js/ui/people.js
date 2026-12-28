@@ -11,6 +11,7 @@ import {micMeter} from './mic-meter.js';
 import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
 import {statusBadge} from './status-badge.js';
+import {settings} from '../settings.js';
 import {CUSTOM, HERE, MAX_STATUS_TEXT, STATUSES, customStatus, statusOf} from '../status.js';
 import {volumeControl} from './volume.js';
 
@@ -57,6 +58,8 @@ class Person {
 		this.root = el('li', {className: 'person'}, this.head, this.note);
 		this.screen = null;
 		this.mic = null;
+		// The row for where this member's voice sits, while voices are spread.
+		this.place = null;
 		// The microphone tag's meter, while this member's microphone is on.
 		this.meter = null;
 		this.tagged = '';
@@ -117,6 +120,68 @@ class Person {
 			relabel(row.eye, off ? 'eye-off' : 'eye',
 				`${off ? 'Show' : 'Hide'} ${row.who}'s screen`, off);
 		}
+	}
+
+	// A slider under the Mic row for where this member's voice sits between left and right, and,
+	// once moved, Auto to put it back in its automatic place.
+	makePlace() {
+		const who = this.room.nameOf(this.id);
+		const slider = el('input', {type: 'range', min: '-100', max: '100', step: '10'});
+		slider.addEventListener('input', () => {
+			this.room.choosePlace(this.id, Number(slider.value));
+			this.changed();
+		});
+		for (const type of ['click', 'dblclick', 'pointerdown']) {
+			slider.addEventListener(type, (event) => event.stopPropagation());
+		}
+		const auto = el('button', {type: 'button', className: 'link person-auto', text: 'Auto'});
+		auto.addEventListener('click', (event) => {
+			event.stopPropagation();
+			// Auto is going: the focus moves to the slider beside it.
+			slider.focus();
+			this.room.choosePlace(this.id, null);
+			this.changed();
+		});
+		const node = el('div', {className: 'person-row person-place'},
+			el('span', {className: 'person-row-label', text: 'Left'}),
+			el('span', {className: 'place-track'}, slider),
+			el('span', {className: 'place-right', text: 'Right'}), auto);
+		this.root.insertBefore(node, this.mic.node.nextSibling);
+		return {node, slider, auto, who};
+	}
+
+	syncPlace(on) {
+		let row = this.place;
+		if (row && !on) {
+			// A browser may leave the focus in a control that is gone (as an owner's button).
+			if (row.node.contains(document.activeElement)) document.activeElement.blur();
+			row.node.remove();
+			row = null;
+		} else if (!row && on) {
+			row = this.makePlace();
+		}
+		this.place = row;
+		if (!row) return;
+		const at = this.room.placeOf(this.id), who = this.room.nameOf(this.id);
+		const {slider, auto} = row;
+		if (slider.ownerDocument.activeElement !== slider || Number(slider.value) !== at) {
+			set(slider, 'value', String(at));
+		}
+		const where = at < 0 ? `${-at}% left` : at > 0 ? `${at}% right` : 'center';
+		if (slider.getAttribute('aria-valuetext') !== where) {
+			slider.setAttribute('aria-valuetext', where);
+		}
+		const name = `Left and right of ${who}'s mic`;
+		if (slider.getAttribute('aria-label') !== name) {
+			slider.setAttribute('aria-label', name);
+			const back = `Auto: put ${who}'s mic back in its automatic place`;
+			auto.setAttribute('aria-label', back);
+			auto.title = back;
+		}
+		// Its room stays when it is not shown, so the slider does not move under a drag.
+		const chosen = this.room.placeChosen(this.id);
+		if (!chosen && document.activeElement === auto) auto.blur();
+		auto.classList.toggle('unchosen', !chosen);
 	}
 
 	// The select on this person's own row: Here and the signs others see by their name, their own
@@ -240,6 +305,7 @@ class Person {
 		if (!me) {
 			this.sync('screen', 'screen', 'Screen', screen);
 			this.sync('mic', 'mic', 'Mic', mic);
+			this.syncPlace(mic && settings.get('spreadVoices'));
 			this.relay.show(member.name, ['screen', 'mic'].filter((kind) =>
 				this[kind] && this[kind].watcher.relayed));
 			this.lowered.show(member.name, this.screen && this.screen.watcher.lowered);

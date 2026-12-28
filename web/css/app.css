@@ -1214,6 +1214,26 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 }
 .person-row-label { width: 46px; flex: none; color: var(--muted); font-size: 12px; }
 
+/* A voice's place between left and right (ui/people.js), with a mark in the middle. */
+.place-track { position: relative; flex: 1; display: flex; min-width: 40px; max-width: 220px; }
+.place-track::before {
+	content: "";
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	width: 2px;
+	height: 12px;
+	background: var(--control-border);
+	transform: translate(-50%, -50%);
+}
+.place-track input[type="range"] { position: relative; flex: 1; width: 40px; min-width: 40px; }
+.place-right { flex: none; color: var(--muted); font-size: 12px; }
+.person-auto { flex: none; margin-left: 4px; font-size: 12px; }
+.person-auto.unchosen { visibility: hidden; }
+@media (forced-colors: active) {
+	.place-track::before { background: CanvasText; forced-color-adjust: none; }
+}
+
 /* Chat (ui/chat-view.js): under People, its heading level with theirs, and its messages, the
    line that marks an absence, and the box all 16px from the panel's sides, where the people's
    avatars start. */

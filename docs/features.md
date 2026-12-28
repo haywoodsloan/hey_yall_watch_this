@@ -225,6 +225,13 @@ speakers: on mono speakers, a voice moved to one side only gets quieter.
   muting, and reconnecting. No one else's voice moves because someone came or went.
 - A centered voice sounds as it does with the switch off. Moving one to a side keeps that ear
   as loud and turns the other one down, to silence at the far end.
+- A slider under a friend's **Mic** row, in steps of 10, moves their voice at once. You've then
+  chosen that person's place, and this browser remembers it for them across names, rejoins,
+  and rooms, as it does their volume. **Auto** forgets it and puts the voice back in the
+  automatic place it holds. The row shows while the switch is on and their microphone is on.
+- A remembered place is known once the friend's card arrives. A voice already playing by then
+  slides there over 0.2 seconds, the one time a voice moves without you. A move you made
+  first wins.
 
 ## Loudness ceiling
 

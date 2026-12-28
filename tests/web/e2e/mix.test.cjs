@@ -246,3 +246,145 @@ scene('screen sound, the chimes, and the robot voice are never placed', async ()
 		near(left, right, 0.1, `${play} in both ears`);
 	}
 });
+
+const SLIDER = 'input[aria-label="Left and right of Ben\'s mic"]';
+const AUTO = 'button[aria-label="Auto: put Ben\'s mic back in its automatic place"]';
+// Ben's place as the slider says it, and whether Auto shows.
+const shown = async (page) => ({value: await page.inputValue(SLIDER),
+	text: await page.getAttribute(SLIDER, 'aria-valuetext'), auto: await page.isVisible(AUTO)});
+// What keyboard focus is on.
+const focused = (page) => page.evaluate(() => {
+	const at = document.activeElement;
+	return at === document.body ? 'body' : at.getAttribute('aria-label') || at.id || at.tagName;
+});
+const stored = (page) => page.evaluate(() => {
+	const people = JSON.parse(localStorage.getItem('hywt.people.v1') || '{}');
+	return Object.values(people).map((entry) => entry.mic);
+});
+
+scene('a slider under the Mic row moves a voice, Auto puts it back, and the choice is remembered',
+	async () => {
+		const ana = await host();
+		const ben = await friend(ana.code, 'Ben');
+		await watches(ana.page, 'Ben', 'mic');
+		assert.equal(await ana.page.isVisible(SLIDER), false, 'no slider with the switch off');
+		await ana.page.click('#room-settings');
+		await ana.page.click('#settings-spread');
+		await ana.page.click('#settings-done');
+		// The dialog hands the focus back again as its `close` event comes, a frame after the
+		// click: not before the test moves the focus itself.
+		await ana.page.evaluate(() => new Promise((done) =>
+			requestAnimationFrame(() => requestAnimationFrame(done))));
+		await ana.page.waitForSelector(SLIDER);
+		assert.deepEqual(await shown(ana.page), {value: '-60', text: '60% left', auto: false});
+		await placed(ana.page, {Ben: -60});
+		// The keyboard, in tens: reached by Tab from the volume slider, with a ring.
+		await ana.page.focus('input[aria-label="Volume of Ben\'s mic"]');
+		await ana.page.keyboard.press('Tab');
+		assert.equal(await focused(ana.page), 'Left and right of Ben\'s mic');
+		assert.notEqual(await ana.page.$eval(SLIDER, (node) => getComputedStyle(node).outlineStyle),
+			'none');
+		await ana.page.keyboard.press('ArrowRight');
+		assert.deepEqual(await shown(ana.page), {value: '-50', text: '50% left', auto: true});
+		await placed(ana.page, {Ben: -50});
+		await ana.page.keyboard.press('End');
+		assert.deepEqual(await shown(ana.page), {value: '100', text: '100% right', auto: true});
+		await ana.page.keyboard.press('Home');
+		assert.equal((await shown(ana.page)).text, '100% left');
+		await ana.page.fill(SLIDER, '0');
+		assert.equal((await shown(ana.page)).text, 'center');
+		assert.deepEqual(await stored(ana.page), [{place: 0}], 'a chosen center is remembered');
+		// Auto, by keyboard: the automatic place again, and the focus on the slider.
+		await ana.page.keyboard.press('Tab');
+		assert.equal(await focused(ana.page),
+			'Auto: put Ben\'s mic back in its automatic place');
+		await ana.page.keyboard.press('Enter');
+		assert.deepEqual(await shown(ana.page), {value: '-60', text: '60% left', auto: false});
+		assert.equal(await focused(ana.page), 'Left and right of Ben\'s mic');
+		assert.deepEqual(await stored(ana.page), []);
+		// Volume and mute keep the place.
+		await ana.page.fill(SLIDER, '30');
+		await ana.page.fill('input[aria-label="Volume of Ben\'s mic"]', '150');
+		await ana.page.click('button[aria-label="Mute Ben\'s mic"]');
+		await ana.page.waitForFunction(() => JSON.parse(localStorage.getItem('hywt.people.v1'))
+			&& Object.values(JSON.parse(localStorage.getItem('hywt.people.v1')))[0].mic.muted);
+		assert.deepEqual(await stored(ana.page), [{level: 1.5, muted: true, place: 30}]);
+		await ana.page.click('button[aria-label="Unmute Ben\'s mic"]');
+		// Mic off takes the row and the focus in it, and it comes back with the same place.
+		await ana.page.focus(SLIDER);
+		await ben.page.click('#tool-mic');
+		await ana.page.waitForSelector(SLIDER, {state: 'detached'});
+		assert.equal(await focused(ana.page), 'body');
+		await ben.page.click('#tool-mic');
+		await ana.page.waitForSelector(SLIDER);
+		assert.equal((await shown(ana.page)).value, '30');
+		// A reload, and a rejoin under another name.
+		await ana.page.reload();
+		// The invite link in the address takes a page with a remembered name straight back in.
+		await ana.page.waitForSelector('#room:not([hidden])');
+		await ana.page.waitForSelector(SLIDER);
+		await placed(ana.page, {Ben: 30});
+		assert.deepEqual(await shown(ana.page), {value: '30', text: '30% right', auto: true});
+		await ana.page.click('#room-leave');
+		assert.equal(await join(ana.page, 'Someone else', {code: ana.code}), '');
+		await ana.page.waitForSelector(SLIDER);
+		await placed(ana.page, {Ben: 30});
+		// Turning the switch off takes the slider away and keeps the choice for next time.
+		await spread(ana.page, false);
+		await ana.page.waitForSelector(SLIDER, {state: 'detached'});
+		await placed(ana.page, {Ben: null});
+		await spread(ana.page, true);
+		await placed(ana.page, {Ben: 30});
+	});
+
+for (const [route, init] of [['call audio', undefined],
+	['streamed', () => { window.__hywtMediaNoCall = true; }]]) {
+	scene(`a moved slider places a ${route} voice at once, and a fallback keeps it`, async () => {
+		const ana = await host({init});
+		await friend(ana.code, 'Ben', {init});
+		await watches(ana.page, 'Ben', 'mic');
+		await spread(ana.page, true);
+		await ana.page.waitForSelector(SLIDER);
+		await ana.page.fill(SLIDER, '100');
+		const [left, right] = await ears(ana.page);
+		assert.ok(right > -30 && left < -60, `${left}, ${right}`);
+		if (route === 'call audio') {
+			// The call goes back to the stream on the same watch.
+			await ana.page.evaluate(async () => {
+				const {links} = await import('/js/engine/state.js');
+				const {hangUp} = await import('/js/engine/call.js');
+				const link = [...links.values()].find((each) => each.voice && each.call);
+				hangUp(link);
+				link.dc.send(new Uint8Array([(await import('/js/net/protocol.js')).WIRE,
+					(await import('/js/net/protocol.js')).CALL, 0, 0]));
+			});
+			await sleep(1500);
+			const after = await ears(ana.page);
+			assert.ok(after[1] > -30 && after[0] < -60, `streamed again: ${after}`);
+		}
+	});
+}
+
+scene('a move made before the card wins, and a card that comes late slides the voice', async () => {
+	const ana = await host();
+	await friend(ana.code, 'Ben');
+	await watches(ana.page, 'Ben', 'mic');
+	await spread(ana.page, true);
+	await placed(ana.page, {Ben: -60});
+	// The page forgets it has Ben's card and takes it again, as when it arrives late.
+	const late = (before) => ana.page.evaluate(async (move) => {
+		const room = window.__hywtTest.room();
+		const ben = [...room.members.values()].find((each) => each.name === 'Ben');
+		const person = room.cards.personOf(ben.id);
+		room.places.drop(ben.id);
+		room.placed.delete(ben.id);
+		room.prefs.setPlace(person, 40);
+		room.placeVoices();
+		if (move !== null) room.choosePlace(ben.id, move);
+		room.personKnown(ben.id, person);
+		const watcher = room.streams.watchers.get(`${ben.id}:mic`);
+		return {place: watcher.place, slide: watcher.slide, stored: room.prefs.place(person)};
+	}, before);
+	assert.deepEqual(await late(null), {place: 40, slide: true, stored: 40});
+	assert.deepEqual(await late(-20), {place: -20, slide: false, stored: -20});
+});
