@@ -38,9 +38,9 @@ no accounts and nothing to install.
 ## How it works
 
 The site is a static page and one small server. The page (`web/`, plain ES modules except the
-theme script, with no build step) captures, encodes, encrypts, and plays everything. The server (`server/hywt`,
-Python) keeps the rooms, checks passwords, introduces browsers to each other, and relays
-streams as a last resort.
+theme script, with no build step) captures, encodes, encrypts, and plays everything. The
+server (`server/hywt`, Python) keeps the rooms, checks passwords, introduces browsers to each
+other, and relays streams as a last resort.
 
 Start with the [architecture overview](docs/architecture.md). It's short, and it links to a
 guide for each area.

@@ -1,4 +1,4 @@
-// The amber badge a viewer sees on someone else's screen while this page gets less of it than
+// The accent-colored badge a viewer sees on someone else's screen while this page gets less of it than
 // it could (engine/watch.js's `lowered`): "H.264" while the share goes out to everyone in H.264
 // because of this page, the codec this page gets ("H.264", "HEVC", or "AV1") while another
 // viewer's computer converts the share to it for this page (engine/convert.js), "Half rate" at

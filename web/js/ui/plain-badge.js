@@ -1,4 +1,4 @@
-// The amber "H.264" badge: shown to a person sharing their screen with Stronger compression
+// The accent-colored "H.264" badge: shown to a person sharing their screen with Stronger compression
 // while it goes out to everyone as H.264 instead of its stronger codec (AV1, or HEVC on a
 // computer whose GPU encodes that and not AV1: `Room.plainCodec`). That happens while someone
 // watching cannot play that codec, or their computer cannot keep up with it (engine/quality.js,

@@ -417,6 +417,16 @@ const colorsIn = async (page, selector) => {
 	}, shot);
 };
 
+// What a system color computes to now.
+const system = (page, name) => page.evaluate((color) => {
+	const probe = document.body.appendChild(document.createElement('i'));
+	probe.style.forcedColorAdjust = 'none';
+	probe.style.color = color;
+	const found = getComputedStyle(probe).color;
+	probe.remove();
+	return found;
+}, name);
+
 scene('with forced colors, switches, sliders, and pressed and chosen states show', async () => {
 	const {page} = await inRoom();
 	await page.emulateMedia({forcedColors: 'active'});
@@ -426,10 +436,25 @@ scene('with forced colors, switches, sliders, and pressed and chosen states show
 	assert.equal(pressed[0], '2px');
 	assert.notDeepEqual(pressed, loose);
 	await page.click('#room-settings');
-	assert.notDeepEqual(await edge(choice('dark')), await edge(choice('forest')));
-	for (const id of ['#settings-sounds', '#settings-saver']) {
-		const knob = await style(page, id, ['background-color'], '::after');
-		assert.notEqual(knob['background-color'], await fill(page, id), id);
+	// The system's colors may be a light set or a dark one.
+	for (const colorScheme of ['light', 'dark']) {
+		await page.emulateMedia({forcedColors: 'active', colorScheme});
+		// The knobs ease their colors.
+		await sleep(300);
+		const [text, chosen] = [await system(page, 'CanvasText'), await system(page, 'Highlight')];
+		for (const [id, on, want] of [['#settings-sounds', 'true', chosen],
+			['#settings-saver', 'false', text]]) {
+			assert.equal(await page.getAttribute(id, 'aria-checked'), on, id);
+			const knob = await style(page, id, ['background-color'], '::after');
+			assert.equal(knob['background-color'], want, `${colorScheme} ${id}`);
+		}
+		assert.deepEqual(await edge(choice('dark')), ['2px', chosen], colorScheme);
+		assert.notDeepEqual(await edge(choice('forest')), ['2px', chosen], colorScheme);
+		// An icon with a color of its own would keep the theme's.
+		for (const icon of ['.place-icon.gpu', '.place-icon.cpu', '.quality-arrow',
+			'.quality-item > .icon']) {
+			assert.equal((await style(page, icon, ['color'])).color, text, `${colorScheme} ${icon}`);
+		}
 	}
 	assert.equal((await edge('#settings-tts-volume'))[0], '1px');
 	await page.locator('#settings-tts-volume').scrollIntoViewIfNeeded();

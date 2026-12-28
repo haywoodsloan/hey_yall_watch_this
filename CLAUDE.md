@@ -1,9 +1,9 @@
 # CLAUDE.md
 
 Hey Y'all Watch This is a browser screen-sharing site: a static page in `web/` (plain ES
-modules except the theme script, no build step) and a small Python server in `server/hywt` (rooms, passwords,
-signaling, and a media relay). On Azure the page is a Static Web App, and the server runs
-on one virtual machine beside its own TURN server (`infra/azure-vm`).
+modules except the theme script, no build step) and a small Python server in `server/hywt`
+(rooms, passwords, signaling, and a media relay). On Azure the page is a Static Web App, and
+the server runs on one virtual machine beside its own TURN server (`infra/azure-vm`).
 
 ## Where to read
 
