@@ -604,3 +604,208 @@ scene('a screen that starts while a friend already talks starts down', async () 
 	assert.ok(rows.length > 5 && Math.max(...rows) < base + DUCK_DB + 2,
 		`${Math.max(...rows)} against ${base}`);
 });
+
+// Notes what the page sends, by kind: a signaling message's type, and for a data channel or the
+// relay, the first two bytes.
+const noteSends = () => {
+	window.__hywtSent = [];
+	const kind = (data) => {
+		if (typeof data === 'string') {
+			try {
+				return `${JSON.parse(data).type}`;
+			} catch (e) {
+				return 'text';
+			}
+		}
+		const bytes = new Uint8Array(ArrayBuffer.isView(data) ? data.buffer : data, 0, 2);
+		return `bytes ${bytes.join(',')}`;
+	};
+	for (const Made of [window.WebSocket, window.RTCDataChannel]) {
+		const send = Made.prototype.send;
+		Made.prototype.send = function sending(data) {
+			window.__hywtSent.push(`${Made.name} ${kind(data)}`);
+			return send.call(this, data);
+		};
+	}
+};
+const sent = (page) => page.evaluate(() => window.__hywtSent.splice(0));
+
+scene('changing any of the three sends nothing of its own, and no one else\'s page changes',
+	async () => {
+		const ana = await host({init: noteSends});
+		const ben = await friend(ana.code, 'Ben');
+		await watches(ana.page, 'Ben', 'mic');
+		await ana.page.click('#room-settings');
+		await ana.page.click('#settings-spread');
+		await ana.page.click('#settings-done');
+		await ana.page.waitForSelector(SLIDER);
+		await sleep(3000);
+		await sent(ana.page);
+		// What a quiet room sends on its own, over as long as the changes take.
+		await sleep(4000);
+		const quiet = await sent(ana.page);
+		const fetched = [];
+		ana.page.on('request', (request) => fetched.push(request.url()));
+		const others = () => ben.page.evaluate(() => [localStorage.getItem('hywt.people.v1'),
+			localStorage.getItem('hywt.ceiling'), localStorage.getItem('hywt.settings.v1'),
+			document.querySelectorAll('.person-place').length]);
+		const before = await others();
+		await ana.page.fill(SLIDER, '40');
+		await ana.page.click(AUTO);
+		await ana.page.click('#room-settings');
+		for (const id of ['#settings-spread', '#settings-spread', '#settings-quiet-screens',
+			'#settings-quiet-screens']) await ana.page.click(id);
+		for (const step of ['0', '2', '4']) await ana.page.fill('#settings-ceiling', step);
+		await ana.page.click('#settings-ceiling-test');
+		await sleep(2000);
+		await ana.page.click('#settings-done');
+		await sleep(2000);
+		const changing = await sent(ana.page);
+		const fresh = [...new Set(changing)].filter((each) => !quiet.includes(each));
+		assert.deepEqual(fresh, [], 'nothing of a new kind');
+		assert.ok(changing.length <= quiet.length * 1.5 + 4,
+			`${changing.length} sent while changing, ${quiet.length} in as long a quiet`);
+		assert.deepEqual(fetched, [], 'nothing fetched');
+		assert.deepEqual(await others(), before);
+	});
+
+// Every new control by the name a screen reader gives it, its value, and the keyboard.
+scene('the new controls have names and values, a focus ring, and work from the keyboard',
+	async () => {
+		const ana = await host();
+		await friend(ana.code, 'Ben');
+		await watches(ana.page, 'Ben', 'mic');
+		const page = ana.page;
+		const ringed = () => page.evaluate(() => {
+			const at = document.activeElement;
+			return at.matches(':focus-visible') && getComputedStyle(at).outlineStyle !== 'none';
+		});
+		// The next Tab stop from `selector`.
+		const tabTo = async (selector) => {
+			await page.focus(selector);
+			await page.keyboard.press('Shift+Tab');
+			await page.keyboard.press('Tab');
+			assert.ok(await ringed(), `${selector} has a ring`);
+		};
+		await page.click('#room-settings');
+		const spreadSwitch = page.getByRole('switch', {name: 'Spread voices left and right'});
+		const quietSwitch = page.getByRole('switch',
+			{name: 'Quieter screen sound while someone talks'});
+		for (const [control, id] of [[spreadSwitch, '#settings-spread'],
+			[quietSwitch, '#settings-quiet-screens']]) {
+			assert.equal(await control.count(), 1);
+			await tabTo(id);
+			await page.keyboard.press('Space');
+			assert.equal(await control.getAttribute('aria-checked'), 'true');
+		}
+		const ceiling = page.getByRole('slider', {name: 'Loudness ceiling', exact: true});
+		assert.equal(await ceiling.count(), 1);
+		assert.equal(await page.getAttribute('#settings-ceiling', 'aria-describedby'),
+			'settings-ceiling-note');
+		await tabTo('#settings-ceiling');
+		const word = () => page.getAttribute('#settings-ceiling', 'aria-valuetext');
+		assert.equal(await word(), 'No limit');
+		await page.keyboard.press('ArrowLeft');
+		assert.equal(await word(), 'Loud');
+		await page.keyboard.press('Home');
+		assert.equal(await word(), 'Quietest');
+		await page.keyboard.press('ArrowRight');
+		assert.equal(await word(), 'Quiet');
+		await page.keyboard.press('End');
+		assert.equal(await word(), 'No limit');
+		await page.keyboard.press('Tab');
+		const test_ = page.getByRole('button', {name: 'Test the loudness ceiling'});
+		assert.equal(await test_.count(), 1);
+		assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-ceiling-test');
+		assert.ok(await ringed());
+		await page.keyboard.press('Enter');
+		assert.equal(await page.getByRole('button', {name: 'Stop the test'}).count(), 1);
+		await page.keyboard.press('Enter');
+		assert.equal(await page.getByRole('button', {name: 'Test the loudness ceiling'}).count(), 1);
+		await page.click('#settings-done');
+		const slider = page.getByRole('slider', {name: 'Left and right of Ben\'s mic'});
+		await slider.waitFor();
+		await slider.press('ArrowRight');
+		assert.equal(await page.getByRole('button',
+			{name: 'Auto: put Ben\'s mic back in its automatic place'}).count(), 1);
+	});
+
+// What keeps a new control from being seen or reached: cut off by the window or its panel, or
+// under something else. '' for nothing.
+const hidden = (page, selector) => page.$eval(selector, (node) => {
+	node.scrollIntoView({block: 'nearest'});
+	const box = node.getBoundingClientRect();
+	const panel = node.closest('dialog, #people').getBoundingClientRect();
+	if (box.width < 4 || box.height < 4) return `no size ${box.width}x${box.height}`;
+	if (box.left < Math.max(0, panel.left) - 0.5
+		|| box.right > Math.min(window.innerWidth, panel.right) + 0.5) {
+		return `past the sides: ${box.left} to ${box.right} in ${panel.left} to ${panel.right}`;
+	}
+	if (box.top < -0.5 || box.bottom > window.innerHeight + 0.5) return `past the top or bottom`;
+	const at = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+	return at && (node === at || node.contains(at)) ? '' : `under ${at && at.outerHTML.slice(0, 80)}`;
+});
+const fits = async (page, selectors, where) => {
+	for (const selector of selectors) assert.equal(await hidden(page, selector), '', `${where}: ${selector}`);
+};
+// No two of these overlap.
+const apart = (page, selectors, where) => page.evaluate((list) => {
+	const boxes = list.map((selector) => document.querySelector(selector).getBoundingClientRect());
+	const met = [];
+	for (let a = 0; a < boxes.length; a++) {
+		for (let b = a + 1; b < boxes.length; b++) {
+			const x = Math.min(boxes[a].right, boxes[b].right) - Math.max(boxes[a].left, boxes[b].left);
+			const y = Math.min(boxes[a].bottom, boxes[b].bottom) - Math.max(boxes[a].top, boxes[b].top);
+			if (x > 0.5 && y > 0.5) met.push(`${list[a]} and ${list[b]}`);
+		}
+	}
+	return met;
+}, selectors).then((met) => assert.deepEqual(met, [], where));
+
+const DIALOG = ['#settings-spread', '#settings-ceiling', '#settings-ceiling-test',
+	'#settings-ceiling-field .field-word', '#settings-ceiling-note', '#settings-quiet-screens'];
+const ROW = ['.person-place .person-row-label', '.person-place input', '.person-place .place-right',
+	'.person-place .person-auto'];
+const THEMES = ['dark', 'soft-dark', 'monokai', 'dracula', 'one-dark', 'solarized-dark',
+	'solarized-light', 'synthwave', 'forest', 'ocean', 'sunset'];
+
+for (const [width, height] of [[360, 640], [1440, 900]]) {
+	scene(`at ${width}x${height} nothing new is cut off or covered, in every theme`, async () => {
+		const viewport = {width, height};
+		const ana = await host({viewport});
+		await friend(ana.code, 'Ben', {viewport});
+		await watches(ana.page, 'Ben', 'mic');
+		const page = ana.page;
+		await spread(page, true);
+		const people = async () => {
+			if (!await page.isVisible('#people')) await page.click('#room-people-toggle');
+			await page.waitForSelector('.person-place input');
+		};
+		await people();
+		await choose(page, 'Ben', 100);
+		await page.waitForSelector('.person-place .person-auto:not(.unchosen)');
+		for (const theme of THEMES) {
+			await page.evaluate((id) => window.hywtTheme.set(id), theme);
+			await people();
+			await fits(page, ROW, `${theme}, room`);
+			await apart(page, [...ROW, '.person-row:not(.person-place) input'], `${theme}, room`);
+			await page.click('#room-settings');
+			await fits(page, DIALOG, `${theme}, Settings`);
+			await apart(page, DIALOG.filter((each) => !each.includes('note')), `${theme}, Settings`);
+			assert.ok(await page.$eval('#settings-dialog', (node) =>
+				node.scrollWidth <= node.clientWidth), `${theme}: no sideways scroll`);
+			await page.click('#settings-done');
+		}
+		// Full screen, where the people float in from the right.
+		await page.click('#tool-full');
+		await page.waitForFunction(() => !!document.fullscreenElement);
+		await page.mouse.move(width / 2, height / 2);
+		await page.mouse.move(width - 30, height / 3, {steps: 5});
+		await page.waitForFunction(() => {
+			const panel = document.getElementById('people');
+			return Number(getComputedStyle(panel).opacity) === 1 && panel.offsetParent !== null;
+		});
+		await fits(page, ROW, 'full screen');
+		await apart(page, ROW, 'full screen');
+	});
+}

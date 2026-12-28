@@ -74,3 +74,34 @@ test('a friend on Firefox sees, hears, talks, and chats', async () => {
 	assert.deepEqual([...ana.errors, ...fay.errors], [], 'no page threw');
 	await Promise.all([ana.close(), fay.close()]);
 });
+
+test('the loudness ceiling\'s worklet loads in Firefox and holds its step', async () => {
+	const fay = await person(fox, server.url);
+	const got = await fay.page.evaluate(async () => {
+		const audio = await import('/js/engine/audio.js');
+		const Node = window.AudioWorkletNode;
+		let made = 0;
+		window.AudioWorkletNode = class extends Node {
+			constructor(...args) {
+				super(...args);
+				made++;
+			}
+		};
+		audio.setCeiling(10 ** (-12 / 20));
+		const ctx = new OfflineAudioContext(2, 48000, 48000);
+		await audio.loadCeiling(ctx);
+		const tone = ctx.createOscillator(), level = ctx.createGain();
+		tone.type = 'square';
+		level.gain.value = 5;
+		tone.connect(level).connect(audio.output(ctx));
+		tone.start();
+		const out = await ctx.startRendering();
+		let peak = 0;
+		for (const sample of out.getChannelData(0)) peak = Math.max(peak, Math.abs(sample));
+		return {made, db: 20 * Math.log10(peak)};
+	});
+	assert.equal(got.made, 1, 'the worklet was made');
+	assert.ok(got.db <= -12 + 0.01 && got.db > -14, `the peak is ${got.db} dBFS`);
+	assert.deepEqual(fay.errors, [], 'no page threw');
+	await fay.close();
+});

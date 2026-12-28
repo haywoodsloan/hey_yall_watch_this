@@ -214,6 +214,20 @@ const evening = async (number) => {
 		clear: (one) => [`${one.name} clears marks`,
 			() => press(one, '#grid .tile .tile-bar :is(.mark-clear-mine, .mark-clear-all)')],
 	};
+	// What a person changes of how sound reaches them, with dice of its own too.
+	const mix = dice(number + 2);
+	const mixes = [['spreads voices or not', (page) => page.click('#settings-spread')],
+		['quiets screens or not', (page) => page.click('#settings-quiet-screens')],
+		['moves the ceiling',
+			(page) => page.fill('#settings-ceiling', String(Math.floor(mix() * 5)))]];
+	const mixer = (one) => {
+		const [words, change] = mixes[Math.floor(mix() * mixes.length)];
+		return [`${one.name} ${words}`, () => byHand(one, async () => {
+			await one.page.click('#room-settings');
+			await change(one.page);
+			await one.page.click('#settings-done');
+		})];
+	};
 	const whole = async () => {
 		const wanted = everyone.map(({name, screen, mic}) => ({name, screen, mic}));
 		const until = Date.now() + WAIT_MS;
@@ -250,6 +264,10 @@ const evening = async (number) => {
 				const kinds = Object.values(looks);
 				const [words, act] = kinds[Math.floor(look() * kinds.length)](one);
 				things.push({words, act, wait: Math.round(look() * 300)});
+			}
+			if (everyone.length && mix() < 0.4) {
+				const [words, act] = mixer(everyone[Math.floor(mix() * everyone.length)]);
+				things.push({words, act, wait: Math.round(mix() * 300)});
 			}
 			// What is said while a page is loading, nobody promised it.
 			for (const one of everyone.filter(({away}) => away)) Object.assign(one, {lines: [], away: false});
