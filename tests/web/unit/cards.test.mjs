@@ -4,89 +4,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {ASK_MS, ASK_TRIES, Cards, STATUS_GAP_MS} from '../../../web/js/cards.js';
+import {ASK_MS, ASK_TRIES, STATUS_GAP_MS} from '../../../web/js/cards.js';
 import {customStatus} from '../../../web/js/status.js';
 import {MAX_CARD_BOX_LENGTH} from '../../../web/js/net/protocol.js';
-import {OPEN_KEX, newIdentity} from '../../../web/js/crypto/keys.js';
-import {loadPerson} from '../../../web/js/crypto/person.js';
-import {FakeStorage} from './fake-storage.mjs';
+import {OPEN_KEX} from '../../../web/js/crypto/keys.js';
+import {hub} from './hub.mjs';
 
-const ROOM = 'HYWT22';
-
-const hub = () => {
-	const pages = new Map();
-	const sent = [];
-	const clock = {now: 1000};
-	// Return true to lose a message on its way.
-	let lose = () => false;
-	const present = () => [...pages.values()].filter((page) => !page.gone);
-	const entry = (page) => ({id: page.id, pub: page.identity.pub, away: page.away});
-	const others = (page) => [...pages.values()].filter((each) => each !== page && !each.gone)
-		.map(entry);
-	const settle = async () => {
-		for (let round = 0; round < 8; round++) {
-			await Promise.all([...pages.values()].map((page) => page.cards.queue.idle()));
-			await new Promise((resolve) => setTimeout(resolve, 0));
-		}
-	};
-	const room = {
-		pages, sent, clock, settle, others,
-		lose(filter) {
-			lose = filter;
-		},
-		async join(id, {kex = OPEN_KEX} = {}) {
-			const identity = await newIdentity();
-			const person = await loadPerson(new FakeStorage());
-			const page = {id, identity, person, gone: false, away: false, kex, known: []};
-			page.cards = new Cards({person, identity, clock: () => clock.now,
-				get kex() { return page.kex; },
-				send(message) {
-					sent.push({from: id, ...message});
-					const to = pages.get(message.to);
-					if (message.type !== 'card' || !to || to.gone || to.away
-						|| lose({from: id, ...message})) return true;
-					to.cards.received(entry(page), message.box);
-					return true;
-				}});
-			page.cards.onChange = (member, who) => page.known.push([member, who]);
-			pages.set(id, page);
-			page.cards.begin(ROOM, id);
-			page.cards.welcomed(others(page));
-			for (const each of present()) {
-				if (each !== page && !each.away) each.cards.joined(entry(page));
-			}
-			await settle();
-			return page;
-		},
-		async leave(id) {
-			pages.get(id).gone = true;
-			for (const each of present()) each.cards.left(id);
-			await settle();
-		},
-		async away(id) {
-			pages.get(id).away = true;
-			for (const each of present()) if (each.id !== id) each.cards.away(id, true);
-			await settle();
-		},
-		// The page's place is taken back: a resumed welcome for it, and `member_away` false for
-		// the others.
-		async back(id) {
-			const page = pages.get(id);
-			page.away = false;
-			page.cards.welcomed(others(page));
-			for (const each of present()) {
-				if (each !== page && !each.away) each.cards.away(id, false);
-			}
-			await settle();
-		},
-		async tick(ms) {
-			clock.now += ms;
-			for (const page of present()) if (!page.away) page.cards.tick(clock.now);
-			await settle();
-		},
-	};
-	return room;
-};
 const knows = (page, other) => page.cards.personOf(other.id) === other.person.id;
 const cards = (room) => room.sent.filter((message) => message.type === 'card');
 
@@ -164,12 +87,12 @@ test('asking stops after a few tries, and answers to asking are spaced out', asy
 		.length;
 	const was = answers();
 	for (let i = 0; i < 2; i++) {
-		cy.cards.give(1, true);
+		cy.cards.give(1, {want: true});
 		await room.settle();
 	}
 	assert.equal(answers(), was + 1);
 	room.clock.now += 2000;
-	cy.cards.give(1, true);
+	cy.cards.give(1, {want: true});
 	await room.settle();
 	assert.equal(answers(), was + 2);
 });
@@ -219,12 +142,12 @@ test('a status that is not on the list is Here, and quick changes wait for the t
 	assert.equal(cards(room).filter((message) => message.from === 1 && message.to === 2).length, 3);
 });
 
-test('a card with the longest status stays well inside what the server passes', async () => {
+test('a card with the longest status stays inside what the server passes', async () => {
 	const room = hub();
 	const ana = await room.join(1);
 	await room.join(2);
 	ana.cards.setStatus(customStatus('\u{1F355}'.repeat(100)));
 	await room.settle();
 	const longest = Math.max(...cards(room).map((message) => message.box.length));
-	assert.ok(longest < MAX_CARD_BOX_LENGTH / 2, `${longest} characters`);
+	assert.ok(longest <= MAX_CARD_BOX_LENGTH, `${longest} characters`);
 });

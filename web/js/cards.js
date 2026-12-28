@@ -9,21 +9,39 @@
 // `want` is answered with a card that never says it, at most once every ANSWER_MS for one
 // member, so two pages never ask each other back and forth.
 //
-// A card also carries its person's status (status.js), once it is not Here: a member who joins,
-// or is back from away, learns it with the card. A change sends a fresh card to everyone present,
-// at most once every STATUS_GAP_MS (a quicker change waits for the next tick), and a card with
-// no status says Here.
+// A card with `pub` is its sender's whole state. It carries the person's status (status.js),
+// once it is not Here; their raised hand, `hand` (hand.js), absent while it is down; and `mark`,
+// which topic they hold (topic.js). A member who joins, or is back from away, learns all of it
+// with the card. A change of status or hand sends a fresh card to everyone present, at most once
+// every STATUS_GAP_MS (a quicker change waits for the next tick). The owner's Lower is a card
+// with `lower`.
+//
+// The topic goes in a box of its own, with no `pub`: to everyone present when this person saves
+// it, and to a member whose card says `wantTopic`. A page that sees a newer mark than its own
+// asks one holder for it after TOPIC_WAIT_MS, then the next every ASK_MS, up to ASK_TRIES.
+//
+// A box can be lost on its way. A member is stale once a box of theirs did not open, and every
+// member present is after this page resumes: a stale member is asked as one with a missing
+// card is, until a card of theirs arrives.
+//
+// At most MOST_A_SECOND boxes go in any second (the server closes a socket that floods), and at
+// most one box of each kind waits for each member, sealed when it goes, so it says the newest
+// state. All of it runs from `tick`, never a timer.
 //
 // Sealing, sending, and opening all go through one queue, shared with the chat (chat.js): a card
-// leaves before a message typed after it, and one that arrives is read before the messages
-// behind it.
+// leaves before a message typed after it, unless pacing holds it, and one that arrives is read
+// before the messages behind it.
 
 import {MAX_CARD_BOX_LENGTH} from './net/protocol.js';
 import {openCard, sealCard} from './crypto/keys.js';
 import {makeCard, readCard} from './crypto/person.js';
+import {MAX_HAND, nextRaise, orderQueue, readHand, readLower} from './hand.js';
+import {cardPad, noSignals, topicPad} from './pad.js';
 import {HERE, cleanStatus} from './status.js';
+import {TopicHold, cleanTopic, newer, readMark, readTopic} from './topic.js';
 
 export const ASK_MS = 3000, ASK_TRIES = 3, ANSWER_MS = 2000, STATUS_GAP_MS = 500;
+export const TOPIC_WAIT_MS = 1000, MOST_A_SECOND = 32;
 
 // One queue of steps run in order; a step that fails does not stop the ones after it.
 export const serial = () => {
@@ -37,10 +55,12 @@ export const serial = () => {
 };
 
 export class Cards {
-	// `env`: {person, identity, kex, send, queue?, clock?}. `person` is this browser's person,
-	// `identity` this membership's ECDH identity and `kex` the room's (read when sealing), `send`
-	// posts a signaling message, `queue` is the queue shared with the chat, and `clock` gives
-	// the time in milliseconds (performance.now unless a test gives another).
+	// `env`: {person, identity, kex, send, owner?, connected?, queue?, clock?}. `person` is this
+	// browser's person, `identity` this membership's ECDH identity and `kex` the room's (read when
+	// sealing), `send` posts a signaling message, `owner` is the member the server names as the
+	// room's owner, nothing is sent while `connected` is false, `queue` is the queue shared with
+	// the chat, and `clock` gives the time in milliseconds (performance.now unless a test gives
+	// another).
 	constructor(env) {
 		this.env = env;
 		this.queue = env.queue || serial();
@@ -51,24 +71,48 @@ export class Cards {
 		this.status = HERE;
 		this.statusSentAt = -Infinity;
 		this.statusDue = false;
-		// id -> {id, pub, away, person, status, since, tries, answeredAt}
+		// This person's raised hand, {n, at} on this page's clock, and how many times they have
+		// raised it. It outlasts a membership, and a reload drops it.
+		this.hand = null;
+		this.raises = 0;
+		// The topic this page holds, which outlasts a membership too.
+		this.topics = new TopicHold();
+		// The topic being asked for: {mark, due, tries, last}, or null.
+		this.asking = null;
+		// id -> {id, pub, away, person, status, since, tries, answeredAt, owed, topicAnsweredAt,
+		// topicOwed, stale, held (a card of theirs was read), hand: {n, at} or null, mark}
 		this.members = new Map();
+		// `${kind}:${id}` -> {id, kind: 'card' or 'topic', queued, want, wantTopic, lower}: the
+		// boxes not sent yet, and when those of the last second went.
+		this.pending = new Map();
+		this.sends = [];
 		// A member's person ID became known, or changed: (id, person).
 		this.onChange = () => {};
 		// A member's status became known, or changed: (id, status).
 		this.onStatus = () => {};
+		// The speaker queue changed.
+		this.onHand = () => {};
+		// A member whose card this page held raised their hand: (id, since when).
+		this.onRaise = () => {};
+		// The owner, member `id`, lowered this person's hand: (id).
+		this.onLowered = () => {};
+		// The topic held changed.
+		this.onTopic = () => {};
 	}
 
-	// A new membership: nothing known about anyone yet.
+	// A new membership: nothing known about anyone yet, and nothing left to send.
 	begin(room, me) {
 		this.room = room;
 		this.me = me;
 		this.members.clear();
+		this.pending.clear();
+		this.asking = null;
 	}
 
 	// The roster from a welcome, the first of a membership or a resume (`members` are the
 	// others, {id, pub, away}): this page's card to everyone present, who may have missed it.
-	welcomed(members) {
+	// After a resume, whose boxes this page may have missed, everyone present is stale.
+	welcomed(members, resumed = false) {
 		const now = this.clock();
 		const ids = new Set(members.map((member) => member.id));
 		for (const id of [...this.members.keys()]) if (!ids.has(id)) this.members.delete(id);
@@ -78,23 +122,28 @@ export class Cards {
 				held.away = !!member.away;
 				held.since = now;
 				held.tries = 0;
+				if (resumed && !held.away && !noSignals()) held.stale = true;
 			} else {
 				this.add(member, now);
 			}
-			if (!member.away) this.give(member.id, false);
+			if (!member.away) this.give(member.id);
 		}
+		this.askAgain(now);
+		this.flush();
 	}
 
 	add(member, now) {
 		this.members.set(member.id, {id: member.id, pub: member.pub, away: !!member.away,
-			person: '', status: HERE, since: now, tries: 0, answeredAt: -Infinity});
+			person: '', status: HERE, since: now, tries: 0, answeredAt: -Infinity, owed: false,
+			topicAnsweredAt: -Infinity, topicOwed: false, stale: false, held: false, hand: null,
+			mark: null});
 	}
 
 	// A member joined: it gets this page's card (and sends its own to everyone).
 	joined(member) {
 		if (member.id === this.me) return;
 		this.add(member, this.clock());
-		this.give(member.id, false);
+		this.give(member.id);
 	}
 
 	left(id) {
@@ -110,7 +159,8 @@ export class Cards {
 		if (away) return;
 		member.since = this.clock();
 		member.tries = 0;
-		this.give(id, false);
+		if (newer(member.mark, this.topics.mark)) this.askAgain(member.since);
+		this.give(id);
 	}
 
 	// The person ID member `id`'s card proved, or '' while there is none.
@@ -138,22 +188,163 @@ export class Cards {
 		if (!this.statusDue || now - this.statusSentAt < STATUS_GAP_MS) return;
 		this.statusDue = false;
 		this.statusSentAt = now;
-		for (const member of this.members.values()) if (!member.away) this.give(member.id, false);
+		for (const member of this.members.values()) if (!member.away) this.give(member.id);
 	}
 
-	// Seals this page's card for member `id` and sends it, in the queue's order. A box past
-	// what the server takes is never sent.
-	give(id, want) {
+	raiseHand() {
+		if (this.hand || noSignals()) return;
+		this.raises = nextRaise(this.raises);
+		this.hand = {n: this.raises, at: this.clock()};
+		this.handChanged();
+	}
+
+	// This person's own hand goes down.
+	lowerOwn() {
+		if (!this.hand) return;
+		this.hand = null;
+		this.handChanged();
+	}
+
+	handChanged() {
+		this.statusDue = true;
+		this.sendStatus(this.clock());
+		this.onHand();
+	}
+
+	// The owner's Lower of member `id`'s hand: their page lowers it and tells everyone.
+	lowerHand(id) {
+		const member = this.members.get(id);
+		if (member && member.hand) this.give(id, {lower: member.hand.n});
+	}
+
+	// The speaker queue: [{id, n, at}], longest wait first, this page's own hand included.
+	queueOf() {
+		const entries = [...this.members.values()].filter((member) => member.hand)
+			.map(({id, hand}) => ({id, n: hand.n, at: hand.at}));
+		if (this.hand) entries.push({id: this.me, n: this.hand.n, at: this.hand.at});
+		return orderQueue(entries);
+	}
+
+	get topic() {
+		return this.topics.topic;
+	}
+
+	// This person, called `name`, wrote `text` as the topic; '' removes it. Whether it changed
+	// anything.
+	saveTopic(text, name) {
+		const clean = cleanTopic(text);
+		if (noSignals() || clean === (this.topic ? this.topic.text : '')) return false;
+		this.topics.save(clean, this.me, name);
+		for (const member of this.members.values()) {
+			if (!member.away) this.post(member.id, 'topic');
+		}
+		this.onTopic();
+		return true;
+	}
+
+	// Member `id` is called `name` now: the topic they wrote is passed on under it.
+	renamed(id, name) {
+		if (this.topic && this.topic.by === id) this.topic.name = name;
+	}
+
+	// This page's `kex` changed: what the stale sent under the new one can open now.
+	kexChanged() {
+		const now = this.clock();
+		for (const member of this.members.values()) {
+			if (!member.stale || member.away) continue;
+			member.since = now;
+			member.tries = 0;
+			this.give(member.id, {want: true});
+		}
+	}
+
+	// A box of theirs was lost on us: they are asked as one whose card is missing is.
+	stale(member) {
+		if (member.stale || noSignals()) return;
+		member.stale = true;
+		member.since = this.clock();
+		member.tries = 0;
+	}
+
+	// A topic whose asking ran out is asked for again.
+	askAgain(now) {
+		if (!this.asking || this.asking.tries < ASK_TRIES) return;
+		this.asking.tries = 0;
+		this.asking.due = now + TOPIC_WAIT_MS;
+	}
+
+	// Sends member `id` this page's card, asking for theirs (`want`), the topic (`wantTopic`),
+	// or lowering their hand (`lower`); one already waiting to go takes those on.
+	give(id, flags = {}) {
+		this.post(id, 'card', flags);
+	}
+
+	post(id, kind, flags = {}) {
+		const key = `${kind}:${id}`;
+		const entry = this.pending.get(key) || {id, kind, queued: false};
+		for (const [flag, value] of Object.entries(flags)) if (value) entry[flag] = value;
+		this.pending.set(key, entry);
+		if (!entry.queued) this.step(key, entry);
+	}
+
+	// What pacing, or a connection down, held goes now if it may.
+	flush() {
+		for (const [key, entry] of this.pending) if (!entry.queued) this.step(key, entry);
+	}
+
+	// Seals one waiting box and sends it, in the queue's order. A box past what the server
+	// takes is never sent.
+	step(key, entry) {
 		const room = this.room, me = this.me;
+		entry.queued = true;
 		this.queue(async () => {
-			const member = this.members.get(id);
-			if (!member || room !== this.room || me !== this.me) return;
-			const card = await makeCard(this.env.person, room, me, this.env.identity.pub, want);
-			if (this.status !== HERE) card.status = this.status;
-			const box = await sealCard(this.env.identity, member.pub, room, me, id, this.env.kex,
-				card);
-			if (box.length <= MAX_CARD_BOX_LENGTH) this.env.send({type: 'card', to: id, box});
+			entry.queued = false;
+			if (this.pending.get(key) !== entry || room !== this.room || me !== this.me) return;
+			const member = this.members.get(entry.id);
+			// One away gets a card on its return.
+			if (!member || member.away) {
+				this.pending.delete(key);
+				return;
+			}
+			if (this.env.connected === false) return;
+			const now = this.clock();
+			this.sends = this.sends.filter((at) => at > now - 1000);
+			if (this.sends.length >= MOST_A_SECOND) return;
+			this.sends.push(now);
+			this.pending.delete(key);
+			const payload = entry.kind === 'topic' ? this.topicBox() : await this.card(entry);
+			const box = await sealCard(this.env.identity, member.pub, room, me, entry.id,
+				this.env.kex, payload);
+			if (box.length <= MAX_CARD_BOX_LENGTH) {
+				this.env.send({type: 'card', to: entry.id, box});
+			}
 		});
+	}
+
+	async card({want, wantTopic, lower}) {
+		const card = await makeCard(this.env.person, this.room, this.me, this.env.identity.pub,
+			!!want);
+		if (wantTopic) card.wantTopic = true;
+		if (this.status !== HERE) card.status = this.status;
+		if (noSignals()) return card;
+		if (this.hand) {
+			const ms = Math.min(MAX_HAND, Math.max(0, Math.round(this.clock() - this.hand.at)));
+			card.hand = {n: this.hand.n, ms};
+		}
+		if (this.topic) card.mark = this.topics.mark;
+		if (lower) card.lower = lower;
+		card.pad = cardPad(card);
+		return card;
+	}
+
+	// `status` is there since a page from before the topic reads a card without one as Here.
+	topicBox() {
+		const box = {};
+		if (this.status !== HERE) box.status = this.status;
+		box.topic = {...this.topic};
+		const pad = topicPad(box);
+		if (pad !== undefined) box.pad = pad;
+		return box;
 	}
 
 	// A card box from `sender` (its roster entry, {id, pub}).
@@ -166,33 +357,139 @@ export class Cards {
 			if (!member || member.pub !== sender.pub || room !== this.room) return;
 			const card = await openCard(this.env.identity, sender.pub, room, sender.id, me,
 				this.env.kex, box);
-			if (!card) return;
+			if (this.members.get(sender.id) !== member) return;
+			if (!card) {
+				this.stale(member);
+				return;
+			}
 			const person = await readCard(card, room, sender.id, sender.pub);
-			if (person && person !== member.person && this.members.get(sender.id) === member) {
+			if (this.members.get(sender.id) !== member) return;
+			if (person && person !== member.person) {
 				member.person = person;
 				this.onChange(sender.id, person);
 			}
 			const status = cleanStatus(card.status);
-			if (status !== member.status && this.members.get(sender.id) === member) {
+			if (status !== member.status) {
 				member.status = status;
 				this.onStatus(sender.id, status);
 			}
-			if (card.want !== true) return;
 			const now = this.clock();
-			if (now - member.answeredAt < ANSWER_MS) return;
-			member.answeredAt = now;
-			this.give(sender.id, false);
+			if (!noSignals()) this.signals(member, card, now);
+			if (card.want === true) this.answer(member, now);
+			if (card.wantTopic === true && !noSignals()) this.answerTopic(member, now);
 		});
 	}
 
-	// Each tick while connected: a present member whose card is still missing is asked again.
+	// What a box says of the hand and the topic.
+	signals(member, card, now) {
+		if (card.topic !== undefined) {
+			const topic = readTopic(card.topic);
+			if (topic && this.topics.offer(topic)) this.onTopic();
+		}
+		// Only a card says anything of its sender's hand and mark.
+		if (typeof card.pub !== 'string') return;
+		const wasStale = member.stale;
+		member.stale = false;
+		this.heardHand(member, readHand(card.hand), now);
+		this.heardMark(member, readMark(card.mark), wasStale, now);
+		const lower = readLower(card.lower);
+		if (lower === null || member.id !== this.env.owner) return;
+		if (this.hand && this.hand.n === lower) {
+			this.lowerOwn();
+			this.onLowered(member.id);
+		} else {
+			// Theirs is out of date: this card puts it right.
+			this.answer(member, now);
+		}
+	}
+
+	heardHand(member, hand, now) {
+		const known = member.held, was = member.hand;
+		member.held = true;
+		if (hand && was && was.n === hand.n) return;
+		if (!hand && !was) return;
+		// The first start worked out for a raise is kept, so a resent card never moves it.
+		member.hand = hand ? {n: hand.n, at: now - hand.ms} : null;
+		if (hand && known) this.onRaise(member.id, member.hand.at);
+		this.onHand();
+	}
+
+	heardMark(member, mark, wasStale, now) {
+		member.mark = mark;
+		if (!mark) return;
+		this.topics.see(mark[0]);
+		if (!newer(mark, this.topics.mark)) return;
+		if (!this.asking || newer(mark, this.asking.mark)) {
+			this.asking = {mark, due: now + (wasStale ? 0 : TOPIC_WAIT_MS), tries: 0, last: 0};
+		} else if (wasStale) {
+			// We missed it: no wait, and asking that ran out starts again.
+			if (this.asking.tries >= ASK_TRIES) this.asking.tries = 0;
+			if (!this.asking.tries) this.asking.due = Math.min(this.asking.due, now);
+		}
+	}
+
+	// A card for one that asked, at most once every ANSWER_MS; one the limit blocks goes when
+	// it is up.
+	answer(member, now) {
+		member.owed = now - member.answeredAt < ANSWER_MS;
+		if (member.owed) return;
+		member.answeredAt = now;
+		this.give(member.id);
+	}
+
+	// The topic box, with a limit of its own, so a card answered without one does not hold up
+	// the first.
+	answerTopic(member, now) {
+		if (!this.topic) return;
+		member.topicOwed = now - member.topicAnsweredAt < ANSWER_MS;
+		if (member.topicOwed) return;
+		member.topicAnsweredAt = now;
+		this.post(member.id, 'topic');
+	}
+
+	// Asks the next holder of the newest mark for its topic.
+	askTopic(now) {
+		const asking = this.asking;
+		if (!asking) return;
+		if (!newer(asking.mark, this.topics.mark)) {
+			this.asking = null;
+			return;
+		}
+		if (asking.tries >= ASK_TRIES || now < asking.due) return;
+		const present = [...this.members.values()].filter((member) => !member.away && member.mark)
+			.sort((a, b) => a.id - b.id);
+		const holders = present.filter((member) => !newer(asking.mark, member.mark)
+			&& !newer(member.mark, asking.mark));
+		if (!holders.length) {
+			// Its holders are gone: the newest someone here holds, if it is still news.
+			let best = null;
+			for (const {mark} of present) if (newer(mark, best)) best = mark;
+			if (newer(best, this.topics.mark)) {
+				this.asking = {mark: best, due: now, tries: 0, last: 0};
+			}
+			return;
+		}
+		const next = holders.find((member) => member.id > asking.last) || holders[0];
+		asking.tries++;
+		asking.last = next.id;
+		asking.due = now + ASK_MS;
+		this.give(next.id, {want: true, wantTopic: true});
+	}
+
+	// Each tick while connected: what is owed is sent, and a present member whose card is still
+	// missing, or stale, is asked again.
 	tick(now) {
 		this.sendStatus(now);
 		for (const member of this.members.values()) {
-			if (member.person || member.away || member.tries >= ASK_TRIES) continue;
+			if (member.away) continue;
+			if (member.owed) this.answer(member, now);
+			if (member.topicOwed) this.answerTopic(member, now);
+			if ((member.person && !member.stale) || member.tries >= ASK_TRIES) continue;
 			if (now - member.since < ASK_MS * (member.tries + 1)) continue;
 			member.tries++;
-			this.give(member.id, true);
+			this.give(member.id, {want: true});
 		}
+		this.askTopic(now);
+		this.flush();
 	}
 }
