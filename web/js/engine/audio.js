@@ -48,6 +48,9 @@ export const audioContext = () => {
 	return context;
 };
 
+// The clock where it is made already, or null.
+export const existingContext = () => context;
+
 // Keeps the clock on the speakers while a stream needs it (`on`: from the first share or watch
 // to the last, state.js). Chromium stops sending a context's sound to the device once it has
 // been silent for 30 seconds and runs the context from a timer instead, every 10 ms (its

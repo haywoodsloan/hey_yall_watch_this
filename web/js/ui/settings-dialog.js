@@ -11,10 +11,12 @@
 
 import {SCREEN_SHARING_ONLY, mayShareScreen} from '../browser.js';
 import {STEPS, ceiling} from '../ceiling.js';
+import {WHICH, comfort} from '../comfort.js';
 import {
 	allowDevices, canPickSpeaker, listDevices, onDevicesChanged, setSpeaker, testCeiling, testSpeaker,
 } from '../devices.js';
 import {outputId} from '../engine/audio.js';
+import {onChange as onComfort, state as comfortState, unable} from '../engine/comfort.js';
 import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
 import {ERROR_TEXT, cleanName} from '../net/protocol.js';
@@ -51,6 +53,19 @@ const REPORT_COPIED = 'Connection report copied. Paste it to whoever is looking 
 const REPORT_SAVED = 'The browser would not copy the report, so it was saved as a file.';
 const CEILING_LINES = ['Nothing the site\'s own sound plays is louder than the level you pick.',
 	'Doesn\'t cover your computer\'s voices. Use Reading volume.'];
+const WHICH_WORDS = {all: 'All sound', voices: 'Friends\' voices', screens: 'Shared audio'};
+const COMPUTER_VOICES = 'Your computer\'s voices can\'t be shaped.';
+const STRENGTHS = ['Light', 'Medium', 'Strong'];
+// Sound comfort's presets: each switch's name, its line, and what its slider is called.
+const PRESETS = [
+	{name: 'even', label: 'Even out loudness', note: 'Brings loud and quiet closer together.',
+		worklet: true},
+	{name: 'gentle', label: 'Gentler sound', note: 'Softens sharp, high sounds.'},
+	{name: 'clear', label: 'Clearer speech',
+		note: 'Brings out the parts of speech that carry words.'},
+];
+const CANNOT = 'This browser can\'t do this.';
+const FAILED = 'Couldn\'t start.';
 const BLOCKED = 'The microphone is blocked for this site. Allow it in the browser\'s address bar '
 	+ 'and try again.';
 
@@ -194,6 +209,7 @@ export class SettingsDialog {
 				set: (on) => settings.set('ttsPlay', on),
 			});
 		}
+		this.addComfort($('settings-section-sound'));
 		addSwitch($('settings-section-streaming'), {
 			id: 'settings-saver',
 			label: 'Bandwidth saver',
@@ -436,6 +452,80 @@ export class SettingsDialog {
 			el('div', {className: 'field-row'}, slider, button),
 			el('p', {id: 'settings-ceiling-note', className: 'settings-note'},
 				...CEILING_LINES.map((text) => el('span', {text})))));
+	}
+
+	// Sound comfort (comfort.js), the last part of Sound: how things sound, and cleaning up
+	// friends' microphones.
+	addComfort(section) {
+		const part = el('div', {className: 'comfort', id: 'settings-comfort'},
+			el('h4', {className: 'comfort-title', id: 'settings-comfort-title', text: 'Sound comfort'}),
+			el('p', {className: 'settings-note', text: 'Changes only what you hear.'}));
+		part.setAttribute('role', 'group');
+		part.setAttribute('aria-labelledby', 'settings-comfort-title');
+		part.append(el('h5', {className: 'comfort-head', text: 'How things sound'}));
+		this.addWhich(part);
+		for (const preset of PRESETS) this.addComfortSwitch(part, preset);
+		section.append(part);
+		comfort.onChange(() => this.refreshSwitches());
+		onComfort(() => this.refreshSwitches());
+	}
+
+	addWhich(part) {
+		const radios = WHICH.map((which) => {
+			const radio = el('input', {type: 'radio', name: 'settings-which', value: which,
+				id: `settings-which-${which}`});
+			radio.addEventListener('change', () => comfort.set('which', which));
+			return radio;
+		});
+		const set = el('fieldset', {className: 'comfort-which', id: 'settings-which'},
+			el('legend', {text: 'Which sounds'}),
+			...radios.map((radio) => el('label', {}, radio,
+				el('span', {text: WHICH_WORDS[radio.value]}))));
+		set.setAttribute('aria-describedby', 'settings-which-note');
+		switches.push(() => {
+			for (const radio of radios) radio.checked = radio.value === comfort.value.which;
+		});
+		switches.at(-1)();
+		part.append(set, el('p', {id: 'settings-which-note', className: 'settings-note',
+			text: COMPUTER_VOICES}));
+	}
+
+	// One of Sound comfort's switches, and its slider, there only while it is on. `worklet` for one
+	// that needs the comfort worklet; `words` for the slider's three steps.
+	addComfortSwitch(part, {name, label, note, worklet, what = 'Strength', words = STRENGTHS,
+		sliderName = `${label} strength`}) {
+		const cannot = () => worklet && unable('worklet');
+		const id = `settings-comfort-${name}`;
+		const {button} = addSwitch(part, {
+			id,
+			label,
+			note: () => (cannot() ? CANNOT : note),
+			warning: () => (worklet && !cannot() && comfort.value[name].on
+				&& comfortState.worklet === 'failed' ? FAILED : ''),
+			get: () => !cannot() && comfort.value[name].on,
+			set: (on) => comfort.set(name, {on}),
+		});
+		const slider = el('input', {type: 'range', id: `${id}-step`, min: '0', max: '2', step: '1'});
+		slider.setAttribute('aria-label', sliderName);
+		const word = el('span', {className: 'field-word'});
+		slider.addEventListener('input', () => comfort.set(name, {step: Number(slider.value)}));
+		const field = el('div', {className: 'field comfort-step'},
+			el('div', {className: 'field-head'},
+				el('label', {className: 'field-label', htmlFor: slider.id, text: what}), word),
+			slider);
+		part.append(field);
+		switches.push(() => {
+			button.disabled = cannot();
+			const {on, step} = comfort.value[name];
+			const shown = on && !cannot();
+			// Another tab turned it off under a focused slider: the switch takes the focus.
+			if (!shown && document.activeElement === slider) button.focus();
+			field.hidden = !shown;
+			if (slider.value !== String(step)) slider.value = String(step);
+			slider.setAttribute('aria-valuetext', words[step]);
+			word.textContent = words[step];
+		});
+		switches.at(-1)();
 	}
 
 	// The voice a chat message is read aloud in: the robot voice, the computer's default, or any

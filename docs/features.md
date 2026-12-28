@@ -169,7 +169,7 @@ the front page. Everything applies at once.
 | --- | --- |
 | You | Your name, "Always ask for my name before joining", and "Post a chat note when I pick a status". |
 | Appearance | The [color theme](#themes). |
-| Sound | Microphone, speakers with a test tone, [left and right voices](#left-and-right-voices), the [loudness ceiling](#loudness-ceiling) with its own test, [quieter screen sound](#quieter-screen-sound), the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, and "Play /tts messages". |
+| Sound | Microphone, speakers with a test tone, [left and right voices](#left-and-right-voices), the [loudness ceiling](#loudness-ceiling) with its own test, [quieter screen sound](#quieter-screen-sound), the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, "Play /tts messages", and [sound comfort](#sound-comfort). |
 | Streaming | The bandwidth saver and stronger compression. |
 
 - **Renaming** in a room asks the server. The new name is yours, here and for everyone,
@@ -277,8 +277,8 @@ screens you watch drop by 12 dB while a friend talks, and come back after (`duck
 ## Sound comfort
 
 Presets that shape what you hear, for people with auditory processing disorder, misophonia, or
-other sound sensitivity (`engine/comfort.js`). They change only what you hear, and all start
-off.
+other sound sensitivity (`comfort.js`, `engine/comfort.js`). They change only what you hear,
+and all start off.
 
 | Preset | Does | Light, Medium, Strong |
 | --- | --- | --- |
@@ -296,6 +296,10 @@ off.
   0.5 s. It never turns anything up by more than 9 dB, or at all below -54 dBFS, so faint
   breathing and key noise don't get louder.
 - The robot voice's **Reading volume** comes after the presets.
+- The switches are a part at the end of Settings' **Sound**, in the lobby or a room. A preset
+  has a **Strength** slider while it's on, and keeps its step while off. A change applies at once,
+  to sounds already playing, and your other open tabs follow. Your choices are kept in
+  `hywt.comfort`, a key of their own, so an older tab saving its settings can't drop them.
 
 A steady tone comes out of **Even out loudness** like this:
 

@@ -140,3 +140,73 @@ test('a processor told to stop ends', () => {
 	processor.port.onmessage({data: {type: 'stop'}});
 	assert.equal(processor.process([[]], [[new Float32Array(128)]]), false);
 });
+
+const {createComfort, read} = await import('../../../web/js/comfort.js');
+const {FakeStorage} = await import('./fake-storage.mjs');
+// settings.js writes to the browser's own storage.
+globalThis.localStorage = new FakeStorage();
+const {settings} = await import('../../../web/js/settings.js');
+const KEY = 'hywt.comfort';
+const START = {which: 'all', even: {on: false, step: 1}, gentle: {on: false, step: 1},
+	clear: {on: false, step: 1}, gate: {on: false, step: 1}, denoise: {on: false, step: 1}};
+
+const comfortOn = (storage) => {
+	const applied = [], tried = [], events = new EventTarget();
+	const comfort = createComfort({storage, events, apply: (value) => applied.push(value),
+		tryAgain: (name) => tried.push(name)});
+	return {comfort, applied, events, tried};
+};
+const storedIn = (events, key) => events.dispatchEvent(Object.assign(new Event('storage'), {key}));
+
+test('everything starts off, and unknown stored values read as their start value', () => {
+	assert.deepEqual(comfortOn(new FakeStorage()).comfort.value, START);
+	for (const text of ['', 'x', '7', 'null', '[]', '{"which":"ears"}',
+		'{"even":{"on":"yes","step":9},"gate":{"step":-1}}', '{"denoise":{"step":1.5}}']) {
+		assert.deepEqual(read(text), START, text);
+	}
+	assert.deepEqual(read('{"which":"screens","clear":{"on":true,"step":2}}'),
+		{...START, which: 'screens', clear: {on: true, step: 2}});
+});
+
+test('a choice is kept and applied at once, and a slider keeps its step while off', () => {
+	const storage = new FakeStorage();
+	const {comfort, applied, tried} = comfortOn(storage);
+	let told = 0;
+	comfort.onChange(() => told++);
+	comfort.set('which', 'voices');
+	comfort.set('gentle', {on: true});
+	comfort.set('gentle', {step: 2});
+	comfort.set('gentle', {on: false});
+	assert.deepEqual(comfort.value.gentle, {on: false, step: 2});
+	assert.equal(comfort.value.which, 'voices');
+	assert.equal(applied.length, 5);
+	assert.equal(told, 4);
+	assert.deepEqual(tried, ['gentle'], 'a load is tried again only where a switch is turned on');
+	assert.deepEqual(comfortOn(storage).comfort.value, comfort.value, 'kept over a reload');
+});
+
+test('another tab\'s change is followed, and a settings save leaves the key alone', () => {
+	const storage = new FakeStorage();
+	const {comfort, events} = comfortOn(storage);
+	storage.setItem(KEY, '{"even":{"on":true,"step":0}}');
+	storedIn(events, 'hywt.settings.v1');
+	assert.equal(comfort.value.even.on, false);
+	storedIn(events, KEY);
+	assert.deepEqual(comfort.value.even, {on: true, step: 0});
+	globalThis.localStorage.setItem(KEY, 'mine');
+	settings.set('roomSounds', false);
+	assert.equal(globalThis.localStorage.getItem(KEY), 'mine');
+	storage.removeItem(KEY);
+	storedIn(events, null);
+	assert.deepEqual(comfort.value, START);
+});
+
+test('refused storage keeps the choice for this page load', () => {
+	const storage = new FakeStorage();
+	storage.broken = true;
+	const {comfort} = comfortOn(storage);
+	comfort.set('gate', {on: true});
+	assert.equal(comfort.value.gate.on, true);
+	comfort.set('which', 'screens');
+	assert.equal(comfort.value.gate.on, true);
+});

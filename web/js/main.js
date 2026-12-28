@@ -5,6 +5,8 @@ import {awakeTick, stayAwake} from './awake.js';
 // For its side effect: the loudness ceiling chosen before holds from the first sound.
 import './ceiling.js';
 import {chime} from './chimes.js';
+// For its side effect: the sound comfort chosen before shapes the first sound.
+import './comfort.js';
 import {resumeAudio} from './engine/audio.js';
 import {KICKED} from './net/protocol.js';
 import {Room, errorText} from './room.js';

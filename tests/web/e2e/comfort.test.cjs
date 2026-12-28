@@ -5,7 +5,8 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
-	closeAll, create, fakeNoisyMic, launch, person, startServer,
+	closeAll, create, fakeMic, fakeNoisyMic, join, launch, meterStage, person, sleep, stagePeak,
+	startServer, watches,
 } = require('./helpers.cjs');
 
 let server, browser;
@@ -390,3 +391,183 @@ test('a reading that is cut off leaves no chain', async () => {
 	});
 	assert.equal(counts.after, counts.before);
 });
+
+// Sets what Sound comfort holds, as a click in Settings would.
+const choose = (page, name, change) => page.evaluate(async ([which, value]) => {
+	(await import('/js/comfort.js')).comfort.set(which, value);
+}, [name, change]);
+const ALL = ['even', 'gentle', 'clear'];
+
+// Notes in `__hywtFiles` each file a page asks for that Sound comfort loads: the worklets' modules,
+// which no request event or resource timing reports, and RNNoise's module.
+const noteFiles = () => {
+	window.__hywtFiles = [];
+	const note = (url) => {
+		const file = String(url).split('/').pop();
+		if (/^(comfort\.worklet|denoise\.worklet|rnnoise\.wasm)/.test(file)) window.__hywtFiles.push(file);
+	};
+	const add = AudioWorklet.prototype.addModule, get = window.fetch;
+	AudioWorklet.prototype.addModule = function addModule(url, options) {
+		note(url);
+		return add.call(this, url, options);
+	};
+	window.fetch = (url, options) => {
+		note(url);
+		return get.call(window, url, options);
+	};
+};
+const files = (page) => page.evaluate(() => window.__hywtFiles);
+
+test('offline: Which sounds picks what the presets change, sound by sound', async () => {
+	const got = await rigged(async () => {
+		const rig = window.__rig, {audio, comfort, outlet} = rig;
+		const {schedule, SOUNDS} = await import('/js/chimes.js');
+		const link = (voice) => ({voice, level: 1, place: null, spot: undefined});
+		// A tone at 8 kHz, which Gentler sound turns down.
+		const tone = (ctx, into) => rig.tone(ctx, into, -24, {hz: 8000});
+		const kinds = {
+			voice: (ctx) => tone(ctx, outlet(link(true), ctx)),
+			screen: (ctx) => tone(ctx, outlet(link(false), ctx)),
+			robot: (ctx) => {
+				const level = ctx.createGain();
+				level.connect(audio.output(ctx));
+				tone(ctx, comfort.chain(ctx, 'room', level).head);
+			},
+		};
+		for (const sound of Object.keys(SOUNDS)) {
+			kinds[`${sound} chime`] = (ctx) => schedule(ctx, sound, comfort.roomHead(ctx), 0.05);
+		}
+		const energy = async (build) => {
+			const [left] = await rig.render(0.6, build);
+			return rig.dB(Math.sqrt(left.reduce((sum, sample) => sum + sample * sample, 0) / left.length));
+		};
+		const out = {};
+		for (const which of ['all', 'voices', 'screens']) {
+			for (const [name, build] of Object.entries(kinds)) {
+				rig.set();
+				const off = await energy(build);
+				rig.set({which, gentle: {on: true, step: 2}, even: {on: true, step: 2}});
+				out[`${which}|${name}`] = await energy(build) - off;
+			}
+		}
+		return out;
+	});
+	for (const [key, change] of Object.entries(got)) {
+		const [which, name] = key.split('|');
+		const shaped = which === 'all' || (which === 'voices' && name === 'voice')
+			|| (which === 'screens' && name === 'screen');
+		if (shaped) assert.ok(Math.abs(change) > 0.5, `${key} did not change: ${change}`);
+		else assert.ok(Math.abs(change) <= 0.1, `${key} changed by ${change}`);
+	}
+});
+
+scene('entering a room with everything off loads nothing new; a chime loads what it needs', async () => {
+	const ana = await visit({init: noteFiles});
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit();
+	await ben.page.evaluate(fakeMic);
+	assert.equal(await join(ben.page, 'Ben', {code}), '');
+	await ben.page.click('#tool-mic');
+	await watches(ana.page, 'Ben', 'mic');
+	await sleep(500);
+	assert.deepEqual(await files(ana.page), []);
+	// A preset on with no sound to shape: nothing is loaded until one plays.
+	const cat = await visit({init: noteFiles});
+	await choose(cat.page, 'even', {on: true});
+	await cat.page.click('#lobby-settings');
+	await cat.page.click('#settings-done');
+	await cat.page.evaluate(async () => (await import('/js/engine/audio.js')).resumeAudio());
+	await sleep(500);
+	assert.deepEqual(await files(cat.page), [], 'no sound yet');
+	await cat.page.evaluate(async () => (await import('/js/chimes.js')).chime('join'));
+	assert.deepEqual(await files(cat.page), ['comfort.worklet.js']);
+});
+
+scene('the speaker test and the ceiling\'s test are never shaped', async () => {
+	const ana = await visit();
+	await ana.page.click('#lobby-settings');
+	await meterStage(ana.page);
+	const loudest = async (button, ms) => {
+		await stagePeak(ana.page);
+		await ana.page.click(button);
+		await sleep(ms);
+		return 20 * Math.log10(await stagePeak(ana.page));
+	};
+	const before = [await loudest('#settings-speaker-test', 900),
+		await loudest('#settings-ceiling-test', 1800)];
+	for (const name of ALL) await choose(ana.page, name, {on: true, step: 2});
+	await ana.page.evaluate(async () => (await import('/js/engine/comfort.js')).loadComfort(
+		(await import('/js/engine/audio.js')).audioContext()));
+	const after = [await loudest('#settings-speaker-test', 900),
+		await loudest('#settings-ceiling-test', 1800)];
+	for (const [at, db] of after.entries()) near(db, before[at], 0.5, `test ${at}`);
+});
+
+scene('Settings shows Sound comfort, in the lobby and in a room, with a slider only while on',
+	async () => {
+		const ana = await visit();
+		const words = () => ana.page.$eval('#settings-comfort', (part) => part.innerText
+			.split('\n').map((line) => line.trim()).filter(Boolean));
+		const sliders = () => ana.page.$$eval('#settings-comfort input[type="range"]',
+			(all) => all.filter((each) => each.offsetParent !== null).map((each) => each.id));
+		await ana.page.click('#lobby-settings');
+		assert.ok(await ana.page.isVisible('#settings-comfort'));
+		const shown = await words();
+		for (const line of ['Sound comfort', 'Changes only what you hear.', 'How things sound',
+			'Which sounds', 'All sound', 'Friends\' voices', 'Shared audio',
+			'Your computer\'s voices can\'t be shaped.', 'Even out loudness',
+			'Brings loud and quiet closer together.', 'Gentler sound', 'Softens sharp, high sounds.',
+			'Clearer speech', 'Brings out the parts of speech that carry words.']) {
+			assert.ok(shown.includes(line), line);
+		}
+		assert.deepEqual(await sliders(), []);
+		const name = (id) => ana.page.$eval(id, (each) => [each.getAttribute('aria-label'),
+			each.getAttribute('aria-valuetext')]);
+		await ana.page.click('#settings-comfort-gentle');
+		assert.deepEqual(await sliders(), ['settings-comfort-gentle-step']);
+		assert.deepEqual(await name('#settings-comfort-gentle-step'),
+			['Gentler sound strength', 'Medium']);
+		await ana.page.focus('#settings-comfort-gentle-step');
+		await ana.page.keyboard.press('End');
+		assert.deepEqual(await name('#settings-comfort-gentle-step'),
+			['Gentler sound strength', 'Strong']);
+		await ana.page.keyboard.press('Home');
+		assert.deepEqual(await name('#settings-comfort-gentle-step'),
+			['Gentler sound strength', 'Light']);
+		// Off keeps the step.
+		await ana.page.click('#settings-comfort-gentle');
+		assert.deepEqual(await sliders(), []);
+		await ana.page.click('#settings-comfort-gentle');
+		assert.equal(await ana.page.inputValue('#settings-comfort-gentle-step'), '0');
+		// The radios move with the arrows.
+		await ana.page.focus('#settings-which-all');
+		await ana.page.keyboard.press('ArrowRight');
+		assert.equal(await ana.page.isChecked('#settings-which-voices'), true);
+		assert.equal((await ana.page.evaluate(() => JSON.parse(localStorage.getItem('hywt.comfort'))))
+			.which, 'voices');
+		await ana.page.click('#settings-done');
+		await create(ana.page, 'Ana');
+		await ana.page.click('#room-settings');
+		assert.ok(await ana.page.isVisible('#settings-comfort'));
+		assert.equal(await ana.page.getAttribute('#settings-comfort-gentle', 'aria-checked'), 'true');
+	});
+
+scene('the choices are kept over a reload, follow in another tab, and survive other settings',
+	async () => {
+		const ana = await visit();
+		const other = await ana.context.newPage();
+		await other.goto(server.url);
+		await other.click('#lobby-settings');
+		await ana.page.click('#lobby-settings');
+		await ana.page.click('#settings-comfort-clear');
+		await other.waitForSelector('#settings-comfort-clear[aria-checked="true"]');
+		await other.click('#settings-sounds');
+		const kept = () => ana.page.evaluate(() => localStorage.getItem('hywt.comfort'));
+		const value = await kept();
+		await ana.page.click('#settings-chat-sound');
+		assert.equal(await kept(), value);
+		await ana.page.reload();
+		await ana.page.click('#lobby-settings');
+		assert.equal(await ana.page.getAttribute('#settings-comfort-clear', 'aria-checked'), 'true');
+		await other.close();
+	});

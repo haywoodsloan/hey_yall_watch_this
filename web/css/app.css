@@ -1866,6 +1866,19 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 #settings-ceiling-test { min-width: 9em; }
 #settings-ceiling-note span { display: block; }
 
+/* Sound comfort (ui/settings-dialog.js): a part of Sound with two headings. */
+.comfort { display: grid; gap: 12px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
+.comfort-title { margin: 0; font-size: 15px; font-weight: 700; }
+.comfort > .settings-note { margin-top: -8px; }
+.comfort-head { margin: 4px 0 0; color: var(--muted); font-size: 13px; font-weight: 700; }
+.comfort-which { display: flex; flex-wrap: wrap; gap: 6px 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.comfort-which legend { margin-bottom: 6px; padding: 0; color: var(--muted); font-size: 13px; font-weight: 550; }
+.comfort-which label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
+.comfort-which input { margin: 0; accent-color: var(--accent); }
+/* Under its switch, clear of the switch itself. */
+.comfort-step { margin: -4px 0 0 52px; }
+.comfort-step input[type="range"] { width: 100%; }
+
 /* Appearance (ui/theme-picker.js): each choice in its own theme's colors, with the page's accent
    and border around it. */
 .theme-picker { --page-accent: var(--accent); --page-edge: var(--control-border); }

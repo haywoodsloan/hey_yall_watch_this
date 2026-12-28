@@ -7,7 +7,7 @@
 // there so that sounds already scheduled, and a call's source, keep their connection while stages
 // come and go. A rewire reuses the chain's nodes, so nothing is learned or loaded again.
 
-import {gauge, output} from './audio.js';
+import {existingContext, gauge, output} from './audio.js';
 import {addModule} from './worklet.js';
 
 const WORKLET = new URL('./comfort.worklet.js', import.meta.url);
@@ -22,8 +22,8 @@ const chains = new Set();
 const rooms = new WeakMap();
 const loads = new WeakMap(), loaded = new WeakSet();
 
-// Why the stages that need the comfort worklet are not there: '' for nothing wrong, 'failed'
-// where it did not load or stopped, 'unable' where this browser has no worklets.
+// Why the stages that need the comfort worklet are not there: '' for nothing wrong, or 'failed'
+// where it did not load or stopped.
 export const state = {worklet: ''};
 const listeners = new Set();
 // `listener` runs when a load fails or succeeds, or a retry starts.
@@ -39,12 +39,26 @@ const say = (what, value) => {
 
 const able = (ctx) => !!ctx.audioWorklet && typeof AudioWorkletNode === 'function';
 
+// A clock to ask what this browser can do: the page's where it is made, else a small one of its
+// own, which plays nothing and keeps no sound device in use.
+let probe = null;
+const asked = () => {
+	const ctx = existingContext();
+	if (ctx) return ctx;
+	if (!probe && typeof OfflineAudioContext === 'function') {
+		probe = new OfflineAudioContext(1, 128, 48000);
+	}
+	return probe;
+};
+// Whether this browser cannot run the comfort worklet ('worklet') at all.
+export const unable = (what) => {
+	const ctx = asked();
+	return !ctx || !able(ctx);
+};
+
 // Loads the comfort worklet on `ctx`, once. Resolves false where it cannot be loaded.
 export const loadComfort = (ctx) => {
-	if (!able(ctx)) {
-		say('worklet', 'unable');
-		return Promise.resolve(false);
-	}
+	if (!able(ctx)) return Promise.resolve(false);
 	let load = loads.get(ctx);
 	if (!load) {
 		load = addModule(ctx, WORKLET).then(() => {
@@ -76,10 +90,7 @@ const applies = (kind) => config.which === 'all' || (config.which === 'voices' &
 const evenNode = (chain, load) => {
 	const {ctx} = chain;
 	if (chain.even) return chain.even;
-	if (!able(ctx)) {
-		say('worklet', 'unable');
-		return null;
-	}
+	if (!able(ctx)) return null;
 	if (state.worklet === 'failed') return null;
 	if (!loaded.has(ctx)) {
 		if (load) loadComfort(ctx);
