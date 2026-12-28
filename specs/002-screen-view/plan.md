@@ -148,7 +148,9 @@ all three browsers met the pass rule. Firefox met it unmodified.
   minimized or not. Without the readback, the same run did not crash. The page never reads a
   watch's canvas back, but the browser tests do (`pictured` in `helpers.cjs`).
 
-Next: repeat Chrome and Edge with the PC unlocked and no flag, before task 1.
+Gate, moved on 2026-12-28 so the build could start while the PC was locked: repeat Chrome
+and Edge with the PC unlocked and no flag before the branch is called done. If either fails,
+stop and ask.
 
 ### Build
 
