@@ -126,6 +126,30 @@ swallows errors.
 **If any browser fails or is unproven, stop and ask**, with the numbers. No second stream, and
 nothing else gets built. Report the results either way, then delete the patch.
 
+#### Result, 2026-12-28: unproven in Chrome and Edge, so nothing is built
+
+The PC was locked for every run. Chrome and Edge then report each page `hidden`, minimized or
+not, so unmodified they never open the pop-out. They were measured with
+`--disable-features=CalculateNativeWinOcclusion`, which is not what a viewer runs. With it,
+all three browsers met the pass rule. Firefox met it unmodified.
+
+| Browser | Conditions | Pictures a second, before, then minimized for over 3 minutes | Longest gap while minimized |
+| --- | --- | --- | --- |
+| Firefox 162.0.2 | Unmodified | 30.0, then 29.4 to 29.8 | 495 ms |
+| Chrome 159.0.8154.113 | Flag, locked PC | 29.5, then 29.6 to 29.9 | 100 ms |
+| Edge 159.0.4402.78 | Flag, locked PC | 29.6, then 29.6 to 29.8 | 109 ms |
+
+- In each run the main page reported `hidden` and the pop-out `visible`.
+- The capture method passed its check: captures differed while drawing and matched with
+  drawing stopped. Each capture's clock was within 1 s of the time it was taken.
+- Minimizing was Win32 `ShowWindow` in all three, not CDP.
+- A probe that also read the canvas back (`getImageData`) once a second crashed the Chrome
+  and Edge renderer (`STATUS_INTEGER_DIVIDE_BY_ZERO`) about 106 s after the pop-out opened,
+  minimized or not. Without the readback, the same run did not crash. The page never reads a
+  watch's canvas back, but the browser tests do (`pictured` in `helpers.cjs`).
+
+Next: repeat Chrome and Edge with the PC unlocked and no flag, before task 1.
+
 ### Build
 
 | # | Task | Test first | Covers |
