@@ -341,9 +341,12 @@ def test_nothing_is_touched_before_the_tests_are_known(answering, passed, monkey
     assert run.commands == []
 
 
-def test_the_workflow_the_deployment_asks_about_is_there_and_runs_on_every_push() -> None:
+def test_the_workflow_the_deployment_asks_about_runs_on_pushes_and_pull_requests() -> None:
     workflow = (deploy.ROOT / ".github" / "workflows" / deploy.TESTS).read_text("utf-8")
-    assert "\n  push:\n    branches: ['**']\n" in workflow
+    assert "\n  push:\n    branches: ['**']\n  pull_request:\n" in workflow
+    # That one would run a stranger's code with a token that can write here.
+    assert "\n  pull_request_target:" not in workflow
+    assert "\npermissions:\n  contents: read\n" in workflow
     for suite in ("pytest", "tests/web/unit/*.test.mjs", "tests/web/e2e/*.test.cjs"):
         assert suite in workflow
     for suite in ("tests/web/net/*.test.cjs", "tests/web/browsers/*.test.cjs"):

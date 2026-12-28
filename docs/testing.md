@@ -1,7 +1,8 @@
 # Testing
 
 The tests run at five levels, from pure functions to real browsers behind a simulated home
-router. GitHub runs all of them on every push, and a deployment waits for that run.
+router. GitHub runs all of them on every push and pull request, and a deployment waits for
+the push's run.
 
 ## Running the tests
 
@@ -211,8 +212,8 @@ The page reads these globals. They exist only for the tests.
 
 ## Continuous integration
 
-`.github/workflows/tests.yml` runs on every push to any branch and takes about six
-minutes:
+`.github/workflows/tests.yml` runs on every push to any branch and on every pull request,
+and takes about six minutes:
 
 - Lint, the server's tests, and the page's unit tests on one machine.
 - The browser tests split by file across five machines, each with the machine's coturn
@@ -222,6 +223,11 @@ minutes:
 
 A run with a skipped test fails. On `main` every commit is tested to the end, since any of
 them may be deployed.
+
+A pull request's run tests the change merged with `main`, so it doesn't start while the two
+conflict. It runs again on each push to the pull request, but not when `main` moves on.
+Someone's first pull request from a fork waits until you've read it and selected **Approve
+workflows to run**. A fork's run gets a read-only token and no secrets.
 
 `infra/azure-vm/deploy.py` asks GitHub for the run of the commit it's deploying, waits for
 one still going, and stops unless it passed. It also says when last night's evenings went

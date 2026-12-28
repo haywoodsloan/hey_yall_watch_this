@@ -37,11 +37,11 @@ HYWT_EVENING=4 node --test tests/web/e2e/evening.test.cjs   # one busy evening a
 cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :8080
 ```
 
-GitHub runs all of them on each push (`.github/workflows/tests.yml`, about six minutes),
-and `deploy.py` deploys a commit only once its run has passed. After a push to `main`, look
-at that run. A red one is yours to fix. `nightly.yml` plays 40 random evenings a night.
-When `deploy.py` says the last ones went wrong, replay the evening it names and find out
-why.
+GitHub runs all of them on each push and pull request (`.github/workflows/tests.yml`, about
+six minutes), and `deploy.py` deploys a commit only once its run has passed. After a push to
+`main`, look at that run. A red one is yours to fix. `nightly.yml` plays 40 random evenings
+a night. When `deploy.py` says the last ones went wrong, replay the evening it names and
+find out why.
 
 ## Writing docs
 

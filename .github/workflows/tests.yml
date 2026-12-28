@@ -1,8 +1,11 @@
-# Runs every test on each push: lint, the server's and the deploy script's tests, the page's unit
-# tests, the browser tests with the TURN server the virtual machine runs, the network tests (real
-# outages and slow uploads), and the checks of real Firefox and a hidden page. A test that was
-# skipped fails the run, since a run that left something out must not look like a whole one.
-# nightly.yml plays random rooms besides.
+# Runs every test on each push and pull request: lint, the server's and the deploy script's tests,
+# the page's unit tests, the browser tests with the TURN server the virtual machine runs, the
+# network tests (real outages and slow uploads), and the checks of real Firefox and a hidden page.
+# A test that was skipped fails the run, since a run that left something out must not look like a
+# whole one. nightly.yml plays random rooms besides.
+#
+# A pull request's run tests the change merged with main. One from a fork runs a stranger's code, so
+# keep it on pull_request with the read-only token below, never pull_request_target.
 #
 # infra/azure-vm/deploy.py asks for this workflow by its file name and deploys a commit only once
 # its run here has passed.

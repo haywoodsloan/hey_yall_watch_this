@@ -115,9 +115,9 @@ npm run test:unit                              # the page's pure modules
 HYWT_NO_TURN=1 npm run test:e2e                # real pages in Chromium, through the real server
 ```
 
-GitHub runs every test on each push, and the deploy script refuses a commit whose run
-hasn't passed. The [testing guide](docs/testing.md) explains the other suites (the TURN
-tests, real network outages, real Firefox) and what each one needs.
+GitHub runs every test on each push and pull request, and the deploy script refuses a
+commit whose run hasn't passed. The [testing guide](docs/testing.md) explains the other
+suites (the TURN tests, real network outages, real Firefox) and what each one needs.
 
 | Folder | Contents |
 | --- | --- |
