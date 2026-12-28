@@ -51,9 +51,9 @@ dialog's other switches (`addSwitch`), with the button before its name.
 - With it on, each friend's voice gets a place by itself, and you can move any one of them.
 - Only voices are placed. Screen sound, the robot voice, and the chimes play as today.
 - Your own row has no slider, since you don't hear yourself.
-- A voice in the middle sounds exactly as it does with the switch off. Moving a voice to one
-  side keeps that ear as loud as before and turns the other one down, to silence at the far
-  end. So a move never makes anything louder. **(choice)**
+- A voice whose two channels are the same sounds, in the middle, exactly as it does with the
+  switch off. Moving a voice to one side keeps that ear as loud as before and turns the other
+  one down, to silence at the far end. So a move never makes anything louder. **(choice)**
 - A placed voice is first mixed to mono, and only the far ear's gain changes. Don't use
   `StereoPannerNode`: it changes a centered voice's level or moves sound between ears.
 - Place (and the [quieter screen sound](#quieter-screen-sound)) needs gain nodes of its own,
@@ -87,6 +87,8 @@ left 60, right 60, center, left 30, right 30, left 80, right 80.
   volume does. **(choice)**
 - Moving it places the voice at once. You've then chosen that person's place, and it's
   remembered for them in this browser, across names, rejoins, and rooms, as their volume is.
+  A chosen center is remembered too: "no choice" is a value of its own.
+- A move you make before the friend's card arrives wins over a remembered place, and is saved.
 - A voice you moved has an **Auto** button on its row. It forgets your choice and puts the
   voice back in the automatic place it holds. **(choice)** Undoing a move mustn't depend on
   remembering where the voice was.
@@ -133,6 +135,8 @@ voice keeps it.
   Only the last-resort clip works sample by sample.
 - If the hard limit is a worklet, something that needs no loading (a `WaveShaper` clamp, say)
   holds the ceiling from the first sound until the worklet runs.
+- A limiter worklet loads with the sound clock at every step, **No limit** included, so choosing
+  a step never fetches anything.
 - Turning down the page's present limiter (`output` in `engine/audio.js`) isn't enough. A
   Web Audio compressor adds gain of its own and lets the first few milliseconds through. The
   ceiling needs a hard limit stage as the last thing before the speakers.
@@ -152,10 +156,10 @@ step you picked, so it never starts with a jolt. At **No limit** it stops rising
 These are levels as they leave the page, after the compressor's gain.
 
 While the tone plays, the button reads **Stop the test**, and pressing it stops the tone. So do
-moving the slider and closing Settings. Moving the slider plays nothing by itself.
-**(choice)**
+moving the slider and closing Settings. A stopped tone ends with a short fade. Moving the slider
+plays nothing by itself. **(choice)**
 
-The tone goes through the ceiling like everything else, so what you hear is the loudest the
+The tone goes through the ceiling like everything else, so what you hear is the highest peak the
 page will get (except at **No limit**).
 
 ## Quieter screen sound
@@ -165,7 +169,7 @@ after. **(choice)**
 
 | | |
 | --- | --- |
-| A friend counts as talking | Their voice arrives at -40 dBFS or louder (the level `muted-talk.js` counts as sound) on three upkeep ticks within 0.3 s. A tick is 50 ms, and each measures the last 43 ms, so one short click can show on two. |
+| A friend counts as talking | Their voice arrives at -40 dBFS or louder (the level `muted-talk.js` counts as sound) on three upkeep ticks within 0.3 s. Only ticks at least 40 ms apart count, since queued ticks can bunch. A tick is 50 ms, and each measures the last 43 ms, so one short click can show on two. |
 | Screen sound goes down | Within 0.4 s of the talking starting, smoothly over 0.15 s. |
 | It stays down | Until 1 s with no friend talking, so it doesn't pump between words. |
 | It comes back | Smoothly over 0.5 s. |
@@ -205,7 +209,8 @@ after. **(choice)**
   different until you ask.
 - **Predictable.** Voices don't move on their own (except once, when a
   [remembered place](#automatic-places) arrives late, and then by sliding). Screen sound drops
-  by the same amount every time and doesn't pump between words.
+  by the same amount every time, unless the limiter or ceiling already holds it down, and
+  doesn't pump between words.
 - **Words, not numbers.** The ceiling's steps have names. A place is shown by the knob between
   **Left** and **Right**.
 - **Easy to undo.** **Auto** puts a voice back, and each switch turns its feature off at once.
@@ -303,21 +308,22 @@ test that renders them (an `OfflineAudioContext` or a tap on that stage).
     join order. A fourth goes to left 30.
 14. A friend who turns their microphone off and on, is muted and unmuted, or reconnects keeps
     their place, and no one else's place changes when someone joins or leaves.
-15. A voice at center measures the same on both channels as with the switch off (within
-    0.5 dB). At full left, the left channel is unchanged (within 0.5 dB) and the right is below
-    -60 dBFS. Full right mirrors it.
+15. A voice whose two channels are the same measures, at center, the same on both as with the
+    switch off (within 0.5 dB). At full left, the left channel is unchanged (within 0.5 dB) and
+    the right is below -60 dBFS. Full right mirrors it.
 16. A moved slider places the voice at once, on a call voice and on a streamed one, and the
     place holds when the voice changes from one to the other.
 17. The choice survives a reload and a rejoin under another name. **Auto** removes it, puts
-    the voice in the automatic place it held, and leaves focus on the slider.
+    the voice in the automatic place it held, and leaves focus on the slider. Changing that
+    friend's volume or mute keeps the place.
 18. Each channel of screen sound, chimes, and the robot voice is as with **Spread voices** off,
     wherever voices are placed.
 
 ### Quieter screen sound
 
 19. With the switch on and the ceiling at **No limit**, a friend's voice at -20 dBFS lowers a
-    quiet screen sound at 100% by 12 dB (within 1 dB) within 0.4 s, and it's back to within 1 dB between 1 s and 2 s after
-    the voice stops.
+    quiet screen sound at 100% by 12 dB (within 1 dB) within 0.4 s, and it's back to within
+    1 dB between 1 s and 2 s after the voice stops.
 20. It stays down through gaps of 0.5 s between words.
 21. Screen sound doesn't drop for: your own voice, a muted voice, a voice at 0%, a voice below
     -40 dBFS, a click of 10 ms, the robot voice, or a chime.
