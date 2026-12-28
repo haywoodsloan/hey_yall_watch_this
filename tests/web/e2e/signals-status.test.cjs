@@ -39,7 +39,7 @@ const pair = async (options = {}) => {
 	await ready(ben.page);
 	return {ana: ana.page, ben: ben.page, code};
 };
-const ready = (page) => page.waitForSelector('#chat-input[aria-disabled="false"]');
+const ready = (page) => page.waitForSelector('#chat-input:not([aria-disabled])');
 const sees = (page, who, label) => page.waitForFunction(([name, wanted]) => {
 	const row = [...document.querySelectorAll('.person')].find((each) =>
 		each.querySelector('.person-name').textContent.startsWith(name));
