@@ -47,15 +47,17 @@ const characters = (list) => new RegExp(`[${list.split(' ').map((span) => span.s
 	.map((hex) => `\\u{${hex}}`).join('-')).join('')}]`, 'gu');
 const DROPPED = characters(NAME_DROPPED), SPACES = characters(NAME_SPACES);
 const UNSEEN = characters(NAME_UNSEEN);
-// A display name as the server takes it (`valid_name`): what is typed or pasted without the
-// characters a name may not hold, any other kind of space as a plain one, none at either end,
-// at most MAX_NAME_LENGTH characters; '' when that leaves nothing to see. Emoji keep their
-// joiners. Cut by character, never through the middle of one.
-export const cleanName = (text) => {
-	const name = [...String(text || '').replace(DROPPED, '').replace(SPACES, ' ').trim()]
-		.slice(0, MAX_NAME_LENGTH).join('').trim();
-	return name.replace(UNSEEN, '').trim() ? name : '';
+// Text cleaned as a name is: what is typed or pasted without the characters a name may not
+// hold, any other kind of space as a plain one, none at either end, at most `most` characters;
+// '' when that leaves nothing to see. Emoji keep their joiners. Cut by character, never through
+// the middle of one.
+export const cleanText = (text, most) => {
+	const clean = [...String(text || '').replace(DROPPED, '').replace(SPACES, ' ').trim()]
+		.slice(0, most).join('').trim();
+	return clean.replace(UNSEEN, '').trim() ? clean : '';
 };
+// A display name as the server takes it (`valid_name`).
+export const cleanName = (text) => cleanText(text, MAX_NAME_LENGTH);
 // What a refused join or a server error means, for the person reading it.
 export const ERROR_TEXT = {
 	protocol_version: 'This page is out of date. Reload it to get the current version.',

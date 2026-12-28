@@ -4,9 +4,11 @@
 // one in the box, and Escape puts the list away until the text changes.
 //
 // The focus stays in the box throughout: the list is a listbox the box names
-// (`aria-activedescendant`). What the commands do is speech.js's `ttsCommand`; a command added
-// there needs its line in COMMANDS here.
+// (`aria-activedescendant`). The reading commands are speech.js's `ttsCommand` (one added there
+// needs its line in COMMANDS here), and the status commands are `statusCommand` below. A status
+// command without a message, typed in full, is run by one Enter though the list is open.
 
+import {STATUSES, statusMessage} from '../status.js';
 import {el, set} from './dom.js';
 
 // Every command, in the order listed. One with `after` only counts behind that command, so
@@ -14,7 +16,25 @@ import {el, set} from './dom.js';
 export const COMMANDS = [
 	{name: '/tts', note: 'Read the message aloud to everyone'},
 	{name: '/code-aloud', after: '/tts', note: 'With /tts, read its code blocks too'},
+	...STATUSES.slice(1).map(({command, label}) => ({name: command,
+		note: `Set your status to ${label}`, status: true})),
+	{name: '/status', note: 'Set a status of your own', status: true},
+	{name: STATUSES[0].command, note: `Set your status to ${STATUSES[0].label}`, status: true},
 ];
+
+const WHOLE = new Map(STATUSES.map(({code, command}) => [command, code]));
+
+// Whether `text` is a command that takes no message, typed in full and alone.
+export const messageless = (text) => WHOLE.has(text.trim().toLowerCase());
+
+// What `text` does as a status command: {status} to set, {error} saying why `/status` is
+// refused, or null for a message to send as it is.
+export const statusCommand = (text) => {
+	const own = /^\s*\/status(?=\s|$)/i.exec(text);
+	if (own) return statusMessage(text.slice(own[0].length));
+	const status = WHOLE.get(text.trim().toLowerCase());
+	return status ? {status} : null;
+};
 
 // The commands that fit what is typed in `text` up to `caret`, as [{name, note, text}]: `text`
 // is what stands before the caret once that one is picked. None unless the caret is at the end
@@ -38,9 +58,10 @@ export const matching = (text, caret, commands = COMMANDS) => {
 };
 
 export class CommandList {
-	// The list for `plain` (a PlainBox), shown at the top edge of `frame`.
-	constructor(plain, frame) {
+	// The list for `plain` (a PlainBox), shown at the top edge of `frame`, of `commands`.
+	constructor(plain, frame, commands = COMMANDS) {
 		this.plain = plain;
+		this.commands = commands;
 		this.box = plain.element;
 		this.found = [];
 		this.at = 0;
@@ -72,7 +93,7 @@ export class CommandList {
 		if (text !== this.away) this.away = null;
 		const typing = this.away === null && text.trimStart().startsWith('/')
 			&& document.getSelection().isCollapsed;
-		this.show(typing ? matching(text, this.plain.caret) : []);
+		this.show(typing ? matching(text, this.plain.caret, this.commands) : []);
 	}
 
 	show(found) {
@@ -110,6 +131,13 @@ export class CommandList {
 	key(event) {
 		if (!this.open || event.isComposing || event.keyCode === 229 || event.shiftKey
 			|| event.ctrlKey || event.altKey || event.metaKey) return false;
+		// A command typed in full that takes no message: one Enter runs it, so it is the box's.
+		if (event.key === 'Enter' && messageless(this.plain.value)
+			&& this.commands.some((each) => each.status)) {
+			this.away = this.plain.value;
+			this.show([]);
+			return false;
+		}
 		const count = this.found.length;
 		if (event.key === 'ArrowDown') this.mark((this.at + 1) % count);
 		else if (event.key === 'ArrowUp') this.mark((this.at - 1 + count) % count);

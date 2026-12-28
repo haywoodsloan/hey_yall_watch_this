@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {afterEach, beforeEach, test} from 'node:test';
 
 import {FakeStorage} from './fake-storage.mjs';
-import {MAX_STATUS_TEXT, STATUSES, cleanStatus, customStatus, recallStatus, rememberStatus,
-	statusOf} from '../../../web/js/status.js';
+import {MAX_STATUS_TEXT, STATUSES, cleanStatus, customStatus, noteText, recallStatus, rememberStatus,
+	statusMessage, statusOf} from '../../../web/js/status.js';
 
 beforeEach(() => {
 	globalThis.sessionStorage = new FakeStorage();
@@ -59,4 +59,22 @@ test('a stored value that is damaged, or storage that refuses, gives Here', () =
 	globalThis.sessionStorage.broken = true;
 	rememberStatus('ROOM1', 'away');
 	assert.equal(recallStatus('ROOM1'), 'here');
+});
+
+test('a typed message keeps its words apart, and is refused rather than cut', () => {
+	for (const text of [' Back\nat 3', 'Back\tat 3', 'Back\r\nat 3', 'Back\u2028at 3', '\u00A0Back at 3 ']) {
+		assert.deepEqual(statusMessage(text), {status: 'custom:Back at 3'}, JSON.stringify(text));
+	}
+	for (const empty of ['', '   ', '\n\t', '\u200B\u200B']) {
+		assert.deepEqual(statusMessage(empty), {error: 'Type a message after /status.'});
+	}
+	assert.deepEqual(statusMessage('\u{1F355}'.repeat(32)),
+		{status: `custom:${'\u{1F355}'.repeat(32)}`});
+	assert.deepEqual(statusMessage('a'.repeat(33)), {error: 'A status holds 32 characters.'});
+});
+
+test('the note a status posts', () => {
+	assert.deepEqual(STATUSES.map(({code}) => noteText(code)), ['is back', 'is away',
+		'is in the bathroom', 'is eating', 'is busy', 'is in a noisy room']);
+	assert.equal(noteText('custom:Back at 3'), 'set their status: Back at 3');
 });
