@@ -92,7 +92,7 @@ const note = (name, lowered, restore) => {
 		const store = el('button', {className: 'button tip-action', type: 'button',
 			text: 'Open the Microsoft Store'});
 		store.addEventListener('click', () => {
-			openHevcStore();
+			openHevcStore(store.ownerDocument);
 			closeTip();
 		});
 		nodes.push(store);

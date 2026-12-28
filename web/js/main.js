@@ -98,11 +98,14 @@ $('lobby-settings').addEventListener('click', () => settingsDialog.open());
 // A worker's timer keeps the room's upkeep running while the tab is hidden, where the page's
 // own timers are slowed to once a second or worse: the sharer is usually looking elsewhere.
 const upkeep = () => {
-	if (!room) return;
 	const now = performance.now();
+	// The windows screens are popped out into, which must close even once the room is left.
+	view.popouts.tick(now);
+	if (!room) return;
 	room.tick(now);
 	awakeTick(now);
-	if (++ticks % REFRESH_TICKS === 0 && !document.hidden) view.refresh();
+	// A window with a screen in it is showing while this page may not be.
+	if (++ticks % REFRESH_TICKS === 0 && (!document.hidden || view.popouts.any)) view.refresh();
 };
 try {
 	const ticker = new Worker(new URL('./ticker.worker.js', import.meta.url));

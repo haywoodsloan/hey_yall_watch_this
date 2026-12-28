@@ -20,6 +20,8 @@ const GAP = 8, EDGE = 8, CHECK_MS = 250;
 const LEAVE_MS = 250;
 const note = el('div', {className: 'tip', id: 'tip', role: 'tooltip', hidden: true});
 let anchor = null, pinned = false, timer = 0, acts = false, leaving = 0;
+// The window whose timers run the note: a screen may be in one of its own (ui/popouts.js).
+let clock = window;
 // Set while the note hands the keyboard's focus back to its element, which then does not open
 // it again.
 let quiet = false;
@@ -27,24 +29,25 @@ let quiet = false;
 // Under the anchor if there is room, else above it; along it from whichever of its sides is
 // nearer the window's edge, and always inside the window.
 const place = () => {
+	const win = anchor.ownerDocument.defaultView;
 	const box = anchor.getBoundingClientRect();
 	const width = note.offsetWidth, height = note.offsetHeight;
 	const middle = (box.left + box.right) / 2;
-	const along = middle > window.innerWidth / 2 ? box.right - width : box.left;
-	const left = Math.max(EDGE, Math.min(along, window.innerWidth - width - EDGE));
+	const along = middle > win.innerWidth / 2 ? box.right - width : box.left;
+	const left = Math.max(EDGE, Math.min(along, win.innerWidth - width - EDGE));
 	const below = box.bottom + GAP, above = box.top - GAP - height;
-	const top = below + height + EDGE <= window.innerHeight || above < EDGE ? below : above;
+	const top = below + height + EDGE <= win.innerHeight || above < EDGE ? below : above;
 	note.style.left = `${Math.round(left)}px`;
 	note.style.top = `${Math.round(Math.max(EDGE, top))}px`;
 };
 
 const stay = () => {
-	clearTimeout(leaving);
+	clock.clearTimeout(leaving);
 	leaving = 0;
 };
 const leaveSoon = () => {
 	stay();
-	leaving = setTimeout(() => {
+	leaving = clock.setTimeout(() => {
 		leaving = 0;
 		closeTip();
 	}, LEAVE_MS);
@@ -60,7 +63,7 @@ const buttons = () => [...note.querySelectorAll('button')];
 // to its element.
 export const closeTip = (from) => {
 	if (!anchor || (from && from !== anchor)) return;
-	const was = anchor, focused = note.contains(document.activeElement);
+	const was = anchor, focused = note.contains(note.ownerDocument.activeElement);
 	anchor.removeAttribute('aria-describedby');
 	anchor.removeAttribute('aria-controls');
 	anchor.setAttribute('aria-expanded', 'false');
@@ -68,7 +71,7 @@ export const closeTip = (from) => {
 	pinned = false;
 	acts = false;
 	stay();
-	clearInterval(timer);
+	clock.clearInterval(timer);
 	note.hidden = true;
 	note.classList.remove('acts');
 	note.setAttribute('role', 'tooltip');
@@ -79,12 +82,14 @@ const open = (node, content) => {
 	if (anchor !== node) closeTip();
 	stay();
 	anchor = node;
+	const doc = node.ownerDocument;
+	clock = doc.defaultView;
 	note.replaceChildren(...content());
 	acts = !!note.querySelector('button');
 	note.classList.toggle('acts', acts);
 	note.setAttribute('role', acts ? 'group' : 'tooltip');
-	const full = document.fullscreenElement;
-	const home = full && full !== document.documentElement ? full : document.body;
+	const full = doc.fullscreenElement;
+	const home = full && full !== doc.documentElement ? full : doc.body;
 	if (note.parentNode !== home) home.append(note);
 	note.hidden = false;
 	node.removeAttribute(acts ? 'aria-describedby' : 'aria-controls');
@@ -92,8 +97,8 @@ const open = (node, content) => {
 	node.setAttribute('aria-expanded', 'true');
 	place();
 	// The anchor can move, or go, while the note is open.
-	clearInterval(timer);
-	timer = setInterval(() => {
+	clock.clearInterval(timer);
+	timer = clock.setInterval(() => {
 		if (!anchor.isConnected || anchor.getClientRects().length === 0) closeTip();
 		else place();
 	}, CHECK_MS);
@@ -101,15 +106,28 @@ const open = (node, content) => {
 
 // What the keyboard reaches after `node` in the page's order, or null.
 const after = (node) => {
-	const all = [...document.querySelectorAll('button, [href], input, select, textarea, '
+	const all = [...node.ownerDocument.querySelectorAll('button, [href], input, select, textarea, '
 		+ '[contenteditable], [tabindex]')].filter((item) => item.tabIndex >= 0 && !item.disabled
 		&& !note.contains(item) && item.getClientRects().length > 0);
 	return all[all.indexOf(node) + 1] || null;
 };
 
-document.addEventListener('pointerdown', (event) => {
-	if (anchor && !anchor.contains(event.target) && !note.contains(event.target)) closeTip();
-});
+// A press anywhere else in a window closes the note.
+export const listenTips = (doc) => {
+	doc.addEventListener('pointerdown', (event) => {
+		if (anchor && !anchor.contains(event.target) && !note.contains(event.target)) closeTip();
+	});
+};
+listenTips(document);
+
+// A window is going: a note open in it closes, and the note's element comes back.
+export const closeTipsIn = (doc) => {
+	if (anchor && anchor.ownerDocument === doc) closeTip();
+	if (note.ownerDocument === doc) {
+		note.remove();
+		document.adoptNode(note);
+	}
+};
 note.addEventListener('pointerenter', () => {
 	if (anchor && acts) stay();
 });
@@ -124,7 +142,7 @@ note.addEventListener('keydown', (event) => {
 		closeTip();
 		focusQuietly(back);
 	} else if (event.key === 'Tab') {
-		const all = buttons(), at = all.indexOf(document.activeElement);
+		const all = buttons(), at = all.indexOf(note.ownerDocument.activeElement);
 		if (event.shiftKey ? at > 0 : at < all.length - 1) return;
 		event.preventDefault();
 		if (event.shiftKey) {

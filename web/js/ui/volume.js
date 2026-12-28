@@ -35,7 +35,7 @@ export const volumeControl = (watcher, what, changed) => {
 		const silent = watcher.muted || percent <= 0;
 		relabel(mute, silent ? 'sound-off' : 'sound', `${watcher.muted ? 'Unmute' : 'Mute'} ${what}`,
 			watcher.muted);
-		if (document.activeElement !== slider || Number(slider.value) !== percent) {
+		if (slider.ownerDocument.activeElement !== slider || Number(slider.value) !== percent) {
 			set(slider, 'value', String(percent));
 		}
 		set(value, 'textContent', watcher.muted ? 'Muted' : `${percent}%`);

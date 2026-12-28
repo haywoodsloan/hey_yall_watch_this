@@ -24,6 +24,8 @@ import {stageEmpty} from './stage-empty.js';
 import {ScreenTile, SelfTile} from './tiles.js';
 import {tip} from './tip.js';
 import {TopicBar} from './topic-bar.js';
+import {dropUnder, liftOver, pickFocus} from './chips.js';
+import {Popouts} from './popouts.js';
 import {JOIN_SHOWN_MS, toast} from './toast.js';
 import {fresh} from './zoom.js';
 
@@ -103,6 +105,11 @@ export class RoomView {
 		this.tiles = new Map();
 		// What a screen keeps while it is on the stage, by stream key: its zoom.
 		this.screens = new Map();
+		// The screens in windows of their own, and the chip that brings each back.
+		this.popouts = new Popouts({changed: () => this.render(), opened: (key, held) => {
+			if (held && this.backs.has(key)) this.backs.get(key).focus();
+		}});
+		this.backs = new Map();
 		this.order = '';
 		this.laidOut = '';
 		this.busy = new Set();
@@ -298,6 +305,9 @@ export class RoomView {
 
 	close() {
 		this.chat.close();
+		this.popouts.closeAll();
+		for (const chip of this.backs.values()) chip.remove();
+		this.backs.clear();
 		this.screens.clear();
 		this.hands.close();
 		this.topic.close();
@@ -586,10 +596,23 @@ export class RoomView {
 		}
 		const capture = room.captures.get('screen');
 		const mine = capture && settings.get('selfView') ? capture : null;
+		// Where the keyboard's focus was on something that goes: a chip, or a tile's control.
+		let lost = null;
+		const again = new Map();
 		for (const [key, tile] of [...this.tiles]) {
 			const keep = key === 'me' ? tile.capture === mine : wanted.get(key) === tile.watcher;
 			if (keep) continue;
 			if (key === 'me' && !tile.capture.stopped) this.park.append(tile.capture.el);
+			const controls = [...tile.root.querySelectorAll('button, input, [tabindex]')];
+			const at = controls.indexOf(tile.root.ownerDocument.activeElement);
+			// A new watch of the same screen gets a new tile, and focus goes to the same control
+			// of it. A window stays for that, and closes with a screen that is gone.
+			if (key !== 'me' && wanted.has(key)) {
+				if (at >= 0) again.set(key, at);
+			} else {
+				if (at >= 0) lost = key;
+				this.popouts.close(key, {quiet: true});
+			}
 			tile.remove();
 			this.tiles.delete(key);
 		}
@@ -602,9 +625,17 @@ export class RoomView {
 			else {
 				if (!this.screens.has(key)) this.screens.set(key, {zoom: fresh()});
 				const made = new ScreenTile(watcher, name, () => this.render(), this.screens.get(key));
-				made.rest = this.immersive.overlays;
+				made.popOut = () => this.popOut(key);
+				made.bringBack = () => this.popouts.close(key);
 				this.tiles.set(key, made);
+				this.popouts.adopt(key, made);
+				if (again.has(key)) {
+					made.root.querySelectorAll('button, input, [tabindex]')[again.get(key)]?.focus();
+				}
 			}
+			const shown = this.tiles.get(key);
+			if (!this.popouts.shows(key)) shown.rest = this.immersive.overlays;
+			this.popouts.rename(key, `${name}'s screen · Hey Y'all Watch This`);
 			this.tiles.get(key).showStatus(room.statusOf(watcher.sharer), name);
 		}
 		if (mine && !this.tiles.has('me')) {
@@ -625,7 +656,8 @@ export class RoomView {
 				room.plainSent, room.plainFor, room.behindFor, room.plainCodec);
 		}
 		// Other people's screens in the order they joined, this person's own last.
-		const keys = [...this.tiles.keys()].sort((a, b) => (a === 'me' ? 1 : b === 'me' ? -1
+		const popped = [...this.tiles.keys()].filter((key) => this.popouts.shows(key));
+		const keys = [...this.tiles.keys()].filter((key) => !popped.includes(key)).sort((a, b) => (a === 'me' ? 1 : b === 'me' ? -1
 			: this.tiles.get(a).watcher.sharer - this.tiles.get(b).watcher.sharer));
 		const order = keys.join(',');
 		if (order !== this.order) {
@@ -639,8 +671,8 @@ export class RoomView {
 				else this.grid.insertBefore(node, at);
 			}
 		}
-		set($('stage-empty'), 'hidden', keys.length > 0);
-		if (!keys.length) {
+		set($('stage-empty'), 'hidden', keys.length > 0 || popped.length > 0);
+		if (!keys.length && !popped.length) {
 			const words = stageEmpty(!!capture, hidden);
 			set($('stage-empty-title'), 'textContent', words.title);
 			set($('stage-empty-hint'), 'textContent', words.hint);
@@ -651,14 +683,66 @@ export class RoomView {
 			set(chip, 'textContent', hidden === 1 ? '1 screen hidden · Show'
 				: `${hidden} screens hidden · Show all`);
 		}
+		lost = this.renderBacks(room, popped) ?? lost;
 		this.layout(false);
+		this.clear();
+		if (lost !== null) this.refocus(lost);
+	}
+
+	// A chip for each screen in a window of its own, which brings it back. Returns the key of a
+	// chip that went with the keyboard's focus on it.
+	renderBacks(room, popped) {
+		let lost = null;
+		for (const [key, chip] of this.backs) {
+			if (popped.includes(key)) continue;
+			if (document.activeElement === chip) lost = key;
+			chip.remove();
+			this.backs.delete(key);
+		}
+		for (const key of popped) {
+			const name = room.nameOf(this.tiles.get(key).watcher.sharer);
+			let chip = this.backs.get(key);
+			if (!chip) {
+				chip = el('button', {type: 'button', className: 'chip', on: {
+					click: () => this.popouts.close(key),
+				}}, icon('return'), el('span'));
+				chip.dataset.theme = 'dark';
+				$('stage-back').append(chip);
+				this.backs.set(key, chip);
+			}
+			set(chip.lastChild, 'textContent', name);
+			const words = `Bring back ${name}'s screen`;
+			if (chip.getAttribute('aria-label') !== words) chip.setAttribute('aria-label', words);
+		}
+		return lost;
+	}
+
+	// Focus for what went with `key`'s screen (ui/chips.js).
+	refocus(key) {
+		const tile = this.tiles.get(key), full = $('tool-full');
+		const target = pickFocus({button: tile && tile.pop, picture: tile && tile.view,
+			barsHidden: this.immersive.on, nextChip: this.backs.values().next().value, full});
+		if (target === full && this.immersive.on) this.immersive.hold('tools');
+		if (target) target.focus();
+	}
+
+	// Puts `key`'s screen in a window of its own, from inside the click that asked.
+	popOut(key) {
+		const tile = this.tiles.get(key);
+		if (!tile || !this.room) return;
+		if (document.fullscreenElement === tile.root) document.exitFullscreen().catch(() => {});
+		const title = `${this.room.nameOf(tile.watcher.sharer)}'s screen · Hey Y'all Watch This`;
+		if (!this.popouts.open(key, tile, title)) {
+			toast('Your browser blocked the window. Allow pop-ups for this site, then try again.', true);
+		}
 	}
 
 	// Sizes the tiles so every screen is as large as the stage allows, and tells each stream
 	// whether its tile is large enough for the full-quality picture.
 	layout(force) {
 		if (!this.room) return;
-		const tiles = [...this.tiles.values()];
+		const tiles = [...this.tiles].filter(([key]) => !this.popouts.shows(key))
+			.map(([, tile]) => tile);
 		const width = this.grid.clientWidth, height = this.grid.clientHeight;
 		const aspects = tiles.map((tile) => tile.aspect);
 		const stamp = `${width}x${height}|${this.order}|${aspects.map((a) => a.toFixed(3)).join(',')}`;
@@ -679,14 +763,42 @@ export class RoomView {
 		return Math.max(TOOLS_EDGE, $('toolbar').offsetHeight + 16);
 	}
 
-	// Moves what a tile draws clear of what may lie over it: in full screen, Reset zoom stays
-	// above the toolbar's place.
+	// Moves what a tile draws clear of what may lie over it: the stage's chips (ui/chips.js),
+	// and in full screen the floating toolbar's place, which the chips and Reset zoom stay above
+	// whether the toolbar is out or not.
 	clear() {
-		const top = window.innerHeight - this.toolsPlace();
-		for (const tile of this.tiles.values()) {
-			if (!tile.corner) continue;
-			const under = this.immersive.on ? tile.frame.getBoundingClientRect().bottom - top : 0;
-			tile.frame.style.setProperty('--corner-lift', `${Math.max(0, under)}px`);
+		const full = this.immersive.on, place = full ? this.toolsPlace() : 0;
+		const row = $('stage-back');
+		set(row.style, 'bottom', full ? `${place}px` : '');
+		const chips = [...$('stage').querySelectorAll('.chip')].map((chip) =>
+			chip.getBoundingClientRect()).filter((box) => box.width > 0);
+		const top = window.innerHeight - place;
+		for (const [key, tile] of this.tiles) {
+			if (this.popouts.shows(key)) continue;
+			const frame = tile.frame.style;
+			// Where a box would be with nothing moved.
+			const unmoved = (node, by) => {
+				const box = node.getBoundingClientRect();
+				if (!box.width) return null;
+				const was = parseFloat(frame.getPropertyValue(by)) || 0;
+				const down = by === '--drop' ? -was : was;
+				return {left: box.left, right: box.right, top: box.top + down, bottom: box.bottom + down};
+			};
+			const bar = unmoved(tile.bar, '--lift');
+			const corner = tile.corner && unmoved(tile.corner, '--corner-lift');
+			const heads = [...tile.frame.querySelectorAll('.tile-name, .tile-badges')]
+				.map((node) => unmoved(node, '--drop')).filter(Boolean);
+			const lift = bar ? liftOver(bar, chips) : 0;
+			const drop = dropUnder(heads, chips);
+			let under = 0;
+			if (full && corner) {
+				under = Math.max(0, tile.frame.getBoundingClientRect().bottom - top);
+				under += liftOver({...corner, top: corner.top - under, bottom: corner.bottom - under},
+					chips);
+			}
+			frame.setProperty('--lift', `${lift}px`);
+			frame.setProperty('--drop', `${drop}px`);
+			frame.setProperty('--corner-lift', `${under}px`);
 		}
 	}
 

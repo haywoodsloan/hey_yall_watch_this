@@ -2,12 +2,13 @@
 // own screen while they choose to see it.
 
 import {SMALL_TILE_HEIGHT, SMALL_TILE_WIDTH} from '../engine/ladder.js';
-import {el, icon, iconButton, set} from './dom.js';
+import {el, icon, iconButton, relabel, set} from './dom.js';
 import {DEFAULT_ASPECT, contain} from './grid.js';
 import {loweredBadge} from './lowered-badge.js';
 import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
 import {statusBadge} from './status-badge.js';
+import {closeTip} from './tip.js';
 import {volumeControl} from './volume.js';
 import {fresh, transform, zoomInput} from './zoom.js';
 
@@ -93,6 +94,15 @@ export class ScreenTile extends Tile {
 			watcher.videoOff = true;
 			changed();
 		});
+		// Out into a window of its own, and back (ui/popouts.js): the stage says what each does.
+		this.out = false;
+		this.popOut = () => {};
+		this.bringBack = () => {};
+		this.pop = iconButton('pop-out', `Pop out ${name}'s screen`, () => this.popOut());
+		this.pop.classList.add('tile-pop');
+		this.back = iconButton('return', `Bring back ${name}'s screen`, () => this.bringBack());
+		this.back.classList.add('tile-back');
+		this.back.hidden = true;
 		// The picture's focus stop, which takes the wheel, the pointer, and the keys of its zoom.
 		this.view = el('div', {className: 'tile-view', tabIndex: 0}, watcher.canvas);
 		this.view.setAttribute('role', 'application');
@@ -131,12 +141,25 @@ export class ScreenTile extends Tile {
 		for (const node of [this.level, this.corner]) node.dataset.theme = 'dark';
 		this.frame.append(this.corner, this.live);
 		this.bar.append(this.volume.node, this.reset, el('span', {className: 'spacer'}), this.hide,
-			this.expand);
+			this.pop, this.back, this.expand);
 		// A frame that changes size (full screen, a new layout) draws the zoom for it again.
 		this.sizes = new ResizeObserver(() => this.drawZoom());
 		this.sizes.observe(this.view);
 		this.update(name);
 		this.drawZoom();
+	}
+
+	// The tile has gone into its window (`out`), or come back from it. In the window there is
+	// nothing to hide or pop out, and the whole window is its cell.
+	moved(out) {
+		closeTip();
+		this.out = out;
+		this.root.classList.remove('kept', 'dragging');
+		for (const name of ['--lift', '--drop', '--corner-lift']) this.frame.style.removeProperty(name);
+		set(this.hide, 'hidden', out);
+		set(this.pop, 'hidden', out);
+		set(this.back, 'hidden', !out);
+		relabel(this.expand, 'expand', out ? 'Full screen' : 'Only this screen, full screen');
 	}
 
 	// A zoom or pan key was used: the overlays show for a moment (ui/rest.js).
@@ -205,8 +228,10 @@ export class ScreenTile extends Tile {
 	// larger than the largest tile left to the small picture.
 	sized(width, height) {
 		this.cell = {width, height};
-		const drawn = this.drawn(width, height);
-		const ratio = (this.root.ownerDocument.defaultView.devicePixelRatio || 1)
+		const win = this.root.ownerDocument.defaultView;
+		const drawn = this.out ? this.drawn(win.innerWidth, win.innerHeight)
+			: this.drawn(width, height);
+		const ratio = (win.devicePixelRatio || 1)
 			* this.screen.zoom.level;
 		this.watcher.full = drawn.width * ratio > SMALL_TILE_WIDTH + 1
 			|| drawn.height * ratio > SMALL_TILE_HEIGHT + 1;

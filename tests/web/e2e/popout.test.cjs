@@ -1,0 +1,338 @@
+// A shared screen popped out into a window of its own, driven as people do it: Pop out, Bring
+// back, the chips, and every way the window goes. Run with `npm run test:e2e`.
+//
+// Nothing here reads a popped-out canvas back with getImageData: doing that once a second on a
+// canvas that had moved to another window crashed Chrome's renderer.
+
+const assert = require('node:assert/strict');
+const {after, before, test} = require('node:test');
+const {
+	closeAll, create, fakeTabWithSound, join, launch, person, sleep, startServer, watches,
+} = require('./helpers.cjs');
+
+let server, browser;
+const open = [];
+const visit = async (options = {}) => {
+	const visitor = await person(browser, options.hash ? `${server.url}#${options.hash}`
+		: server.url, options);
+	open.push(visitor);
+	return visitor;
+};
+const scene = (name, run) => test(name, async () => {
+	try {
+		await run();
+		assert.deepEqual(open.flatMap((visitor) => visitor.errors), [], 'no page threw');
+	} finally {
+		await Promise.all(open.splice(0).map((visitor) => visitor.close()));
+	}
+});
+
+before(async () => {
+	server = await startServer();
+	browser = await launch();
+});
+after(() => closeAll(browser, server));
+
+// Ana shares and Ben watches. Returns the visitors and the room's code.
+const pair = async (options = {}) => {
+	const ana = await visit({init: fakeTabWithSound});
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code, ...options});
+	await join(ben.page, 'Ben');
+	await ana.page.click('#tool-screen');
+	await watches(ben.page, 'Ana');
+	await ben.page.waitForSelector('.tile:not(.mine) canvas:not([hidden])');
+	return {ana: ana.page, ben: ben.page, code};
+};
+const popButton = (who) => `[aria-label="Pop out ${who}'s screen"]`;
+const chip = (who) => `#stage-back [aria-label="Bring back ${who}'s screen"]`;
+const popOut = async (page, who = 'Ana') => {
+	const [win] = await Promise.all([page.context().waitForEvent('page'),
+		page.click(popButton(who), {force: true})]);
+	await win.waitForSelector('.tile canvas:not([hidden])');
+	await page.waitForSelector(chip(who));
+	return win;
+};
+const closed = async (win) => {
+	if (!win.isClosed()) await win.waitForEvent('close');
+};
+const backOnStage = async (page, count = 1) => {
+	await page.waitForFunction((wanted) =>
+		document.querySelectorAll('#grid .tile canvas:not([hidden])').length === wanted
+		&& !document.querySelector('#stage-back .chip'), count);
+};
+// Whether the picture in the window changes.
+const moves = async (win) => {
+	const first = await win.locator('.tile canvas').screenshot();
+	for (let turn = 0; turn < 40; turn++) {
+		await sleep(150);
+		if (!first.equals(await win.locator('.tile canvas').screenshot())) return true;
+	}
+	return false;
+};
+const opacity = (page, selector, value) => page.waitForFunction(([which, wanted]) =>
+	Number(getComputedStyle(document.querySelector(which)).opacity) === wanted, [selector, value]);
+const active = (page) => page.evaluate(() => document.activeElement.getAttribute('aria-label')
+	|| document.activeElement.id);
+
+scene('pop out moves the screen to a window of its own, and bring back returns it', async () => {
+	const {ben} = await pair();
+	await ben.focus(popButton('Ana'));
+	const [win] = await Promise.all([ben.context().waitForEvent('page'), ben.keyboard.press('Enter')]);
+	await win.waitForSelector('.tile canvas:not([hidden])');
+	await ben.waitForSelector(chip('Ana'));
+	assert.equal(await win.title(), 'Ana\'s screen · Hey Y\'all Watch This');
+	assert.equal(await win.evaluate(() => document.compatMode), 'CSS1Compat');
+	assert.ok(await win.evaluate(() => !!document.getElementById('i-return')), 'icons draw');
+	assert.equal(await ben.locator('.tile').count(), 0);
+	assert.equal(await ben.isVisible('#stage-empty'), false, 'no words on the stage');
+	assert.equal(await ben.textContent(chip('Ana')), 'Ana');
+	assert.ok(await moves(win), 'the picture moves');
+	assert.ok(!(await win.isVisible('[aria-label="Hide Ana\'s screen"]')));
+	assert.ok(!(await win.isVisible(popButton('Ana'))));
+	assert.ok(await ben.evaluate(() =>
+		window.__hywtTest.room().streams.watchers.size === 1), 'no new stream');
+	assert.equal(await active(ben), 'Bring back Ana\'s screen', 'focus went to the chip');
+	await ben.keyboard.press('Enter');
+	await closed(win);
+	await backOnStage(ben);
+	assert.equal(await active(ben), 'Pop out Ana\'s screen');
+	// The window's own button does the same.
+	const again = await popOut(ben);
+	await again.click('[aria-label="Bring back Ana\'s screen"]', {force: true}).catch(() => {});
+	await closed(again);
+	await backOnStage(ben);
+});
+
+scene('closing or reloading the window brings the screen back', async () => {
+	const {ben} = await pair();
+	const first = await popOut(ben);
+	await first.close();
+	await backOnStage(ben);
+	const second = await popOut(ben);
+	await second.evaluate(() => location.reload()).catch(() => {});
+	await closed(second);
+	await backOnStage(ben);
+});
+
+scene('the window closes with the share, and with leaving the room', async () => {
+	const {ana, ben} = await pair();
+	const win = await popOut(ben);
+	await ana.click('#tool-screen');
+	await closed(win);
+	await ben.waitForSelector('#stage-back .chip', {state: 'detached'});
+	await ana.click('#tool-screen');
+	await ben.waitForSelector('#grid .tile canvas:not([hidden])');
+	const next = await popOut(ben);
+	await ben.click('#room-leave');
+	await closed(next);
+});
+
+scene('a blocked window leaves the screen where it is, with a word why', async () => {
+	const {ben} = await pair();
+	await ben.evaluate(() => {
+		window.open = () => null;
+	});
+	await ben.click(popButton('Ana'), {force: true});
+	await ben.waitForFunction(() => /blocked the window/.test(document.body.textContent));
+	assert.equal(await ben.locator('#grid .tile').count(), 1);
+	assert.equal(await ben.locator('#stage-back .chip').count(), 0);
+});
+
+scene('a window whose page is slow keeps the tile, one at a time, and so does one that fails',
+	async () => {
+		const {ben} = await pair({rough: ['errors']});
+		let release, asked = 0;
+		const held = new Promise((resolve) => {
+			release = resolve;
+		});
+		await ben.context().route('**/popout.html', async (route) => {
+			asked++;
+			await held;
+			await route.continue();
+		});
+		const opening = ben.context().waitForEvent('page');
+		await ben.click(popButton('Ana'), {force: true});
+		await ben.click(popButton('Ana'), {force: true});
+		await sleep(500);
+		assert.equal(await ben.locator('#grid .tile').count(), 1);
+		assert.equal(await ben.locator('#stage-back .chip').count(), 0);
+		release();
+		const win = await opening;
+		await ben.waitForSelector(chip('Ana'));
+		assert.equal(asked, 1, 'one window');
+		await win.close();
+		await backOnStage(ben);
+		await ben.context().unroute('**/popout.html');
+		await ben.context().route('**/popout.html', (route) => route.abort());
+		const failing = ben.context().waitForEvent('page');
+		await ben.click(popButton('Ana'), {force: true});
+		// The browser's error page takes no orders from the page that opened it (the server's
+		// Cross-Origin-Opener-Policy cuts the two apart), so the window stays for the person to
+		// close. The page lets it go: the tile stays, and Pop out opens another.
+		const broken = await failing;
+		await broken.waitForURL(/^chrome-error:/);
+		await sleep(500);
+		assert.equal(await ben.locator('#grid .tile').count(), 1);
+		assert.equal(await ben.locator('#stage-back .chip').count(), 0);
+		await broken.close();
+		await ben.context().unroute('**/popout.html');
+		await (await popOut(ben)).close();
+		await backOnStage(ben);
+	});
+
+scene('chips keep clear of the tiles, rest only over them, and stay under the focus', async () => {
+	const {ben, code} = await pair();
+	const cal = await visit({hash: code, init: fakeTabWithSound});
+	await join(cal.page, 'Cal');
+	await cal.page.click('#tool-screen');
+	await ben.waitForFunction(() => document.querySelectorAll('.tile canvas:not([hidden])').length === 2);
+	const win = await popOut(ben, 'Ana');
+	await ben.hover('#grid .tile');
+	await opacity(ben, '#grid .tile .tile-bar', 1);
+	const meets = () => ben.evaluate(() => {
+		const a = document.querySelector('#stage-back .chip').getBoundingClientRect();
+		return [...document.querySelectorAll('#grid .tile-bar button, #grid .tile-name')]
+			.some((node) => {
+				const b = node.getBoundingClientRect();
+				return b.width > 0 && a.left < b.right && b.left < a.right
+					&& a.top < b.bottom && b.top < a.bottom;
+			});
+	});
+	await sleep(700);
+	assert.equal(await meets(), false);
+	// Focus on another screen's control stays put while this one comes back.
+	await ben.focus(popButton('Cal'));
+	await win.close();
+	await backOnStage(ben, 2);
+	assert.equal(await active(ben), 'Pop out Cal\'s screen');
+	const again = await popOut(ben, 'Ana');
+	await ben.evaluate(() => document.activeElement.blur());
+	await ben.mouse.move(300, 300);
+	await opacity(ben, '#stage-back .chip', 0);
+	// The pointer on the chip keeps the overlays, and so does the keyboard's focus.
+	await ben.mouse.move(5, 5);
+	await ben.hover(chip('Ana'));
+	await sleep(3200);
+	await opacity(ben, '#stage-back .chip', 1);
+	await ben.mouse.move(300, 300);
+	await ben.focus(chip('Ana'));
+	await ben.keyboard.press('Shift');
+	await sleep(3200);
+	await opacity(ben, '#stage-back .chip', 1);
+	// With no tile left on the stage, the chips stay.
+	const both = await popOut(ben, 'Cal');
+	await ben.evaluate(() => document.activeElement.blur());
+	await ben.mouse.move(400, 300);
+	await sleep(3200);
+	await opacity(ben, '#stage-back .chip', 1);
+	await again.close();
+	await both.close();
+	await backOnStage(ben, 2);
+});
+
+scene('the window rests by its own pointer, follows the theme, and keeps its screen on',
+	async () => {
+		const {ben} = await pair();
+		await ben.context().addInitScript(() => {
+			window.__locks = {asked: 0, released: 0};
+			Object.defineProperty(navigator, 'wakeLock', {configurable: true, value: {
+				request: async () => {
+					window.__locks.asked++;
+					return {released: false, addEventListener() {}, release: async () => {
+						window.opener?.postMessage('released', location.origin);
+					}};
+				},
+			}});
+		});
+		await ben.evaluate(() => {
+			window.__released = 0;
+			window.addEventListener('message', (event) => {
+				if (event.data === 'released') window.__released++;
+			});
+		});
+		const win = await popOut(ben);
+		await win.waitForFunction(() => window.__locks && window.__locks.asked > 0);
+		await win.mouse.move(200, 100);
+		await opacity(win, '.tile-name', 1);
+		await win.waitForSelector('body.idle');
+		await opacity(win, '.tile-name', 0);
+		assert.equal(await win.evaluate(() => getComputedStyle(document.body).cursor), 'none');
+		await win.mouse.move(210, 110);
+		await opacity(win, '.tile-name', 1);
+		await ben.evaluate(() => window.hywtTheme.set('solarized-light'));
+		await win.waitForFunction(() => document.documentElement.dataset.theme === 'solarized-light');
+		await win.close();
+		await backOnStage(ben);
+	});
+
+scene('a phone has no pop out', async () => {
+	const {ben} = await pair({touch: true});
+	assert.equal(await ben.locator(popButton('Ana')).count(), 1);
+	await ben.locator('.tile-view').tap();
+	assert.equal(await ben.locator(popButton('Ana')).isVisible(), false);
+});
+
+scene('a rejoin as a new member plays on in the same window, with the same zoom', async () => {
+	const {ben} = await pair();
+	const win = await popOut(ben);
+	await win.locator('.tile-view').focus();
+	await win.keyboard.press('Equal');
+	await win.waitForFunction(() => document.querySelector('.tile-zoom').textContent === '125%');
+	const me = () => ben.evaluate(() => window.__hywtTest.room().me);
+	const was = await me();
+	// A place the server no longer knows: the page joins again as someone new.
+	await ben.evaluate(() => {
+		const {net} = window.__hywtTest.room();
+		net.welcome = {...net.welcome, resume: 'A'.repeat(net.welcome.resume.length)};
+		net.socket.close();
+	});
+	await ben.waitForFunction((old) => window.__hywtTest.room().me !== old
+		&& window.__hywtTest.room().connection === 'open', was, {timeout: 60000});
+	await win.waitForSelector('.tile canvas:not([hidden])');
+	assert.equal(win.isClosed(), false);
+	assert.equal(await win.textContent('.tile-zoom'), '125%');
+	assert.ok(await moves(win), 'the picture moves');
+	assert.equal(await ben.locator('#stage-back .chip').count(), 1);
+	await win.close();
+	await backOnStage(ben);
+});
+
+scene('a window on a hidden page keeps its picture and words current', async () => {
+	const {ana, ben} = await pair();
+	const win = await popOut(ben);
+	// Playwright never hides a page: this one says it is hidden and draws no more frames.
+	await ben.evaluate(() => {
+		Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});
+		Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'hidden'});
+		window.requestAnimationFrame = () => 0;
+		document.dispatchEvent(new window.Event('visibilitychange'));
+	});
+	await sleep(11000);
+	assert.ok(await moves(win), 'the picture moves');
+	await ana.evaluate(() => window.__hywtTest.room().rename('Anna'));
+	await win.waitForFunction(() => document.title === 'Anna\'s screen · Hey Y\'all Watch This');
+	assert.equal(await win.textContent('.tile-label'), 'Anna');
+});
+
+scene('hiding the screen closes its window, and leaving gives its wake lock back', async () => {
+	const {ben} = await pair();
+	await ben.context().addInitScript(() => {
+		Object.defineProperty(navigator, 'wakeLock', {configurable: true, value: {
+			request: async () => ({released: false, addEventListener() {}, release: async () => {
+				window.opener?.postMessage('released', location.origin);
+			}}),
+		}});
+	});
+	await ben.evaluate(() => {
+		window.__released = 0;
+		window.addEventListener('message', (event) => {
+			if (event.data === 'released') window.__released++;
+		});
+	});
+	const win = await popOut(ben);
+	await ben.locator('.person [aria-label="Hide Ana\'s screen"]').click({force: true});
+	await closed(win);
+	await ben.waitForSelector('#stage-back .chip', {state: 'detached'});
+	await ben.waitForFunction(() => window.__released === 1);
+});

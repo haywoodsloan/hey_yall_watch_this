@@ -106,11 +106,20 @@ const attach = async (context, page, {rough = []} = {}) => {
 			visit.errors.push(`${text.slice(0, 300)} (${url.split('/').pop()}:${lineNumber + 1})`);
 		}
 	};
-	page.on('console', heard);
-	page.on('pageerror', (error) => visit.errors.push(String((error && error.stack) || error)));
-	page.on('crash', () => visit.errors.push('The page crashed'));
-	page.on('response', (answer) => {
-		if (answer.status() >= 400) visit.files.push(`${answer.status()} ${new URL(answer.url()).pathname}`);
+	const listen = (each) => {
+		each.on('console', heard);
+		each.on('pageerror', (error) => visit.errors.push(String((error && error.stack) || error)));
+		each.on('crash', () => visit.errors.push('The page crashed'));
+		each.on('response', (answer) => {
+			if (answer.status() >= 400) {
+				visit.files.push(`${answer.status()} ${new URL(answer.url()).pathname}`);
+			}
+		});
+	};
+	listen(page);
+	// A window the page opens (a popped-out screen) is held to the same rules.
+	context.on('page', (each) => {
+		if (each !== page) listen(each);
 	});
 	// A page loaded again starts its watches over; what it went through before still counts.
 	await context.exposeFunction('__hywtSeen', (load, name, watches) => {

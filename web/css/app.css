@@ -584,7 +584,7 @@ input[type="text"]:focus, select:focus {
 	position: absolute;
 	left: 0;
 	right: 0;
-	bottom: 0;
+	bottom: calc(0px + var(--lift, 0px));
 	display: flex;
 	align-items: center;
 	gap: 6px;
@@ -601,7 +601,7 @@ input[type="text"]:focus, select:focus {
 .tile-name {
 	position: absolute;
 	left: 8px;
-	top: 8px;
+	top: calc(8px + var(--drop, 0px));
 	max-width: calc(100% - 16px);
 	display: flex;
 	align-items: center;
@@ -670,7 +670,7 @@ input[type="text"]:focus, select:focus {
 	padding: 0;
 }
 /* A tile's corner badges, side by side: the viewer's lowered one left of Relayed. */
-.tile-badges { position: absolute; right: 8px; top: 8px; display: flex; gap: 6px; }
+.tile-badges { position: absolute; right: 8px; top: calc(8px + var(--drop, 0px)); display: flex; gap: 6px; }
 /* The picture's focus stop, which zooms and pans (ui/zoom.js). Its ring is drawn inside the
    frame, which would clip one outside it. */
 .tile-view { position: absolute; inset: 0; touch-action: none; outline: none; }
@@ -692,11 +692,13 @@ input[type="text"]:focus, select:focus {
 }
 .tile-reset, .tile-corner-reset { padding: 5px 10px; font-size: 13px; flex: none; }
 .tile-corner-reset { position: absolute; right: 8px; bottom: calc(8px + var(--corner-lift, 0px)); }
-.room:not(.immersive) .tile-corner-reset { display: none; }
+.tile-corner-reset { display: none; }
+.room.immersive .tile-corner-reset { display: block; }
 /* A control right over a picture, or on the stage's own background: white and black, so its
    focus shows on anything. */
 .tile-badges > :focus-visible, #stage-hidden:focus-visible, #stage-sound:focus-visible,
-.tile-view:focus-visible::after, .tile-reset:focus-visible, .tile-corner-reset:focus-visible {
+.tile-view:focus-visible::after, .tile-reset:focus-visible, .tile-corner-reset:focus-visible,
+.tile-pop:focus-visible, .tile-back:focus-visible, #stage-back .chip:focus-visible {
 	outline: var(--ring) solid #fff;
 	outline-offset: 0;
 	box-shadow: 0 0 0 calc(var(--ring) * 2) #000;
@@ -838,6 +840,42 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 #stage-hidden { right: 16px; top: 16px; }
 #stage-sound { left: 50%; top: 16px; transform: translateX(-50%); }
+/* The chips that bring popped-out screens back, along the stage's bottom. */
+#stage-back {
+	position: absolute;
+	left: 16px;
+	right: 16px;
+	bottom: 16px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	pointer-events: none;
+}
+#stage-back .chip {
+	position: static;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	max-width: min(280px, 100%);
+	pointer-events: auto;
+}
+#stage-back .icon { flex: none; width: 15px; height: 15px; }
+#stage-back span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A phone has no windows to pop a screen out into. */
+@media (hover: none) { .tile-pop { display: none !important; } }
+
+/* A screen in a window of its own (ui/popouts.js): the tile is the whole window, and the
+   picture is fitted in it on the theme's background. */
+body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); }
+.popout .tile, .popout .tile-frame {
+	position: relative;
+	width: 100% !important;
+	height: 100% !important;
+}
+.popout .tile-frame { background: var(--bg); border: 0; border-radius: 0; }
+.popout .tile canvas { object-fit: contain; }
+.popout .tile-bar { flex-wrap: wrap; }
+.popout.idle { cursor: none; }
 .chip.attention { border-color: var(--accent); color: var(--accent); }
 
 /* People */
