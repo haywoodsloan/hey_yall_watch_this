@@ -104,7 +104,10 @@ scene('the keys work only on a focused picture, and Ctrl+scroll is the page\'s t
 	assert.equal(await levelText(ben), '');
 	await ben.focus(VIEW);
 	assert.equal(await ben.getAttribute(VIEW, 'role'), 'application');
-	assert.equal(await ben.getAttribute(VIEW, 'aria-label'), 'Ana\'s screen, zoom with plus and minus');
+	// "D to draw" comes once the sharer's page has said it takes marks.
+	await ben.waitForSelector(`${VIEW}[aria-label$="D to draw"]`);
+	assert.equal(await ben.getAttribute(VIEW, 'aria-label'),
+		'Ana\'s screen, zoom with plus and minus, D to draw');
 	await ben.keyboard.press('Control+Equal');
 	assert.equal(await levelText(ben), '');
 	await ben.keyboard.press('Equal');
@@ -146,7 +149,8 @@ scene('a small tile asks for the full picture once zoomed past it', async () => 
 
 scene('a drag is no click in full screen, and a double click still fills one tile', async () => {
 	const {ana, ben} = await pair();
-	assert.equal(await ana.locator('.tile.mine .tile-view').count(), 0, 'none on your own preview');
+	assert.equal(await ana.locator('.tile.mine .tile-view[tabindex]').count(), 0,
+		'no focus stop on your own preview while Draw is off');
 	await ben.click('#tool-full');
 	await ben.waitForFunction(() => document.fullscreenElement === document.documentElement);
 	await ben.mouse.move(640, 300);

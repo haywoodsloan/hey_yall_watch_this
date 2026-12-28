@@ -14,9 +14,9 @@ import {clearTimer} from './dom.js';
 export const IDLE_MS = 2500;
 // What a tile draws over its picture, and the stage's chips. A click on one of these does not
 // count as a tap on the picture.
-export const OVERLAY = '.chip, .tile-frame > :not(canvas, video, .tile-view), .tip.acts';
+export const OVERLAY = '.chip, .tile-frame > :not(canvas, video, .tile-view, .tile-marks), .tip.acts';
 // The controls among them that a tap must not reach while they are out of sight.
-const CONTROLS = '.tile-bar button, .tile-bar input, .tile-badges > *, .tile-corner-reset, .chip';
+const CONTROLS = '.tile-bar button, .tile-bar input, .tile-badges > *, .tile-corner > *, .chip';
 // How far a finger moves before it is a drag or a pinch rather than a tap.
 const TAP_PX = 10;
 
@@ -145,8 +145,11 @@ export class Rest {
 			const box = control.getBoundingClientRect();
 			if (x < box.left || x > box.right || y < box.top || y > box.bottom) continue;
 			// The overlay it belongs to is what fades: a bar, the badges, or itself.
-			const faded = control.closest('.tile-bar, .tile-badges') || control;
-			if (this.win.getComputedStyle(faded).opacity === '0') return control;
+			const faded = control.closest('.tile-bar, .tile-badges, .tile-corner') || control;
+			// A button for marks in a tile's corner fades by itself.
+			if ([faded, control].some((node) => this.win.getComputedStyle(node).opacity === '0')) {
+				return control;
+			}
 		}
 		return null;
 	}

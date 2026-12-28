@@ -103,6 +103,7 @@ const upkeep = () => {
 	view.popouts.tick(now);
 	if (!room) return;
 	room.tick(now);
+	view.marks();
 	awakeTick(now);
 	// A window with a screen in it is showing while this page may not be.
 	if (++ticks % REFRESH_TICKS === 0 && (!document.hidden || view.popouts.any)) view.refresh();

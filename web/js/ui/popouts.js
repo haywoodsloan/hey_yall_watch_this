@@ -147,6 +147,7 @@ export class Popouts {
 		const draw = () => {
 			if (this.pops.get(pop.key) !== pop) return;
 			pop.tile.watcher.show();
+			pop.tile.markFrame();
 			win.requestAnimationFrame(draw);
 		};
 		win.requestAnimationFrame(draw);
@@ -198,6 +199,7 @@ export class Popouts {
 			else {
 				pop.lock.tick(now);
 				this.measure(pop);
+				pop.tile.markFrame();
 			}
 		}
 		this.closing = this.closing.filter((win) => {

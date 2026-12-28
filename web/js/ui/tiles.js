@@ -1,19 +1,28 @@
 // The tiles on the stage: one for each screen someone else shares, and one for this person's
-// own screen while they choose to see it.
+// own screen while they choose to see it. Each draws the marks on its screen and has the buttons
+// for them.
 
 import {SMALL_TILE_HEIGHT, SMALL_TILE_WIDTH} from '../engine/ladder.js';
-import {clearTimer, el, icon, iconButton, relabel, set} from './dom.js';
+import {$, clearTimer, el, icon, iconButton, relabel, set} from './dom.js';
 import {DEFAULT_ASPECT, contain} from './grid.js';
 import {loweredBadge} from './lowered-badge.js';
+import {markButtons} from './marks-controls.js';
+import {marksInput} from './marks-input.js';
+import {MarksLayer} from './marks-layer.js';
 import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
 import {statusBadge} from './status-badge.js';
 import {closeTip} from './tip.js';
 import {volumeControl} from './volume.js';
-import {fresh, transform, zoomInput} from './zoom.js';
+import {fresh, pan, placed, transform, zoomInput} from './zoom.js';
 
 // How long the zoom rests before a screen reader is told its level.
 const SAY_MS = 500;
+// How long a tile says why a mark was not made.
+const NOTICE_MS = 3000;
+// A tile this short is small (and in the room, only one this narrow too): no room for Draw.
+const SMALL_HEIGHT = 200, SMALL_WIDTH = 320;
+const NOTICES = {down: 'Reconnecting. Marks aren\'t sent.', fast: 'Too many marks. Wait a moment.'};
 
 // One tile fills the screen, or with anything already full screen (this tile, or the whole
 // stage: ui/immersive.js) leaves it. A tile may be in a window of its own (ui/popouts.js), so
@@ -58,6 +67,166 @@ class Tile {
 		this.bar.addEventListener('dblclick', (event) => event.stopPropagation());
 	}
 
+	// The marks of `room` on the screen of `sharer()`: the layer over the picture, its input, and
+	// the buttons. `screen` outlasts the tile: `draw` is the member this person was when they
+	// turned Draw on, and `cross` the keyboard's crosshair.
+	markable(room, screen, own) {
+		this.room = room;
+		this.screen = screen;
+		this.own = own;
+		this.layer = new MarksLayer();
+		this.noticeNode = el('div', {className: 'tile-wait tile-notice'});
+		this.noticeNode.dataset.theme = 'dark';
+		this.noticeUntil = 0;
+		this.live = el('div', {className: 'visually-hidden tile-live'});
+		this.live.setAttribute('aria-live', 'polite');
+		this.frame.insertBefore(this.layer.node, this.wait);
+		this.frame.append(this.noticeNode, this.live);
+		const act = {
+			draw: () => this.setDraw(!this.drawing()),
+			keep: () => this.does((marks) => {
+				marks.keep = !marks.keep;
+			}),
+			clearMine: () => this.does((marks) => marks.clearMine(this.sharer())),
+			clearAll: () => this.does((marks) => marks.clearAll()),
+			marks: () => this.does((marks) => marks.setOn(!marks.on)),
+		};
+		this.inBar = markButtons(act);
+		this.inCorner = markButtons(act);
+		this.bar.prepend(...this.inBar.nodes);
+		// Where tile bars are hidden, in full screen. Draw is last, at the far right, so it
+		// never moves.
+		const [draw, ...others] = this.inCorner.nodes;
+		this.corner = el('div', {className: 'tile-corner'}, ...others, this.cornerReset, draw);
+		this.corner.dataset.theme = 'dark';
+		this.frame.append(this.corner);
+		this.input = marksInput(this.view, this);
+		this.input.prepare();
+	}
+
+	does(act) {
+		if (this.room.marks) act(this.room.marks);
+		this.markFrame();
+	}
+
+	marks() {
+		return this.room.marks;
+	}
+
+	sharer() {
+		return this.own ? this.room.me : this.watcher.sharer;
+	}
+
+	drawing() {
+		return this.screen.draw !== 0 && this.screen.draw === this.room.me;
+	}
+
+	canDraw() {
+		return !this.small && this.ready() && this.marks().takes(this.sharer());
+	}
+
+	setDraw(on) {
+		if (on && !this.canDraw()) return;
+		this.screen.draw = on ? this.room.me : 0;
+		this.screen.cross = null;
+		if (!on) this.input.reset();
+		this.markFrame();
+		this.drawChanged(on);
+	}
+
+	drawChanged() { /* the stage says what Draw changes around the tile */ }
+
+	get cross() {
+		return this.screen.cross;
+	}
+
+	set cross(cross) {
+		this.screen.cross = cross;
+	}
+
+	crosshair() {
+		if (!this.screen.cross) this.screen.cross = this.input.middle();
+		return this.screen.cross;
+	}
+
+	box() {
+		return placed(this.screen.zoom || fresh(), this.frameSize(), this.aspect);
+	}
+
+	frameSize() {
+		return {width: this.view.clientWidth, height: this.view.clientHeight};
+	}
+
+	barHidden() {
+		const win = this.root.ownerDocument.defaultView;
+		return win.getComputedStyle(this.bar).opacity === '0';
+	}
+
+	notice(why) {
+		const words = NOTICES[why];
+		if (!words) return;
+		this.noticeUntil = performance.now() + NOTICE_MS;
+		if (this.noticeNode.textContent === words) return;
+		this.noticeNode.textContent = words;
+		this.live.textContent = words;
+	}
+
+	// Focus on a button that goes: the first of Draw, Marks, the picture, and full screen that
+	// shows, else the toolbar's Full screen.
+	refocus() {
+		const next = [this.inBar.draw, this.inCorner.draw, this.inBar.marks, this.inCorner.marks,
+			this.view, this.expand].find((node) => !node.hidden && node.hasAttribute
+			&& (node !== this.view || node.hasAttribute('tabindex')) && node.getClientRects().length);
+		if (next) next.focus();
+		else if (this.root.ownerDocument === document) $('tool-full').focus();
+	}
+
+	// Once a frame and once a tick: the buttons as the screen stands, a click that waited, and the
+	// marks.
+	markFrame() {
+		const marks = this.room.marks;
+		if (!marks || !this.root.isConnected) return;
+		const doc = this.root.ownerDocument, sharer = this.sharer();
+		const {clientWidth: width, clientHeight: height} = this.frame;
+		const full = !!this.root.closest('.room.immersive');
+		this.small = height > 0 && height <= SMALL_HEIGHT && (full || width < SMALL_WIDTH);
+		const takes = this.ready() && marks.takes(sharer);
+		const off = !this.own && this.ready() && marks.turnedOff(sharer)
+			? `${this.name} turned marks off.` : '';
+		if (this.drawing() && (!takes || this.small)) {
+			this.screen.draw = 0;
+			this.screen.cross = null;
+			this.input.reset();
+			if (off) this.live.textContent = off;
+		}
+		const drawing = this.drawing();
+		this.root.classList.toggle('drawing', drawing);
+		this.root.classList.toggle('small', this.small);
+		this.layer.node.classList.toggle('thin', height <= SMALL_HEIGHT);
+		const state = {
+			draw: this.small ? 'gone' : takes ? (drawing ? 'on' : 'off') : off || 'gone',
+			label: this.own ? 'Draw on your screen' : `Draw on ${this.name}'s screen`,
+			keep: marks.keep,
+			clearAll: this.own && takes && !this.small,
+			marks: this.own && marks.offered ? (marks.on ? 'on' : 'off') : '',
+		};
+		const held = doc.activeElement;
+		this.nameView(takes, drawing);
+		for (const each of [this.inBar, this.inCorner]) each.update(state, () => this.refocus());
+		if (held === this.view && !this.view.hasAttribute('tabindex') && this.own) this.refocus();
+		if (this.noticeUntil && performance.now() >= this.noticeUntil) {
+			this.noticeUntil = 0;
+			this.noticeNode.textContent = '';
+		}
+		this.input.check();
+		const cross = drawing && doc.activeElement === this.view
+			&& this.view.matches(':focus-visible') ? this.crosshair() : null;
+		this.layer.draw({marks: this.ready() ? marks.view(sharer) : null, box: this.box(),
+			frame: this.frameSize(), cross,
+			words: (from) => (from === this.room.me ? 'You' : this.room.nameOf(from)),
+			still: doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches});
+	}
+
 	// The sharer's status beside their name (status.js); nothing while it is Here.
 	showStatus(code, who) {
 		this.status.show(code, who);
@@ -85,11 +254,14 @@ class Tile {
 	keepFocus() {
 		const doc = this.root.ownerDocument;
 		const held = doc.activeElement === doc.body && this.had ? this.had : doc.activeElement;
-		if (this.view && this.root.contains(held) && !held.getClientRects().length) this.view.focus();
+		if (!this.view || !this.root.contains(held) || held.getClientRects().length) return;
+		if (this.view.hasAttribute('tabindex')) this.view.focus();
+		else this.refocus();
 	}
 
 	remove() {
 		const doc = this.root.ownerDocument;
+		this.input?.reset();
 		if (doc.fullscreenElement === this.root) doc.exitFullscreen().catch(() => {});
 		this.root.remove();
 	}
@@ -97,10 +269,11 @@ class Tile {
 
 // A screen another member shares.
 export class ScreenTile extends Tile {
-	// `screen` is what outlasts the tile: {zoom} (ui/zoom.js).
-	constructor(watcher, name, changed, screen = {zoom: fresh()}) {
+	// `screen` is what outlasts the tile: {zoom (ui/zoom.js), draw, cross}.
+	constructor(watcher, name, changed, screen, room) {
 		super('tile');
 		this.watcher = watcher;
+		this.name = name;
 		this.screen = screen;
 		this.changed = changed;
 		this.seen = false;
@@ -134,6 +307,7 @@ export class ScreenTile extends Tile {
 			ready: () => this.seen,
 			used: () => this.used(),
 			dragging: (on) => this.root.classList.toggle('dragging', on),
+			draws: () => this.drawing(),
 		});
 		// The corner badge, while this page gets the screen in less than it could; its note can
 		// try the screen at its best again at once.
@@ -157,13 +331,11 @@ export class ScreenTile extends Tile {
 		this.reset.setAttribute('aria-label', 'Reset zoom');
 		this.reset.replaceChildren('Reset', el('span', {className: 'reset-more', text: ' zoom'}));
 		// Where tile bars are hidden, in full screen, Reset zoom shows alone.
-		this.corner = reset('tile-corner-reset');
-		this.live = el('div', {className: 'visually-hidden tile-live'});
-		this.live.setAttribute('aria-live', 'polite');
-		for (const node of [this.level, this.corner]) node.dataset.theme = 'dark';
-		this.frame.append(this.corner, this.live);
+		this.cornerReset = reset('tile-corner-reset');
+		this.level.dataset.theme = 'dark';
 		this.bar.append(this.volume.node, this.reset, el('span', {className: 'spacer'}), this.hide,
 			this.pop, this.back, this.expand);
+		this.markable(room, screen, false);
 		// A frame that changes size (full screen, a new layout) draws the zoom for it again.
 		this.sizes = new ResizeObserver(() => this.drawZoom());
 		this.sizes.observe(this.view);
@@ -180,6 +352,8 @@ export class ScreenTile extends Tile {
 		this.rest?.drop(this.root);
 		this.rest = null;
 		this.had = null;
+		this.input.reset();
+		this.input.prepare();
 		this.out = out;
 		this.root.classList.remove('kept', 'dragging');
 		for (const name of ['--lift', '--drop', '--corner-lift']) this.frame.style.removeProperty(name);
@@ -194,8 +368,21 @@ export class ScreenTile extends Tile {
 		if (this.rest) this.rest.hold(this.root);
 	}
 
-	frameSize() {
-		return {width: this.view.clientWidth, height: this.view.clientHeight};
+	ready() {
+		return this.seen;
+	}
+
+	pan(dx, dy) {
+		this.setZoom(pan(this.screen.zoom, dx, dy, this.frameSize(), this.aspect));
+	}
+
+	nameView(takes, drawing) {
+		const words = drawing ? `${this.name}'s screen, drawing. Arrows move, Enter points, Space `
+			+ 'starts and ends a line' : `${this.name}'s screen, zoom with plus and minus`
+			+ (takes && !this.small ? ', D to draw' : '');
+		if (this.view.getAttribute('aria-label') !== words) {
+			this.view.setAttribute('aria-label', words);
+		}
 	}
 
 	setZoom(zoom) {
@@ -219,8 +406,8 @@ export class ScreenTile extends Tile {
 		}
 		set(this.level, 'textContent', `${Math.round(zoom.level * 100)}%`);
 		const held = this.root.ownerDocument.activeElement;
-		for (const node of [this.level, this.reset, this.corner]) set(node, 'hidden', !zoomed);
-		if (!zoomed && (held === this.reset || held === this.corner)) this.view.focus();
+		for (const node of [this.level, this.reset, this.cornerReset]) set(node, 'hidden', !zoomed);
+		if (!zoomed && (held === this.reset || held === this.cornerReset)) this.view.focus();
 		this.frame.classList.toggle('zoomed', zoomed);
 	}
 
@@ -273,14 +460,12 @@ export class ScreenTile extends Tile {
 
 	update(name) {
 		const watcher = this.watcher;
+		this.name = name;
 		set(this.label, 'textContent', name);
 		relabel(this.hide, 'eye-off', `Hide ${name}'s screen`);
 		relabel(this.pop, 'pop-out', `Pop out ${name}'s screen`);
 		relabel(this.back, 'return', `Bring back ${name}'s screen`);
-		const words = `${name}'s screen, zoom with plus and minus`;
-		if (this.view.getAttribute('aria-label') !== words) {
-			this.view.setAttribute('aria-label', words);
-		}
+		if (!this.view.hasAttribute('aria-label')) this.nameView(false, false);
 		// The badge in the tile's corner, while the screen reaches this person through the relay.
 		const relayed = watcher.relayed;
 		this.relay.show(name, relayed ? ['screen'] : []);
@@ -299,17 +484,42 @@ export class ScreenTile extends Tile {
 
 // This person's own screen: the capture's muted preview.
 export class SelfTile extends Tile {
-	constructor(capture, hide) {
+	constructor(capture, hide, screen, room) {
 		super('tile mine');
 		this.capture = capture;
-		this.frame.prepend(capture.el);
+		// Takes presses for marks, and is a focus stop only while Draw is on.
+		this.view = el('div', {className: 'tile-view'}, capture.el);
+		this.frame.prepend(this.view);
 		set(this.label, 'textContent', 'Your screen');
-		this.note = el('span', {className: 'tile-badge'});
+		this.watching = el('span', {className: 'tile-badge tile-watching'});
 		// The corner badge, while this screen goes out as H.264 because someone watching needs it.
 		this.plain = plainBadge('tile-plain');
 		this.badges.prepend(this.plain.node);
-		this.bar.append(icon('screen'), this.note, el('span', {className: 'spacer'}),
+		this.bar.append(icon('screen'), this.watching, el('span', {className: 'spacer'}),
 			iconButton('eye-off', 'Stop showing my own screen here', hide), this.expand);
+		this.markable(room, screen, true);
+	}
+
+	ready() {
+		return this.capture.el.videoWidth > 0;
+	}
+
+	pan() { /* the preview is never zoomed */ }
+
+	used() {
+		if (this.rest) this.rest.hold(this.root);
+	}
+
+	nameView(takes, drawing) {
+		const view = this.view;
+		if (drawing) {
+			view.tabIndex = 0;
+			view.setAttribute('role', 'application');
+			view.setAttribute('aria-label', 'Your screen, drawing. Arrows move, Enter points, Space '
+				+ 'starts and ends a line');
+		} else {
+			for (const name of ['tabindex', 'role', 'aria-label']) view.removeAttribute(name);
+		}
 	}
 
 	get aspect() {
@@ -325,7 +535,7 @@ export class SelfTile extends Tile {
 		this.plain.show(!!plain, plainFor, behindFor, codec);
 		this.frame.classList.toggle('plain', !!plain);
 		const watching = viewers === 1 ? '1 person watching' : `${viewers} people watching`;
-		set(this.note, 'textContent', `${watching}${sound ? '' : ' · no sound sent'}`);
+		set(this.watching, 'textContent', `${watching}${sound ? '' : ' · no sound sent'}`);
 		// The preview stops playing when it is moved between the stage and the parking spot.
 		if (this.capture.el.paused && !this.capture.stopped) this.capture.el.play().catch(() => {});
 	}

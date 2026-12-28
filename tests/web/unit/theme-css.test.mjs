@@ -200,7 +200,7 @@ const FIXED = {
 	'.tile-badge': ['#fff'],
 	'.tile .volume-value': ['#fff'],
 	'.relay-badge, .plain-badge, .lowered-badge': ['#fff'],
-	'.tile-badges > :focus-visible, #stage-hidden:focus-visible, #stage-sound:focus-visible, .tile-view:focus-visible::after, .tile-reset:focus-visible, .tile-corner-reset:focus-visible, .tile-pop:focus-visible, .tile-back:focus-visible, #stage-back .chip:focus-visible':
+	'.tile-badges > :focus-visible, #stage-hidden:focus-visible, #stage-sound:focus-visible, .tile-view:focus-visible::after, .tile-reset:focus-visible, .tile-corner-reset:focus-visible, .tile-pop:focus-visible, .tile-back:focus-visible, #stage-back .chip:focus-visible, .mark-button:focus-visible, #stage-note-show:focus-visible':
 		['#fff', '#000'],
 	// Shadows, the page behind a dialog, and fade masks.
 	'.card': [`${SHADE}.45)`],

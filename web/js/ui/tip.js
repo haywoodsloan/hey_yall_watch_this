@@ -78,14 +78,17 @@ export const closeTip = (from) => {
 	if (focused && was.isConnected) focusQuietly(was);
 };
 
+// False where the note has nothing to say, and so does not open.
 const open = (node, content) => {
+	const nodes = content();
+	if (!nodes.length) return false;
 	if (anchor !== node) closeTip();
 	stay();
 	anchor = node;
 	const doc = node.ownerDocument;
 	clock = doc.defaultView;
 	clockDoc = doc;
-	note.replaceChildren(...content());
+	note.replaceChildren(...nodes);
 	acts = !!note.querySelector('button');
 	note.classList.toggle('acts', acts);
 	note.setAttribute('role', acts ? 'group' : 'tooltip');
@@ -103,6 +106,7 @@ const open = (node, content) => {
 		if (!anchor.isConnected || anchor.getClientRects().length === 0) closeTip();
 		else place();
 	}, CHECK_MS);
+	return true;
 };
 
 // What the keyboard reaches after `node` in the page's order, or null.
@@ -187,9 +191,12 @@ export const tip = (node, content) => {
 	node.addEventListener('click', (event) => {
 		event.stopPropagation();
 		const pin = !(anchor === node && pinned);
-		if (pin) open(node, content);
-		else closeTip(node);
-		pinned = pin;
+		if (pin) {
+			if (open(node, content)) pinned = true;
+		} else {
+			closeTip(node);
+			pinned = false;
+		}
 	});
 	node.addEventListener('dblclick', (event) => event.stopPropagation());
 	node.addEventListener('keydown', (event) => {

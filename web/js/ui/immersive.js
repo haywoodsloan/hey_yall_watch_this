@@ -44,6 +44,8 @@ export class Immersive {
 		this.native = false;
 		this.keyboard = false;
 		this.touch = false;
+		// Whether a press that began on a picture is under way.
+		this.pressing = false;
 		// Where the pointer last was, off the page until it moves.
 		this.at = [-1, -1];
 		this.shown = {tools: false, people: false};
@@ -63,6 +65,7 @@ export class Immersive {
 		document.addEventListener('pointerdown', (event) => {
 			this.keyboard = false;
 			this.touch = event.pointerType === 'touch';
+			this.pressing = !!event.target.closest?.('.tile-view');
 			// A press puts the pointer in charge: focus the keyboard left in a panel holds it
 			// out no longer. A box being typed in still does, until the focus leaves it.
 			for (const name of NAMES) {
@@ -72,6 +75,14 @@ export class Immersive {
 			if (!this.on || this.touch) return;
 			this.wake();
 			this.point(event.clientX, event.clientY, event.target);
+		}, true);
+		for (const type of ['pointerup', 'pointercancel']) {
+			document.addEventListener(type, () => {
+				this.pressing = false;
+			}, true);
+		}
+		document.addEventListener('pointermove', (event) => {
+			if (!event.buttons) this.pressing = false;
 		}, true);
 		document.documentElement.addEventListener('pointerleave', () => {
 			if (this.on && !this.touch) this.point(-1, -1, null);
@@ -200,6 +211,9 @@ export class Immersive {
 		// people row: ui/people.js), and may reach past the panel's side: the pointer on it
 		// keeps that panel out.
 		const note = !!target && !!target.closest && target.closest('.tip.acts');
+		// The pointer on a tile that is drawn on asks for no panel, and lets one go. A press
+		// that began on a picture brings none, wherever it goes: it is a drag or a line.
+		const drawing = !!target && !!target.closest && !!target.closest('.tile.drawing');
 		const near = {tools: !reaching && y >= window.innerHeight - TOOLS_EDGE,
 			people: !reaching && x >= this.reach()};
 		for (const name of NAMES) {
@@ -210,6 +224,7 @@ export class Immersive {
 				const box = panel.getBoundingClientRect();
 				over = name === 'tools' ? y >= box.top - MARGIN : x >= box.left - MARGIN;
 			}
+			if (drawing || (this.pressing && !this.shown[name])) over = false;
 			this.want(name, over);
 		}
 	}
@@ -220,7 +235,9 @@ export class Immersive {
 		if (!this.on || !this.touch) return;
 		const target = event.target;
 		if (NAMES.some((name) => this.panels[name].contains(target))) return;
-		if (target.closest && target.closest('button, input, select, textarea, a')) return;
+		if (target.closest && target.closest('button, input, select, textarea, a, .tile.drawing')) {
+			return;
+		}
 		const show = !(this.shown.tools || this.shown.people);
 		for (const name of NAMES) {
 			clearTimeout(this.timers[name]);
@@ -228,6 +245,17 @@ export class Immersive {
 			this.show(name, show);
 		}
 		this.wake();
+	}
+
+	// Sends both panels away, as for a finger that turns Draw on: they would cover the spot.
+	putAway() {
+		if (!this.on) return;
+		for (const name of NAMES) {
+			clearTimeout(this.timers[name]);
+			this.timers[name] = 0;
+			this.held[name] = false;
+			this.show(name, false);
+		}
 	}
 
 	// Focus that the keyboard moved into a panel holds it out; a click's focus does not, or

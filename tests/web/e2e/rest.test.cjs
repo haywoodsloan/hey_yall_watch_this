@@ -62,7 +62,8 @@ scene('a still pointer leaves only the pictures, your own too, and movement brin
 		if (await ben.getAttribute('#tool-self', 'aria-pressed') !== 'true') await ben.click('#tool-self');
 		await ben.click('#tool-screen');
 		await ben.waitForSelector('.tile.mine');
-		assert.equal(await ben.locator('.tile.mine .tile-view').count(), 0);
+		assert.equal(await ben.locator('.tile.mine .tile-view[tabindex]').count(), 0,
+			'no focus stop while Draw is off');
 		const at = await centre(ben, `${TILE} .tile-view`);
 		await ben.mouse.move(at.x, at.y);
 		await fades(ben, OVERLAYS, 1);

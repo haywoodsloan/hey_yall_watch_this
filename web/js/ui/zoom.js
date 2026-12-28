@@ -78,8 +78,9 @@ const KEYS = {'+': ['zoom', KEY_STEP], '=': ['zoom', KEY_STEP], '-': ['zoom', 1 
 	ArrowDown: ['pan', 0, -1]};
 
 // Listens on `node`, the picture's focus stop. `screen` is {state(), set(state), frame(),
-// aspect(), ready(), used(), dragging(on)}: the zoom kept, the frame's size now, the picture's
-// shape, whether there is a picture to zoom, and word of a zoom or pan key and of a drag.
+// aspect(), ready(), used(), dragging(on), draws()}: the zoom kept, the frame's size now, the
+// picture's shape, whether there is a picture to zoom, word of a zoom or pan key and of a drag,
+// and whether a drag and the arrows draw (ui/marks-input.js) rather than move the picture.
 export const zoomInput = (node, screen) => {
 	const apply = (next) => screen.set(next);
 	const point = (event) => {
@@ -129,6 +130,10 @@ export const zoomInput = (node, screen) => {
 			move(is.x - was.x, is.y - was.y);
 			return;
 		}
+		if (screen.draws?.()) {
+			down.set(event.pointerId, now);
+			return;
+		}
 		if (!dragged) {
 			if (Math.hypot(now.x - from.x, now.y - from.y) < DRAG_PX) return;
 			dragged = true;
@@ -172,7 +177,7 @@ export const zoomInput = (node, screen) => {
 	node.addEventListener('keydown', (event) => {
 		const does = Object.hasOwn(KEYS, event.key) ? KEYS[event.key] : null;
 		if (!does || event.ctrlKey || event.altKey || event.metaKey || !screen.ready()) return;
-		if (does[0] === 'pan' && screen.state().level === 1) return;
+		if (does[0] === 'pan' && (screen.state().level === 1 || screen.draws?.())) return;
 		event.preventDefault();
 		if (does[0] === 'zoom') by(does[1], null);
 		else if (does[0] === 'reset') apply(fresh());

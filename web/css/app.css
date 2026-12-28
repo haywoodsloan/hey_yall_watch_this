@@ -721,19 +721,110 @@ input[type="text"]:focus, select:focus {
 	font-variant-numeric: tabular-nums;
 }
 .tile-reset, .tile-corner-reset { padding: 5px 10px; font-size: 13px; flex: none; }
-.tile-corner-reset { position: absolute; right: 8px; bottom: calc(8px + var(--corner-lift, 0px)); }
-.tile-corner-reset { display: none; }
-.room.immersive .tile-corner-reset { display: block; }
+/* Reset zoom and the buttons for marks, where tile bars are hidden: Draw at the far right. */
+.tile-corner {
+	position: absolute;
+	right: 8px;
+	bottom: calc(8px + var(--corner-lift, 0px));
+	display: none;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 6px;
+	max-width: calc(100% - 16px);
+	pointer-events: none;
+}
+.tile-corner > * { pointer-events: auto; }
+.room.immersive .tile-corner { display: flex; }
 /* A control right over a picture, or on the stage's own background: white and black, so its
    focus shows on anything. */
 .tile-badges > :focus-visible, #stage-hidden:focus-visible, #stage-sound:focus-visible,
 .tile-view:focus-visible::after, .tile-reset:focus-visible, .tile-corner-reset:focus-visible,
-.tile-pop:focus-visible, .tile-back:focus-visible, #stage-back .chip:focus-visible {
+.tile-pop:focus-visible, .tile-back:focus-visible, #stage-back .chip:focus-visible,
+.mark-button:focus-visible, #stage-note-show:focus-visible {
 	outline: var(--ring) solid #fff;
 	outline-offset: 0;
 	box-shadow: 0 0 0 calc(var(--ring) * 2) #000;
 }
 /* The name keeps clear of one badge, or two. */
+/* Marks (ui/marks-layer.js): over the picture and under every overlay, taking no presses. */
+.tile-marks { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.tile-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tile-marks path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.marks-edge { stroke: var(--bg); stroke-width: 6px; }
+.marks-line { stroke-width: 4px; }
+.thin .marks-edge { stroke-width: 5px; }
+.thin .marks-line { stroke-width: 3px; }
+.marks-point { position: absolute; width: 0; height: 0; }
+.marks-ring {
+	position: absolute;
+	left: -18px;
+	top: -18px;
+	width: 36px;
+	height: 36px;
+	box-sizing: border-box;
+	border: 4px solid;
+	border-radius: 50%;
+	box-shadow: 0 0 0 1px var(--bg), inset 0 0 0 1px var(--bg);
+	animation: ripple .6s ease-out;
+}
+@keyframes ripple { from { transform: scale(.2); } }
+.marks-label {
+	position: absolute;
+	max-width: 176px;
+	box-sizing: border-box;
+	overflow: hidden;
+	padding: 1px 8px;
+	border-radius: 6px;
+	color: var(--bg);
+	font-size: 12px;
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.marks-cross {
+	position: absolute;
+	width: 0;
+	height: 0;
+}
+.marks-cross::before, .marks-cross::after {
+	content: '';
+	position: absolute;
+	left: -11px;
+	top: -1px;
+	width: 22px;
+	height: 2px;
+	background: var(--text);
+	box-shadow: 0 0 0 1px var(--bg);
+}
+.marks-cross::after { transform: rotate(90deg); }
+.tile.drawing .tile-view { cursor: crosshair; }
+/* While drawing, the empty parts of the bar let a press through to the picture. */
+.tile.drawing .tile-bar { pointer-events: none; }
+.tile.drawing .tile-bar :is(button, input) { pointer-events: auto; }
+.mark-button .mark-words { display: none; }
+@container (min-width: 720px) {
+	.tile .mark-button { width: auto; gap: 6px; padding: 0 10px; font-size: 13px; }
+	.tile .mark-button .mark-words { display: inline; }
+}
+.mark-button.unavailable .icon { opacity: .45; }
+.mark-button[aria-pressed="true"] { border: 2px solid var(--accent); color: var(--accent); }
+.tile-corner .mark-button { background: var(--bar-backing); color: var(--text); }
+/* In the corner the buttons for marks show for the tile under the pointer, holding the
+   keyboard's focus, or just tapped, as a bar does in the room. */
+.tile-corner .mark-button { opacity: 0; }
+@media (hover: hover) { .tile-frame:hover .tile-corner .mark-button { opacity: 1; } }
+.tile-frame:has(:focus-visible) .tile-corner .mark-button,
+.tile.kept .tile-corner .mark-button { opacity: 1; }
+/* A short tile with room across keeps its bar on one row: the count of who is watching is cut. */
+.tile-watching { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-notice { z-index: 1; }
+@media (prefers-contrast: more) {
+	.marks-edge { stroke-width: 8px; }
+	.thin .marks-edge { stroke-width: 7px; }
+	.tile .mark-button { border: 1px solid var(--text); }
+	.tile .mark-button[aria-pressed="true"] { border: 2px solid var(--accent); }
+}
+
 .tile-frame.relayed .tile-name,
 .tile-frame.plain .tile-name,
 .tile-frame.lowered .tile-name { max-width: calc(100% - 124px); }
@@ -870,17 +961,38 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 #stage-hidden { right: 16px; top: 16px; }
 #stage-sound { left: 50%; top: 16px; transform: translateX(-50%); }
-/* The chips that bring popped-out screens back, along the stage's bottom. */
-#stage-back {
+/* Along the stage's bottom: the note that someone marks a screen this person is not looking at,
+   above the chips that bring popped-out screens back. */
+#stage-bottom {
 	position: absolute;
 	left: 16px;
 	right: 16px;
 	bottom: 16px;
 	display: flex;
-	flex-wrap: wrap;
+	flex-direction: column;
 	gap: 8px;
 	pointer-events: none;
 }
+#stage-back {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+#stage-note {
+	position: static;
+	align-self: center;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	max-width: 100%;
+	border: 1px solid var(--accent);
+	color: var(--text);
+	cursor: default;
+	pointer-events: auto;
+}
+#stage-note span { min-width: 0; overflow-wrap: anywhere; }
+#stage-note .button { flex: none; padding: 3px 10px; font-size: 13px; }
 #stage-back .chip {
 	position: static;
 	display: flex;
@@ -1578,11 +1690,11 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 /* At rest (ui/rest.js): what lies over the pictures goes, and the stage's chips, until the
    pointer moves. A tile keeps its own while the keyboard is in it, or it is kept. With no tile
    on the stage, the chips stay: there is nothing for them to lie over. */
-.tile-frame > :not(canvas, video, .tile-view), .stage > .chip, #stage-back .chip {
+.tile-frame > :not(canvas, video, .tile-view, .tile-marks), .stage > .chip, #stage-back .chip {
 	transition: opacity .25s;
 }
 .idle .tile:not(.kept, .dragging) .tile-frame:not(:has(:focus-visible))
-	> :not(canvas, video, .tile-view, .tile-wait),
+	> :not(canvas, video, .tile-view, .tile-marks, .tile-wait),
 .idle .stage:has(.tile) :is(#stage-hidden, #stage-back .chip):not(:focus-visible) {
 	opacity: 0;
 }
@@ -1812,6 +1924,11 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	.tile-zoom, .tile-reset, .tile-corner-reset, .chip { border: 1px solid CanvasText; }
 	/* The picture's ring keeps both its colors: forced colors drop the shadow that is one. */
 	.tile-view:focus-visible::after { forced-color-adjust: none; }
+	/* Marks are content, like the picture they lie on: they keep their own colors. */
+	.tile-marks { forced-color-adjust: none; }
+	#stage-note { border: 1px solid CanvasText; }
+	.tile .mark-button { border: 1px solid CanvasText; }
+	.tile .mark-button[aria-pressed="true"] { border: 2px solid Highlight; }
 	.theme-choice:has(:checked) { border: 2px solid Highlight; }
 	/* Inside the row, so the list stays still while the arrows move the mark. */
 	.chat-command[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }

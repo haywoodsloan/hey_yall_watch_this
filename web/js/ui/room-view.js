@@ -17,6 +17,7 @@ import {$, el, icon, set, swap} from './dom.js';
 import {bestGrid} from './grid.js';
 import {HandQueue} from './hand-queue.js';
 import {Immersive, TOOLS_EDGE} from './immersive.js';
+import {NOTE_MS, SharerNote, noteWords} from './marks-controls.js';
 import {micMeter} from './mic-meter.js';
 import {Menu} from './menu.js';
 import {People} from './people.js';
@@ -130,6 +131,12 @@ export class RoomView {
 		this.hands = new HandQueue(() => {
 			$('tool-hand').focus();
 			this.immersive.hold('tools');
+		});
+		// Says that someone marks this person's screen while they are not looking at it.
+		this.sharerNote = new SharerNote({
+			show: () => this.showMarks(),
+			gone: () => this.focusSelfView(),
+			changed: () => this.clear(),
 		});
 		this.topic = new TopicBar();
 		this.chat = new ChatView({changed: () => this.render(), preview: (message) => {
@@ -312,6 +319,7 @@ export class RoomView {
 	}
 
 	close() {
+		this.sharerNote.update('', true);
 		this.chat.close();
 		this.popouts.closeAll();
 		for (const chip of this.backs.values()) chip.remove();
@@ -441,6 +449,38 @@ export class RoomView {
 		if (room.captures.has('mic')) this.mic.show(room.loudness(room.me), now);
 		else this.mic.clear();
 		this.people.frame(now);
+		this.marks();
+	}
+
+	// Each frame and each tick: the marks on the tiles of this window, and their buttons. A
+	// popped-out tile draws from its own window's frames (ui/popouts.js).
+	marks() {
+		const room = this.room;
+		if (!room || !room.marks) return;
+		for (const [key, tile] of this.tiles) {
+			if (!this.popouts.shows(key)) tile.markFrame();
+		}
+		const unseen = room.captures.has('screen') && !settings.get('selfView');
+		this.sharerNote.update(unseen ? noteWords(room.marks.writers(NOTE_MS)
+			.map(({id, line}) => ({name: room.nameOf(id), line}))) : '', !unseen);
+	}
+
+	// The note's "Show it": your own screen comes into view, and the focus goes to its Draw.
+	showMarks() {
+		settings.set('selfView', true);
+		this.render();
+		const tile = this.tiles.get('me');
+		if (!tile) return;
+		tile.markFrame();
+		const draw = [tile.inBar.draw, tile.inCorner.draw].find((node) => node.getClientRects().length);
+		if (draw) draw.focus();
+		else tile.refocus();
+		this.marks();
+	}
+
+	focusSelfView() {
+		if (this.immersive.on) this.immersive.hold('tools');
+		$('tool-self').focus();
 	}
 
 	renderTop(room) {
@@ -636,8 +676,12 @@ export class RoomView {
 			const tile = this.tiles.get(key);
 			if (tile) tile.update(name);
 			else {
-				if (!this.screens.has(key)) this.screens.set(key, {zoom: fresh()});
-				const made = new ScreenTile(watcher, name, () => this.render(), this.screens.get(key));
+				if (!this.screens.has(key)) {
+					this.screens.set(key, {zoom: fresh(), draw: 0, cross: null});
+				}
+				const made = new ScreenTile(watcher, name, () => this.render(), this.screens.get(key),
+					room);
+				made.drawChanged = (on) => this.drawChanged(on);
 				made.popOut = () => this.popOut(key);
 				made.bringBack = () => this.popouts.close(key);
 				this.tiles.set(key, made);
@@ -652,7 +696,9 @@ export class RoomView {
 			this.tiles.set('me', new SelfTile(mine, () => {
 				settings.set('selfView', false);
 				this.render();
-			}));
+			}, {draw: 0, cross: null}, room));
+			this.tiles.get('me').rest = this.immersive.overlays;
+			this.tiles.get('me').drawChanged = (on) => this.drawChanged(on);
 		} else if (capture && !mine && capture.el.parentNode !== this.park) {
 			// Shared but not shown here: the preview keeps playing out of sight for the encoder.
 			this.park.append(capture.el);
@@ -759,6 +805,11 @@ export class RoomView {
 		}
 	}
 
+	// A finger that turns Draw on in full screen puts the panels away, off the picture.
+	drawChanged(on) {
+		if (on && this.immersive.touch) this.immersive.putAway();
+	}
+
 	// Sizes the tiles so every screen is as large as the stage allows, and tells each stream
 	// whether its tile is large enough for the full-quality picture.
 	layout(force) {
@@ -790,7 +841,7 @@ export class RoomView {
 	// whether the toolbar is out or not.
 	clear() {
 		const full = this.immersive.on, place = full ? this.toolsPlace() : 0;
-		const row = $('stage-back');
+		const row = $('stage-bottom');
 		set(row.style, 'bottom', full ? `${place}px` : '');
 		const chips = [...$('stage').querySelectorAll('.chip')].map((chip) =>
 			chip.getBoundingClientRect()).filter((box) => box.width > 0);
