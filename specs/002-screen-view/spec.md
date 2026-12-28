@@ -38,13 +38,17 @@ cancelling**. Keep them. Where a mockup and this text differ, follow this text.
 | Arrow keys, with the picture focused and zoomed | Moves a tenth of what's in view. |
 | `0` with the picture focused, or **Reset zoom** | Back to 100%. |
 
-- The range is 100% to 800%. 100% is the whole picture fitted in its tile. A zoom that
-  would land within 3% of 100% is 100%.
-- The picture always covers its frame. You can't drag an edge into view.
+- The range is 100% to 800%. 100% is the whole picture fitted in its frame. Zooming out to
+  within 3% of 100% lands on 100%. Zooming in never snaps, however small the step.
+- Each way, across and down, a picture larger than its frame covers it, and you can't drag
+  an edge into view. One smaller (letterboxed, as in full screen or a pop-out) is centered.
+- The keys work only without Ctrl, Alt, or Meta, so browser shortcuts stay the browser's.
+- A zoom or pan key shows that tile's overlays for 2.5 seconds.
 - While zoomed, the tile shows the level as a small whole percentage in its top right
   corner, after any badges. At 100% it shows none.
 - While zoomed, the tile bar has a **Reset zoom** button with those words. In full screen,
-  where tile bars are hidden, **Reset zoom** shows alone at the tile's bottom right.
+  where tile bars are hidden, **Reset zoom** shows alone at the tile's bottom right, and
+  above the floating toolbar while the toolbar is out.
 - If **Reset zoom** goes while it has the keyboard's focus, the focus moves to the picture.
 - Each screen has its own zoom. It stays through full screen, popping out and back, a new
   layout, and a reconnect. It's forgotten when you hide the screen, the share stops, or you
@@ -78,7 +82,7 @@ cancelling**. Keep them. Where a mockup and this text differ, follow this text.
 
 The screen comes back to the stage when you:
 
-- close the window, or reload or navigate it,
+- close the window, or reload or navigate it (the window then closes),
 - press **Bring back** in the window, or
 - press its bring-back chip on the main page.
 
@@ -90,24 +94,54 @@ reopens a window.
 A sharer's dropped connection doesn't close the window. It keeps the last picture and says
 **Reconnecting…**, as a tile does.
 
+Nor does your own rejoin as a new member, which forgets every watch and builds them again
+(`welcomed` in `room.js`, `stop` in `streams.js`). Pop-outs and zoom levels are kept by
+sharer and stream kind, not by watch. Once the new welcome's list of streams is in, a
+screen on it goes on in the same window with the new picture, and the others' windows close.
+
 ### On the main page
 
 - The tile is gone, and the other screens fill the space. There's no placeholder.
 - A small chip at the bottom left of the stage has a return icon and the sharer's name. Its
   accessible name is "Bring back Jordan's screen". The icon is drawn like the site's other
   icons, not typed as a character, so it takes the text color.
-- Several chips sit in a row and wrap. A long name is cut short with an ellipsis. Chips never
-  cover a tile's controls, and at 360 pixels wide every chip can be reached.
-- With every screen popped out, the stage holds only the chips. It doesn't say that nobody is
-  sharing. If you have also hidden screens, **Show** and its words work as today.
-- After **Pop out**, the main page's focus is on the new chip. After bringing a screen back
-  with its chip, focus is on that tile's **Pop out** button.
+- Several chips sit in a row and wrap. A long name is cut short with an ellipsis. At 360
+  pixels wide every chip can be reached.
+- While any screen is popped out and no tile is left, the stage holds only the chips, with
+  no words. Today's words would claim that nobody is sharing, or that you hid the only
+  screen (`ui/stage-empty.js`). The **Show** chip still shows if you've also hidden screens.
 - Toasts and dialogs stay on the main page. So does all sound, on the speakers you chose.
   The people panel's volume, mute, and badges work as before.
 
+### Chips and tiles
+
+Stage chips (bring-back, **Show**, and the sound chip) never cover a tile's words or
+controls:
+
+- A tile whose bar would meet a chip moves its bar (in full screen, **Reset zoom**) above
+  the chips.
+- A tile whose badges, zoom level, or name would meet a chip moves them below it.
+
+In full screen, chips also sit above the floating toolbar while it's out. The floating
+panels may cover overlays, as they cover pictures today, until you send them away.
+
+### Focus
+
+- After **Pop out**, the main page's focus is on the new chip.
+- When a focused chip goes (the screen comes back by any route, the share stops, or you hide
+  it), focus moves to the first of these that exists:
+  1. that tile's **Pop out** button, or its picture where tile bars are hidden,
+  2. the next chip,
+  3. the toolbar's **Full screen** button (in full screen, the toolbar comes out for it).
+- The same rule covers any other focused control this feature adds or removes with a tile.
+- Focus never moves if it wasn't on what went.
+
 ### In the window
 
-The window shows the picture, fitted, on the theme's `--bg`. Over it, and hidden at rest:
+The window shows the picture, fitted, on the theme's `--bg`. It's a standards-mode document
+(not a bare `about:blank`, which is in quirks mode) with its own language, theme, and copy
+of the icon sprite, because an icon's `<use>` only finds symbols in its own document
+(`ui/dom.js`). Over the picture, and hidden at rest:
 
 - the name and status sign, and the badges with their notes (a note opens in the window
   whose badge you used),
@@ -133,8 +167,10 @@ popped-out screen, both follow the window that shows it.
 - Screens not popped out follow the main page, as today.
 - Away is decided per screen, not per page. A forwarded watch of a visible pop-out names its
   form as any watched screen does.
-- Falling behind on a popped-out screen is judged while its window is visible. Focus on any
-  pop-out counts as the page being attended.
+- Falling behind on a popped-out screen is judged while its window is visible. A screen is
+  attended while the window showing it is visible and any of the page's windows has focus.
+- Moving focus between the page's own windows is neither leaving nor returning
+  (`pageFocused` in `watch.js`). Nor is popping a screen out or bringing it back.
 - Its picture size is measured with its own window's size and device pixel ratio. Resizing
   the window updates it.
 - Its name, badges, status, and **Reconnecting…** stay current while the main page is
@@ -201,7 +237,8 @@ picture. The wheel over it does what it does today. Only the hiding at rest appl
 | A screen is popped out while its tile is full screen | Full screen ends, then the window opens. |
 | The main page is full screen | Tile bars are hidden, so there's no **Pop out**. Open windows stay, and their chips hide at rest. |
 | You also share your screen and capture a pop-out | It's captured like any window. |
-| The room reconnects | Windows stay open. A screen that doesn't come back closes its window when its share is gone. |
+| You resume your place or rejoin as a new member | Windows stay open for screens still shared. See [opening and closing](#opening-and-closing). |
+| A sharer comes back as a new member | Their old share stopped, so its window closes and its zoom is forgotten. |
 | The share is relayed, lowered, or converted | The same badges show in the window. |
 | A phone, or a 360 pixel window | Zoom works by pinch and keys. No **Pop out** without hover. |
 
@@ -216,16 +253,20 @@ picture. The wheel over it does what it does today. Only the hiding at rest appl
 - **Calm.** No new sound, no animation of the zoom or the move, and no toast except for a
   blocked window. With reduced motion, overlays appear and go without fading.
 - **Motor and keyboard.** Dragging the whole picture needs no precision, and everything the
-  pointer does has a key. The picture's focus stop is named "Jordan's screen, zoom with plus
-  and minus".
-- **Screen readers.** A polite message says the new zoom level once you stop changing it.
+  pointer does has a key.
+- **Screen readers.** The picture's focus stop has the `application` role, so arrows and
+  other keys reach it, and the name "Jordan's screen, zoom with plus and minus". A polite
+  live region in the window that shows the screen says the new zoom level once you stop
+  changing it. A button activated by a key or a screen reader always acts, hidden or not.
 
 ## Docs
 
 Update these in the same change: [features](../../docs/features.md) (the stage, badges, full
 screen, staying awake, and the new behavior), [streaming](../../docs/streaming.md) (hidden
 and away pages), [architecture](../../docs/architecture.md) (code map), and `CLAUDE.md` (the
-rule on `AWAY_MS`: away is decided for each screen by the window that shows it).
+rules on `AWAY_MS`, away is decided for each screen by the window that shows it, and on
+"Staying awake", a visible pop-out holds a screen wake lock too). Correct the comments in
+`awake.js`, which say nothing keeps the screen on for a hidden page.
 
 ## Out of scope
 
@@ -238,9 +279,10 @@ rule on `AWAY_MS`: away is decided for each screen by the window that shows it).
 
 ## Risk to settle first
 
-Moving a live picture into a second window has not been tried. Before building the rest,
-show in Chrome, Edge, and Firefox that a popped-out picture keeps playing with the main page
-minimized. If it can't, stop and ask. Don't replace it with a second stream.
+A test showed that a live canvas moves into a blank pop-out under the site's content
+security policy in Chromium, Firefox, and WebKit. Still unproven: that it keeps playing with
+the main page minimized, which needs real windows. Show that in Chrome, Edge, and Firefox
+before building the rest. If it can't, stop and ask. Don't replace it with a second stream.
 
 ## Acceptance criteria
 
@@ -248,59 +290,73 @@ minimized. If it can't, stop and ask. Don't replace it with a second stream.
 
 1. Scrolling up over a screen zooms in, and the picture point under the pointer stays under
    it (within 2 pixels) until an edge limits it.
-2. The level never goes below 100% or above 800%, and no drag shows an empty edge.
-3. The percentage and **Reset zoom** show only while zoomed. **Reset zoom** and `0` return
+2. The level never goes below 100% or above 800%. No drag shows an empty edge along a side
+   where the picture is larger than its frame, and a smaller side stays centered.
+3. Sixty zoom-in steps of 1% each, from 100%, end well above 100% (about 180%). Zooming
+   out to within 3% of 100% lands on 100%.
+4. The percentage and **Reset zoom** show only while zoomed. **Reset zoom** and `0` return
    to 100%.
-4. `+`, `-`, `0`, and the arrows work only with a screen's picture focused. Typing them in
-   chat changes no zoom.
-5. A drag neither toggles full screen nor shows the full-screen panels. A double click does
+5. `+`, `-`, `0`, and the arrows work only with a screen's picture focused. Typing them in
+   chat changes no zoom, and with Ctrl, Alt, or Meta they do nothing here. A zoom or pan
+   key shows the tile's overlays for 2.5 seconds.
+6. A drag neither toggles full screen nor shows the full-screen panels. A double click does
    what it did before.
-6. Scrolling and dragging work in full screen and in a full-screen tile, and full screen
+7. Scrolling and dragging work in full screen and in a full-screen tile, and full screen
    stays on.
-7. Ctrl+scroll over a screen changes its zoom and not the browser's.
-8. A screen too small for the full picture gets it when zoomed past 960x540 device pixels,
+8. Ctrl+scroll over a screen changes its zoom and not the browser's.
+9. A screen too small for the full picture gets it when zoomed past 960x540 device pixels,
    and goes back after **Reset zoom**.
-9. Zoom is kept through pop-out, bring back, and a reconnect, and is 100% after hide and
+10. Zoom is kept through pop-out, bring back, and a reconnect, and is 100% after hide and
    show.
 
 ### Pop out
 
-10. **Pop out** opens one window per screen with the stated title, showing moving pictures,
+11. **Pop out** opens one window per screen with the stated title, showing moving pictures,
     and the sharer's viewer count and the page's connections don't change.
-11. The stage has no placeholder, and there's one named chip per popped-out screen.
-12. Closing the window, **Bring back**, and the chip each put the tile back, still playing.
-13. The window closes when the share stops, the screen is hidden from the people panel, the
+12. The stage has no placeholder, and there's one named chip per popped-out screen. With one
+    screen popped out and one hidden, the stage shows no words, only the chips.
+13. When a focused chip goes, focus moves as under [Focus](#focus), both in the room and in
+    full screen, and never lands on the page's body.
+14. After a rejoin as a new member, a popped-out screen that is still shared plays on in the
+    same window at the same zoom, and one that isn't has its window closed.
+15. Moving focus between the main page and a pop-out starts no return (no climb, and no
+    reset of the slow counts).
+16. A pop-out is in standards mode, and its icons draw. A reloaded pop-out closes.
+17. Closing the window, **Bring back**, and the chip each put the tile back, still playing.
+18. The window closes when the share stops, the screen is hidden from the people panel, the
     viewer is kicked or leaves, and the main page reloads.
-14. With the main page hidden for over 10 seconds and the pop-out visible, the pop-out keeps
+19. With the main page hidden for over 10 seconds and the pop-out visible, the pop-out keeps
     playing new pictures and still asks for the full layer, and other screens take the small
     one.
-15. With the pop-out hidden for over 10 seconds, its screen asks as an away screen, whether
+20. With the pop-out hidden for over 10 seconds, its screen asks as an away screen, whether
     or not the main page is visible. It asks as before when the window shows again.
-16. A visible pop-out on a hidden page updates its **Reconnecting…** words, name, and badges,
+21. A visible pop-out on a hidden page updates its **Reconnecting…** words, name, and badges,
     and hides its overlays 2.5 seconds after the pointer stops.
-17. A blocked window leaves the tile in place and shows the toast.
-18. Sound, volume, and mute are unchanged by popping out and bringing back.
-19. A visible pop-out asks its window for a screen wake lock, and leaving releases it.
-20. There's no **Pop out** where the pointer can't hover.
+22. A blocked window leaves the tile in place and shows the toast.
+23. Sound, volume, and mute are unchanged by popping out and bringing back.
+24. A visible pop-out asks its window for a screen wake lock, and leaving releases it.
+25. There's no **Pop out** where the pointer can't hover.
 
 ### At rest
 
-21. After 2.5 seconds without movement, every tile's name, badges, bar, and percentage are
+26. After 2.5 seconds without movement, every tile's name, badges, bar, and percentage are
     invisible, and movement brings them back. The page has no second rest timer for tiles.
-22. They stay while the pointer is on one, while keyboard focus is in the tile, and while a
+27. They stay while the pointer is on one, while keyboard focus is in the tile, and while a
     note is open. Focus left by a click doesn't keep them.
-23. On touch, a first tap on hidden controls shows them and does nothing else.
-24. **Connecting…**, **Click to turn sound on**, and the chips on an empty stage stay.
+28. On touch, a first tap on hidden controls shows them and does nothing else.
+29. **Connecting…**, **Click to turn sound on**, and the chips on an empty stage stay.
 
 ### Everywhere
 
-25. Your own preview has no zoom, **Pop out**, or focus stop, and hides its overlays at rest.
-26. Every new control is reachable by Tab with a visible focus ring in all eleven themes,
+30. Your own preview has no zoom, **Pop out**, or focus stop, and hides its overlays at rest.
+31. Every new control is reachable by Tab with a visible focus ring in all eleven themes,
     with `prefers-contrast: more`, and with forced colors, on the stage and in a pop-out.
-27. At 360 pixels wide, on the main page and in a pop-out, no new control is clipped or
-    covers another.
-28. Changing the theme changes open pop-outs at once.
-29. No browser test page records a content security policy error, and the server, protocol,
+32. At 360 pixels wide and at 1440x900, in the room, in full screen, and in a pop-out, no
+    new control is clipped or covers another. With bring-back and **Show** chips up, mute, the
+    volume slider, badges, and the zoom level are all uncovered and clickable. In full
+    screen with the toolbar out, **Reset zoom** and the chips are above it.
+33. Changing the theme changes open pop-outs at once.
+34. No browser test page records a content security policy error, and the server, protocol,
     and storage keys are unchanged.
 
 ## Checks only a person can do
@@ -312,4 +368,5 @@ minimized. If it can't, stop and ask. Don't replace it with a second stream.
 4. With a GPU, zoom into small text. It's readable at the full layer.
 5. Check the window's look, its address strip, and its title in the taskbar in Chrome, Edge,
    and Firefox.
-6. With a screen reader, pop out, zoom, and bring back.
+6. With a screen reader, pop out, zoom, and bring back. With VoiceOver and TalkBack, check
+   that tap-shows-first doesn't stop a button from being activated.
