@@ -32,12 +32,14 @@ cancelling**. Keep them. Where a mockup and this text differ, follow this text.
 | --- | --- |
 | Scroll wheel over the picture | Zooms toward the pointer, about 1.2 times a notch. |
 | Trackpad pinch, or Ctrl+scroll, over the picture | The same, smoothly. The browser's page zoom doesn't change. |
+| Trackpad pinch in Safari on a Mac, which sends `gesturestart` and `gesturechange`, not Ctrl+scroll | The same. The page doesn't zoom. |
 | Two-finger pinch on a touch screen | Zooms around the point between the fingers. |
 | Drag (mouse or one finger) while zoomed | Moves the picture. |
 | `+` or `=`, and `-`, with the picture focused | Zooms around the center, 1.25 times a press. |
 | Arrow keys, with the picture focused and zoomed | Moves a tenth of what's in view. |
 | `0` with the picture focused, or **Reset zoom** | Back to 100%. |
 
+- One pinch zooms once, even where a browser sends both gesture and pointer events.
 - The range is 100% to 800%. 100% is the whole picture fitted in its frame. Zooming out to
   within 3% of 100% lands on 100%. Zooming in never snaps, however small the step.
 - Each way, across and down, a picture larger than its frame covers it, and you can't drag
@@ -47,8 +49,8 @@ cancelling**. Keep them. Where a mockup and this text differ, follow this text.
 - While zoomed, the tile shows the level as a small whole percentage in its top right
   corner, after any badges. At 100% it shows none.
 - While zoomed, the tile bar has a **Reset zoom** button with those words. In full screen,
-  where tile bars are hidden, **Reset zoom** shows alone at the tile's bottom right, and
-  above the floating toolbar while the toolbar is out.
+  where tile bars are hidden, **Reset zoom** shows alone at the tile's bottom right, never
+  lower than [the toolbar's place](#chips-and-tiles).
 - If **Reset zoom** goes while it has the keyboard's focus, the focus moves to the picture.
 - Each screen has its own zoom. It stays through full screen, popping out and back, a new
   layout, and a reconnect. It's forgotten when you hide the screen, the share stops, or you
@@ -82,7 +84,10 @@ cancelling**. Keep them. Where a mockup and this text differ, follow this text.
 
 The screen comes back to the stage when you:
 
-- close the window, or reload or navigate it (the window then closes),
+- close the window,
+- reload it (the window then closes), or navigate it elsewhere (the server's
+  `Cross-Origin-Opener-Policy: same-origin` can cut the page's hold on the window, so it may
+  stay open),
 - press **Bring back** in the window, or
 - press its bring-back chip on the main page.
 
@@ -122,8 +127,12 @@ controls:
   the chips.
 - A tile whose badges, zoom level, or name would meet a chip moves them below it.
 
-In full screen, chips also sit above the floating toolbar while it's out. The floating
-panels may cover overlays, as they cover pictures today, until you send them away.
+In full screen, chips and **Reset zoom** always sit above the floating toolbar's place,
+whether the toolbar is out or not. So they never move from under the pointer when it comes
+(`TOOLS_EDGE` in `ui/immersive.js`), where a missed click could become a double click that
+leaves full screen. That place follows the toolbar's height, which changes when it wraps.
+The floating panels may cover other overlays, as they cover pictures today, until you send
+them away.
 
 ### Focus
 
@@ -190,8 +199,9 @@ popped-out screen, both follow the window that shows it.
 - As today, a tile's bar shows only for the tile under the pointer or holding keyboard focus.
 - Overlays stay while:
   - the pointer is on an overlay, or a drag is under way (a volume slider included),
-  - the keyboard's focus is in that tile or on that chip, or
-  - a note or menu from an overlay is open.
+  - the keyboard's focus is in that tile or on that chip,
+  - a note or menu from an overlay is open, or
+  - in full screen, the toolbar or the people panel is out (as `wake` does today).
 - Focus left by a mouse click or a tap doesn't keep them.
 - On a touch screen, a tap shows them for 2.5 seconds. A tap on a hidden button only shows
   it. A drag or pinch doesn't count as a tap. In full screen a tap still shows and hides the
@@ -240,7 +250,7 @@ picture. The wheel over it does what it does today. Only the hiding at rest appl
 | You resume your place or rejoin as a new member | Windows stay open for screens still shared. See [opening and closing](#opening-and-closing). |
 | A sharer comes back as a new member | Their old share stopped, so its window closes and its zoom is forgotten. |
 | The share is relayed, lowered, or converted | The same badges show in the window. |
-| A phone, or a 360 pixel window | Zoom works by pinch and keys. No **Pop out** without hover. |
+| A phone, or a 360 pixel window | Zoom works by pinch, or by keys with a keyboard. No **Pop out** without hover. |
 
 ## Neurodivergent accessibility
 
@@ -276,6 +286,9 @@ rules on `AWAY_MS`, away is decided for each screen by the window that shows it,
 - A button or setting that hides overlays or keeps them showing.
 - Popping out on phones.
 - Telling anyone what you zoomed or popped out.
+- Zoom and pan buttons. This is a known limit (WCAG 2.5.1 and 2.5.7): without a keyboard,
+  zooming on a phone needs a pinch, and panning needs a drag, with a finger or a mouse.
+  **Reset zoom** is a single tap.
 
 ## Risk to settle first
 
@@ -321,7 +334,8 @@ before building the rest. If it can't, stop and ask. Don't replace it with a sec
     same window at the same zoom, and one that isn't has its window closed.
 15. Moving focus between the main page and a pop-out starts no return (no climb, and no
     reset of the slow counts).
-16. A pop-out is in standards mode, and its icons draw. A reloaded pop-out closes.
+16. A pop-out is in standards mode, and its icons draw. A reloaded pop-out closes. One navigated
+    elsewhere brings its screen back.
 17. Closing the window, **Bring back**, and the chip each put the tile back, still playing.
 18. The window closes when the share stops, the screen is hidden from the people panel, the
     viewer is kicked or leaves, and the main page reloads.
@@ -340,7 +354,8 @@ before building the rest. If it can't, stop and ask. Don't replace it with a sec
 ### At rest
 
 26. After 2.5 seconds without movement, every tile's name, badges, bar, and percentage are
-    invisible, and movement brings them back. The page has no second rest timer for tiles.
+    invisible, and movement brings them back. In full screen they stay while the toolbar or
+    people panel is out. The page has no second rest timer for tiles.
 27. They stay while the pointer is on one, while keyboard focus is in the tile, and while a
     note is open. Focus left by a click doesn't keep them.
 28. On touch, a first tap on hidden controls shows them and does nothing else.
@@ -354,17 +369,21 @@ before building the rest. If it can't, stop and ask. Don't replace it with a sec
 32. At 360 pixels wide and at 1440x900, in the room, in full screen, and in a pop-out, no
     new control is clipped or covers another. With bring-back and **Show** chips up, mute, the
     volume slider, badges, and the zoom level are all uncovered and clickable. In full
-    screen with the toolbar out, **Reset zoom** and the chips are above it.
+    screen, **Reset zoom** and the chips are above the toolbar's place, and don't move when
+    the toolbar comes or goes.
 33. Changing the theme changes open pop-outs at once.
 34. No browser test page records a content security policy error, and the server, protocol,
     and storage keys are unchanged.
+35. `evening.test.cjs`'s moments include zooming, popping a screen out, and bringing it back.
+36. Pop-out windows in browser tests are held to `recorder.cjs`'s rules, as every page is.
 
 ## Checks only a person can do
 
 1. On two monitors, pop out two screens, minimize the main window, and watch for several
    minutes. Pictures stay sharp and smooth, sound stays in step, and the screens stay on.
 2. Cover a pop-out with another window, then uncover it. It recovers within a few seconds.
-3. Zoom with a real trackpad and a real touch screen. It feels controllable.
+3. Zoom with a real trackpad and a real touch screen. It feels controllable. On a Mac, pinch
+   in Safari too: the picture zooms and the page doesn't.
 4. With a GPU, zoom into small text. It's readable at the full layer.
 5. Check the window's look, its address strip, and its title in the taskbar in Chrome, Edge,
    and Firefox.
