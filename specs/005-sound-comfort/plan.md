@@ -9,7 +9,8 @@ its n-th check only a person can do.
 | --- | --- |
 | `web/js/engine/comfort.worklet.js` | New: `hywt-gate` and `hywt-even`. |
 | `web/js/engine/comfort.js` | New: the preset and cleanup chains, lazy loading, and failures. |
-| `web/js/engine/denoise.js`, `denoise.worklet.js` | An optional `mix`, the share of the uncleaned sound, lined up in the worklet. |
+| `web/js/engine/denoise.js`, `denoise.worklet.js` | An optional `mix`, the share of the uncleaned sound, lined up in the worklet. A load that can be retried, and a failed start that's stopped. |
+| `web/js/engine/audio.js` | `loadCeiling`'s retry works. |
 | `web/js/comfort.js` | New: `hywt.comfort`, the `storage` event, and applying it to the engine. `main.js` imports it. |
 | `web/js/voice-cleanup.js` | New, pure: own settings by member, and who gets noise cancelling. |
 | `web/js/person-prefs.js` | `mic.own`, `own`, `setOwn`. |
@@ -36,20 +37,25 @@ room:   source -> head ------------------------------> [gentle] -> [clear] -> [e
 
 | Export | Does |
 | --- | --- |
-| `chain(ctx, kind, into, {meter})` | `kind` is `voice`, `screen`, or `room`. Returns `{head, set(clean), stop()}`. Its last stage connects to `into`. |
-| `setPresets(config)` | Keeps the presets and **Which sounds**, and rebuilds every live chain. |
-| `roomHead(ctx)` | One `room` chain for each context, for the chimes. |
+| `chain(ctx, kind, into, {meter})` | `kind` is `voice`, `screen`, or `room`. Returns `{head, set(clean, fresh), stop()}`. Its last stage connects to `into`. |
+| `setPresets(config)` | Keeps the presets and **Which sounds**, and rewires every live chain. It loads nothing for the room chain. |
+| `roomHead(ctx)` | One `room` chain for each context. Called as a chime plays, which is when it loads what it needs. |
 | `loadComfort(ctx)`, `retry(what)`, `state`, `onChange(f)` | Loading and failures. |
 
 - A stage that's off isn't in the path. `head` is a gain of 1, which changes no sample. It's
   there so that sounds already scheduled, and a call's source, keep their connection while
-  stages come and go. A rewire connects the new path before it cuts the old one.
+  stages come and go.
+- A rewire reuses the chain's meter, gate, suppressor, and Even out nodes, so nothing is
+  learned or loaded again, and a step change is only a message or a parameter. It disconnects
+  first, then connects the new path, in one task. The other way round would cut the new
+  connections of a reused node.
 - `outlet` returns `head`. `link.gauge` is the chain's meter, now after cleanup, so the mic
   icon and ducking follow the cleaned voice. `conceal` connects to `head`.
 - `seat` and the duck bus don't change. `stop` calls the chain's `stop`, which disconnects
-  its nodes, tells its processors to end, and stops its suppressor.
+  its nodes, tells its processors to end, and stops its suppressor, also one still starting.
 - The robot voice makes a chain for each reading, into its level gain, and stops it at the
-  end. A probe showed that a new worklet node passes its first sample.
+  end, or when the stop function `speakRobot` returns is called. A probe showed that a new
+  worklet node passes its first sample.
 - A call and the stream both arrive through `outlet`, so both get cleanup. A new watch of the
   same voice has a new chain, so **Automatic** learns again. `hear` already hangs up the old
   watch, so a voice is never heard twice.
@@ -107,6 +113,10 @@ One `denoiser(ctx, true, 'standard', mix)` for each cleaned voice. It makes the 
   today.
 - The chain puts the node in once `denoiser` resolves. Its 30 ms of start and stop are within
   the 50 ms a switch may lose.
+- A chain has at most one start pending. When it resolves, the node is used only if the chain
+  is still live and still wants it, else `made.stop()`. A node left running costs 4% of a core
+  for good.
+- `rnnoise()` sends `stop` and disconnects the node where the start times out or fails.
 - A probe in Chromium showed `denoiser` resolving in an `OfflineAudioContext` before
   rendering, the cleaned sound exactly 1440 samples late, noise at -30 dBFS lowered by 6.0,
   12.0, and 74 dB, and speech within 0.05 dB.
@@ -124,8 +134,14 @@ get `limited`.
 
 `room.js`'s `cleanVoices` runs where `placeVoices` does, and on a change of `hywt.comfort`.
 It sets `watcher.clean` to `{gate, strictness, denoise, strength}` and `limited` for the row.
-`Watcher.options` passes `clean`, none for a probe, and `engine.tick` calls the chain's
-`set`.
+`Watcher.options` passes `clean` as it does `place`, and `engine.tick` calls the chain's
+`set`, before it raises the level.
+
+A return's probe (`return.js`) is muted and gets no `clean`. So a chain that's `fresh` (new,
+or silent at level 0 until now) and wants noise cancelling, with its files already loaded,
+stays silent until the suppressor is in: `head` isn't connected. A promoted probe is then
+never heard uncleaned. A failed start connects it. A switch turned on for a voice that's
+playing doesn't hold it.
 
 ### Loading and failure
 
@@ -134,10 +150,19 @@ It sets `watcher.clean` to `{gate, strictness, denoise, strength}` and `limited`
 | `comfort.worklet.js` | On the first chain that needs **Even out** or the gate, once per context | Chains go without both. `state` says `failed`. |
 | `denoise.worklet.js`, `rnnoise.wasm` | On the first voice that gets noise cancelling | Voices play as they came. |
 
-Until a load resolves, the chain leaves that stage out, then rebuilds. A `processorerror`
+Chromium remembers a failed `addModule` URL for as long as the context lives, so the same URL
+never loads again (checked: three tries, one request). Each try after a failure adds
+`?retry=n`, which the server ignores. This goes for `comfort.worklet.js`,
+`denoise.worklet.js`, and the ceiling's `loadCeiling`, whose retry is broken today.
+`denoise.js` keeps the worklet's promise apart from the wasm's, so a failed one is the only
+one asked for again.
+
+Until a load resolves, the chain leaves that stage out, then rewires. A `processorerror`
 takes the stage out of every chain. Turning a switch on, in Settings or on a row, calls
 `retry`. `state` also says `unable`: no `AudioWorklet` for **Even out** and the gate, and
-`!canDenoise` for noise cancelling. `onChange` redraws the dialog and the people panel.
+`!canDenoise(audioContext())` for noise cancelling, so the lobby, which may have no clock yet,
+makes one instead of calling the switch unable. A clock made that way is put to `rest` again,
+or it would keep the sound device in use. `onChange` redraws the dialog and the people panel.
 
 ### Settings and the row
 
@@ -199,35 +224,45 @@ In order. Each ends with lint, the unit tests, `HYWT_NO_TURN=1` e2e, and its doc
 with its own time limit. Watch a new test fail before the code is in, or with the bug put
 back.
 
-1. **Presets and the chain.** `comfort.worklet.js` (`hywt-even`), `engine/comfort.js`,
+1. **Retries.** `loadCeiling` and `denoise.js`, and stopping a failed start.
+   - `ceiling.test.mjs`: its fake `addModule` now rejects a URL that failed once, as Chromium
+     does, so today's code fails the retry test.
+   - `comfort.test.cjs`, live: `denoise.worklet.js` fails once, then switching your mic's
+     noise cancelling off and on loads it.
+2. **Presets and the chain.** `comfort.worklet.js` (`hywt-even`), `engine/comfort.js`,
    `watch.js`, `chimes.js`, `robot/voice.js`.
    - `comfort.test.mjs`: the Even curve (the table, never falling, at most +9, nothing under
      -54), instant down, slow up, linked channels, and no input.
    - `comfort.test.cjs`, offline: AC 1 (against today's path built by hand, for each kind of
-     sound), 2 to 6, 18, 31 (preset switches, by rewiring at a `suspend`). The call test's
-     fake context still passes.
-2. **Storage and Settings.** `web/js/comfort.js`, the dialog, CSS, `main.js`.
+     sound), 2 to 6, 18, 31 (preset switches, by rewiring at a `suspend`), and that a cut
+     reading leaves no chain.
+   - `call.test.mjs` changes on purpose: `link.call.source` now connects to `link.head`, and
+     `head` to `link.gauge`.
+3. **Storage and Settings.** `web/js/comfort.js`, the dialog, CSS, `main.js`.
    - `comfort.test.mjs`: unknown values, the `storage` event, refused storage, and that
      `settings.set` leaves the key alone.
    - `comfort.test.cjs`, live: AC 1 (no new file on joining), 7 (every source, measured at
-     `stageEnd`), 23, 25 (the key), 27 and 28 for the part.
-3. **The gate.** `hywt-gate`, the chain's cleanup, `clean` through `room.js`, `streams.js`,
+     `stageEnd`), 23, 25 (the key), 27 and 28 for the part, and that a room chain loads nothing
+     until a chime plays.
+4. **The gate.** `hywt-gate`, the chain's cleanup, `clean` through `room.js`, `streams.js`,
    and the engine, and the **Voice gate** switch.
    - `comfort.test.mjs`: thresholds, the 100-stretch rule, the heard rule, the five-stretch
      border, silence before the first, hold, close, and delay.
    - `comfort.test.cjs`, offline: AC 8, 9, 10, 11, 15 (gate), 31. Live: AC 20, 30, a failed
      load and its retry, and a `processorerror`.
-4. **Noise cancelling.** The `mix`, `voice-cleanup.js`, the switch, and the limit.
+5. **Noise cancelling.** The `mix`, `voice-cleanup.js`, the switch, and the limit.
    - `voice-cleanup.test.mjs`: the order, mutes and 0%, a freed place, and a choice before
      and after the card.
-   - `comfort.test.cjs`, offline: AC 12 to 15. Live: AC 16 (with six friends' mics), a 404
+   - `comfort.test.cjs`, offline: AC 12 to 15, and a chain stopped, or switched off, before
+     `denoiser` resolves: the node is stopped and never connected. A promoted probe is silent
+     until its suppressor is in. Live: AC 16 (with six friends' mics), a 404
      for `rnnoise.wasm` and its retry. `noise.test.cjs` still passes, so your mic is as it
      was.
-5. **A friend's row.** `person-prefs.js`, `people.js`, CSS.
+6. **A friend's row.** `person-prefs.js`, `people.js`, CSS.
    - `person-prefs.test.mjs`: both off is kept, `null` removes, `set` and `setPlace` keep
      it, and `has` ignores it.
    - `comfort.test.cjs`: AC 16 (the rows' words), 24, 25, 26, 27, 28.
-6. **Everywhere.**
+7. **Everywhere.**
    - `comfort.test.cjs`: AC 17 (both ways a voice arrives, and a fallback between them, using
      `__hywtMediaNoCall`), 19, 21, 29 (WebSocket and data channel sends counted, and new
      requests listed).
