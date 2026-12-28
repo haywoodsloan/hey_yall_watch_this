@@ -85,7 +85,7 @@ scene('Appearance is in Settings between You and Sound, with the themes in their
 			['You', 'Appearance', 'Sound', 'Streaming']);
 		assert.deepEqual(await page.locator('.theme-picker legend').allTextContents(),
 			['Calm', 'Editor', 'Colorful']);
-		assert.equal(await page.getByRole('radio').count(), 11);
+		assert.equal(await page.locator('.theme-picker').getByRole('radio').count(), 11);
 		assert.deepEqual(await page.locator('[name="theme"]').evaluateAll((radios) =>
 			radios.map((radio) => radio.value)), IDS);
 		assert.equal(await page.getByRole('group', {name: 'Calm'}).getByRole('radio',
