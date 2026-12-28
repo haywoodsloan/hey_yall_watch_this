@@ -124,6 +124,7 @@ style, which is why it, workers, and audio worklets are separate files.
 | `settings.js` | What's remembered in `localStorage`, except what has a key of its own (the theme, chat, and others' volumes). |
 | `theme.js` | The color theme: read, applied, and kept. |
 | `ceiling.js` | The loudness ceiling this person chose. |
+| `duck.js` | When a friend's talking turns shared screens down. |
 | `voice-places.js` | Where each friend's voice sits between left and right. |
 | `awake.js`, `version.js`, `chimes.js`, `muted-talk.js`, `report.js` | Small features: staying awake, reloading after a deployment, sounds, the muted-talk warning, and the connection report. |
 | `popout.html` | The empty page a popped-out screen's tile moves into. It has no script of its own. |

@@ -388,3 +388,219 @@ scene('a move made before the card wins, and a card that comes late slides the v
 	assert.deepEqual(await late(null), {place: 40, slide: true, stored: 40});
 	assert.deepEqual(await late(-20), {place: -20, slide: false, stored: -20});
 });
+
+// Ducking. The screen's sound is a 440 Hz tone and a friend's voice a 1500 Hz one, so each is
+// measured alone in what leaves the page.
+const SCREEN_HZ = 440, VOICE_HZ = 1500, DUCK_DB = -12;
+// Listens from now on: [seconds on the clock, the screen's level, the voice's level] in dB, read
+// every 20 ms from the last 43 ms of the stage.
+const listen = (page) => page.evaluate(async ([screen, voice]) => {
+	const {audioContext, stageEnd} = await import('/js/engine/audio.js');
+	const context = audioContext(), meter = context.createAnalyser();
+	meter.fftSize = 2048;
+	stageEnd(context).connect(meter);
+	const samples = new Float32Array(meter.fftSize);
+	const level = (hz) => {
+		// One frequency's amplitude, through a Hann window.
+		let re = 0, im = 0, weight = 0;
+		for (let i = 0; i < samples.length; i++) {
+			const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / samples.length);
+			const turn = 2 * Math.PI * hz * i / context.sampleRate;
+			re += samples[i] * w * Math.cos(turn);
+			im += samples[i] * w * Math.sin(turn);
+			weight += w;
+		}
+		return 20 * Math.log10(2 * Math.hypot(re, im) / weight || 1e-9);
+	};
+	window.__hywtHeard = [];
+	clearInterval(window.__hywtListener);
+	window.__hywtListener = setInterval(() => {
+		meter.getFloatTimeDomainData(samples);
+		window.__hywtHeard.push([context.currentTime, level(screen), level(voice)]);
+	}, 20);
+}, [SCREEN_HZ, VOICE_HZ]);
+const heardSoFar = (page) => page.evaluate(() => window.__hywtHeard.splice(0));
+const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+// The screen's level over the next `ms`.
+const screenLevel = async (page, ms = 600) => {
+	await heardSoFar(page);
+	await sleep(ms);
+	return middle((await heardSoFar(page)).map((row) => row[1]));
+};
+// Ben's microphone's loudness: its tone's amplitude, 0 for silence.
+const say = (page, amplitude) => page.evaluate((to) => { window.__hywtVoice.value = to; },
+	amplitude);
+
+// Ana watching Ben's screen, its sound at -20 dBFS, and his microphone, silent, on a page that
+// quiets screens.
+const quietRoom = async (options = {}) => {
+	const ana = await host(options.ana);
+	const ben = await visit();
+	await ben.page.evaluate(() => localStorage.setItem('hywt.settings.v1',
+		JSON.stringify({noiseCancel: false})));
+	await ben.page.reload();
+	await ben.page.evaluate(fakeMic, VOICE_HZ);
+	await ben.page.evaluate(fakeTabWithSound);
+	assert.equal(await join(ben.page, 'Ben', {code: ana.code}), '');
+	await ben.page.click('#tool-mic');
+	await ben.page.waitForFunction(() => window.__hywtVoice);
+	await say(ben.page, 0);
+	await watches(ana.page, 'Ben', 'mic');
+	if (options.screen !== false) await shareScreen(ana, ben);
+	if (options.quiet !== false) await quietScreens(ana.page, true);
+	await listen(ana.page);
+	await sleep(1000);
+	return {ana, ben, base: await screenLevel(ana.page)};
+};
+const shareScreen = async (ana, ben) => {
+	await ben.page.click('#tool-screen');
+	await ben.page.waitForFunction(() => window.__hywtTone);
+	await ben.page.evaluate(() => { window.__hywtTone.value = 0.1; });
+	await watches(ana.page, 'Ben');
+};
+const quietScreens = async (page, on) => {
+	await page.click('#room-settings');
+	if (await page.getAttribute('#settings-quiet-screens', 'aria-checked') !== String(on)) {
+		await page.click('#settings-quiet-screens');
+	}
+	await page.click('#settings-done');
+};
+
+scene('a friend talking turns a screen down 12 dB, and 1 to 2 s after it comes back', async () => {
+	const {ana, ben, base} = await quietRoom();
+	assert.ok(base > -30 && base < -10, `the screen at ${base}`);
+	await heardSoFar(ana.page);
+	// A voice at -20 dBFS.
+	await say(ben.page, 0.1);
+	await sleep(1500);
+	const talking = await heardSoFar(ana.page);
+	const starts = talking.find((row) => row[2] > -35);
+	const down = talking.find((row) => row[1] < base + DUCK_DB + 1);
+	assert.ok(starts && down, `voice ${!!starts}, screen down ${!!down}`);
+	assert.ok(down[0] - starts[0] <= 0.45, `down ${down[0] - starts[0]} s after the voice`);
+	const held = talking.filter((row) => row[0] > starts[0] + 0.8).map((row) => row[1]);
+	assert.ok(Math.abs(middle(held) - (base + DUCK_DB)) <= 1, `${middle(held)} against ${base}`);
+	await say(ben.page, 0);
+	await sleep(3000);
+	const after = await heardSoFar(ana.page);
+	const ends = after.filter((row) => row[2] > -35).at(-1);
+	const back = after.find((row) => row[0] > (ends ? ends[0] : after[0][0]) && row[1] > base - 1);
+	assert.ok(ends && back, `voice ${!!ends}, back ${!!back}`);
+	const waited = back[0] - ends[0];
+	assert.ok(waited >= 1 && waited <= 2, `back ${waited} s after the voice`);
+});
+
+scene('it stays down through half-second gaps between words', async () => {
+	const {ana, ben, base} = await quietRoom();
+	await say(ben.page, 0.1);
+	await sleep(1000);
+	await heardSoFar(ana.page);
+	for (let word = 0; word < 4; word++) {
+		await say(ben.page, 0);
+		await sleep(500);
+		await say(ben.page, 0.1);
+		await sleep(400);
+	}
+	const rows = await heardSoFar(ana.page);
+	const most = Math.max(...rows.map((row) => row[1]));
+	assert.ok(most < base + DUCK_DB + 2, `up to ${most} against ${base}`);
+});
+
+scene('what is not a friend talking leaves screens as they were', async () => {
+	const {ana, ben, base} = await quietRoom();
+	// `of` reads the screen's level from the readings: its lowest, so a brief drop counts.
+	const unchanged = async (what, play, of = (levels) => Math.min(...levels)) => {
+		await heardSoFar(ana.page);
+		await play();
+		await sleep(1500);
+		const got = of((await heardSoFar(ana.page)).map((row) => row[1]));
+		assert.ok(got > base - 2, `${what}: down to ${got} from ${base}`);
+	};
+	// Below -40 dBFS, a tone's amplitude of 0.008 being -45 dBFS.
+	await unchanged('a voice under the level', () => say(ben.page, 0.008));
+	await say(ben.page, 0);
+	await unchanged('a click of 10 ms', () => ben.page.evaluate(() => {
+		window.__hywtVoice.value = 0.5;
+		setTimeout(() => { window.__hywtVoice.value = 0; }, 10);
+	}));
+	await sleep(1500);
+	for (const [what, muted, level] of [['a muted voice', true, 1], ['a voice at 0%', false, 0]]) {
+		await ana.page.evaluate(([off, to]) => {
+			for (const watcher of window.__hywtTest.room().streams.watchers.values()) {
+				if (watcher.voice) Object.assign(watcher, {muted: off, level: to});
+			}
+		}, [muted, level]);
+		await unchanged(what, () => say(ben.page, 0.1));
+		await say(ben.page, 0);
+		await sleep(1500);
+	}
+	await ana.page.evaluate(() => {
+		for (const watcher of window.__hywtTest.room().streams.watchers.values()) {
+			if (watcher.voice) Object.assign(watcher, {muted: false, level: 1});
+		}
+	});
+	await unchanged('a chime', () => ana.page.evaluate(async () =>
+		(await import('/js/chimes.js')).chime('join')));
+	// The robot voice has sound of its own at the screen's pitch, so its middle level is read.
+	await unchanged('the robot voice', () => ana.page.evaluate(async () =>
+		(await import('/js/ui/robot/voice.js')).speakRobot([{text: 'Hey y\'all, watch this.',
+			volume: 1}], () => {}, 1)), middle);
+	await sleep(2000);
+	// This person's own voice.
+	await ana.page.evaluate(fakeMic, VOICE_HZ);
+	await unchanged('their own voice', () => ana.page.click('#tool-mic'));
+});
+
+scene('off it changes nothing; turning it off while down brings screens back at once', async () => {
+	const {ana, ben, base} = await quietRoom({quiet: false});
+	await say(ben.page, 0.1);
+	await sleep(1500);
+	assert.ok(Math.abs(await screenLevel(ana.page) - base) <= 1, 'the switch off');
+	await quietScreens(ana.page, true);
+	await sleep(1000);
+	assert.ok(await screenLevel(ana.page) < base + DUCK_DB + 1, 'on');
+	await ana.page.click('#room-settings');
+	await ana.page.click('#settings-quiet-screens');
+	await sleep(600);
+	assert.ok(await screenLevel(ana.page, 300) > base - 1, 'back within 0.6 s of switching off');
+});
+
+scene('it works while the page is hidden, and changes no volume, mute, or stored choice',
+	async () => {
+		const {ana, ben, base} = await quietRoom();
+		const set = () => ana.page.evaluate(() => [
+			[...window.__hywtTest.room().streams.watchers.values()]
+				.map((watcher) => [watcher.kind, watcher.level, watcher.muted]),
+			localStorage.getItem('hywt.people.v1'),
+			[...document.querySelectorAll('.volume input')].map((input) => input.value)]);
+		const before = await set();
+		await ana.page.evaluate(() => {
+			Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});
+			Object.defineProperty(document, 'visibilityState', {configurable: true,
+				get: () => 'hidden'});
+			document.dispatchEvent(new Event('visibilitychange'));
+		});
+		await say(ben.page, 0.1);
+		await sleep(1000);
+		assert.ok(await screenLevel(ana.page) < base + DUCK_DB + 1, 'down while hidden');
+		assert.deepEqual(await set(), before);
+		await say(ben.page, 0);
+		await sleep(2000);
+		assert.ok(await screenLevel(ana.page) > base - 1, 'and back');
+	});
+
+scene('a screen that starts while a friend already talks starts down', async () => {
+	// The first screen of the page's clock, so its way to the speakers is made while down.
+	const {ana, ben} = await quietRoom({screen: false});
+	await say(ben.page, 0.1);
+	await sleep(800);
+	await heardSoFar(ana.page);
+	await shareScreen(ana, ben);
+	await sleep(1000);
+	const rows = (await heardSoFar(ana.page)).map((row) => row[1]).filter((db) => db > -60);
+	await say(ben.page, 0);
+	await sleep(2000);
+	const base = await screenLevel(ana.page);
+	assert.ok(rows.length > 5 && Math.max(...rows) < base + DUCK_DB + 2,
+		`${Math.max(...rows)} against ${base}`);
+});

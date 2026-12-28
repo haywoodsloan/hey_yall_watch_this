@@ -40,6 +40,8 @@ const DEFAULTS = {
 	chatSound: false,
 	// Whether friends' voices are spread left and right (voice-places.js); off until asked for.
 	spreadVoices: false,
+	// Whether shared screens are turned down while a friend talks (duck.js); off until asked for.
+	quietScreens: false,
 	// Whether a status picked from the list also posts a note in chat (status.js); a typed
 	// command always posts one.
 	statusNotes: true,
@@ -92,6 +94,7 @@ export const settings = (() => {
 		codecHelp: flag(stored.codecHelp, DEFAULTS.codecHelp),
 		chatSound: flag(stored.chatSound, DEFAULTS.chatSound),
 		spreadVoices: flag(stored.spreadVoices, DEFAULTS.spreadVoices),
+		quietScreens: flag(stored.quietScreens, DEFAULTS.quietScreens),
 		statusNotes: flag(stored.statusNotes, DEFAULTS.statusNotes),
 		ttsPlay: flag(stored.ttsPlay, DEFAULTS.ttsPlay),
 		ttsVolume: share(stored.ttsVolume, DEFAULTS.ttsVolume),

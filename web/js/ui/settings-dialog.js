@@ -161,6 +161,13 @@ export class SettingsDialog {
 		});
 		this.addCeiling($('settings-section-sound'));
 		addSwitch($('settings-section-sound'), {
+			id: 'settings-quiet-screens',
+			label: 'Quieter screen sound while someone talks',
+			note: 'Turns shared screens down while a friend talks.',
+			get: () => settings.get('quietScreens'),
+			set: (on) => settings.set('quietScreens', on),
+		});
+		addSwitch($('settings-section-sound'), {
 			id: 'settings-sounds',
 			label: 'Join and stream sounds',
 			note: 'Play a short sound when someone joins or starts sharing their screen.',

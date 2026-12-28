@@ -19,7 +19,8 @@ import {loadPerson} from './crypto/person.js';
 import {Marks} from './marks.js';
 // For its side effect too: the speakers remembered in Settings play the room from the start.
 import './devices.js';
-import {audioContext, loudness, resumeAudio} from './engine/audio.js';
+import {Duck} from './duck.js';
+import {audioContext, duck, loudness, resumeAudio} from './engine/audio.js';
 import {loadAdvanced} from './engine/deepfilter.js';
 import {canDenoise} from './engine/denoise.js';
 import {engine} from './engine/index.js';
@@ -105,6 +106,7 @@ export class Room {
 		// this person talks into it anyway (`micOff`). Null while it is on or closed.
 		this.heldMic = null;
 		this.mutedTalk = new MutedTalk();
+		this.talking = new Duck();
 		// Where each friend's voice sits while voices are spread, and whose card has been asked
 		// for a remembered place (member id -> person).
 		this.places = new VoicePlaces();
@@ -485,6 +487,7 @@ export class Room {
 			this.rebuilding = true;
 			this.places.clear();
 			this.placed.clear();
+			this.talking.reset();
 			this.streams.stop();
 			this.keys.begin(this.code, this.me, this.owner, kex || (before.size ? this.keys.kex : null));
 			this.cards.begin(this.code, this.me);
@@ -1040,6 +1043,7 @@ export class Room {
 		if (note) this.chat.send(noteText(note), {note: true});
 		this.placeVoices();
 		this.streams.tick(now);
+		this.quietScreens(now);
 		this.hearMutedTalk(now);
 		if (++this.ticks % PREFS_TICKS === 0) this.savePrefs();
 		for (const [kind, share] of this.streams.shares) {
@@ -1067,6 +1071,20 @@ export class Room {
 					+ 'your screen in H.264 for now, which requires about twice as much bandwidth.');
 			}
 		}
+	}
+
+	// While a friend talks, shared screens are turned down (duck.js), if this person asked for it
+	// in Settings. Only voices that can be heard count.
+	quietScreens(now) {
+		if (!settings.get('quietScreens')) {
+			this.talking.reset();
+			duck(false);
+			return;
+		}
+		const voices = [...this.streams.watchers.values()]
+			.filter((watcher) => watcher.voice && !watcher.muted && watcher.level > 0)
+			.map((watcher) => ({id: watcher.sharer, loudness: watcher.loudness}));
+		duck(this.talking.hear(voices, now));
 	}
 
 	// Tells this person, now and then, that they are talking with their microphone off: only
@@ -1211,6 +1229,7 @@ export class Room {
 			capture.stop();
 		}
 		if (this.streams) this.streams.stop();
+		duck(false);
 	}
 }
 

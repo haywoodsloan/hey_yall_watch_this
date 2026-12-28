@@ -72,7 +72,7 @@ scene('Settings opens from the lobby and the room, and closes every way', async 
 		['You', 'Appearance', 'Sound', 'Streaming']);
 	assert.deepEqual(await page.locator('.switch-label').allTextContents(),
 		['Always ask for my name before joining', 'Post a chat note when I pick a status',
-			'Spread voices left and right',
+			'Spread voices left and right', 'Quieter screen sound while someone talks',
 			'Join and stream sounds', 'Chat message sound', 'Play /tts messages', 'Bandwidth saver',
 			'Stronger compression']);
 	// With no name remembered, the note says so.

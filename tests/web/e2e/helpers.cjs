@@ -333,11 +333,12 @@ const fakeGame = () => {
 
 // Stands in for the microphone with a steady tone, as someone holding a note would sound. A
 // test sets how loud it is through `__hywtVoice` (a quarter of full scale to start with).
-const fakeMic = () => {
+const fakeMic = (hz = 440) => {
 	navigator.mediaDevices.getUserMedia = async () => {
 		const sound = new AudioContext();
 		const tone = sound.createOscillator(), level = sound.createGain();
 		const out = sound.createMediaStreamDestination();
+		tone.frequency.value = hz;
 		level.gain.value = 0.25;
 		window.__hywtVoice = level.gain;
 		tone.connect(level).connect(out);

@@ -169,7 +169,7 @@ the front page. Everything applies at once.
 | --- | --- |
 | You | Your name, "Always ask for my name before joining", and "Post a chat note when I pick a status". |
 | Appearance | The [color theme](#themes). |
-| Sound | Microphone, speakers with a test tone, [left and right voices](#left-and-right-voices), the [loudness ceiling](#loudness-ceiling) with its own test, the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, and "Play /tts messages". |
+| Sound | Microphone, speakers with a test tone, [left and right voices](#left-and-right-voices), the [loudness ceiling](#loudness-ceiling) with its own test, [quieter screen sound](#quieter-screen-sound), the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, and "Play /tts messages". |
 | Streaming | The bandwidth saver and stronger compression. |
 
 - **Renaming** in a room asks the server. The new name is yours, here and for everyone,
@@ -255,6 +255,24 @@ which play outside the page. Use **Reading volume** for those.
   while it plays. Pressing it, moving the slider, or closing Settings stops the tone.
   Moving the slider plays nothing.
 - How it holds is in [the sound's path](streaming.md#the-sounds-path).
+
+## Quieter screen sound
+
+With **Quieter screen sound while someone talks** on in Settings (off at first), shared
+screens you watch drop by 12 dB while a friend talks, and come back after (`duck.js`).
+
+| | |
+| --- | --- |
+| A friend is talking | Their voice arrives at -40 dBFS or louder on three upkeep ticks within 0.3 s, so a click isn't talking. |
+| Screens go down | Within 0.4 s, smoothly over 0.15 s. |
+| They stay down | Until 1 s with no friend talking, so they don't pump between words. |
+| They come back | Smoothly over 0.5 s. |
+
+- Only voices you can hear count: not your own, not one you muted or turned to 0%, and not the
+  robot voice or a chime.
+- It changes no slider and nothing stored. The volume you set is what comes back.
+- It works while the page is hidden, with a screen popped out, and in full screen.
+- Where the limiter or the ceiling already holds a screen down, the drop you hear is smaller.
 
 ## Microphone
 

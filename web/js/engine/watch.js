@@ -1,7 +1,7 @@
 // Watching: opening sealed bodies, decoding, and playing them on the sound's clock.
 // Ported from Untitled Friends Game (scripts/media/web_media_watch.gd).
 
-import {gauge, output} from './audio.js';
+import {gauge, output, screens} from './audio.js';
 import {AV1, HEVC, STRONG_CODECS, codecBit, familyOfBit} from './codecs.js';
 import {convertChunk, convertFrame, convertOwn, gpuDecodes} from './convert.js';
 import {askKey, replayed} from './direct.js';
@@ -730,7 +730,8 @@ export const play = (link, data, sent, lost = 0) => {
 	link.audio++;
 };
 // Where a watch's sound goes: its volume, through the page's limiter so a stream turned up past
-// 100% does not clip, and for a voice, first the measure of how loud it arrives, ahead of the
+// 100% does not clip (a screen's by way of the bus that turns it down while a friend talks),
+// and for a voice, first the measure of how loud it arrives, ahead of the
 // listener's own volume for it. A voice on call audio goes the same way (call.js's `hear`).
 export const outlet = (link, ctx) => {
 	if (!link.gain) {
@@ -741,7 +742,7 @@ export const outlet = (link, ctx) => {
 			link.gauge.connect(link.gain);
 			seat(link);
 		} else {
-			link.gain.connect(output(ctx));
+			link.gain.connect(screens(ctx));
 		}
 	}
 	return link.gauge || link.gain;

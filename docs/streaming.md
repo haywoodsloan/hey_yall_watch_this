@@ -133,7 +133,7 @@ Everything the page plays goes through one limiter and the
 [loudness ceiling](features.md#loudness-ceiling) behind it (`audio.js`):
 
 ```text
-screen:  decoder -> volume ---------------+
+screen:  decoder -> volume -> duck bus ---+
 voice:   gauge -> volume -> [place] -------+-> limiter (a compressor)
 chimes, robot voice, test tones ----------+      |
     [ceiling worklet] -> pre (1/c) -> clamp [-1, 1] -> post (c) -> speakers
@@ -142,6 +142,9 @@ chimes, robot voice, test tones ----------+      |
 A voice with a [place](features.md#left-and-right-voices) is mixed to mono after its volume, and
 each ear has a gain of its own, with only the far one turned down. It's the same however the
 voice arrives, call audio or the stream. Without a place, the volume goes straight on.
+
+Screens share a bus of their own, which [a talking friend](features.md#quieter-screen-sound)
+turns down.
 
 `c` is the ceiling as an amplitude, 1 at **No limit**. The speakers are the clock's own
 output, or in Firefox a stream that an `<audio>` element plays on the chosen device.

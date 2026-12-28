@@ -327,6 +327,30 @@ export const setCeiling = (amplitude) => {
 // 500% is loud rather than clipped, with the ceiling behind it.
 export const output = (ctx) => stageOf(ctx).limiter;
 
+// Shared screens' sound goes through a bus of its own into `output`, turned down by 12 dB while
+// a friend talks (duck.js): over 50 ms time constant going down, 150 ms coming back.
+const DUCKED = 10 ** (-12 / 20), DOWN_S = 0.05, UP_S = 0.15;
+const buses = new WeakMap();
+let ducked = false;
+export const screens = (ctx) => {
+	let bus = buses.get(ctx);
+	if (!bus) {
+		bus = ctx.createGain();
+		// A screen that starts while a friend talks starts down.
+		bus.gain.value = ducked ? DUCKED : 1;
+		bus.connect(output(ctx));
+		buses.set(ctx, bus);
+	}
+	return bus;
+};
+// Turns the screens down (`on`), or back.
+export const duck = (on) => {
+	if (ducked === !!on) return;
+	ducked = !!on;
+	const bus = context && buses.get(context);
+	if (bus) bus.gain.setTargetAtTime(ducked ? DUCKED : 1, context.currentTime, ducked ? DOWN_S : UP_S);
+};
+
 // The last node before the speakers, for measuring what leaves the page.
 export const stageEnd = (ctx) => stageOf(ctx).post;
 
