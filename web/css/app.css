@@ -592,11 +592,12 @@ input[type="text"]:focus, select:focus {
 	background: linear-gradient(transparent, var(--bar-backing) 22px);
 	color: #fff;
 	opacity: 0;
-	transition: opacity .15s;
 }
 .tile-bar input[type="range"] { background: var(--muted); }
-.tile-frame:hover .tile-bar, .tile-frame:focus-within .tile-bar { opacity: 1; }
-@media (hover: none) { .tile-bar { opacity: 1; } }
+/* The bar shows under a pointer that can rest there, while the keyboard is in the tile, and
+   while the tile is kept: tapped, or zoomed or panned by a key (ui/rest.js). */
+@media (hover: hover) { .tile-frame:hover .tile-bar { opacity: 1; } }
+.tile-frame:has(:focus-visible) .tile-bar, .tile:is(.kept, .dragging) .tile-bar { opacity: 1; }
 .tile-name {
 	position: absolute;
 	left: 8px;
@@ -1469,14 +1470,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .room.immersive .tile-frame { background: #000; }
 /* The people panel has each screen's controls, so the pictures carry none of their own. */
 .room.immersive .tile-bar { display: none; }
-.room.immersive .tile-frame > :not(canvas, video, .tile-view), .room.immersive #stage-hidden {
-	transition: opacity .25s;
-}
 .room.immersive.idle { cursor: none; }
-.room.immersive.idle .tile-frame > :not(canvas, video, .tile-view, .tile-wait),
-.room.immersive.idle #stage-hidden {
-	opacity: 0;
-}
 .room.immersive .toolbar, .room.immersive .people {
 	position: absolute;
 	border: 1px solid var(--border);
@@ -1512,6 +1506,30 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .room.immersive.show-tools .toolbar, .room.immersive.show-people .people {
 	opacity: 1;
 	pointer-events: auto;
+}
+
+/* At rest (ui/rest.js): what lies over the pictures goes, and the stage's chips, until the
+   pointer moves. A tile keeps its own while the keyboard is in it, or it is kept. With no tile
+   on the stage, the chips stay: there is nothing for them to lie over. */
+.tile-frame > :not(canvas, video, .tile-view), .stage > .chip, #stage-back .chip {
+	transition: opacity .25s;
+}
+.idle .tile:not(.kept, .dragging) .tile-frame:not(:has(:focus-visible))
+	> :not(canvas, video, .tile-view, .tile-wait),
+.idle .stage:has(.tile) :is(#stage-hidden, #stage-back .chip):not(:focus-visible) {
+	opacity: 0;
+}
+/* Where there is a touch screen, a badge or a slider out of sight takes no press: a slider
+   moves on one, and a badge opens its note under a finger. A mouse moves before it presses,
+   which brings them back first. */
+@media (any-pointer: coarse) {
+	.idle .tile:not(.kept, .dragging) .tile-frame:not(:has(:focus-visible))
+		:is(input[type="range"], .tile-badges > *) {
+		pointer-events: none;
+	}
+}
+@media (hover: none) {
+	.tile:not(.kept) .tile-frame:not(:has(:focus-visible)) input[type="range"] { pointer-events: none; }
 }
 
 /* Dialog and toasts */

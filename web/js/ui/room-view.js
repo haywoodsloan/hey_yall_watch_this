@@ -601,8 +601,9 @@ export class RoomView {
 			if (tile) tile.update(name);
 			else {
 				if (!this.screens.has(key)) this.screens.set(key, {zoom: fresh()});
-				this.tiles.set(key, new ScreenTile(watcher, name, () => this.render(),
-					this.screens.get(key)));
+				const made = new ScreenTile(watcher, name, () => this.render(), this.screens.get(key));
+				made.rest = this.immersive.overlays;
+				this.tiles.set(key, made);
 			}
 			this.tiles.get(key).showStatus(room.statusOf(watcher.sharer), name);
 		}

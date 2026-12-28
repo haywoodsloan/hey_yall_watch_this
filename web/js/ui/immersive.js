@@ -4,12 +4,14 @@
 // enough right to be over most of where the people panel lies calls that panel in, and on a
 // touch screen a tap calls both. Keyboard focus inside a panel shows it too, and so does the
 // focus in a box being typed in (the chat's), however it got there. While the pointer rests,
-// the names on the tiles and the pointer itself go, and so does a panel the pointer is not on.
+// the tiles' overlays (in the room too: ui/rest.js) and the pointer itself go, and so does a
+// panel the pointer is not on.
 //
 // The whole page goes full screen, not the stage, so toasts and dialogs still show. Where
 // the browser has no full screen to give (an iPhone), the same layout fills the window.
 // The look is app.css's `.room.immersive`; this file only decides what is showing.
 
+import {OVERLAY, Rest} from './rest.js';
 import {closeTip} from './tip.js';
 
 const NAMES = ['tools', 'people'];
@@ -20,14 +22,10 @@ const NAMES = ['tools', 'people'];
 export const TOOLS_EDGE = 96;
 const PEOPLE_SHARE = 0.75, MARGIN = 24;
 // The pointer stays near an edge this long before its panel comes, so passing by calls
-// nothing; a panel stays this long after the pointer leaves it; and a pointer still this
-// long is at rest.
-const DWELL_MS = 100, LINGER_MS = 350, IDLE_MS = 2500;
-// What lies over the pictures and answers the pointer: a badge on a tile, a chip on the
-// stage, or a note with a button in it (ui/tip.js). The pointer on one of these (or a note
-// pinned open) is not at rest, and is not asking for an edge's panel, which would slide in over
-// the very thing reached for.
-const OVERLAY = '.chip, .tile-frame > :not(canvas, video, .tile-view), .tip.acts';
+// nothing, and a panel stays this long after the pointer leaves it. The pointer on an overlay
+// (ui/rest.js's OVERLAY) is not asking for an edge's panel, which would slide in over the very
+// thing reached for.
+const DWELL_MS = 100, LINGER_MS = 350;
 // What is typed in: focus here holds its panel out, even focus a click left. The chat's box is
 // an editable element (plain-box.js).
 const TYPED = 'textarea, input[type="text"], [role="textbox"][contenteditable]';
@@ -50,7 +48,11 @@ export class Immersive {
 		this.at = [-1, -1];
 		this.shown = {tools: false, people: false};
 		this.held = {tools: false, people: false};
-		this.timers = {tools: 0, people: 0, idle: 0};
+		this.timers = {tools: 0, people: 0};
+		this.overlays = new Rest(root, {busy: () => this.on && (this.shown.tools || this.shown.people),
+			rested: () => {
+				if (this.on) this.rest();
+			}});
 		document.addEventListener('fullscreenchange', () => this.fullscreenChanged());
 		document.addEventListener('keydown', (event) => {
 			this.keyboard = true;
@@ -127,10 +129,7 @@ export class Immersive {
 			// The click that came in left its focus on a control that is now out of sight.
 			this.release(name);
 		}
-		clearTimeout(this.timers.idle);
-		this.timers.idle = 0;
-		this.root.classList.remove('idle');
-		if (on) this.wake();
+		this.wake();
 		this.changed();
 	}
 
@@ -271,16 +270,6 @@ export class Immersive {
 	}
 
 	wake() {
-		this.root.classList.remove('idle');
-		clearTimeout(this.timers.idle);
-		this.timers.idle = setTimeout(() => {
-			this.timers.idle = 0;
-			if (!this.on) return;
-			this.rest();
-			const busy = this.shown.tools || this.shown.people
-				|| this.root.querySelector(`:is(${OVERLAY}):is(:hover, [aria-expanded="true"])`);
-			if (busy) this.wake();
-			else this.root.classList.add('idle');
-		}, IDLE_MS);
+		this.overlays.wake();
 	}
 }

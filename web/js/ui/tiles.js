@@ -139,8 +139,10 @@ export class ScreenTile extends Tile {
 		this.drawZoom();
 	}
 
-	// A zoom or pan key was used.
-	used() {}
+	// A zoom or pan key was used: the overlays show for a moment (ui/rest.js).
+	used() {
+		if (this.rest) this.rest.hold(this.root);
+	}
 
 	frameSize() {
 		return {width: this.view.clientWidth, height: this.view.clientHeight};
