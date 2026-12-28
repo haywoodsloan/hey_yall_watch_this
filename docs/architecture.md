@@ -139,6 +139,7 @@ style, which is why it, workers, and audio worklets are separate files.
 | Area | Modules |
 | --- | --- |
 | Sharing | `share.js`, `encoder.worker.js`, `tap.worklet.js`, `ladder.js`, `quality.js`, `content.js`, `boost.js` |
+| Sound comfort | `comfort.js`, `comfort.worklet.js` |
 | Watching | `watch.js`, `audio.js`, `ceiling.worklet.js`, `sync.js`, `timing.js`, `rise.js` |
 | Connections | `peers.js`, `lane.js`, `pictures.js`, `call.js`, `call.worker.js`, `upload-check.js` |
 | The viewer tree | `direct.js`, `joins.js`, `capacity.js`, `seats.js`, `rescue.js`, `screens.js` |

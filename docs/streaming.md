@@ -133,11 +133,31 @@ Everything the page plays goes through one limiter and the
 [loudness ceiling](features.md#loudness-ceiling) behind it (`audio.js`):
 
 ```text
-screen:  decoder -> volume -> duck bus ---+
-voice:   gauge -> volume -> [place] -------+-> limiter (a compressor)
-chimes, robot voice, test tones ----------+      |
+screen:  decoder -> [presets] -> volume -> duck bus ---------+
+voice:   decoder -> meter -> [presets] -> volume -> [place] --+-> limiter (a compressor)
+chimes:  notes -> [presets] ---------------------------------+      |
+robot:   speech -> [presets] -> Reading volume --------------+      |
+test tones --------------------------------------------------+      |
     [ceiling worklet] -> pre (1/c) -> clamp [-1, 1] -> post (c) -> speakers
 ```
+
+Everything from a sound's front to its volume is a chain (`engine/comfort.js`): a `head`, a gain
+of 1 that changes no sample, so that sounds already scheduled keep their connection while stages
+come and go, and then only the stages that are on. A rewire disconnects first and connects again
+in one task, reusing the chain's nodes. The sound that covers a gap on the lane enters at the
+head too. Each watch, and each robot voice reading, has a chain of its own, and the chimes share
+one on each sound clock. A chain is taken out with what it played.
+
+The presets run in this order, each only while it's on for that sound:
+
+| Preset | Built from |
+| --- | --- |
+| Gentler sound | A high shelf at 3500 Hz. |
+| Clearer speech | A high pass at 120 Hz, then a peak at 2500 Hz. |
+| Even out loudness | `hywt-even` (`comfort.worklet.js`): a level with a 50 ms release, never under the sample it scales, and a curve from the level in to the level out. It turns down at once and back up over 150 ms, and adds no delay. |
+
+The presets add no delay. The comfort worklet loads when a sound first needs it, and until then,
+or if it can't, the sound plays without that stage.
 
 A voice with a [place](features.md#left-and-right-voices) is mixed to mono after its volume, and
 each ear has a gain of its own, with only the far one turned down. It's the same however the

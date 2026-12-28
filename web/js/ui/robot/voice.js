@@ -2,6 +2,7 @@
 // is downloaded the first time the voice speaks.
 
 import {audioContext, output, resumeAudio} from '../../engine/audio.js';
+import {chain} from '../../engine/comfort.js';
 import {pieces} from './text.js';
 
 let worker = null, asked = 0;
@@ -33,11 +34,20 @@ const make = (piece) => new Promise((resolve) => {
 // last ends, or at once where nothing can play. Returns a function that cuts it off, after
 // which `done` does not run.
 export const speakRobot = (list, done, volume = 1) => {
-	let cut = false, playing = null;
+	let cut = false, playing = null, level = null, shaped = null;
+	// The reading's chain (comfort.js), into its level, made as it first plays and taken out as
+	// it ends.
+	const over = () => {
+		if (!shaped) return;
+		shaped.stop();
+		level.disconnect();
+		shaped = null;
+	};
 	const queue = list.flatMap((item) => pieces(item.text).map((text) => ({...item, text})));
 	// Each piece is made while the one before it plays.
 	const play = async (index, made) => {
 		if (index >= queue.length) {
+			over();
 			done();
 			return;
 		}
@@ -51,11 +61,15 @@ export const speakRobot = (list, done, volume = 1) => {
 		const ctx = audioContext();
 		const buffer = ctx.createBuffer(1, samples.length, rate);
 		buffer.copyToChannel(samples, 0);
+		if (!shaped) {
+			level = ctx.createGain();
+			level.connect(output(ctx));
+			shaped = chain(ctx, 'room', level);
+		}
 		const source = ctx.createBufferSource();
-		const level = ctx.createGain();
 		source.buffer = buffer;
 		level.gain.value = queue[index].volume * volume;
-		source.connect(level).connect(output(ctx));
+		source.connect(shaped.head);
 		source.onended = () => play(index + 1, next);
 		playing = source;
 		source.start();
@@ -73,5 +87,6 @@ export const speakRobot = (list, done, volume = 1) => {
 			playing.onended = null;
 			playing.stop();
 		}
+		over();
 	};
 };

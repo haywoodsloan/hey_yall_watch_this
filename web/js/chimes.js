@@ -4,11 +4,12 @@
 // each other and not annoying to hear; the chat sound is Claude's addition to them.
 //
 // Each is a few soft notes made on the page's sound clock, faded in so nothing clicks and rung
-// out to silence, played through the limiter every stream plays through: they come out of the
-// speakers chosen in Settings, also while the page is hidden, and nothing is downloaded. A
+// out to silence, played through the room sounds' chain (engine/comfort.js) and the limiter every
+// stream plays through: they come out of the speakers chosen in Settings, also while the page is hidden, and nothing is downloaded. A
 // screen shared with its sound never carries them (capture.js's `restrictOwnAudio`).
 
-import {audioContext, output} from './engine/audio.js';
+import {audioContext} from './engine/audio.js';
+import {roomHead} from './engine/comfort.js';
 
 // Each sound: its notes as [seconds after the first, frequency in Hz], the shape of the wave,
 // how loud each note peaks (0 to 1 of full scale) and how long it rings (s).
@@ -55,7 +56,7 @@ export const schedule = (ctx, sound, destination, at) => {
 export const chime = (sound) => {
 	const ctx = audioContext();
 	if (!ctx || ctx.state !== 'running' || !SOUNDS[sound]) return false;
-	schedule(ctx, sound, output(ctx), ctx.currentTime + 0.01);
+	schedule(ctx, sound, roomHead(ctx), ctx.currentTime + 0.01);
 	return true;
 };
 

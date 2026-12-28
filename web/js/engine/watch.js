@@ -1,7 +1,8 @@
 // Watching: opening sealed bodies, decoding, and playing them on the sound's clock.
 // Ported from Untitled Friends Game (scripts/media/web_media_watch.gd).
 
-import {gauge, output, screens} from './audio.js';
+import {output, screens} from './audio.js';
+import {chain} from './comfort.js';
 import {AV1, HEVC, STRONG_CODECS, codecBit, familyOfBit} from './codecs.js';
 import {convertChunk, convertFrame, convertOwn, gpuDecodes} from './convert.js';
 import {askKey, replayed} from './direct.js';
@@ -647,7 +648,7 @@ export const conceal = (link, ctx, from, to) => {
 	}
 	const source = ctx.createBufferSource();
 	source.buffer = back;
-	source.connect(link.gauge || link.gain);
+	source.connect(link.head || link.gain);
 	source.start(start);
 	link.sounds.push({source, end: start + span});
 	link.concealed = (link.concealed || 0) + 1;
@@ -729,23 +730,22 @@ export const play = (link, data, sent, lost = 0) => {
 	link.sounds.push({source, end: link.next});
 	link.audio++;
 };
-// Where a watch's sound goes: its volume, through the page's limiter so a stream turned up past
-// 100% does not clip (a screen's by way of the bus that turns it down while a friend talks),
-// and for a voice, first the measure of how loud it arrives, ahead of the
-// listener's own volume for it. A voice on call audio goes the same way (call.js's `hear`).
+// Where a watch's sound goes: the front of its chain (comfort.js), which leads to its volume, and
+// on through the page's limiter so a stream turned up past 100% does not clip (a screen's by way of
+// the bus that turns it down while a friend talks). A voice's chain measures how loud it is,
+// ahead of the listener's own volume for it. A voice on call audio goes the same way (call.js's
+// `hear`).
 export const outlet = (link, ctx) => {
 	if (!link.gain) {
 		link.gain = ctx.createGain();
 		link.gain.gain.value = link.level;
-		if (link.voice) {
-			link.gauge = gauge(ctx);
-			link.gauge.connect(link.gain);
-			seat(link);
-		} else {
-			link.gain.connect(screens(ctx));
-		}
+		link.chain = chain(ctx, link.voice ? 'voice' : 'screen', link.gain, {meter: link.voice});
+		link.head = link.chain.head;
+		link.gauge = link.chain.meter;
+		if (link.voice) seat(link);
+		else link.gain.connect(screens(ctx));
 	}
-	return link.gauge || link.gain;
+	return link.head;
 };
 // How fast a voice moves to a new place: by hand at once, or slid over about 0.2 s where a card
 // moved it (s, the time constant).
@@ -1167,7 +1167,7 @@ export const watcher = (options) => {
 	Object.assign(link, {ws: null, queue: [], parts: null, partKind: 0, partFlags: 0,
 		kit: sealKit(LINGER_MS), stash: [null, null], opening: Promise.resolve(),
 		needKey: true, videoDecoder: null, audioDecoder: null, anchor: null, next: null,
-		gain: null, gauge: null, canvas: null, context: null, clock: '', uploaded: 0, caps: 0,
+		gain: null, gauge: null, head: null, chain: null, canvas: null, context: null, clock: '', uploaded: 0, caps: 0,
 		asked: 0, askedAt: -1e9, noFull: false, fullRefused: false, slowAt: [],
 		form: topForm(null), ...freshLadder(), behind: [], plainAt: 0, strongNo: false, slowOn: 0,
 		strongIn: false, layered: false, plainIn: false, plainFor: '', convertedIn: false,

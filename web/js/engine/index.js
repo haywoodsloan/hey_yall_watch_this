@@ -403,9 +403,9 @@ export const engine = {
 		if (link.ws && link.ws.readyState < 2) link.ws.close(1000);
 		decoders(link);
 		leaveSeat(link);
-		for (const node of [link.gauge, link.gain]) {
-			if (!node) continue;
-			try { node.disconnect(); } catch (e) { /* already gone */ }
+		if (link.chain) link.chain.stop();
+		if (link.gain) {
+			try { link.gain.disconnect(); } catch (e) { /* already gone */ }
 		}
 	},
 };

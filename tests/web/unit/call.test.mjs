@@ -339,7 +339,8 @@ test('a listener hears the call through its volume and measure, and not the stre
 	assert.equal(link.call.el.muted, true);
 	assert.equal(link.call.el.playing, true);
 	assert.deepEqual(link.call.el.srcObject.tracks, [voice.receiver.track]);
-	assert.deepEqual(link.call.source.to, [link.gauge], 'measured as it arrives');
+	assert.deepEqual(link.call.source.to, [link.head], 'into the front of its chain');
+	assert.deepEqual(link.head.to, [link.gauge], 'measured as it arrives');
 	assert.deepEqual(link.gauge.to, [link.gain]);
 	// Sound on the stream's channel is no longer played.
 	const bytes = link.bytes;

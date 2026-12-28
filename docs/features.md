@@ -274,6 +274,38 @@ screens you watch drop by 12 dB while a friend talks, and come back after (`duck
 - It works while the page is hidden, with a screen popped out, and in full screen.
 - Where the limiter or the ceiling already holds a screen down, the drop you hear is smaller.
 
+## Sound comfort
+
+Presets that shape what you hear, for people with auditory processing disorder, misophonia, or
+other sound sensitivity (`engine/comfort.js`). They change only what you hear, and all start
+off.
+
+| Preset | Does | Light, Medium, Strong |
+| --- | --- | --- |
+| **Gentler sound** | Lowers the high frequencies. | 6, 10, and 13 dB quieter at 8 kHz. 500 Hz is unchanged. |
+| **Clearer speech** | Lifts the band around 2.5 kHz, and takes out rumble below about 120 Hz. | +3, +6, and +9 dB at 2.5 kHz. 100 Hz is 5 dB quieter. |
+| **Even out loudness** | Turns loud sounds down and quiet ones up, around -24 dBFS. | See below. |
+
+- The three mix any way, in that order: **Even out loudness** works on what the other two made.
+- **Which sounds** picks what they act on: **All sound** (voices, shared screens' sound, the
+  robot voice, and the join, stream, and chat chimes), **Friends' voices**, or **Shared audio**.
+  The speaker test and the ceiling's test are never shaped, and a computer voice can't be.
+- **Even out loudness** evens each voice, screen, and room sound on its own, so a quiet friend
+  comes up while a loud one talks. Both ears get one gain, set by the louder.
+- It turns down at once, from the first sample of a sudden sound, and comes back up over about
+  0.5 s. It never turns anything up by more than 9 dB, or at all below -54 dBFS, so faint
+  breathing and key noise don't get louder.
+- The robot voice's **Reading volume** comes after the presets.
+
+A steady tone comes out of **Even out loudness** like this:
+
+| Comes in at | Light | Medium | Strong |
+| --- | --- | --- | --- |
+| -12 dBFS | -16 | -18 | -21 |
+| -24 dBFS | -24 | -24 | -24 |
+| -36 dBFS | -32 | -30 | -27 |
+| -60 dBFS | -60 | -60 | -60 |
+
 ## Microphone
 
 ### Mic off keeps the microphone open
