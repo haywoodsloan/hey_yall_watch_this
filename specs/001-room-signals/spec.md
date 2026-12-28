@@ -352,7 +352,8 @@ are added.
   to remember.
 - **Keyboard and screen reader.** Every control is a real button in tab order. Each Lower is
   named for its person. The People button's name includes the hand count. A topic change is
-  announced politely. When a focused Lower disappears or is hidden, focus moves to the next
+  announced politely, in full screen too. A held key acts once on Lower and Raise hand.
+  When a focused Lower disappears or is hidden, focus moves to the next
   one, or to Raise hand.
 - **Motion.** New elements honor `prefers-reduced-motion`.
 
@@ -419,7 +420,8 @@ Unless a line says otherwise, "everyone" means every page of this version in the
     only on their own entry.
 20. The owner's Lower removes the hand everywhere and tells that person. A `lower` from
     anyone else changes nothing.
-21. When a focused Lower is used, disappears, or is hidden, focus moves to the next Lower, or
+21. A held Enter on Lower lowers one hand. In full screen, the toolbar shows when focus moves
+    to Raise hand. When a focused Lower is used, disappears, or is hidden, focus moves to the next Lower, or
     to Raise hand.
 22. Status and hand change independently.
 23. The People button shows the hand count on every page, with the panel out and hidden. At

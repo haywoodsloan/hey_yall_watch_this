@@ -43,6 +43,8 @@ Branch `room-signals`. Builds [spec.md](spec.md). The page only: nothing under `
   `room.tick` drives it.
 - `Chat.send(text, {note: true})` seals `{id, text, note: true, pad}`. A refused note is
   dropped without `onRefused`.
+- `Chat.refused` runs through `this.queue`. Now it can pick an item before an earlier
+  message's echo is opened, so a refused note would swallow a typed message.
 - A received note calls no `onHeard`, adds no unread, toast, or **New messages**, and is
   never read aloud. It's one text node in italics.
 - At the 200 message cap the list is redrawn. When it's scrolled up, keep the first visible
@@ -115,13 +117,15 @@ under 1024. A topic box has no room for a new field.
   criterion 41's 5 seconds.
 - Writer name: the roster's while `by` is here, else the last one held. "you" only when
   `by` is this member id.
-- `begin` keeps the topic for the same room code, and drops it for another.
+- `begin` keeps the topic. A `Room` only ever joins one room code, so there's no other case.
 
 ### UI
 
 - `.room` has three grid rows. Wrap the top bar and topic bar in one element, so a hidden
   bar doesn't shift rows. Full screen has one row, so hide the wrapper itself, not only the
   bars in it.
+- The `role="status"` line sits outside that wrapper. Hidden with it, it would be silent in
+  full screen.
 - The topic input has no `maxLength` (it counts UTF-16 units). Cut by code point. Handle
   paste yourself: an input joins lines before any event, so turn breaks into spaces first,
   and insert with `execCommand` so undo works.
@@ -133,14 +137,22 @@ under 1024. A topic box has no room for a new field.
 - Queue: never move an existing entry, since moving drops focus. A new `n` is a new entry:
   remove the old one and add one at its place. Before removing or hiding a focused Lower,
   focus the next one, or Raise hand.
+- In full screen, moving focus to Raise hand also shows the toolbar (a new `Immersive` method
+  holds it out). Otherwise Space or Enter would raise your hand unseen.
+- Lower and Raise hand ignore a repeated key (`event.repeat`), so a held Enter acts once.
+- The queue section has its own max-height and its list scrolls. Give the chat a minimum
+  height, and let the queue and People shrink, so messages stay in sight in a short window.
 - The People button gets an `aria-label` when hands are up, when unread and the panel is
   away, or at 860 pixels and under. At wide widths with neither, it has none, as now.
 - Raise hand: an emoji sign plus words. At 520 pixels and under the sign must stay, though
   `.tool span` is hidden. Highlight with a class, not `aria-pressed`.
 - At 520 pixels and under, tighten top bar gaps and padding, and let it wrap. At 360 it may
   not fit on one line with a count of hands, unread messages, and **Reconnecting…**.
+- The row's ✋ is `this.raised` and `.person-raised`: `this.hand` and `.person-hand` are
+  already the **Make owner** button.
 - `__hywtMediaNoSignals`: send and read no `hand`, `mark`, `lower`, `topic`, `note`, or
-  `pad`, and hide Raise hand, the queue, and Add a topic.
+  `pad`, hide Raise hand, the queue, and Add a topic, and neither list nor run the new slash
+  commands.
 
 ## Privacy
 
@@ -191,7 +203,8 @@ trailer.
    `statusCommand`, and the `COMMANDS` entries. `status.test.mjs`, `commands.test.mjs`
    (`/status` after a space, and before a line break, tab, or U+00A0). New commands go after
    `/tts` and `/code-aloud`. Update the full list the slash test expects in
-   `tests/web/e2e/chat-text.test.cjs` (about line 753).
+   `tests/web/e2e/chat-text.test.cjs` (about line 753). In `commands.test.mjs`, the loop that
+   strips each listed command with `ttsCommand` covers only `/tts` and `/code-aloud`.
 2. **Padding and the hook.** `pad.js` in cards. Move `hub` from `cards.test.mjs` to
    `hub.mjs`, with a clock offset per page. Change the test that wants the longest status
    card under half the limit: padding passes that, so assert at most 1024.
@@ -210,8 +223,9 @@ trailer.
 13. **Narrow, keyboard, old page, privacy, and catching up, end to end.**
     `signals-mixed.test.cjs`.
 14. **Docs** (below).
-15. **Finish.** Run task 0's commands again, `ruff`, and
-    `git diff --stat main -- server infra` (must be empty). For each new test, put the bug
+15. **Finish.** Run task 0's commands again, `ruff`,
+    `git diff --stat (git merge-base main HEAD) -- server infra`, and
+    `git status --short server infra` (both must be empty). For each new test, put the bug
     back once and see it fail. Then the person checks.
 
 Run one e2e file with `node --test --test-concurrency=1 tests/web/e2e/<file>`. Open every
@@ -243,14 +257,14 @@ Unit files are in `tests/web/unit/`, browser files in `tests/web/e2e/`.
 | 11 | E-status: starts on, off survives a reload |
 | 12 | U-chat (`onHeard`, `refused`); E-status: count, toast, button, scroll position (also at 200 messages), and following |
 | 13 | U-chat (stored mark); E-status (reload, Markdown and link as typed) |
-| 14 | U-chat; E-status (send `chat_too_fast`) |
+| 14 | U-chat (also: a note refused right after an earlier message's echo arrives keeps that message); E-status (send `chat_too_fast`) |
 | 15 | E-status |
 | 16 | E-hand |
 | 17 | U-hand with offset clocks; E-hand with one page's `Date.now` an hour off |
 | 18 | E-hand, and lower then raise at once (no "down" card): that hand goes to the back |
 | 19 | E-hand (member, owner, someone away, owner offline) |
 | 20 | U-cards (`lower` from a non-owner); E-hand |
-| 21 | E-hand: used, disappeared, and hidden |
+| 21 | E-hand: used, disappeared, and hidden. In full screen the toolbar shows when focus lands on Raise hand. A held Enter on Lower (two `keyboard.down`) lowers one hand. A queue of many hands in a short window leaves the chat in sight |
 | 22 | E-hand |
 | 23 | E-hand: panel out, hidden, and zero |
 | 24 | U-hand (10 seconds, own, already up, new owner); E-hand |
@@ -258,7 +272,7 @@ Unit files are in `tests/web/unit/`, browser files in `tests/web/e2e/`.
 | 26 | E-topic |
 | 27 | U-hand |
 | 28 | E-topic |
-| 29 | E-topic (writer, button gone, live region) |
+| 29 | E-topic (writer, button gone, live region, also in full screen) |
 | 30 | U-topic (tie on `rev`); E-topic |
 | 31 | U-cards; E-topic with the socket held down |
 | 32 | E-topic |
