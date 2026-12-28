@@ -101,11 +101,12 @@ test('a held key lowers one hand, and the focus moves on', run(async () => {
 	await raise(Ana);
 	await queueIs(Ana, ['Ben', 'Cy', 'You']);
 	await Ana.focus('[aria-label="Lower Ben\'s hand"]');
+	// The key is still held when the focus has moved to the next Lower.
 	await Ana.keyboard.down('Enter');
-	await Ana.keyboard.down('Enter');
-	await Ana.keyboard.up('Enter');
 	await queueIs(Ana, ['Cy', 'You']);
 	assert.equal(await focused(Ana), "Lower Cy's hand");
+	await Ana.keyboard.down('Enter');
+	await Ana.keyboard.up('Enter');
 	await sleep(700);
 	assert.deepEqual(await queue(Ana), ['Cy', 'You'], 'only one');
 	// A focused Lower that goes away passes the focus on, and the last to Raise hand.
@@ -152,8 +153,11 @@ test('in full screen the toolbar shows as the focus reaches Raise hand, and a sh
 	await raise(Ana);
 	await Ana.click('#tool-full');
 	await Ana.waitForSelector('.room.immersive');
-	await Ana.focus('[aria-label="Lower your hand"]');
-	await Ana.keyboard.press('Enter');
+	// By the pointer, which is when a focused button does not hold its panel out by itself:
+	// the toolbar still shows as the focus reaches it.
+	await Ana.mouse.move(990, 200);
+	await Ana.waitForSelector('.room.immersive.show-people');
+	await Ana.click('[aria-label="Lower your hand"]');
 	await Ana.waitForSelector('.room.immersive.show-tools');
 	assert.equal(await focused(Ana), 'Raise hand');
 }));

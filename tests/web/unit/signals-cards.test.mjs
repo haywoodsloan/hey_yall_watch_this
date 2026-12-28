@@ -222,6 +222,27 @@ test('a box that does not open marks its sender stale: no ask before ASK_MS, or 
 	assert.equal(boxes(room, 1, 2).length, before + 1, 'and no longer stale');
 });
 
+test('a new key starts the asking of the stale afresh', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	await room.tick(ASK_MS * 2);
+	ben.kex = otherKex();
+	room.clock.now += STATUS_GAP_MS;
+	ben.cards.setStatus('eat');
+	await room.settle();
+	for (let i = 0; i < ASK_TRIES + 2; i++) await room.tick(ASK_MS);
+	const spent = boxes(room, 1, 2).length;
+	await room.tick(ASK_MS);
+	assert.equal(boxes(room, 1, 2).length, spent, 'the tries ran out');
+	ana.cards.kexChanged();
+	await room.settle();
+	assert.equal(boxes(room, 1, 2).length, spent + 1, 'at once');
+	await room.tick(ASK_MS - 1);
+	assert.equal(boxes(room, 1, 2).length, spent + 1, 'then not before ASK_MS');
+	await room.tick(1);
+	assert.equal(boxes(room, 1, 2).length, spent + 2, 'and again, as that brought nothing');
+});
+
 test('a hand is kept in place by its number, ages on the viewer\'s clock, and goes without it', async () => {
 	const room = hub();
 	const ana = await room.join(1), ben = await room.join(2, {offset: 3600000});
