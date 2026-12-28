@@ -224,6 +224,8 @@ identify the control.
 - The tile bar gets a solid backing of `rgba(0, 0, 0, .72)` behind its controls, with the
   fade above them only. Its buttons are solid Dark `raised` (`hover` on hover), its text is
   white, and its slider track is Dark `muted`.
+- The waiting words (**Reconnecting…** is drawn over the last picture, which may be white) sit
+  on a pill of `rgba(0, 0, 0, .62)` around the words, like the name's, not over the whole tile.
 - On a tile, the waiting words, the name, and the "people watching" note in the bar
   (`.tile-badge`) are white. The note is muted gray on the fade today, hard to read over a
   white picture. The amber badges keep `accent-ink`.
@@ -331,7 +333,7 @@ Over a picture, the worst case is a white one:
 
 | Pair | Needs | Result |
 | --- | --- | --- |
-| White on the tile name's backing (`.62`) | 4.5 | 6.2 |
+| White on the backing of the tile's name and waiting words (`.62`) | 4.5 | 6.2 |
 | White on the tile bar's backing (`.72`) | 4.5 | 9.2 |
 | Dark `muted` slider track on that backing | 3 | 3.6 |
 | Dark accent focus ring on that backing | 3 | 5.0 |
@@ -360,6 +362,7 @@ Exempt or unchanged, and below the figures above:
 | File | Change |
 | --- | --- |
 | `docs/features.md` | An Appearance row in the Settings table, and a short section on themes. Reword what a theme makes untrue: the "Amber" badges (lines 63 and 64), and "**Mic** is green while on and red while off" (line 125). "Everything remembered between visits is in `settings.js`" (line 102) now has an exception. |
+| `docs/codecs.md` | The "amber" badges (lines 156 and 159) follow the theme's accent. |
 | `docs/security.md` | The `hywt.theme` row. |
 | `docs/architecture.md` | The new files in the code map. `settings.js` no longer holds everything remembered in `localStorage` (line 122). |
 | `CLAUDE.md` | A rule: a new color comes from the palette or a mix, never a literal, and a new emoji sign gets the backing. "Plain ES modules" gains "except the theme script". |
@@ -404,7 +407,8 @@ Exempt or unchanged, and below the figures above:
     for icons: `.icon-button.off`, `.people .icon-button.off`, and
     `.person-end .person-kick:hover`. It also compares the palettes, and their two copies,
     with this spec's table.
-12. In Solarized Light: the tile's name and bar text are white, the Relayed badge is
+12. In Solarized Light: the tile's name, waiting words, and bar text are white, the name and
+    the waiting words each on a `rgba(0, 0, 0, .62)` pill no wider than their words need, the Relayed badge is
     `#c62828`, full screen is black, and the empty stage's words in full screen are light.
     Each status sign, the custom balloon on a tile, and the raised hand have Dark's `note-bg`
     behind them wherever [emoji signs](#emoji-signs) says: in People rows, on tiles, on the
@@ -424,6 +428,9 @@ Exempt or unchanged, and below the figures above:
     the new raised-hand fill. Chromium reports a `color-mix` as `color(srgb …)`, so tests convert
     colors before comparing them.
 18. The docs in [docs](#docs) are updated, and no text says a theme is for a condition.
+19. A focused text field, list, and chat box each show a 2 px outline in the accent color. A
+    focused tile badge, **Show hidden screens**, and **Click to turn sound on** show the
+    two-tone ring: 2 px white with 2 px black around it.
 
 ## Checks only a person can do
 
