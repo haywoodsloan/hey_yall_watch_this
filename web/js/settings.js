@@ -38,6 +38,8 @@ const DEFAULTS = {
 	codecHelp: true,
 	// Whether a message from someone else makes a sound (chimes.js); off until asked for.
 	chatSound: false,
+	// Whether friends' voices are spread left and right (voice-places.js); off until asked for.
+	spreadVoices: false,
 	// Whether a status picked from the list also posts a note in chat (status.js); a typed
 	// command always posts one.
 	statusNotes: true,
@@ -89,6 +91,7 @@ export const settings = (() => {
 			: DEFAULTS.strongChoice,
 		codecHelp: flag(stored.codecHelp, DEFAULTS.codecHelp),
 		chatSound: flag(stored.chatSound, DEFAULTS.chatSound),
+		spreadVoices: flag(stored.spreadVoices, DEFAULTS.spreadVoices),
 		statusNotes: flag(stored.statusNotes, DEFAULTS.statusNotes),
 		ttsPlay: flag(stored.ttsPlay, DEFAULTS.ttsPlay),
 		ttsVolume: share(stored.ttsVolume, DEFAULTS.ttsVolume),

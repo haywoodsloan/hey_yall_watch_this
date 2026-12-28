@@ -229,28 +229,43 @@ const loudness = (page) => page.evaluate(async () => {
 });
 
 // Measures what leaves the page's last sound stage (engine/audio.js's `stageEnd`), where the
-// speakers would be: its loudest sample from `meterStage` to each `stagePeak`, which forgets it.
-// Measure again after the speakers are moved, which remakes the stage's last connection.
+// speakers would be, each ear apart: the loudest samples from `meterStage` to each `stagePeaks`
+// ([left, right]) or `stagePeak` (the louder of the two), which forget them. Measure again after
+// the speakers are moved, which remakes the stage's last connection.
 const meterStage = (page) => page.evaluate(async () => {
 	const {audioContext, stageEnd} = await import('/js/engine/audio.js');
-	const meter = audioContext().createAnalyser();
-	meter.fftSize = 2048;
-	stageEnd(audioContext()).connect(meter);
+	const context = audioContext();
+	if (window.__hywtSplit) {
+		try { stageEnd(context).disconnect(window.__hywtSplit); } catch (e) { /* cut already */ }
+	}
+	const split = context.createChannelSplitter(2);
+	const meters = [0, 1].map((ear) => {
+		const meter = context.createAnalyser();
+		meter.fftSize = 2048;
+		split.connect(meter, ear);
+		return meter;
+	});
+	stageEnd(context).connect(split);
+	window.__hywtSplit = split;
 	const samples = new Float32Array(2048);
 	clearInterval(window.__hywtStageTimer);
-	window.__hywtStagePeak = 0;
+	window.__hywtStagePeaks = [0, 0];
 	window.__hywtStageTimer = setInterval(() => {
-		meter.getFloatTimeDomainData(samples);
-		for (const sample of samples) {
-			window.__hywtStagePeak = Math.max(window.__hywtStagePeak, Math.abs(sample));
+		for (const [ear, meter] of meters.entries()) {
+			meter.getFloatTimeDomainData(samples);
+			for (const sample of samples) {
+				window.__hywtStagePeaks[ear] = Math.max(window.__hywtStagePeaks[ear],
+					Math.abs(sample));
+			}
 		}
 	}, 15);
 });
-const stagePeak = (page) => page.evaluate(() => {
-	const peak = window.__hywtStagePeak;
-	window.__hywtStagePeak = 0;
-	return peak;
+const stagePeaks = (page) => page.evaluate(() => {
+	const peaks = window.__hywtStagePeaks;
+	window.__hywtStagePeaks = [0, 0];
+	return peaks;
 });
+const stagePeak = async (page) => Math.max(...await stagePeaks(page));
 
 // Stands in for the browser's picker with a moving picture that has a steady tone for its
 // sound, as a shared tab playing something would.
@@ -477,4 +492,4 @@ const rgb = (color) => {
 module.exports = {WAIT_MS, asFirefox, closeAll, create, fakeGame, fakeMic, fakeNoisyMic, fakeTabWithSound,
 	firefoxSpeakers, join, launch, loudness, meterStage, person, pickQuality, pictured, pooled,
 	rgb, room, sleep,
-	stagePeak, startServer, turnServer, watches, watching};
+	stagePeak, stagePeaks, startServer, turnServer, watches, watching};

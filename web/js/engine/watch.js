@@ -736,13 +736,62 @@ export const outlet = (link, ctx) => {
 	if (!link.gain) {
 		link.gain = ctx.createGain();
 		link.gain.gain.value = link.level;
-		link.gain.connect(output(ctx));
 		if (link.voice) {
 			link.gauge = gauge(ctx);
 			link.gauge.connect(link.gain);
+			seat(link);
+		} else {
+			link.gain.connect(output(ctx));
 		}
 	}
 	return link.gauge || link.gain;
+};
+// How fast a voice moves to a new place: by hand at once, or slid over about 0.2 s where a card
+// moved it (s, the time constant).
+const MOVE_S = 0.01, SLIDE_S = 0.05;
+// Puts a voice where its `place` says (voice-places.js), after its volume: a percent from -100
+// (left) to 100, or null to play it as it came. A placed voice is mixed to mono, and only the far
+// ear is turned down, so a centered one sounds as it does unplaced and no move makes it louder.
+export const seat = (link) => {
+	const gain = link.gain, ctx = gain.context, place = link.place;
+	if (typeof place !== 'number') {
+		if (link.spot === null) return;
+		gain.disconnect();
+		leaveSeat(link);
+		gain.connect(output(ctx));
+		return;
+	}
+	const ears = [1 - Math.max(0, place) / 100, 1 + Math.min(0, place) / 100];
+	const spot = link.spot;
+	if (!spot) {
+		const mono = ctx.createGain(), merger = ctx.createChannelMerger(2);
+		mono.channelCount = 1;
+		mono.channelCountMode = 'explicit';
+		const sides = ears.map((level, ear) => {
+			const side = ctx.createGain();
+			side.gain.value = level;
+			mono.connect(side).connect(merger, 0, ear);
+			return side;
+		});
+		merger.connect(output(ctx));
+		gain.disconnect();
+		gain.connect(mono);
+		link.spot = {mono, sides, merger, place};
+	} else if (spot.place !== place) {
+		for (const [ear, side] of spot.sides.entries()) {
+			side.gain.setTargetAtTime(ears[ear], ctx.currentTime, link.slide ? SLIDE_S : MOVE_S);
+		}
+		spot.place = place;
+	}
+};
+// Lets a placed voice's nodes go.
+export const leaveSeat = (link) => {
+	const spot = link.spot;
+	link.spot = null;
+	if (!spot) return;
+	for (const node of [spot.mono, ...spot.sides, spot.merger]) {
+		try { node.disconnect(); } catch (e) { /* already gone */ }
+	}
 };
 // Chromium stamps a sound decoder's output from its first chunk on by counting samples, so a
 // gap in what it is fed (a watch that moved kept its decoder) would shift every later chunk
@@ -1123,7 +1172,9 @@ export const watcher = (options) => {
 		strongIn: false, layered: false, plainIn: false, plainFor: '', convertedIn: false,
 		convertedFor: '', fullVideo: null, sealWith: 0, skipped: 0, forwarded: false, audioKey: '', epoch: null,
 		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false,
-		sounds: [], missed: null, staleAt: null, spared: false, away: false, view: null});
+		sounds: [], missed: null, staleAt: null, spared: false, away: false, view: null,
+		place: options && typeof options.place === 'number' ? options.place : null, slide: false,
+		spot: undefined});
 	return link;
 };
 export const watch = (url, ticket, options) => {

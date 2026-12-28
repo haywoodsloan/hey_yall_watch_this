@@ -169,7 +169,7 @@ the front page. Everything applies at once.
 | --- | --- |
 | You | Your name, "Always ask for my name before joining", and "Post a chat note when I pick a status". |
 | Appearance | The [color theme](#themes). |
-| Sound | Microphone, speakers with a test tone, the [loudness ceiling](#loudness-ceiling) with its own test, the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, and "Play /tts messages". |
+| Sound | Microphone, speakers with a test tone, [left and right voices](#left-and-right-voices), the [loudness ceiling](#loudness-ceiling) with its own test, the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, and "Play /tts messages". |
 | Streaming | The bandwidth saver and stronger compression. |
 
 - **Renaming** in a room asks the server. The new name is yours, here and for everyone,
@@ -210,6 +210,21 @@ frame rate, delay, freezes, route changes, keyframes asked for, and how the soun
 
 The report lives in memory only. It names people as the page shows them and holds no room
 code, password, address, or chat.
+
+## Left and right voices
+
+**Spread voices left and right** in Settings (off at first) gives each friend's voice a
+place, from 100% left to 100% right (`voice-places.js`). It needs headphones or stereo
+speakers: on mono speakers, a voice moved to one side only gets quieter.
+
+- Only voices are placed. Screen sound, the robot voice, and the chimes play as they are.
+- A voice takes the first of these places that the fewest voices hold: left 60, right 60,
+  center, left 30, right 30, left 80, and right 80. Voices that are on when you turn the
+  switch on, or when you join, take places in the order their people joined the room.
+- You keep a person's place until they leave, through their microphone going off and on,
+  muting, and reconnecting. No one else's voice moves because someone came or went.
+- A centered voice sounds as it does with the switch off. Moving one to a side keeps that ear
+  as loud and turns the other one down, to silence at the far end.
 
 ## Loudness ceiling
 

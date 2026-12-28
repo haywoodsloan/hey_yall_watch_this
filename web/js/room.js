@@ -30,6 +30,7 @@ import {noSignals} from './pad.js';
 import {HERE, cleanStatus, noteText, recallStatus, rememberStatus} from './status.js';
 import {StatusNote} from './status-note.js';
 import {MutedTalk} from './muted-talk.js';
+import {VoicePlaces} from './voice-places.js';
 import {
 	CHAT_ERRORS, ERROR_TEXT, KICKED, KICK_ERRORS, MARK_ERRORS, OWNER_ERRORS, RENAME_ERRORS,
 	cleanName,
@@ -104,6 +105,10 @@ export class Room {
 		// this person talks into it anyway (`micOff`). Null while it is on or closed.
 		this.heldMic = null;
 		this.mutedTalk = new MutedTalk();
+		// Where each friend's voice sits while voices are spread, and whose card has been asked
+		// for a remembered place (member id -> person).
+		this.places = new VoicePlaces();
+		this.placed = new Map();
 		// Which joins and screens make a sound (chimes.js).
 		this.chimes = new Chimes();
 		// The status waiting to be posted as a note, what the owner was told of raised hands,
@@ -478,6 +483,8 @@ export class Room {
 			// The page draws no stage until the new list of streams is in (`ui/room-view.js`), so
 			// that a screen in a window of its own stays there.
 			this.rebuilding = true;
+			this.places.clear();
+			this.placed.clear();
 			this.streams.stop();
 			this.keys.begin(this.code, this.me, this.owner, kex || (before.size ? this.keys.kex : null));
 			this.cards.begin(this.code, this.me);
@@ -501,6 +508,8 @@ export class Room {
 				this.streams.memberLeft(id);
 				this.chat.left(old.get(id));
 			}
+			this.places.keep(this.members.keys());
+			for (const id of gone) this.placed.delete(id);
 			this.streams.reset(welcome.streams || []);
 			this.marks.welcomed(welcome, resumed);
 			this.joinedPending.push(...this.others().filter((member) => !before.has(member.id)));
@@ -570,6 +579,8 @@ export class Room {
 			this.chat.left(member);
 			this.cards.left(message.id);
 			this.marks.left(message.id);
+			this.places.drop(message.id);
+			this.placed.delete(message.id);
 			this.asking.delete(message.id);
 			this.syncKeys([], true);
 			if (member && message.kicked === true) {
@@ -1027,6 +1038,7 @@ export class Room {
 		this.marks.tick();
 		const note = this.statusNote.tick(now, this.chat.ready);
 		if (note) this.chat.send(noteText(note), {note: true});
+		this.placeVoices();
 		this.streams.tick(now);
 		this.hearMutedTalk(now);
 		if (++this.ticks % PREFS_TICKS === 0) this.savePrefs();
@@ -1074,6 +1086,58 @@ export class Room {
 		this.chat.known(id, person);
 		this.prefs.seen(person);
 		this.applyPrefs();
+		this.applyPlace(id, person);
+		this.onChange();
+	}
+
+	// The first of member `id`'s cards that names `person`: the place remembered for them, unless
+	// one was chosen here first, which is then remembered.
+	applyPlace(id, person) {
+		if (this.placed.get(id) === person) return;
+		this.placed.set(id, person);
+		const chosen = this.places.known(id, this.prefs.place(person));
+		if (chosen !== undefined) this.prefs.setPlace(person, chosen);
+		this.placeVoices();
+	}
+
+	// Sets each voice watch's place: every friend with a microphone on has one while voices are
+	// spread (Settings), taken in the order they joined, and none while they are not.
+	placeVoices() {
+		if (!this.streams) return;
+		const on = settings.get('spreadVoices');
+		const voices = [...this.streams.watchers.values()]
+			.filter((watcher) => watcher.voice && this.sharing(watcher.sharer, 'mic'))
+			.sort((a, b) => a.sharer - b.sharer);
+		for (const watcher of voices) {
+			if (on) this.places.take(watcher.sharer);
+			watcher.place = on ? this.places.at(watcher.sharer) : null;
+			watcher.slide = this.places.slides(watcher.sharer);
+		}
+	}
+
+	// Where member `id`'s voice is, as their slider shows it, and whether this person chose it.
+	placeOf(id) {
+		this.placeVoices();
+		const at = this.places.at(id);
+		return at === null ? 0 : at;
+	}
+
+	placeChosen(id) {
+		return this.places.chose(id);
+	}
+
+	// The slider (a percent) or Auto (null) on member `id`'s row; remembered for their person.
+	choosePlace(id, value) {
+		this.places.choose(id, value);
+		const person = this.cards && this.cards.personOf(id);
+		if (person) this.prefs.setPlace(person, value);
+		this.placeVoices();
+	}
+
+	// Spreads friends' voices left and right, or not; remembered.
+	setSpreadVoices(on) {
+		settings.set('spreadVoices', !!on);
+		this.placeVoices();
 		this.onChange();
 	}
 

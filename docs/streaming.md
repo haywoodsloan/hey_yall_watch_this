@@ -134,10 +134,14 @@ Everything the page plays goes through one limiter and the
 
 ```text
 screen:  decoder -> volume ---------------+
-voice:   gauge -> volume -----------------+-> limiter (a compressor)
+voice:   gauge -> volume -> [place] -------+-> limiter (a compressor)
 chimes, robot voice, test tones ----------+      |
     [ceiling worklet] -> pre (1/c) -> clamp [-1, 1] -> post (c) -> speakers
 ```
+
+A voice with a [place](features.md#left-and-right-voices) is mixed to mono after its volume, and
+each ear has a gain of its own, with only the far one turned down. It's the same however the
+voice arrives, call audio or the stream. Without a place, the volume goes straight on.
 
 `c` is the ceiling as an amplitude, 1 at **No limit**. The speakers are the clock's own
 output, or in Firefox a stream that an `<audio>` element plays on the chosen device.

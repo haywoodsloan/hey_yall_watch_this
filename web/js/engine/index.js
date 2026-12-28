@@ -31,7 +31,8 @@ import {
 	LABEL as UPLOAD_LABEL, answerCheck, checkDue, checkTick, checkUplink, resetChecks,
 } from './upload-check.js';
 import {
-	ask, away, cannotDecode, decoders, moveView, opened, pictureOff, present, reclock, restore, watch,
+	ask, away, cannotDecode, decoders, leaveSeat, moveView, opened, pictureOff, present, reclock,
+	restore, seat, watch,
 } from './watch.js';
 
 const rtc = peers.rtc;
@@ -247,11 +248,16 @@ export const engine = {
 		const link = links.get(id);
 		if (!link) return null;
 		const {level = 1, full = false, videoOff = false, tree = false, leaf = false,
-			quality, plain, noHevc} = options || {};
+			quality, plain, noHevc, place = null, slide = false} = options || {};
 		const choice = options && Number.isInteger(options.choice) ? options.choice : quality;
 		const sharing = link.role === 'share';
 		link.level = level;
 		if (link.gain) link.gain.gain.value = level;
+		if (!sharing && link.voice) {
+			link.place = place;
+			link.slide = slide;
+			if (link.gain) seat(link);
+		}
 		link.tree = !!tree; // a share holds offers for a viewer yet to report only in a tree room
 		if (!sharing) {
 			becomeLeaf(link, !!leaf || !!link.voice);
@@ -396,6 +402,7 @@ export const engine = {
 		if (link.role === 'share') return stopShare(link);
 		if (link.ws && link.ws.readyState < 2) link.ws.close(1000);
 		decoders(link);
+		leaveSeat(link);
 		for (const node of [link.gauge, link.gain]) {
 			if (!node) continue;
 			try { node.disconnect(); } catch (e) { /* already gone */ }

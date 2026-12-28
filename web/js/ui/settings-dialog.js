@@ -151,6 +151,14 @@ export class SettingsDialog {
 				set: (on) => settings.set('statusNotes', on),
 			});
 		}
+		addSwitch($('settings-section-sound'), {
+			id: 'settings-spread',
+			label: 'Spread voices left and right',
+			note: 'Needs headphones or stereo speakers',
+			get: () => settings.get('spreadVoices'),
+			set: (on, current) => (current ? current.setSpreadVoices(on)
+				: settings.set('spreadVoices', on)),
+		});
 		this.addCeiling($('settings-section-sound'));
 		addSwitch($('settings-section-sound'), {
 			id: 'settings-sounds',

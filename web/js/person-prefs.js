@@ -1,9 +1,10 @@
 // What this person set for other people, by their person ID (crypto/person.js): a screen's
-// volume, mute, and hidden picture, and a microphone's volume and mute. They follow the person
+// volume, mute, and hidden picture, and a microphone's volume, mute, and place between left
+// and right. They follow the person
 // through renames, rejoins, and other rooms, in this browser only.
 //
 // Kept in localStorage under `hywt.people.v1` as {<person id>: {at, screen?: {level?, muted?,
-// off?}, mic?: {level?, muted?}}}. Only what differs from the defaults is stored, and a person
+// off?}, mic?: {level?, muted?, place?}}}. Only what differs from the defaults is stored, and a person
 // with nothing set has no entry. At most MAX_PEOPLE are kept, the one seen longest ago going
 // first; `at` is refreshed at most once a day, so seeing someone rarely writes anything. A
 // browser that refuses storage remembers for this page load only.
@@ -14,7 +15,7 @@ const DAY_MS = 24 * 3600 * 1000;
 const PERSON = /^[A-Za-z0-9_-]{22}$/;
 export const DEFAULTS = {level: 1, muted: false, off: false};
 // What each kind of stream remembers.
-const FIELDS = {screen: ['level', 'muted', 'off'], mic: ['level', 'muted']};
+const FIELDS = {screen: ['level', 'muted', 'off'], mic: ['level', 'muted', 'place']};
 const MAX_LEVEL = 5;
 
 const defaultStorage = () => {
@@ -25,9 +26,17 @@ const defaultStorage = () => {
 	}
 };
 
-const valid = (field, value) => field === 'level'
-	? typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MAX_LEVEL
-	: typeof value === 'boolean';
+// A place is a percent from -100 (left) to 100 in tens; 0, a chosen center, is one too.
+const valid = (field, value) => {
+	if (field === 'level') {
+		return typeof value === 'number' && Number.isFinite(value) && value >= 0
+			&& value <= MAX_LEVEL;
+	}
+	if (field === 'place') {
+		return Number.isInteger(value) && value >= -100 && value <= 100 && value % 10 === 0;
+	}
+	return typeof value === 'boolean';
+};
 
 // The fields of `choice` for `kind` that differ from the defaults, or null when none do.
 const differences = (kind, choice) => {
@@ -96,19 +105,43 @@ export class PersonPrefs {
 		return {...DEFAULTS, ...(entry && entry[kind])};
 	}
 
-	// Whether anything is set for `person`'s `kind` stream.
+	// Whether anything is set for `person`'s `kind` stream, but for a voice's place, which is
+	// apart: a place alone must not reset a volume changed before the card came.
 	has(person, kind) {
 		const entry = PERSON.test(person) ? this.read()[person] : null;
-		return !!(entry && entry[kind]);
+		return !!(entry && entry[kind]) && Object.keys(entry[kind]).some((field) => field !== 'place');
+	}
+
+	// The place chosen for `person`'s voice, or null for none.
+	place(person) {
+		const {place} = this.get(person, 'mic');
+		return place === undefined ? null : place;
+	}
+
+	// Remembers `value` (a percent) as the place of `person`'s voice, or null to forget it.
+	setPlace(person, value) {
+		if (!PERSON.test(person) || (value !== null && !valid('place', value))) return;
+		const people = this.read();
+		const entry = people[person] || {at: this.clock()};
+		const mic = {...entry.mic};
+		if ((mic.place === undefined ? null : mic.place) === value) return;
+		if (value === null) delete mic.place;
+		else mic.place = value;
+		this.keep(people, person, entry, 'mic', Object.keys(mic).length ? mic : null);
 	}
 
 	// Remembers `choice` ({level, muted, off}) for `person`'s `kind` stream: what differs from
-	// the defaults is kept, and the rest forgotten.
+	// the defaults is kept, and the rest forgotten. A voice's place stays as it was (`setPlace`).
 	set(person, kind, choice) {
 		if (!PERSON.test(person) || !FIELDS[kind]) return;
 		const people = this.read();
 		const entry = people[person] || {at: this.clock()};
-		const set = differences(kind, choice);
+		const set = differences(kind, {...choice, place: entry[kind] && entry[kind].place});
+		this.keep(people, person, entry, kind, set);
+	}
+
+	// Writes `set` (or nothing, for null) as `entry`'s `kind`, dropping an emptied entry.
+	keep(people, person, entry, kind, set) {
 		if (set) entry[kind] = set;
 		else delete entry[kind];
 		if (!entry.screen && !entry.mic) {

@@ -88,3 +88,53 @@ test('junk stored is skipped, and a browser that refuses storage remembers for t
 	full.set(ANA, 'screen', {off: true});
 	assert.equal(full.get(ANA, 'screen').off, true);
 });
+
+test('a voice\'s place: a chosen center is kept, none removes it, and only tens count', () => {
+	const storage = new FakeStorage();
+	const prefs = new PersonPrefs(storage, () => 1000);
+	const stored = () => JSON.parse(storage.getItem(KEY));
+	assert.equal(prefs.place(ANA), null);
+	prefs.setPlace(ANA, null);
+	assert.equal(storage.getItem(KEY), null, 'nothing to forget writes nothing');
+	prefs.setPlace(ANA, 0);
+	assert.deepEqual(stored(), {[ANA]: {at: 1000, mic: {place: 0}}});
+	assert.equal(new PersonPrefs(storage).place(ANA), 0, 'a place alone survives a read');
+	prefs.setPlace(ANA, -100);
+	assert.equal(prefs.place(ANA), -100);
+	prefs.setPlace(ANA, null);
+	assert.deepEqual(stored(), {});
+});
+
+test('a junk stored place is dropped, and the rest of the entry kept', () => {
+	for (const place of ['10', 'left', 55, 101, -110, 1.5, null, true, {}, [20], 1e9]) {
+		const storage = new FakeStorage();
+		storage.setItem(KEY, JSON.stringify({[ANA]: {at: 1, mic: {place, muted: true}}}));
+		const prefs = new PersonPrefs(storage);
+		assert.equal(prefs.place(ANA), null, JSON.stringify(place));
+		assert.equal(prefs.get(ANA, 'mic').muted, true);
+	}
+	const storage = new FakeStorage();
+	const prefs = new PersonPrefs(storage);
+	for (const place of [5, -101, '0', NaN]) prefs.setPlace(ANA, place);
+	assert.equal(storage.getItem(KEY), null);
+});
+
+test('volume and mute keep the place, and a place alone is nothing set for the mic', () => {
+	const storage = new FakeStorage();
+	const prefs = new PersonPrefs(storage, () => 1000);
+	prefs.setPlace(ANA, 30);
+	assert.equal(prefs.has(ANA, 'mic'), false, 'so a volume changed before the card stays');
+	prefs.set(ANA, 'mic', {level: 2, muted: true, place: -50});
+	assert.equal(prefs.place(ANA), 30, 'set never changes a place');
+	assert.equal(prefs.has(ANA, 'mic'), true);
+	prefs.set(ANA, 'mic', DEFAULTS);
+	assert.equal(prefs.place(ANA), 30);
+	assert.equal(new PersonPrefs(storage).place(ANA), 30, 'back at 100%, the place survives');
+	prefs.setPlace(ANA, null);
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)), {});
+	// Forgetting a place keeps the rest.
+	prefs.set(ANA, 'mic', {muted: true});
+	prefs.setPlace(ANA, 10);
+	prefs.setPlace(ANA, null);
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)), {[ANA]: {at: 1000, mic: {muted: true}}});
+});
