@@ -407,7 +407,8 @@ const colorsIn = async (page, selector) => {
 	return page.evaluate(async (data) => {
 		const bytes = Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0));
 		const picture = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
-		const canvas = new OffscreenCanvas(picture.width, picture.height);
+		const canvas = Object.assign(document.createElement('canvas'),
+			{width: picture.width, height: picture.height});
 		const paint = canvas.getContext('2d');
 		paint.drawImage(picture, 0, 0);
 		const pixels = new Uint32Array(paint.getImageData(0, 0, picture.width, picture.height)
