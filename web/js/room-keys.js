@@ -22,6 +22,10 @@
 // secrets do not open a stream asks again (`repair`); an owner in that spot starts the room
 // over with a new secret for everyone. When the owner leaves, the next owner carries on with
 // the secrets it holds, or starts over if it holds none.
+//
+// A member that was away may have missed a change, and only a stream that will not open says
+// so. Marks and chat cannot wait for one, so a resumed page asks (`ask`) and is told what the
+// answer brought (`onAnswer`), without making anything new: marks-sync.js says when.
 
 import {
 	KEPT_SECRETS, OPEN_KEX, SECRET_BYTES, fromBase64, mediaKey, newKeyId, openBox, randomBytes,
@@ -29,6 +33,8 @@ import {
 } from './crypto/keys.js';
 
 const REQUEST_MS = 2000, REPAIR_MS = 6000;
+
+const same = (a, b) => a.length === b.length && a.every((byte, at) => byte === b[at]);
 
 export class RoomKeys {
 	// `send` posts a signaling message; `identity` is this page's ECDH identity.
@@ -53,6 +59,9 @@ export class RoomKeys {
 		this.repairedAt = -Infinity;
 		this.chain = Promise.resolve();
 		this.onChange = () => {};
+		// The owner's secrets arrived, or a stand-in's handed to an owner that is back: `isNew`
+		// when they hold a key this page did not.
+		this.onAnswer = () => {};
 	}
 
 	// Starts a membership: `kex` from the password the member joined with, if any.
@@ -197,15 +206,28 @@ export class RoomKeys {
 					&& secret.length === SECRET_BYTES) secrets.set(id, secret);
 			}
 			if (!secrets.has(payload.current)) return;
+			let kex = this.kex;
 			try {
-				const kex = fromBase64(String(payload.kex || ''));
-				if (kex.length === SECRET_BYTES) this.kex = kex;
+				const sent = fromBase64(String(payload.kex || ''));
+				if (sent.length === SECRET_BYTES) kex = sent;
 			} catch (e) { /* the kex it joined with stands */ }
+			const isNew = [...secrets.keys()].some((id) => !this.secrets.has(id));
+			// What this page holds already changes nothing: new keys for every stream, and
+			// derived ones gone for a moment, for no reason.
+			if (this.current === payload.current && this.epoch === epoch && same(this.kex, kex)
+				&& secrets.size === this.secrets.size
+				&& [...secrets].every(([id, secret]) => this.secrets.has(id)
+					&& same(this.secrets.get(id), secret))) {
+				this.onAnswer(isNew);
+				return;
+			}
+			this.kex = kex;
 			this.secrets = secrets;
 			if (this.current !== payload.current) this.since = performance.now();
 			this.current = payload.current;
 			this.epoch = epoch;
 			this.changed();
+			this.onAnswer(isNew);
 			// The others heard that the room changed hands before this came, and took it from
 			// nobody.
 			if (!owned || sender.id !== this.before) return;
@@ -213,6 +235,12 @@ export class RoomKeys {
 				if (member.id !== sender.id) await this.give(member);
 			}
 		});
+	}
+
+	// Asks the owner for the secrets, whatever this page holds: the answer says whether it
+	// missed a change (`onAnswer`). The owner's own page asks nobody and changes nothing.
+	ask() {
+		if (this.owner && this.owner !== this.me) this.send({type: 'key_request'});
 	}
 
 	// Each tick: a member without secrets asks the owner for them, every REQUEST_MS.

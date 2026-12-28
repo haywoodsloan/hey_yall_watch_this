@@ -15,6 +15,8 @@
 // - Chat. A message is sealed under a key derived from a room secret for its sender: HKDF-SHA256
 //   with an all-zero salt and the info `hywt-chat/1|<room>|<sender id>`, so a box replayed under
 //   another member's id does not open.
+// - Marks. A point or a line on a shared screen is sealed the same way, under the info
+//   `hywt-mark/1|<room>|<sender id>`, so a chat box never opens as a mark, nor a mark as chat.
 // - Card boxes. A member's card (crypto/person.js) goes to one member at a time, sealed like a
 //   join box under the pair's ECDH exchange salted with `kex`, but with its own label, so a card
 //   box never opens as a key box or the reverse.
@@ -141,33 +143,34 @@ export const openBox = async (identity, theirPub, room, from, to, kex, secrets, 
 };
 
 const chatInfo = (room, sender) => `hywt-chat/1|${room}|${sender}`;
+const markInfo = (room, sender) => `hywt-mark/1|${room}|${sender}`;
+
+const senderKey = async (secret, info) => crypto.subtle.importKey('raw',
+	await hkdf(secret, ZERO_SALT, info), 'AES-GCM', false, ['encrypt', 'decrypt']);
 
 // The key member `sender`'s messages in `room` are sealed with, from one room secret.
-export const chatKey = async (secret, room, sender) => crypto.subtle.importKey('raw',
-	await hkdf(secret, ZERO_SALT, chatInfo(room, sender)), 'AES-GCM', false,
-	['encrypt', 'decrypt']);
+export const chatKey = (secret, room, sender) => senderKey(secret, chatInfo(room, sender));
 
-// What openChat gives for a box sealed under a secret this page does not hold (yet): one
-// object, so a payload that happens to look the same is never taken for it.
+// What openChat and openMark give for a box sealed under a secret this page does not hold
+// (yet): one object, so a payload that happens to look the same is never taken for it.
 export const LATER = Object.freeze({later: true});
 
-// Seals `payload` (a JSON value) from member `sender` under room secret `id`:
+// Seals `payload` (a JSON value) under room secret `id` for `info`:
 // [secret id u32 LE][12-byte IV][ciphertext and tag], base64url.
-export const sealChat = async (id, secret, room, sender, payload) => {
-	const info = chatInfo(room, sender);
+const sealAs = async (id, secret, info, payload) => {
 	const iv = randomBytes(12);
 	const sealed = new Uint8Array(await crypto.subtle.encrypt(
 		{name: 'AES-GCM', iv, additionalData: encoder.encode(info)},
-		await chatKey(secret, room, sender), encoder.encode(JSON.stringify(payload))));
+		await senderKey(secret, info), encoder.encode(JSON.stringify(payload))));
 	const box = new Uint8Array(16 + sealed.length);
 	new DataView(box.buffer).setUint32(0, id, true);
 	box.set(iv, 4);
 	box.set(sealed, 16);
 	return toBase64Url(box);
 };
-// Opens a message from member `sender`: its payload; LATER when it names a secret not in
-// `secrets` (id -> bytes); null for anything else.
-export const openChat = async (secrets, room, sender, text) => {
+// Opens such a box: its payload; LATER when it names a secret not in `secrets` (id -> bytes);
+// null for anything else.
+const openAs = async (secrets, info, text) => {
 	let box;
 	try {
 		box = fromBase64Url(String(text));
@@ -177,16 +180,24 @@ export const openChat = async (secrets, room, sender, text) => {
 	if (box.length < 32) return null;
 	const secret = secrets.get(new DataView(box.buffer).getUint32(0, true));
 	if (!secret) return LATER;
-	const info = chatInfo(room, sender);
 	try {
 		const plain = await crypto.subtle.decrypt({name: 'AES-GCM', iv: box.subarray(4, 16),
-			additionalData: encoder.encode(info)}, await chatKey(secret, room, sender),
-		box.subarray(16));
+			additionalData: encoder.encode(info)}, await senderKey(secret, info), box.subarray(16));
 		return JSON.parse(new TextDecoder().decode(plain));
 	} catch (e) {
 		return null;
 	}
 };
+
+// A chat message and a mark from member `sender`.
+export const sealChat = (id, secret, room, sender, payload) =>
+	sealAs(id, secret, chatInfo(room, sender), payload);
+export const openChat = (secrets, room, sender, text) =>
+	openAs(secrets, chatInfo(room, sender), text);
+export const sealMark = (id, secret, room, sender, payload) =>
+	sealAs(id, secret, markInfo(room, sender), payload);
+export const openMark = (secrets, room, sender, text) =>
+	openAs(secrets, markInfo(room, sender), text);
 
 const cardInfo = (room, from, to) => `hywt-card/1|${room}|${from}|${to}`;
 

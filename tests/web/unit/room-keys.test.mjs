@@ -356,3 +356,96 @@ test('a page says since when it has had the key it seals with', async () => {
 	await room.leave(cy.id);
 	assert.ok(await since(ana) >= left && await since(ben) >= left);
 });
+
+// What a page hears of the owner's answers: each is {page, isNew}.
+const listen = (page, into) => {
+	page.keys.onAnswer = (isNew) => into.push({id: page.id, isNew});
+};
+
+test('asking the owner tells a page whether the answer brought a key it lacked', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const heard = [];
+	listen(ben, heard);
+	listen(ana, heard);
+	const sent = room.sent.length;
+	ben.keys.ask();
+	await room.settle();
+	assert.equal(room.sent[sent].type, 'key_request');
+	assert.deepEqual(heard, [{id: 2, isNew: false}]);
+	// The owner asks nobody, and makes no new key.
+	const before = current(ana), quiet = room.sent.length;
+	ana.keys.ask();
+	await room.settle();
+	assert.equal(room.sent.length, quiet);
+	assert.equal(current(ana), before);
+});
+
+test('an answer with what a page holds already changes nothing', async () => {
+	const room = hub();
+	await room.join(1);
+	const ben = await room.join(2);
+	await derived(ben, 'screen', 1);
+	const {version} = ben.keys;
+	let changes = 0;
+	ben.keys.onChange = () => changes++;
+	const heard = [];
+	listen(ben, heard);
+	ben.keys.ask();
+	await room.settle();
+	assert.deepEqual(heard, [{id: 2, isNew: false}]);
+	assert.equal(ben.keys.version, version);
+	assert.equal(changes, 0);
+	assert.ok(ben.keys.keysFor('screen', 1), 'the derived keys are still there');
+});
+
+test('a member away while the keys changed gets the new ones by asking', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+	const stale = current(cy);
+	// Cy's connection drops, and someone else leaves: the owner's word to Cy is lost.
+	await room.away(3);
+	await room.leave(2);
+	assert.notEqual(current(ana), stale);
+	cy.gone = false;
+	assert.equal(current(cy), stale);
+	const heard = [];
+	listen(cy, heard);
+	cy.keys.ask();
+	await room.settle();
+	assert.equal(current(cy), current(ana));
+	assert.deepEqual(heard, [{id: 3, isNew: true}]);
+	assert.equal(ben.gone, true);
+});
+
+test('asked again after the owner changed, the new owner answers', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+	const heard = [];
+	listen(cy, heard);
+	// The request to the old owner is lost: its socket is dead and nobody has noticed.
+	ana.gone = true;
+	cy.keys.ask();
+	await room.settle();
+	assert.deepEqual(heard, []);
+	await room.away(1);
+	assert.equal(room.owner(), 2);
+	cy.keys.ask();
+	await room.settle();
+	assert.equal(heard.length, 1);
+	assert.equal(current(cy), current(ben));
+});
+
+test('a resumed owner hears its stand-in hand over what changed', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	await room.join(3);
+	await room.away(1);
+	await room.leave(3);
+	const heard = [];
+	listen(ana, heard);
+	await room.back(1);
+	assert.equal(current(ana), current(ben));
+	assert.ok(heard.length && heard.every((each) => each.id === 1));
+	assert.equal(heard[0].isNew, true);
+});
