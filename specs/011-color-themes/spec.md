@@ -44,6 +44,9 @@ Where a mockup and this text differ, follow this text.
   and checked state, not the check mark.
 - Tab reaches the set once, at the chosen theme. Arrow keys move and choose, as native radios
   do. The focused choice has the focus ring.
+- A held arrow key moves once: the picker ignores repeated `keydown`s (`event.repeat`), as
+  **Lower** does in `ui/hand-queue.js`. Solarized Light sits between dark themes, so a held
+  key would flash the page about 2.7 times a second.
 - A theme applies the moment it's chosen. Nothing fades or slides, including the buttons that
   usually ease their colors (`transition` in `app.css`). There's no Save and no confirmation.
 - Closing Settings keeps the theme. To undo, choose another.
@@ -68,8 +71,8 @@ Where a mockup and this text differ, follow this text.
   script before the stylesheet. No inline script or style, and no `setAttribute('style')`.
 - That script also sets `<meta name="color-scheme">`: `light` for Solarized Light, `dark`
   for the rest. The `theme-color` meta follows the theme's `--bg`.
-- Known limit: on a slow first load, the blank page can be dark for a moment before that
-  script arrives. It's an empty canvas, not the Dark interface.
+- Known limit: on a slow load, the first or a later one (files are served `no-cache`), the
+  blank page can be dark for a moment before that script arrives. It's an empty canvas, not the Dark interface.
 
 ### What follows the theme
 
@@ -82,7 +85,8 @@ These stay the same in every theme:
 
 | What | Looks like |
 | --- | --- |
-| Labels and controls over a picture: the tile's name, status sign, waiting words, and bar | Dark backing, white text, and Dark's colors. |
+| Labels and controls over a picture: the tile's name (with its status sign), waiting words, and bar | Dark backing, white text, and Dark's colors. |
+| The frame behind a picture (`.tile-frame`) | `#05060a`. |
 | **Show hidden screens** and **Click to turn sound on** chips | Dark's surface, solid, with Dark's colors. |
 | The **Relayed** badge | `#c62828` with white. |
 | Full screen's surround, and a full-screen tile | Black. Words on it, such as the empty stage's, use Dark's colors. |
@@ -91,6 +95,26 @@ These stay the same in every theme:
 
 The amber badges (H.264, Half rate, 720p) are solid, so they follow the theme's accent, on
 tiles too.
+
+Set Dark on the tile's name, waiting words, and bar only, never on the whole tile. A note
+opened in a full-screen tile (`open` in `ui/tip.js` puts it inside that tile) uses the
+page's theme, as every note does.
+
+### The raised-hand sign
+
+The sign is a yellow emoji (`#ffc83d` in Windows' font), and the theme can't recolor it. On
+Solarized Light's light fills it's 1.15:1 to 1.36:1, which would undo the narrow window's
+dark fill. So in Solarized Light the sign sits on Dark's `note-bg` (`#262420`):
+
+| Where | Backing |
+| --- | --- |
+| The toolbar button with the hand up, at 520 px and narrower | The whole fill, keeping the accent ring. |
+| The toolbar button with the hand down, at any width | Behind the sign. |
+| The raised-hands count on **People** (`#room-hands`) | The whole pill, with Dark's text. |
+| The sign in a People row (`.person-raised`), hovered or not | Behind the sign. |
+
+The other ten themes need no backing. With the hand up on a wider window, the button keeps
+its accent fill in every theme, as today.
 
 ### Palettes
 
@@ -178,15 +202,19 @@ identify the control.
 - The "waiting", name, and badge words on a tile are white (the note beside a name is
   2.4:1 today over a white picture).
 - A control directly over a picture, such as a badge, has a two-tone focus ring: 2 px white
-  with 2 px black around it.
+  with 2 px black around it. So do the **Show hidden screens** and **Click to turn sound
+  on** chips, which can sit on the stage's own background (Dark's accent ring is 1.7:1 on
+  Solarized Light's).
 - Full-screen panels are solid, so their contrast doesn't depend on the picture.
 
 ### High contrast and forced colors
 
-With `prefers-contrast: more`, the chosen theme stays, and:
+With `prefers-contrast: more`, the chosen theme stays. These overrides apply wherever a
+theme is set, including the over-picture parts, not on `:root` alone:
 
 - `--muted` and soft text become `--text`.
-- `--border` becomes `--control-border`, and `--control-border` becomes `--text`.
+- `--border` takes the theme's own `control-border`, and `--control-border` becomes
+  `--text`. Don't chain one `var()` to the other, or both end up as `--text`.
 - The focus ring is 3 px.
 - The tile's backings are at least `rgba(0, 0, 0, .85)`.
 
@@ -211,6 +239,8 @@ With `forced-colors: active`, the system's colors win, and:
 | JavaScript off | Dark `noscript` message. |
 | A choice made while sharing or watching | Only colors change. The share's encoder, its bytes, and the watch carry on. |
 | Menus, tips, toasts, or dialogs open when another tab changes the theme | They change at once. |
+| An arrow key held in the picker | One move. |
+| A tab restored from the back/forward cache | It gets no `storage` event, so it reads the key again on `pageshow` when `persisted`. |
 | Full screen | Settings isn't reachable there, as today. The floating panels follow the theme, and the surround stays black. |
 | A reload after a deployment, or a return to the front page | The theme stays. |
 | An older page open in another tab | It can't overwrite the choice, which has its own key. |
@@ -224,9 +254,9 @@ With `forced-colors: active`, the system's colors win, and:
 - Names and groups make the list easy to scan. The choice is marked by a check and a border,
   never by color alone.
 - One click or key press tries a theme, and one more goes back.
-- The page's states stay readable without color: icons and words change for Mic, noise
-  cancelling, Stream audio, See my screen, and Raise hand, and a switch's knob moves. This
-  matters because `on` is cyan or olive in some themes, not green.
+- The page's states stay readable without color: an icon, words, or a ring changes for Mic,
+  noise cancelling, Stream audio, See my screen, and Raise hand, and a switch's knob moves.
+  This matters because `on` is cyan or olive in some themes, not green.
 - No theme is described as being for a condition. The evidence doesn't support that.
 
 ## Contrast
@@ -257,6 +287,7 @@ figure is the lowest of the eleven themes.
 | muted (topic field border) on note-bg | 3 | 4.52 (Solarized Light) |
 | muted (knob off) on bg | 3 | 5.64 (Solarized Light) |
 | on (knob and border on) on on-bg, surface | 3 | 4.22 (Solarized Light) |
+| raised-hand sign on surface, raised, hover, note-bg (Solarized Light: on Dark note-bg) | 3 | 6.14 (Solarized Dark) |
 
 Over a picture, the worst case is a white one:
 
@@ -283,15 +314,18 @@ Exempt or unchanged, and below the figures above:
 - An away person's avatar letter is dimmed. The name beside it says who.
 - Send fades to 15% while chat text scrolls under it, until you point at it or focus it
   (an owner's decision in `app.css`).
+- The raised-hand sign on the raised button's accent fill on a wider window (1.09:1 at the
+  lowest, 1.18:1 in Dark today). **Lower hand** beside it says the state.
 - `--border` on decoration.
 
 ## Docs
 
 | File | Change |
 | --- | --- |
-| `docs/features.md` | An Appearance row in the Settings table, and a short section on themes. |
+| `docs/features.md` | An Appearance row in the Settings table, and a short section on themes. Reword what a theme makes untrue: the "Amber" badges (lines 63 and 64), and "**Mic** is green while on and red while off" (line 125). "Everything remembered between visits is in `settings.js`" (line 102) now has an exception. |
 | `docs/security.md` | The `hywt.theme` row. |
-| `docs/architecture.md` | The new files in the code map. |
+| `docs/architecture.md` | The new files in the code map. `settings.js` no longer holds everything remembered in `localStorage` (line 122). |
+| `CLAUDE.md` | A rule: a new color comes from the palette or a mix, never a literal. |
 | `web/css/app.css` | The header no longer says "one dark theme". |
 
 ## Out of scope
@@ -309,7 +343,8 @@ Exempt or unchanged, and below the figures above:
 2. With nothing stored, Dark is checked and the page uses Dark's palette, also on a computer
    set to light.
 3. Choosing each theme sets every palette value to the table's, at once, with no transition.
-4. The chosen radio shows a check mark, and arrow keys choose and show a focus ring.
+4. The chosen radio shows a check mark, and arrow keys choose and show a focus ring. A
+   repeated `keydown` chooses nothing.
 5. After a reload, the theme is in place while `js/main.js` is held back, so before any
    module runs: `body`'s background is the theme's `bg`.
 6. An unknown stored value gives Dark. With `localStorage` throwing, the page loads, and a
@@ -324,20 +359,26 @@ Exempt or unchanged, and below the figures above:
     [what follows the theme](#what-follows-the-theme) and
     [readability fixes](#readability-fixes-todays-dark-included).
 11. A unit test reads the palettes and mixes from `app.css`, computes every pair in
-    [contrast](#contrast) for all eleven themes, and passes, with only the listed failure.
-    It also compares the palettes with this table.
+    [contrast](#contrast) for all eleven themes (the sign as `#ffc83d`), and every pair
+    passes. It also checks that no rule draws `danger` text on `raised` or `hover`, and
+    compares the palettes with this spec's table.
 12. In Solarized Light: the tile's name and bar text are white, the Relayed badge is
     `#c62828`, full screen is black, and the empty stage's words in full screen are light.
+    The raised-hand sign has Dark's `note-bg` behind it on the narrow toolbar button (hand
+    up and down), in the count on **People**, and in a People row.
 13. In each theme, the lists' arrows are that theme's `muted`, `color-scheme` is `light` only
     for Solarized Light, and `theme-color` is its `bg`.
-14. With `prefers-contrast: more` emulated, muted text computes to `--text`, and the focus
-    ring is 3 px.
+14. With `prefers-contrast: more` emulated, muted text computes to `--text`, `--border` and
+    `--control-border` differ, and the focus ring is 3 px. The same holds on the tile bar,
+    an over-picture part.
 15. With `forced-colors: active` emulated, a switch's knob, a slider's track and thumb, a
     pressed toolbar button, and the chosen theme are all visible and distinct.
 16. At a 640 by 360 viewport (200% zoom of 1280 by 720), Settings scrolls with no sideways
     scroll, every radio and Done are reachable, and no name is cut.
-17. The existing tests pass. The ones that expect a color this spec changes are updated (the
-    raised hand's fill in `signals-mixed.test.cjs`).
+17. The existing tests pass, with these updated: `settings.test.cjs` (line 71, which expects
+    exactly You, Sound, and Streaming) gains Appearance, and `signals-mixed.test.cjs` expects
+    the new raised-hand fill. Chromium reports a `color-mix` as `color(srgb …)`, so tests convert
+    colors before comparing them.
 18. The docs in [docs](#docs) are updated, and no text says a theme is for a condition.
 
 ## Checks only a person can do
