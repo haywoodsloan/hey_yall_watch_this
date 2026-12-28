@@ -216,7 +216,8 @@ scene('a small tile takes no Draw, a short one keeps one row, and a click still 
 	await ben.waitForSelector(`${DRAW}[hidden]`, {state: 'attached'});
 	assert.equal(await count(ben, `${THEIRS}.drawing`), 0, 'Draw went off');
 	assert.equal(await count(ana, `${MINE} .tile-bar .mark-marks:not([hidden])`), 1);
-	assert.equal(await count(ana, `${MINE} .tile-bar .mark-clear-all:not([hidden])`), 0);
+	// Ana's page draws its own next frame in its own time.
+	await ana.waitForSelector(`${MINE} .tile-bar .mark-clear-all[hidden]`, {state: 'attached'});
 	await click(ben, .5, .4);
 	await points(ana, MINE, 1);
 	// Your own preview, short and just wide enough, keeps every button on one row, inside it.

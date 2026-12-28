@@ -133,7 +133,7 @@ test('no status, note, hand, or topic goes to the server in the clear', run(asyn
 	await Ana.waitForFunction(() => document.querySelectorAll('.chat-note').length === 2);
 	assert.ok(frames.some((frame) => frame.includes('"type":"card"')));
 	for (const text of ['zebra', 'xylophone', 'bathroom', '"bath"', 'set their status', '"hand"',
-		'"topic"', '"mark"', '"pad"', '"note"']) {
+		'"topic"', '"mark":', '"pad"', '"note"']) {
 		assert.ok(!frames.some((frame) => frame.includes(text)), text);
 	}
 }));

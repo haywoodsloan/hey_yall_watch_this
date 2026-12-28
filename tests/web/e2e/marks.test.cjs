@@ -331,10 +331,15 @@ scene('a drag longer than one line holds shows as one, and goes all at once', as
 	const at = await spot(ben, THEIRS, .2, .5);
 	await ben.mouse.move(at.x, at.y);
 	await ben.mouse.down();
+	// Until the second line shows: how many points a second a drag takes goes by how fast the
+	// machine moves the mouse.
 	const began = Date.now();
-	for (let step = 1; Date.now() - began < 16000; step++) {
+	let after = 0;
+	for (let step = 1; after < 20; step++) {
+		assert.ok(Date.now() - began < 28000, 'the drag went on as a second line');
 		await ben.mouse.move(at.x + step % 200, at.y + (step % 7) * 4);
 		await sleep(30);
+		if (after || await ben.locator(`${THEIRS} .tile-marks g`).count() === 2) after++;
 	}
 	await ben.mouse.up();
 	await has(ana, MINE, 2);
