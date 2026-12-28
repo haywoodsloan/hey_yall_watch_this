@@ -31,8 +31,9 @@ Branch `room-signals`. Builds [spec.md](spec.md). The page only: nothing under `
 ### Status and notes
 
 - `statusCommand(text)` returns `null` (send as a message), `{status}`, or `{error}`.
-  Message-less commands match `text.trim().toLowerCase()` exactly. `/status` matches only at
-  the start, followed by space or the end.
+  Message-less commands match `text.trim().toLowerCase()` exactly. `/status` matches
+  `/^\s*\/status(?=\s|$)/i`, so a leading space, or a line break, tab, or U+00A0 after it,
+  never sends it as chat.
 - Errors go in `#chat-error`, and the text stays in the box.
 - `CommandList.key` returns false for Enter when the whole box is a message-less command, and
   hides the list. `chat-view` then submits. Tab and click still only write it.
@@ -52,7 +53,7 @@ Branch `room-signals`. Builds [spec.md](spec.md). The page only: nothing under `
 | Box | Contents |
 | --- | --- |
 | Card | `{pub, sig, want?, wantTopic?, status?, hand?: {n, ms}, mark?: [rev, by], lower?, pad}` |
-| Topic | `{status?, topic: {rev, by, name, text}, pad}` |
+| Topic | `{status?, topic: {rev, by, name, text}, pad?}` |
 | Note (chat) | `{id, text, note: true, pad}` |
 
 Padding, counted as UTF-8 bytes of the JSON fields, `"pad":""` and commas included:
@@ -67,8 +68,11 @@ Padding, counted as UTF-8 bytes of the JSON fields, `"pad":""` and commas includ
 64 fits only if `n` has at most 8 digits. So this page's `n` wraps from 99,999,999 to 1. It
 still reads 1 to 2147483647. `ms` is whole, from 0 to 2147483647.
 
-Worst cases, checked with four-byte characters: a card is about 646 characters and a topic
-box 1023, under 1024. A topic box has no room for a new field.
+A topic box has `pad` only for a preset status. With a custom one there's no room, even for
+`"pad":""`.
+
+Worst cases, with four-byte characters: a card is about 660 characters and a topic box 1023,
+under 1024. A topic box has no room for a new field.
 
 ### Cards logic
 
@@ -82,7 +86,8 @@ box 1023, under 1024. A topic box has no room for a new field.
   keep their own stamp, so a card answer doesn't delay a first topic box.
 - Stale: `welcomed(members, resumed)` marks present members stale on a resume. A box that
   doesn't open marks its sender, without restarting tries if it's already marked. A card
-  with `pub` clears it. `tick` asks stale members as it asks missing ones.
+  with `pub` clears it (note that it was stale first: the topic ask needs that). `tick` asks
+  stale members as it asks missing ones.
 - `kexChanged()` sends `want` to each stale member and resets its tries. `room.js` calls it
   from `keys.onChange` only when the `kex` bytes differ.
 
@@ -92,7 +97,8 @@ box 1023, under 1024. A topic box has no room for a new field.
   so a reload drops it.
 - A member's hand: keep `at` while `n` is the same, else `at = now - ms`. A card with `pub`
   and no good `hand` means down.
-- Queue: by `at`, then member id.
+- Queue: by `at`, then member id. Key entries by member id and `n`. A quick lower and raise
+  can reach others as one card with a new `n`, and that entry goes to the back.
 - `lower`: obey only from `env.owner`. If it names the raised `n`, lower, tell everyone, and
   toast "<name> lowered your hand." Otherwise send the owner this page's card again.
 - Owner toast: a new `n` from a member whose card this page already held, with `at` after
@@ -103,9 +109,10 @@ box 1023, under 1024. A topic box has no room for a new field.
 - Winner: higher `rev`, then higher `by`. A save uses the highest `rev` seen (marks too) plus
   1, capped at 2147483647.
 - Removed is `text: ''`, and it still has a mark.
-- Ask: on a newer mark, wait 1 s, then send `want` and `wantTopic` to the lowest present id
+- Ask: on a newer mark, wait 1 s (not at all if its card is from a stale member), then send `want` and `wantTopic` to the lowest present id
   with the newest mark. Every `ASK_MS` try the next, wrapping, up to `ASK_TRIES`. A newer
-  mark starts over.
+  mark starts over. After a resume this shows the topic at about `ASK_MS` (3 s), inside
+  criterion 41's 5 seconds.
 - Writer name: the roster's while `by` is here, else the last one held. "you" only when
   `by` is this member id.
 - `begin` keeps the topic for the same room code, and drops it for another.
@@ -113,15 +120,19 @@ box 1023, under 1024. A topic box has no room for a new field.
 ### UI
 
 - `.room` has three grid rows. Wrap the top bar and topic bar in one element, so a hidden
-  bar doesn't shift rows. Hide both in full screen.
+  bar doesn't shift rows. Full screen has one row, so hide the wrapper itself, not only the
+  bars in it.
 - The topic input has no `maxLength` (it counts UTF-16 units). Cut by code point. Handle
   paste yourself: an input joins lines before any event, so turn breaks into spaces first,
   and insert with `execCommand` so undo works.
-- Enter saves and Escape cancels (stop propagation). Blur does nothing.
+- Enter saves and Escape cancels (stop propagation). Both are ignored while
+  `event.isComposing`. Cut to 100 only after composition ends (`compositionend`). Blur does
+  nothing.
 - Only a hidden `role="status"` line announces topic changes. The visible conflict line
   isn't live, so nothing is said twice.
-- Queue: never move an existing entry, since moving drops focus. Relative order can't
-  change. Before removing or hiding a focused Lower, focus the next one, or Raise hand.
+- Queue: never move an existing entry, since moving drops focus. A new `n` is a new entry:
+  remove the old one and add one at its place. Before removing or hiding a focused Lower,
+  focus the next one, or Raise hand.
 - The People button gets an `aria-label` when hands are up, when unread and the panel is
   away, or at 860 pixels and under. At wide widths with neither, it has none, as now.
 - Raise hand: an emoji sign plus words. At 520 pixels and under the sign must stay, though
@@ -177,7 +188,10 @@ trailer.
    are left out. `npm run test:net` runs only on Linux (GitHub).
 
 1. **Text rules and commands, no UI.** `cleanText`, `statusMessage`, `noteText`,
-   `statusCommand`, and the `COMMANDS` entries. `status.test.mjs`, `commands.test.mjs`.
+   `statusCommand`, and the `COMMANDS` entries. `status.test.mjs`, `commands.test.mjs`
+   (`/status` after a space, and before a line break, tab, or U+00A0). New commands go after
+   `/tts` and `/code-aloud`. Update the full list the slash test expects in
+   `tests/web/e2e/chat-text.test.cjs` (about line 753).
 2. **Padding and the hook.** `pad.js` in cards. Move `hub` from `cards.test.mjs` to
    `hub.mjs`, with a clock offset per page. Change the test that wants the longest status
    card under half the limit: padding passes that, so assert at most 1024.
@@ -219,7 +233,7 @@ Unit files are in `tests/web/unit/`, browser files in `tests/web/e2e/`.
 | 1 | U-cmd (list); E-status (pick, Enter, no `/eating` message) |
 | 2 | U-cmd; E-status (one Enter for each command without a message) |
 | 3 | E-status: all seven, status and italic note on both pages |
-| 4 | U-status (line break); E-status |
+| 4 | U-status (line break); U-cmd (leading space, line break, tab, U+00A0); E-status |
 | 5 | U-status (empty, invisible, 33); E-status (box and error words) |
 | 6 | U-cmd; E-status |
 | 7 | U-note |
@@ -233,7 +247,7 @@ Unit files are in `tests/web/unit/`, browser files in `tests/web/e2e/`.
 | 15 | E-status |
 | 16 | E-hand |
 | 17 | U-hand with offset clocks; E-hand with one page's `Date.now` an hour off |
-| 18 | E-hand |
+| 18 | E-hand, and lower then raise at once (no "down" card): that hand goes to the back |
 | 19 | E-hand (member, owner, someone away, owner offline) |
 | 20 | U-cards (`lower` from a non-owner); E-hand |
 | 21 | E-hand: used, disappeared, and hidden |
@@ -252,8 +266,8 @@ Unit files are in `tests/web/unit/`, browser files in `tests/web/e2e/`.
 | 34 | U-topic; E-topic |
 | 35 | E-topic (change and removal) |
 | 36 | E-topic |
-| 37 | U-topic (100 code points, emoji); E-topic (markup, typing, paste) |
-| 38 | U-cards (worst card and topic box lengths); E-mixed (the worst one arrives) |
+| 37 | U-topic (100 code points, emoji); E-topic (markup, typing, paste, composition) |
+| 38 | U-cards (worst card and topic box lengths, custom status with no `pad`); E-mixed (the worst one arrives) |
 | 39 | U-topic (unclean box); E-topic |
 | 40 | E-mixed: `routeWebSocket` holds one page's `key` message while status, hand, and topic change |
 | 41 | E-mixed: `routeWebSocket` closes only the page's side and refuses new sockets for 2 seconds |

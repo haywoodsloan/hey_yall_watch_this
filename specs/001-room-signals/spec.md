@@ -185,6 +185,7 @@ Each card says which topic its sender holds, as `mark: [rev, by]`. No `mark` mea
 
 - A page that sees a newer mark than its own asks for that topic. After 1 second, it sends a
   card with `want` and `wantTopic` to the lowest present member id that has the newest mark.
+  A mark from a [stale](#catching-up) member doesn't wait the second.
 - With no answer in `ASK_MS` (3 seconds), it asks the next one that has that mark, up to
   `ASK_TRIES` times.
 - So a newcomer, or a page that missed a save, gets one topic box, not one from every member.
@@ -264,9 +265,9 @@ For one whole room, in thousands of bytes:
 
 - **16 members at one address** can change the password with every card lost ten times back
   to back, and then once every 49 seconds. With nothing lost, changes cost no cards.
-- **64 members at one address** is close to the limit when they all join at once, today too.
-  The worst password change would pass it, and pacing doesn't lower the bytes. It needs all
-  64 to lose every card. The default room holds 16 (`HYWT_MAX_MEMBERS`).
+- **32 members at one address** is the most (`signal_sockets`). Even in a room of 64, their
+  share is about 1,650 when everyone joins and 3,350 for the worst password change, both
+  within the allowance. The default room holds 16 (`HYWT_MAX_MEMBERS`).
 
 ## Padding
 
