@@ -30,11 +30,15 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
 - A command isn't sent as a message. It sets the status, empties the box, and posts a note.
 - **(choice)** A command without a message runs only when it's the whole message, apart from
   spaces. `/away for lunch` is an ordinary message, and so is `/tts /away`.
-- `/status` takes the rest of the box as the message, cleaned as the picker's is
-  (`customStatus`). Line breaks become spaces.
-- `/status` with no message changes nothing and stays in the box. **(choice)**
-- **(choice)** A message over `MAX_STATUS_TEXT` (32 characters) isn't cut. Nothing changes,
-  the text stays in the box, and the chat's error line says "A status holds 32 characters."
+- `/status` takes the rest of the box as the message, in this order: **(choice)**
+  1. Turn line breaks and tabs into spaces. `cleanName` alone would drop them and join words.
+  2. Clean it as a name is cleaned, without cutting it.
+  3. If nothing visible is left, stop.
+  4. If more than `MAX_STATUS_TEXT` (32) code points are left, stop.
+  5. Set it (`customStatus`, which by itself would cut, and would give Here for invisible
+     text).
+- A refused `/status`, with or without a message, changes nothing and stays in the box. Over
+  32, the chat's error line says "A status holds 32 characters."
 - Choosing the status you already have changes nothing and posts nothing.
 
 ### Notes
@@ -42,8 +46,10 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
 - A note is a sealed chat message marked `note: true`, with the words above as its text. It
   shows in italics under the sender's name, as in the previews.
 - A note is plain text: no Markdown, no links, and no read-aloud button. **(choice)**
-- **(choice)** A note is quiet: no chat sound, no toast, and no unread count. A screen reader
-  still hears it, because the chat list is a live log.
+- **(choice)** A note is quiet: no chat sound, no toast, no unread count, and no **New
+  messages** button. It never moves a list you've scrolled up, your own note included. A list
+  already at the newest message keeps following, so the note is seen. A screen reader still
+  hears it, because the chat list is a live log.
 - `chat-store.js` keeps the mark, so a note is still a note after a reload.
 - A note is posted once the status has stayed for **3 seconds** **(choice)**. Only the last
   status of a quick run is posted, and a run that ends where it began posts nothing. The
@@ -98,11 +104,16 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
 ### How it travels
 
 - The hand rides in your card as `hand: {n, ms}`: which raise this is, and its age.
+- A card with `pub` is its sender's whole state. **With no `hand`, the hand is down.** A box
+  with `topic` has no `pub` and says nothing about the hand.
 - The owner's Lower sends the person their card with `lower: n`. Their page obeys it only
   from the member the server names as owner, lowers that raise, and tells everyone. If that
   hand is already down, their page sends the owner its card again, which clears a stale
   entry.
-- The owner's Lower is disabled for someone who is reconnecting, as Kick is. **(choice)**
+- `n` and `lower` are whole numbers from 1 to 2147483647, and `ms` from 0 to 2147483647. A
+  `hand` with a bad value counts as no hand. A bad `lower` is ignored.
+- **(choice)** Lower is hidden for someone who is reconnecting, as Kick is. A focused one
+  that is hidden passes focus on as one that disappears does.
 
 ### When people come and go
 
@@ -110,7 +121,7 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
 | --- | --- |
 | Someone joins | They get the queue with the cards. |
 | Someone leaves or is kicked | Their hand leaves the queue. |
-| Their connection drops and resumes | The hand stays, in the same place. |
+| Their connection drops and resumes | The hand stays, in the same place. Lower is hidden meanwhile. |
 | They reload the page | The hand is down. **(choice)** |
 | They lose their place and rejoin | Their page keeps the hand up, at its age. **(choice)** |
 
@@ -131,46 +142,78 @@ Their toolbar is simplified: keep Quality, Stream audio, See my screen, and Nois
 - Saving the same text changes nothing.
 - If someone else saves while you're editing, your draft stays, and a line says "Jordan
   changed the topic: …". Save replaces theirs. Cancel shows theirs.
-- The writer's name follows a rename. After they leave, the bar keeps their last name.
+- The writer is known by member id, which the server never reuses. The name follows a rename
+  while that id is in the room. Once it's gone (they left, reloaded, or lost their place and
+  rejoined), the bar keeps the last name, even if the same person is back, and never says
+  "written by you" for it.
 - **(choice)** The topic lives only in the pages in the room. It is gone once the last one
   leaves or reloads. It isn't written to browser storage, and it posts no chat note or toast.
 - **(choice)** In full screen the bar is hidden, like the top bar.
 
 ### How it travels
 
-The topic goes in a **card box of its own**, `{status, topic: {rev, by, name, text}}`, sent
-to each member present when you save, and to a member who joins or comes back. Every page
-that holds a topic passes it on, not only its writer. So it outlasts the writer.
+The topic goes in a **card box of its own**, `{status, topic: {rev, by, name, text}}`. Every
+page that holds a topic passes it on, not only its writer, so it outlasts the writer. A page
+sends it:
+
+- to each member present, when its person saves,
+- to each member present, after any welcome, as cards are, so a topic saved while
+  reconnecting goes out,
+- to a member who joins or comes back, and
+- in answer to a member who sent an older one, at most once every `ANSWER_MS` (2 seconds)
+  for one member.
+
+The order:
 
 - `rev` is one more than the highest the writer's page has seen. The higher `rev` wins. Two
-  edits with the same `rev` go to the higher member id, so every page agrees. **(choice)**
+  edits with the same `rev` go to the higher `by`, so every page agrees. **(choice)** "Older"
+  means the one that loses.
 - A removed topic travels as empty text, so an old copy can't bring it back.
-- A page ignores a `rev` that isn't a whole number from 1 to 2147483647, and cleans the
-  name and text on the way in.
 - An edit saved before your page has heard a newer one loses. The bar then shows the winner.
-- `status` is in the box because a page from before this feature reads a card without one as
-  Here.
+
+On the way in, `rev` and `by` must be whole numbers from 1 to 2147483647, and `text` a
+string, or the whole topic is ignored. `text` is cleaned and cut at 100, and `name` is cleaned
+as a name, with "Someone" for none. `status` is in the box because a page from before this
+feature reads a card without one as Here.
+
+## Padding
+
+Boxes are exactly as long as what's in them, so without padding the server could tell Bathroom
+from Away by the note (130 characters against 115). Each of these carries `pad`, a run of
+`0`s that brings its JSON to a fixed number of UTF-8 bytes:
+
+| Box | JSON bytes | Box characters |
+| --- | --- | --- |
+| Card (every one) | 512 | 720 |
+| Topic | 736 | 1019 |
+| Status note | 256 | 384 |
+
+A topic box too long to take a `pad` goes as it is (at most 1023 characters). Only an extreme
+topic is that long, never because of a preset status. Typed messages aren't padded. Older
+pages ignore `pad`: they read named fields only (`readCard`, `Chat.accept`, and
+`chat-store.js`).
 
 ## Server and compatibility
 
 **No server change is needed**, if the topic has its own box. The server passes `card` and
-`chat` boxes unread. Measured worst case (four-byte characters everywhere):
+`chat` boxes unread. The worst cases, with four-byte characters everywhere:
 
 | Card box | Characters | Limit |
 | --- | --- | --- |
-| Signature, status, hand, and lower | about 574 | 1024 |
+| Signature, status, hand, and lower, padded | 720 | 1024 |
 | Status and topic | 1023 | 1024 |
-| Everything in one box | 1362, so it would be dropped | 1024 |
+| Everything in one box | about 1360, so it would be dropped | 1024 |
 
 The topic box has one character to spare. Any new field in it, or a longer cap, needs a
 higher `MAX_CARD_BOX_LENGTH`, which is a server change. A test must hold the worst case.
 
 A page from before this feature shows notes as ordinary messages, and shows no hands and no
 topic. It breaks nothing. A new owner's Lower does nothing to it, since it can't raise a
-hand.
+hand. `window.__hywtMediaNoSignals` makes a page as one from before it, for the tests, like
+the other `__hywtMediaNo…` hooks.
 
 Card changes share the existing `STATUS_GAP_MS` throttle, and the existing signaling and chat
-limits count them.
+limits count them. Padding makes a card about 400 characters longer, well within those limits.
 
 ## Privacy
 
@@ -181,7 +224,10 @@ Update [security.md](../../docs/security.md) to say this plainly:
 | Status, hand, and topic | Members. Sealed in cards, so the server can't. | Only while in the room. Your status also survives a reload, as now. |
 | Status notes | Members. Sealed like any message. | **As chat: in each member's browser for up to seven days.** |
 
-- The server can tell that a box went by, when, and roughly how long it was.
+- Padding means a box's length doesn't say which preset status you set, or whether a card
+  carries a hand. The server can still tell when boxes went by and to whom, a note from most
+  messages by its length, and so roughly that someone changed their status or did something
+  else.
 - A note leaves a timed record, such as "is in the bathroom", that a status sign alone
   doesn't.
 - A chat message is bound to its sender. A topic passed on by others isn't: a member with a
@@ -206,10 +252,20 @@ holds), and `architecture.md`'s code map if files are added.
 - **Low effort.** A status is one short command, and the list shows them, so there's nothing
   to remember.
 - **Keyboard and screen reader.** Every control is a real button in tab order. Each Lower is
-  named for its person ("Lower Jordan's hand"). The People button's name includes the hand
-  count. A topic change is announced politely. When a focused Lower disappears, focus moves
-  to the next one, or to Raise hand.
+  named for its person. The People button's name includes the hand count. A topic change is
+  announced politely. When a focused Lower disappears or is hidden, focus moves to the next
+  one, or to Raise hand.
 - **Motion.** New elements honor `prefers-reduced-motion`.
+
+| Control | Accessible name |
+| --- | --- |
+| Toolbar button | "Raise hand", or "Lower hand" while up. No `aria-pressed`, since the name changes. |
+| Lower on an entry | "Lower Jordan's hand", or "Lower your hand" |
+| Top bar button | "Add a topic" |
+| Edit | "Edit the topic" |
+| Save | "Save the topic" |
+| Cancel | "Cancel editing the topic" |
+| Topic box | "Room topic" |
 
 ## Out of scope
 
@@ -231,61 +287,79 @@ Unless a line says otherwise, "everyone" means every page of this version in the
 2. Each command in the table sets its status and, after 3 seconds, posts its note, in
    italics, under the sender's name, on every page.
 3. `/status Back at 3` shows "Back at 3" in the people list and posts "set their status: Back
-   at 3".
-4. `/status` alone changes nothing and posts nothing. A 33-character message changes
-   nothing, stays in the box, and shows the error.
-5. `/away for lunch` is sent as an ordinary message and changes no status.
+   at 3". `/status Back`, a line break, and `at 3` does the same.
+4. `/status` alone, or with only invisible characters, changes nothing and posts nothing. A
+   33-character message changes nothing, stays in the box, and shows the error.
+5. `/away for lunch` and `/tts /away` are sent as messages and change no status.
 6. Five status changes within 3 seconds post at most one note. Away and back to Here within 3
    seconds posts none.
 7. A hidden page posts its note.
 8. A pick from the list posts a note. With the setting off it doesn't, and a typed command
    still does.
-9. The setting starts on and survives a reload.
-10. A note adds no unread count, toast, or chat sound. It stays italic after a reload, and a
-    custom status with Markdown or a link shows as typed.
-11. A refused note doesn't appear in the sender's box.
-12. Reloading with a status set posts no new note.
+9. A pick with the setting off, made while a note waits, cancels that note.
+10. The setting starts on and survives a reload.
+11. A note adds no unread count, toast, chat sound, or New messages button. A list scrolled
+    up doesn't move, for your own note too. A list at the newest message follows it.
+12. A note stays italic after a reload, and a custom status with Markdown or a link shows as
+    typed.
+13. A refused note doesn't appear in the sender's box.
+14. Reloading with a status set posts no new note.
 
 ### Hand and queue
 
-13. Raise hand adds you to Waiting to speak on every page, and the button reads Lower hand.
+15. Raise hand adds you to Waiting to speak on every page, and the button reads Lower hand.
     No note and no sound.
-14. Three hands show as 1, 2, 3 in the order raised, when raised 2 seconds apart, even with
+16. Three hands show as 1, 2, 3 in the order raised, when raised 2 seconds apart, even with
     one page's clock set an hour off.
-15. Someone who joins later sees the same queue in the same order.
-16. A non-owner sees Lower only on their own entry. The owner sees it on every entry.
-17. The owner's Lower removes the hand everywhere and tells that person. A `lower` from
+17. Someone who joins later sees the same queue in the same order.
+18. A non-owner sees Lower only on their own entry. The owner sees it on every entry, except
+    that of someone reconnecting.
+19. The owner's Lower removes the hand everywhere and tells that person. A `lower` from
     anyone else changes nothing.
-18. Status and hand change independently.
-19. The People button shows the hand count on every page, with the panel out and hidden. At
+20. When a focused Lower is used, disappears, or is hidden, focus moves to the next Lower, or
+    to Raise hand.
+21. Status and hand change independently.
+22. The People button shows the hand count on every page, with the panel out and hidden. At
     zero it shows nothing.
-20. Only the owner gets the toast, once per raise, never for their own hand or one raised
-    before they joined.
-21. A hand survives a dropped and resumed connection in place. It's gone after that person
-    leaves, is kicked, or reloads.
+23. Only the owner gets the toast, at most one per person every 10 seconds, and never for
+    their own hand or one already up when they joined or became the owner.
+24. A hand survives a dropped and resumed connection in place, and a rejoin after a lost place
+    at its age. It's gone after that person leaves, is kicked, or reloads.
+25. With a hand up, its person saves a topic and someone joins. The hand and its place stay
+    on every page, the newcomer's too.
+26. A `hand` or `lower` out of range changes nothing but what "How it travels" says.
 
 ### Topic
 
-22. With no topic there is no bar, and there is an Add a topic button.
-23. A saved topic shows on every page with its writer, and the button is gone.
-24. Anyone can edit it. After two edits at once, every page shows the same one.
-25. A newcomer sees the topic, also after its writer has left.
-26. Saving an empty topic removes it everywhere, and a newcomer doesn't get the old one back.
-27. A draft survives someone else's save, and the line says who changed it.
-28. A topic with markup shows as plain text, and it holds at most 100 characters.
-29. A card box with the longest status, name, and topic in four-byte characters is at most
+27. With no topic there is no bar, and there is an Add a topic button.
+28. A saved topic shows on every page with its writer, the button is gone, and the change is
+    announced politely.
+29. Anyone can edit it. After two edits at once, every page shows the same one.
+30. A topic saved while the page is reconnecting, with another saved by someone else
+    meanwhile, ends with every page showing the same one.
+31. A newcomer sees the topic, also after its writer has left.
+32. The writer's name follows a rename. After they leave or rejoin, the last name stays.
+33. Saving an empty topic removes it everywhere, and a newcomer doesn't get the old one back.
+34. A draft survives someone else's save, and the line says who changed it.
+35. A topic with markup shows as plain text, and it holds at most 100 characters.
+36. A card box with the longest status, name, and topic in four-byte characters is at most
     1024 characters, and it arrives.
+
+### Privacy
+
+37. Card boxes for every preset status, with a hand up or down, are the same length. So are
+    topic boxes that differ only in preset status, and the notes for every preset.
+38. No status, note, hand, or topic text appears in the clear in anything sent to the server.
 
 ### Compatibility and quality
 
-30. Nothing under `server/` or `infra/` changes.
-31. With a page from before this feature in the room, its status still shows right after a
-    topic is saved, and it shows notes as messages with no errors.
-32. No status, note, hand, or topic text appears in the clear in anything sent to the server.
-33. Every new control works by keyboard alone and has the accessible name given above.
-34. At 360 pixels wide, the toolbar, the topic bar, and the queue fit without sideways
+39. Nothing under `server/` or `infra/` changes.
+40. In a browser test with one page on `__hywtMediaNoSignals`, that page keeps showing a
+    person's status after they save a topic, and shows notes as messages with no errors.
+41. Every new control works by keyboard alone and has the accessible name in the table above.
+42. At 360 pixels wide, the toolbar, the topic bar, and the queue fit without sideways
     scrolling.
-35. `docs/features.md`, `docs/protocol.md`, and `docs/security.md` describe the feature, and
+43. `docs/features.md`, `docs/protocol.md`, and `docs/security.md` describe the feature, and
     the lint, unit, server, and browser tests pass.
 
 ## Checks only a person can do
