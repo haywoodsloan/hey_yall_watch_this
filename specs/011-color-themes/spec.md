@@ -44,9 +44,12 @@ Where a mockup and this text differ, follow this text.
   and checked state, not the check mark.
 - Tab reaches the set once, at the chosen theme. Arrow keys move and choose, as native radios
   do. The focused choice has the focus ring.
-- A held arrow key moves once: the picker ignores repeated `keydown`s (`event.repeat`), as
-  **Lower** does in `ui/hand-queue.js`. Solarized Light sits between dark themes, so a held
+- A held arrow key moves once: the picker ignores repeated arrow-key `keydown`s
+  (`event.repeat`), much as **Lower** does in `ui/hand-queue.js`. Other held keys, such as
+  Tab, work as usual. Solarized Light sits between dark themes, so a held
   key would flash the page about 2.7 times a second.
+- Enter on a radio keeps Settings open, as in the Name field. Without that, it submits the
+  form, which closes the dialog.
 - A theme applies the moment it's chosen. Nothing fades or slides, including the buttons that
   usually ease their colors (`transition` in `app.css`). There's no Save and no confirmation.
 - Closing Settings keeps the theme. To undo, choose another.
@@ -100,21 +103,39 @@ Set Dark on the tile's name, waiting words, and bar only, never on the whole til
 opened in a full-screen tile (`open` in `ui/tip.js` puts it inside that tile) uses the
 page's theme, as every note does.
 
-### The raised-hand sign
+### Emoji signs
 
-The sign is a yellow emoji (`#ffc83d` in Windows' font), and the theme can't recolor it. On
-Solarized Light's light fills it's 1.15:1 to 1.36:1, which would undo the narrow window's
-dark fill. So in Solarized Light the sign sits on Dark's `note-bg` (`#262420`):
+The page can't recolor an emoji, and some mean something on their own: the status signs
+(`STATUSES` in `status.js`: Away, Bathroom, Eating, Busy, and Noisy room), the custom
+status's speech balloon, and the raised hand. One rule covers them all.
 
-| Where | Backing |
+**A sign sits on a solid backing of Dark's `note-bg` (`#262420`):**
+
+- everywhere in Solarized Light,
+- on a tile, in every theme, because the name's backing is too thin over a white picture
+  for Away and Busy, and
+- with `forced-colors: active`, where the backing keeps its color
+  (`forced-color-adjust: none`), because the system's background may be white.
+
+Elsewhere in the other ten themes, it sits on the theme's own fill.
+
+The backing goes behind the sign, not behind words that follow it. These two are filled
+whole: in Solarized Light, the toolbar button with the hand up at 520 px and narrower
+(which shows only the sign), and the raised-hands count on **People** (`#room-hands`), with
+Dark's text. Their ring and border take Dark's accent there (Solarized Light's is 2.52:1 on
+this backing).
+
+A sign needs no backing where words beside it say the same thing:
+
+| Where | Words |
 | --- | --- |
-| The toolbar button with the hand up, at 520 px and narrower | The whole fill, keeping the accent ring. |
-| The toolbar button with the hand down, at any width | Behind the sign. |
-| The raised-hands count on **People** (`#room-hands`) | The whole pill, with Dark's text. |
-| The sign in a People row (`.person-raised`), hovered or not | Behind the sign. |
+| The status list, open or closed | The status's name. |
+| A custom status's own line in a People row | The message. |
+| The toast "✋ Name raised a hand" (`room.js`) | The sentence. |
+| The toolbar button with the hand up on a wider window, on its accent fill | **Lower hand**. |
 
-The other ten themes need no backing. With the hand up on a wider window, the button keeps
-its accent fill in every theme, as today.
+Emoji in names, messages, statuses, and topics that people type are their content, like a
+picture, and are left alone.
 
 ### Palettes
 
@@ -148,7 +169,11 @@ its accent fill in every theme, as today.
 | Ocean | `#33c7c0` | `#55d6d0` | `#03201f` | `#4fdc9a` | `#ff7d7d` | `#3a1e28` | `#62788a` |
 | Sunset | `#ff8a5b` | `#ffa27a` | `#2b0d02` | `#8fd694` | `#ff6f91` | `#46182a` | `#856c82` |
 
-Each palette is written once. A picker choice and the over-picture parts must be able to use
+Each palette is written once, in `app.css`. The only copies are the theme script's `bg`
+values (for `theme-color`, which it sets before the stylesheet loads) and each theme's
+`muted` inside its list arrow's data URL. A unit test compares both with the palettes.
+
+A picker choice and the over-picture parts must be able to use
 a theme other than the page's on one element. A mixed color declared only on `:root` doesn't
 follow, so declare the mixes on every element that sets a theme.
 
@@ -199,8 +224,9 @@ identify the control.
 - The tile bar gets a solid backing of `rgba(0, 0, 0, .72)` behind its controls, with the
   fade above them only. Its buttons are solid Dark `raised` (`hover` on hover), its text is
   white, and its slider track is Dark `muted`.
-- The "waiting", name, and badge words on a tile are white (the note beside a name is
-  2.4:1 today over a white picture).
+- On a tile, the waiting words, the name, and the "people watching" note in the bar
+  (`.tile-badge`) are white. The note is muted gray on the fade today, hard to read over a
+  white picture. The amber badges keep `accent-ink`.
 - A control directly over a picture, such as a badge, has a two-tone focus ring: 2 px white
   with 2 px black around it. So do the **Show hidden screens** and **Click to turn sound
   on** chips, which can sit on the stage's own background (Dark's accent ring is 1.7:1 on
@@ -240,7 +266,7 @@ With `forced-colors: active`, the system's colors win, and:
 | A choice made while sharing or watching | Only colors change. The share's encoder, its bytes, and the watch carry on. |
 | Menus, tips, toasts, or dialogs open when another tab changes the theme | They change at once. |
 | An arrow key held in the picker | One move. |
-| A tab restored from the back/forward cache | It gets no `storage` event, so it reads the key again on `pageshow` when `persisted`. |
+| A tab restored from the back/forward cache | It gets no `storage` event, so it reads the key again on `pageshow` when `persisted`. Where storage is refused, it keeps its current theme. |
 | Full screen | Settings isn't reachable there, as today. The floating panels follow the theme, and the surround stays black. |
 | A reload after a deployment, or a return to the front page | The theme stays. |
 | An older page open in another tab | It can't overwrite the choice, which has its own key. |
@@ -287,7 +313,19 @@ figure is the lowest of the eleven themes.
 | muted (topic field border) on note-bg | 3 | 4.52 (Solarized Light) |
 | muted (knob off) on bg | 3 | 5.64 (Solarized Light) |
 | on (knob and border on) on on-bg, surface | 3 | 4.22 (Solarized Light) |
-| raised-hand sign on surface, raised, hover, note-bg (Solarized Light: on Dark note-bg) | 3 | 6.14 (Solarized Dark) |
+| accent-strong (Send's icon) on hover | 3 | 4.99 (Dracula) |
+
+Emoji signs have many colors, so their figures are measured: the median contrast of a
+sign's solid pixels (at least half opaque), rendered in Chromium 159 on Windows 11 with
+Segoe UI Emoji.
+
+| Sign and background | Needs | Lowest |
+| --- | --- | --- |
+| Status signs on surface, raised (ten themes) | 3 | 3.43 (Busy, Solarized Dark) |
+| Raised hand on raised, hover, note-bg (ten themes) | 3 | 5.89 |
+| Any sign on the backing, Dark's note-bg | 3 | 4.85 (Busy) |
+| Without the backing, in Solarized Light (why it's there) | 3 | 1.11 to 2.96: all fail |
+| Without the backing, on a tile's name over a white picture | 3 | Away 2.11, Busy 1.94: fail |
 
 Over a picture, the worst case is a white one:
 
@@ -314,9 +352,8 @@ Exempt or unchanged, and below the figures above:
 - An away person's avatar letter is dimmed. The name beside it says who.
 - Send fades to 15% while chat text scrolls under it, until you point at it or focus it
   (an owner's decision in `app.css`).
-- The raised-hand sign on the raised button's accent fill on a wider window (1.09:1 at the
-  lowest, 1.18:1 in Dark today). **Lower hand** beside it says the state.
-- `--border` on decoration.
+- The signs listed as needing no backing under [emoji signs](#emoji-signs), where words say
+  the same.
 
 ## Docs
 
@@ -325,7 +362,8 @@ Exempt or unchanged, and below the figures above:
 | `docs/features.md` | An Appearance row in the Settings table, and a short section on themes. Reword what a theme makes untrue: the "Amber" badges (lines 63 and 64), and "**Mic** is green while on and red while off" (line 125). "Everything remembered between visits is in `settings.js`" (line 102) now has an exception. |
 | `docs/security.md` | The `hywt.theme` row. |
 | `docs/architecture.md` | The new files in the code map. `settings.js` no longer holds everything remembered in `localStorage` (line 122). |
-| `CLAUDE.md` | A rule: a new color comes from the palette or a mix, never a literal. |
+| `CLAUDE.md` | A rule: a new color comes from the palette or a mix, never a literal, and a new emoji sign gets the backing. "Plain ES modules" gains "except the theme script". |
+| `docs/architecture.md`, `README.md` | "ES modules" (line 108, and lines 40 and 127) gains "except the theme script". |
 | `web/css/app.css` | The header no longer says "one dark theme". |
 
 ## Out of scope
@@ -344,7 +382,8 @@ Exempt or unchanged, and below the figures above:
    set to light.
 3. Choosing each theme sets every palette value to the table's, at once, with no transition.
 4. The chosen radio shows a check mark, and arrow keys choose and show a focus ring. A
-   repeated `keydown` chooses nothing.
+   repeated arrow `keydown` chooses nothing, a held Tab still moves, and Enter leaves Settings
+   open.
 5. After a reload, the theme is in place while `js/main.js` is held back, so before any
    module runs: `body`'s background is the theme's `bg`.
 6. An unknown stored value gives Dark. With `localStorage` throwing, the page loads, and a
@@ -357,15 +396,20 @@ Exempt or unchanged, and below the figures above:
    `index.html` has no inline script or style.
 10. `app.css` has no color literal outside the palettes and the fixed items in
     [what follows the theme](#what-follows-the-theme) and
-    [readability fixes](#readability-fixes-todays-dark-included).
+    [readability fixes](#readability-fixes-todays-dark-included), the list arrows' data URLs,
+    and the `.85` backing under [high contrast](#high-contrast-and-forced-colors).
 11. A unit test reads the palettes and mixes from `app.css`, computes every pair in
-    [contrast](#contrast) for all eleven themes (the sign as `#ffc83d`), and every pair
-    passes. It also checks that no rule draws `danger` text on `raised` or `hover`, and
-    compares the palettes with this spec's table.
+    [contrast](#contrast) for all eleven themes, except the measured emoji figures, and every
+    pair passes. It checks that the only rules drawing `danger` on `raised` or `hover` are
+    for icons: `.icon-button.off`, `.people .icon-button.off`, and
+    `.person-end .person-kick:hover`. It also compares the palettes, and their two copies,
+    with this spec's table.
 12. In Solarized Light: the tile's name and bar text are white, the Relayed badge is
     `#c62828`, full screen is black, and the empty stage's words in full screen are light.
-    The raised-hand sign has Dark's `note-bg` behind it on the narrow toolbar button (hand
-    up and down), in the count on **People**, and in a People row.
+    Each status sign, the custom balloon on a tile, and the raised hand have Dark's `note-bg`
+    behind them wherever [emoji signs](#emoji-signs) says: in People rows, on tiles, on the
+    toolbar button, and in the count on **People**. On a tile they have it in every theme,
+    and with `forced-colors: active` everywhere.
 13. In each theme, the lists' arrows are that theme's `muted`, `color-scheme` is `light` only
     for Solarized Light, and `theme-color` is its `bg`.
 14. With `prefers-contrast: more` emulated, muted text computes to `--text`, `--border` and
@@ -389,4 +433,6 @@ Exempt or unchanged, and below the figures above:
 4. In each theme, hover and Tab through the room, and say whether anything is hard to see.
    Check that Dark still feels like Dark.
 5. In Solarized Light, open a list and check the browser's own dropdown.
-6. Ask neurodivergent people to try the themes and the picker.
+6. On a Mac, iPhone, or Android phone, whose emoji fonts weren't measured, check the status
+   signs and the raised hand in a few themes.
+7. Ask neurodivergent people to try the themes and the picker.
