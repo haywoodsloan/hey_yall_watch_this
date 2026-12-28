@@ -1705,7 +1705,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	/* A button's edge is drawn inside, so it keeps its size, and the raised hand's sign covers
 	   none of it. Focus takes the outline back. */
 	.tool[aria-pressed="true"], .tool.sharing, .tool.muted, .tool.raised { border-color: Highlight; }
-	.tool:is([aria-pressed="true"], .sharing, .muted, .raised):not(:focus-visible) {
+	.tool:is([aria-pressed="true"], .sharing, .muted, .raised):not(:focus-visible, .unavailable) {
 		outline: 2px solid Highlight;
 		outline-offset: -2px;
 	}

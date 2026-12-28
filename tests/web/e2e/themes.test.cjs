@@ -443,6 +443,12 @@ scene('with forced colors, switches, sliders, and pressed and chosen states show
 	await sleep(300);
 	assert.deepEqual(await ringed('#tool-audio'), ['solid', '2px', '-2px', highlight, highlight]);
 	assert.equal((await ringed('#tool-full'))[0], 'none');
+	// A pressed button that is switched off, as where a browser cannot share, has no ring.
+	const off = (on) => page.evaluate((value) =>
+		document.getElementById('tool-audio').classList.toggle('unavailable', value), on);
+	await off(true);
+	assert.equal((await ringed('#tool-audio'))[0], 'none');
+	await off(false);
 	const edge = async (selector) => Object.values(await style(page, selector,
 		['border-top-width', 'border-top-color']));
 	// Arrowing through the chat's commands marks a row and moves none.
