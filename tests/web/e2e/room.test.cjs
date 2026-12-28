@@ -191,44 +191,78 @@ scene('the top bar\'s words never run into each other, however wide the window',
 	await create(ana.page, 'Ana');
 	// The bar at its fullest: the longest words each button takes, a count of unread messages,
 	// and the notice that the room is being reached again.
+	const plain = {lock: 'Set a password', people: 'People · 4'};
 	const states = [
 		{lock: 'Set a password', people: 'Just you'},
+		plain,
 		{lock: 'Password protected', people: 'People · 12', unread: '9+'},
-		{lock: 'Set a password', people: 'People · 4', lost: true},
+		{...plain, lost: true},
 		{lock: 'Password protected', people: 'People · 12', unread: '9+', lost: true},
 	];
-	// How far the bar's words reach past the room they have, in pixels.
-	const over = (state) => ana.page.evaluate((state) => {
+	// Puts the bar in a state and says how far, in pixels, anything in it reaches into its
+	// neighbour or past the bar's edge (`over`), and which of the two room buttons' words are
+	// cut short (`cut`). `wide` stands in for a computer whose font is wider than this one's.
+	const look = (state, wide = false) => ana.page.evaluate(([state, wide]) => {
 		const $ = (id) => document.getElementById(id);
+		const bar = document.querySelector('.topbar');
+		bar.style.letterSpacing = wide ? '.08em' : '';
 		$('room-lock-text').textContent = state.lock;
 		$('room-people-count').textContent = state.people;
 		$('room-connection').hidden = !state.lost;
 		$('room-chat-unread').hidden = !state.unread;
 		$('room-chat-unread').textContent = state.unread || '';
-		const id = document.querySelector('.room-id');
-		const bar = document.querySelector('.topbar');
-		return Math.max(id.scrollWidth - id.clientWidth, bar.scrollWidth - bar.clientWidth);
-	}, state);
+		const shown = [bar.querySelector('.brand-bar'), bar.querySelector('.room-id-label'),
+			$('room-code'), $('room-copy'), $('room-lock'), $('room-connection'), $('room-settings'),
+			$('room-people-toggle'), $('room-leave')].filter((each) => each.getClientRects().length);
+		const boxes = shown.map((each) => each.getBoundingClientRect());
+		let over = boxes[boxes.length - 1].right - bar.getBoundingClientRect().right;
+		for (let at = 1; at < boxes.length; at += 1) {
+			over = Math.max(over, boxes[at - 1].right - boxes[at].left);
+		}
+		// An icon or a word that reaches out of its own button counts too.
+		for (const button of bar.querySelectorAll('.button')) {
+			for (const part of button.children) {
+				if (!part.getClientRects().length) continue;
+				over = Math.max(over, part.getBoundingClientRect().right
+					- button.getBoundingClientRect().right);
+			}
+		}
+		const cut = [...bar.querySelectorAll('.room-id .button span')].filter((span) =>
+			span.getClientRects().length && span.scrollWidth > span.clientWidth)
+			.map((span) => span.textContent);
+		return {over: Math.round(over), cut,
+			name: bar.querySelector('.brand-bar').getClientRects().length > 0};
+	}, [state, wide]);
+	// The same, as what a person sees: whether everything fits, the words cut short, and
+	// whether the site's name shows.
+	const seen = async (state, wide) => {
+		const {over, cut, name} = await look(state, wide);
+		return {fits: over <= 0, cut, name};
+	};
 	// Every width from a small window to a wide one, and each side of the widths the layout
-	// changes at.
-	const widths = [860, 861, 1100, 1101, 1220, 1221];
-	for (let width = 560; width <= 1400; width += 24) widths.push(width);
+	// changes at, in this computer's font and in a wider one.
+	const widths = [860, 861, 1200, 1201];
+	for (let width = 600; width <= 1400; width += 24) widths.push(width);
 	for (const width of widths.sort((a, b) => a - b)) {
 		await ana.page.setViewportSize({width, height: 700});
 		for (const state of states) {
-			assert.equal(await over(state), 0, `at ${width} px wide with ${JSON.stringify(state)}`);
+			for (const wide of [false, true]) {
+				const {over} = await look(state, wide);
+				assert.ok(over <= 0, `${over} px over at ${width} px wide${wide ? ', in a wider font,' : ''} `
+					+ `with ${JSON.stringify(state)}`);
+			}
 		}
 	}
-	// A window with room for them shows the site's name and every button's words.
+	// A window with room for them shows the site's name and every word whole.
 	await ana.page.setViewportSize({width: 1280, height: 700});
-	await over(states[1]);
-	assert.ok(await ana.page.isVisible('.brand-bar'));
-	assert.ok(await ana.page.isVisible('#room-lock-text'));
-	// Half a screen drops the site's name first and keeps the words.
+	assert.deepEqual(await seen(plain), {fits: true, cut: [], name: true});
+	// Half a screen drops the site's name first and keeps the words whole.
 	await ana.page.setViewportSize({width: 960, height: 700});
-	assert.ok(await ana.page.isHidden('.brand-bar'));
-	assert.ok(await ana.page.isVisible('#room-lock-text'));
-	assert.ok(await ana.page.isVisible('#room-people-count'));
+	assert.deepEqual(await seen(plain), {fits: true, cut: [], name: false});
+	// Only a bar with no room left cuts the two room buttons' words short, and nothing else.
+	await ana.page.setViewportSize({width: 861, height: 700});
+	assert.deepEqual(await seen(states[4], true),
+		{fits: true, cut: ['Copy invite link', 'Password protected'], name: false});
 });
 
 scene('a room everyone left stays open for a while, for them to come back to', async () => {

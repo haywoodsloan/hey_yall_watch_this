@@ -241,6 +241,10 @@ input[type="text"]:focus, select:focus {
 	min-width: 0;
 }
 .room-id-label { color: var(--muted); font-size: 13px; }
+/* A bar still short of room, in a wide font or while it says "Reconnecting…", cuts these two
+   buttons' words short before anything in it runs into anything else. */
+.room-id .button { flex: 0 1 auto; min-width: 0; }
+.room-id .button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .room-code {
 	margin: 0 6px;
 	color: var(--accent);
@@ -1188,14 +1192,10 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 .noscript { padding: 24px; text-align: center; }
 
-/* The top bar holds all its words from about 1,080 px. Below that the site's name and "Room"
-   go first. "Reconnecting…" needs about 130 px more, so while it shows on a window that
-   can't spare them, the invite and password buttons keep only their icons. */
+/* The top bar holds all its words from about 1,100 px, a little more or less with the
+   computer's font. Under 1,200 the site's name and "Room" go first. */
 
-@media (max-width: 1220px) {
-	.topbar:has(.pill:not([hidden])) .room-id .button span { display: none; }
-}
-@media (max-width: 1100px) {
+@media (max-width: 1200px) {
 	.brand-bar, .room-id-label { display: none; }
 	.room-id { margin-left: 0; padding-left: 0; border-left: 0; }
 }
