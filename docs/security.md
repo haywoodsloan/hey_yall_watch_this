@@ -47,7 +47,7 @@ the room and the sender's member id, so a message replayed under another member'
 doesn't open. It travels over the signaling socket.
 
 A card, which says [who someone is across rooms](#identity-across-rooms), is sealed for
-one member at a time.
+one member at a time. It also carries that member's [status](features.md#status).
 
 Text is cleaned on the page on the way out and on the way in (`cleanChat`), because the
 server can't see it to check it.
@@ -146,6 +146,7 @@ The page stores these in the browser and sends them to nobody:
 | `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people. | 200 people. |
 | `hywt.mic` (`sessionStorage`) | The room this tab's microphone is on in. | One. |
 | `hywt.seat` (`sessionStorage`) | The place this tab held, for a reload. | One, for a minute. |
+| `hywt.status` (`sessionStorage`) | This tab's status in its room, when it isn't Here. | One. |
 
 Anything new kept in the browser needs a bound and a row here.
 
@@ -209,5 +210,5 @@ and the Static Web App is given the same headers.
 - No inline scripts or styles, and no `setAttribute('style')`. Set styles through
   `element.style`.
 - Workers and worklets are real files.
-- The only WebAssembly is the two noise suppressors, which are files of the site like any
-  other. No JavaScript can be made from a string.
+- The only WebAssembly is the two noise suppressors and the robot voice, which are files of
+  the site like any other. No JavaScript can be made from a string.

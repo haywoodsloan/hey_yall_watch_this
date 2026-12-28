@@ -2,7 +2,7 @@
 
 [Flite](https://github.com/festvox/flite), Carnegie Mellon University's small speech
 synthesizer, with its `rms` voice: the robot voice chat messages are read in
-(`web/js/ui/robot/flite.js`; [docs/architecture.md](../../../docs/architecture.md#chat)). The
+(`web/js/ui/robot/flite.js`; [docs/features.md](../../../docs/features.md#reading-aloud)). The
 words, sounds and voice are Flite's; ours are the few lines that call it (`tools/flite/say.c`)
 and the metallic ring, which the page puts on afterwards.
 

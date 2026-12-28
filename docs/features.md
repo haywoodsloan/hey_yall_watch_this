@@ -91,7 +91,7 @@ the front page. Everything applies at once.
 | Section | Holds |
 | --- | --- |
 | You | Your name, and "Always ask for my name before joining". |
-| Sound | Microphone, speakers with a test tone, and the switch for join and stream sounds. |
+| Sound | Microphone, speakers with a test tone, the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, and "Play /tts messages". |
 | Streaming | The bandwidth saver and stronger compression. |
 
 - **Renaming** in a room asks the server. The new name is yours, here and for everyone,
@@ -203,6 +203,13 @@ No sound plays for your own join or screen, for anyone already there when you ar
 a microphone, or for someone coming straight back after a reload. A crowd joining at once
 makes one sound. One switch in Settings turns both off.
 
+A third, softer sound can play for each message from someone else. It has its own switch,
+**Chat message sound**, which is off until you turn it on. A burst of messages makes one
+sound, and messages sent again after a reconnect make none.
+
+A browser keeps a page silent until you use it, so the sound starts on your first click or
+key press.
+
 ## Chat
 
 The side panel has People on top and Chat under it (`ui/chat-view.js`, `chat.js`).
@@ -249,6 +256,53 @@ The safety rules:
 - **Images are only ever links.** Loading one would tell its host who is in the room.
 - **Bounded.** The parser never throws, and input past 4,000 characters is shown as plain
   text with only its bare addresses linked.
+
+### Slash commands
+
+Typing `/` at the start of a message lists the commands, and each letter narrows the list
+(`ui/commands.js`). Up and Down move, Tab, Enter, or a click writes the marked command, and
+Escape hides the list. Enter never sends while the list is open. A new command needs its
+line in `COMMANDS`.
+
+| Command | Does |
+| --- | --- |
+| `/tts` | Reads the message aloud to everyone. |
+| `/code-aloud` | After `/tts`, reads its code blocks too. |
+
+### Pasted code
+
+Pasted code gets a fence around it, so it shows as code (`ui/code-paste.js`). One undo takes
+the fence off. Only a paste is changed, never what you type.
+
+Code copied from VS Code is known by the language it carries. Anything else is judged by its
+shape: at least two lines, half of them looking like code. The guess errs toward leaving
+text alone, so shell commands and YAML mostly stay as they are.
+
+### Reading aloud
+
+Every message has a speaker button. Press it to hear the message, and press it again to
+stop. A message that starts with `/tts` is read on every page as it arrives, unless **Play
+/tts messages** is off. Messages are read one at a time, and each starts with who sent it,
+as in "Bill says" (`ui/speech.js`).
+
+- **Markdown shapes the voice.** Bold is louder, italic is higher, headings are louder and
+  slower, and quotes are lower and slower. Struck text is skipped, and a link is read by its
+  words, never its address.
+- **Code blocks** are announced as skipped, unless the message says `/tts /code-aloud`.
+- **The voice** is a robot one by default (`ui/robot/`): Flite, in a worker on your computer,
+  in English only. It's about 3 MB, downloaded the first time it speaks, and it plays on the
+  speakers chosen in Settings.
+- **Your computer's voices** can be chosen instead. They play on the computer's default
+  output, because the browser can't move them.
+
+## Status
+
+Pick a status from your row under People: Here, Away, Bathroom, Eating, Busy, or Noisy room
+(`status.js`). Everyone sees its sign by your name and on your screen. Here shows nothing.
+
+You set it yourself, and nothing detects or checks it. It survives a reload, and leaving the
+room clears it. It travels in your [card](security.md#chat-and-cards), so the server never
+sees it, and someone who joins later gets it too.
 
 ## The same person across names and rooms
 
