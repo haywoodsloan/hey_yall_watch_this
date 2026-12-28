@@ -219,7 +219,7 @@ and takes about six minutes:
 - The browser tests split by file across five machines, each with the machine's coturn
   built for the TURN tests. They time things, so they need a machine to themselves.
 - The network tests on another.
-- Real Firefox and the hidden page on the last.
+- Real Firefox and the hidden page on one more.
 
 A run with a skipped test fails. On `main` every commit is tested to the end, since any of
 them may be deployed.
@@ -228,6 +228,11 @@ A pull request's run tests the change merged with `main`, so it doesn't start wh
 conflict. It runs again on each push to the pull request, but not when `main` moves on.
 Someone's first pull request from a fork waits until you've read it and selected **Approve
 workflows to run**. A fork's run gets a read-only token and no secrets.
+
+A pull request can merge only once its **Pull request tests passed** check has. That check
+is the workflow's last job (`passed`), which passes only when every other job did. A ruleset
+on `main` asks for it by name, so if you rename the job, change the ruleset too. Repository
+admins can bypass the rule, which is how they push straight to `main`.
 
 `infra/azure-vm/deploy.py` asks GitHub for the run of the commit it's deploying, waits for
 one still going, and stops unless it passed. It also says when last night's evenings went
