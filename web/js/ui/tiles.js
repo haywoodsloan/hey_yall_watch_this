@@ -20,17 +20,20 @@ const toggleFullscreen = (node) => {
 // A tile is a cell of the grid; its frame is the picture's own shape, centred in the cell.
 class Tile {
 	constructor(className) {
-		this.label = el('span');
+		this.label = el('span', {className: 'tile-label'});
 		this.status = statusBadge('tile-status');
 		this.relay = relayBadge('tile-relay');
 		// The corner's badges, side by side: what a subclass adds goes before Relayed.
 		this.badges = el('div', {className: 'tile-badges'}, this.relay.node);
+		// What lies over the picture keeps Dark's colors in every theme (css/app.css).
 		this.wait = el('div', {className: 'tile-wait'});
 		this.bar = el('div', {className: 'tile-bar'});
 		this.expand = iconButton('expand', 'Only this screen, full screen',
 			() => toggleFullscreen(this.root));
+		const name = el('div', {className: 'tile-name'}, this.label, this.status.node);
+		for (const node of [name, this.wait, this.bar]) node.dataset.theme = 'dark';
 		this.frame = el('div', {className: 'tile-frame'}, this.wait,
-			el('div', {className: 'tile-name'}, this.label, this.status.node), this.badges, this.bar);
+			name, this.badges, this.bar);
 		this.root = el('div', {className}, this.frame);
 		this.root.addEventListener('dblclick', () => toggleFullscreen(this.root));
 		// Two quick clicks on a control are two clicks, not a request for full screen.

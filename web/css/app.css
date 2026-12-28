@@ -298,7 +298,7 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .spacer { flex: 1; }
 
 :focus-visible {
-	outline: 2px solid var(--accent);
+	outline: var(--ring) solid var(--accent);
 	outline-offset: 2px;
 }
 
@@ -370,7 +370,8 @@ select {
 }
 input::placeholder { color: var(--muted); }
 input[type="text"]:focus, select:focus {
-	outline: none;
+	outline: var(--ring) solid var(--accent);
+	outline-offset: 2px;
 	border-color: var(--accent);
 }
 /* A room password is drawn as dots without being type="password": a browser offers to save
@@ -511,7 +512,8 @@ input[type="text"]:focus, select:focus {
 .topic-text { flex: 1 1 200px; min-width: 0; font-size: 16px; overflow-wrap: anywhere; }
 .topic-by { color: var(--muted); font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
 .topic .button { padding: 6px 12px; font-size: 14px; }
-.topic-form input[type="text"] { flex: 1 1 200px; width: auto; min-width: 0; padding: 6px 10px; }
+.topic-form input[type="text"] { flex: 1 1 200px; width: auto; min-width: 0; padding: 6px 10px; border-color: var(--muted); }
+.topic-form input[type="text"]:focus { border-color: var(--accent); }
 .topic-note { flex-basis: 100%; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .stage {
 	position: relative;
@@ -560,15 +562,20 @@ input[type="text"]:focus, select:focus {
 	height: 100% !important;
 }
 .tile:fullscreen canvas, .tile:fullscreen video { object-fit: contain; }
+/* What is over a picture keeps Dark's colors in every theme (`data-theme="dark"`, ui/tiles.js),
+   with white words of its own: an inherited color is the page's. */
 .tile-wait {
 	position: absolute;
-	inset: 0;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	color: var(--text);
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, -50%);
+	padding: 3px 9px;
+	border-radius: 999px;
+	background: var(--backing);
+	color: #fff;
 	font-size: 14px;
 	text-shadow: 0 1px 6px #000;
+	white-space: nowrap;
 	pointer-events: none;
 }
 .tile-bar {
@@ -580,10 +587,12 @@ input[type="text"]:focus, select:focus {
 	align-items: center;
 	gap: 6px;
 	padding: 22px 8px 8px;
-	background: linear-gradient(transparent, rgba(0, 0, 0, .78));
+	background: linear-gradient(transparent, var(--bar-backing) 22px);
+	color: #fff;
 	opacity: 0;
 	transition: opacity .15s;
 }
+.tile-bar input[type="range"] { background: var(--muted); }
 .tile-frame:hover .tile-bar, .tile-frame:focus-within .tile-bar { opacity: 1; }
 @media (hover: none) { .tile-bar { opacity: 1; } }
 .tile-name {
@@ -596,13 +605,17 @@ input[type="text"]:focus, select:focus {
 	gap: 6px;
 	padding: 3px 9px;
 	border-radius: 999px;
-	background: rgba(0, 0, 0, .62);
+	background: var(--backing);
+	color: #fff;
 	font-size: 13px;
 	font-weight: 600;
 	pointer-events: none;
 }
-.tile-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tile-badge { color: var(--muted); font-weight: 500; }
+/* The words are cut short, not the sign, whose backing reaches past its own box. */
+.tile-label, .tile-name .status-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-label { min-width: 0; }
+.tile-name .status-sign.custom { display: flex; gap: .3em; flex: 0 1 auto; min-width: 0; }
+.tile-badge { color: #fff; font-weight: 500; }
 
 /* Words for a screen reader alone: kept in the page, and drawn nowhere. */
 .visually-hidden {
@@ -655,6 +668,13 @@ input[type="text"]:focus, select:focus {
 }
 /* A tile's corner badges, side by side: the viewer's lowered one left of Relayed. */
 .tile-badges { position: absolute; right: 8px; top: 8px; display: flex; gap: 6px; }
+/* A control right over a picture, or on the stage's own background: white and black, so its
+   focus shows on anything. */
+.tile-badges > :focus-visible, #stage-hidden:focus-visible, #stage-sound:focus-visible {
+	outline: var(--ring) solid #fff;
+	outline-offset: 0;
+	box-shadow: 0 0 0 calc(var(--ring) * 2) #000;
+}
 /* The name keeps clear of one badge, or two. */
 .tile-frame.relayed .tile-name,
 .tile-frame.plain .tile-name,
@@ -740,7 +760,7 @@ input[type="text"]:focus, select:focus {
 	font-variant-numeric: tabular-nums;
 	text-align: right;
 }
-.tile .volume-value { color: var(--text); }
+.tile .volume-value { color: #fff; }
 input[type="range"] {
 	appearance: none;
 	height: 4px;
@@ -1064,7 +1084,11 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	border-radius: var(--radius);
 	background: var(--bg);
 }
-.chat-box:has(.chat-input:focus) { border-color: var(--accent); }
+.chat-box:has(.chat-input:focus) {
+	border-color: var(--accent);
+	outline: var(--ring) solid var(--accent);
+	outline-offset: 2px;
+}
 .chat-scroll {
 	border-radius: calc(var(--radius) - 1px);
 	overflow-y: hidden;
