@@ -1780,6 +1780,7 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	input[type="range"]::-moz-range-thumb { border: 1px solid Canvas; background: CanvasText; forced-color-adjust: none; }
 	.chat-thumb { background: CanvasText; forced-color-adjust: none; }
 	.icon-button, .relay-badge, .plain-badge, .lowered-badge, .unread { border: 1px solid CanvasText; }
+	.tile-zoom, .tile-reset, .tile-corner-reset, .chip { border: 1px solid CanvasText; }
 	.theme-choice:has(:checked) { border: 2px solid Highlight; }
 	/* Inside the row, so the list stays still while the arrows move the mark. */
 	.chat-command[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }

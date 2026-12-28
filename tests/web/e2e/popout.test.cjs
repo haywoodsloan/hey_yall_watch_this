@@ -336,3 +336,80 @@ scene('hiding the screen closes its window, and leaving gives its wake lock back
 	await ben.waitForSelector('#stage-back .chip', {state: 'detached'});
 	await ben.waitForFunction(() => window.__released === 1);
 });
+
+// What on the stage lies over what it should keep clear of, in words.
+const overlaps = (page) => page.evaluate(() => {
+	const boxes = (selector) => [...document.querySelectorAll(selector)]
+		.map((node) => [node, node.getBoundingClientRect()]).filter(([, box]) => box.width > 0);
+	const meet = (a, b) => a.left < b.right - .5 && b.left < a.right - .5
+		&& a.top < b.bottom - .5 && b.top < a.bottom - .5;
+	const chips = boxes('#stage .chip');
+	const words = boxes('#grid .tile-bar > *, #grid .tile-corner-reset, #grid .tile-name, '
+		+ '#grid .tile-badges > *');
+	const said = [];
+	const name = (node) => node.getAttribute('aria-label') || node.className || node.id;
+	chips.forEach(([chip, box], at) => {
+		for (const [other, its] of [...chips.slice(at + 1), ...words]) {
+			if (meet(box, its)) said.push(`${name(chip)} over ${name(other)}`);
+		}
+	});
+	const inside = document.querySelectorAll('#grid .tile-frame');
+	for (const frame of inside) {
+		const edge = frame.getBoundingClientRect();
+		for (const node of frame.querySelectorAll('.tile-bar button, .tile-badges > *')) {
+			const box = node.getBoundingClientRect();
+			if (box.width && (box.left < edge.left - .5 || box.right > edge.right + .5)) {
+				said.push(`${name(node)} is cut off`);
+			}
+		}
+	}
+	return said;
+});
+
+scene('chips, Reset zoom, and tile words keep clear at 360 and 1440 wide, in forced colors too',
+	async () => {
+		const {ben, code} = await pair({viewport: {width: 1440, height: 900}});
+		for (const who of ['Cal', 'Dee']) {
+			const next = await visit({hash: code, init: fakeTabWithSound});
+			await join(next.page, who);
+			await next.page.click('#tool-screen');
+		}
+		await ben.waitForFunction(() =>
+			document.querySelectorAll('.tile canvas:not([hidden])').length === 3);
+		const win = await popOut(ben, 'Ana');
+		await ben.locator('.person [aria-label="Hide Dee\'s screen"]').click({force: true});
+		await ben.waitForSelector('#stage-hidden:not([hidden])');
+		await ben.locator('#grid .tile-view').focus();
+		await ben.keyboard.press('Equal');
+		for (const viewport of [{width: 1440, height: 900}, {width: 360, height: 700}]) {
+			await ben.setViewportSize(viewport);
+			await sleep(800);
+			assert.deepEqual(await overlaps(ben), [], `${viewport.width} wide`);
+		}
+		await ben.setViewportSize({width: 1440, height: 900});
+		await ben.click('#tool-full');
+		await ben.waitForFunction(() => !!document.fullscreenElement);
+		await sleep(800);
+		assert.deepEqual(await overlaps(ben), [], 'full screen');
+		await ben.evaluate(() => document.exitFullscreen());
+		await ben.waitForFunction(() => !document.fullscreenElement);
+		// With forced colors, every new thing over a picture keeps an edge, and focus its ring.
+		await ben.emulateMedia({forcedColors: 'active'});
+		await win.emulateMedia({forcedColors: 'active'});
+		const edges = (page, selector) => page.$$eval(selector, (nodes) =>
+			nodes.map((node) => parseFloat(getComputedStyle(node).borderTopWidth)));
+		for (const selector of ['#grid .tile-zoom', '#grid .tile-reset', '#stage-back .chip',
+			'#stage-hidden']) {
+			assert.ok((await edges(ben, selector)).every((width) => width >= 1), selector);
+		}
+		await ben.locator('#grid .tile-view').focus();
+		await ben.keyboard.press('Shift');
+		assert.equal(await ben.$eval('#grid .tile-view', (node) =>
+			getComputedStyle(node, '::after').outlineStyle), 'solid');
+		await win.locator('.tile-view').focus();
+		await win.keyboard.press('Shift');
+		assert.equal(await win.$eval('.tile-view', (node) =>
+			getComputedStyle(node, '::after').outlineStyle), 'solid');
+		await win.close();
+		await backOnStage(ben, 2).catch(() => {});
+	});
