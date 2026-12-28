@@ -225,3 +225,5 @@ P3 need a Mac and a phone.
   their other moments as before.
 - A tile 200 pixels tall or less hides the bar's volume slider and figure, and **Reset zoom**
   reads **Reset**, so that the bar stays one row and clears the name even above a chip.
+- A tile under about 125 pixels tall with a chip below it (several screens in a window around
+  360 by 580) has no room for all three, and its lifted bar reaches its name.
