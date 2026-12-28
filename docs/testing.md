@@ -132,7 +132,8 @@ browser back and drops nothing, which isn't what a home connection does.
 What Playwright's Chromium can't show:
 
 - `firefox.test.cjs` has a friend in real Firefox join a room where someone is already
-  talking and sharing, hear and see them, talk back, and chat.
+  talking and sharing, hear and see them, talk back, and chat. It also renders the
+  [loudness ceiling](features.md#loudness-ceiling) there.
 - `hidden.test.cjs` leaves a page behind another tab for over two minutes, in a browser
   started without Playwright's switches (which would keep its timers running). Someone who
   only sits in the room must never be marked away, and a share must keep its pace.
@@ -162,7 +163,8 @@ machines. Change one only on figures from many runs, which `HYWT_SEEN_OUT=<file>
 
 `evening.test.cjs` plays what friends actually do, not one thing at a time. Up to six
 people in a room join, leave, close the tab, reload, share, talk, chat, and hand the room
-over, often two or three of them within 300 ms, all through the page's own buttons. Each
+over, often two or three of them within 300 ms, all through the page's own buttons. They
+also change the sound settings. Each
 page hears from the server 10 to 150 ms late, so word of a change reaches them at
 different moments.
 
