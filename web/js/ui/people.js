@@ -125,7 +125,6 @@ class Person {
 	// A slider under the Mic row for where this member's voice sits between left and right, and,
 	// once moved, Auto to put it back in its automatic place.
 	makePlace() {
-		const who = this.room.nameOf(this.id);
 		const slider = el('input', {type: 'range', min: '-100', max: '100', step: '10'});
 		slider.addEventListener('input', () => {
 			this.room.choosePlace(this.id, Number(slider.value));
@@ -147,7 +146,7 @@ class Person {
 			el('span', {className: 'place-track'}, slider),
 			el('span', {className: 'place-right', text: 'Right'}), auto);
 		this.root.insertBefore(node, this.mic.node.nextSibling);
-		return {node, slider, auto, who};
+		return {node, slider, auto};
 	}
 
 	syncPlace(on) {

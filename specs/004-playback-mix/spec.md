@@ -73,6 +73,8 @@ left 60, right 60, center, left 30, right 30, left 80, right 80.
   their people joined the room. Later ones take a place when their microphone first comes on.
 - A person keeps their place until they leave the room, through their microphone going off and
   on, muting, and reconnecting. No one else's voice ever moves because someone came or went.
+- If your own connection is out so long that your place in the room expired, you rejoin, and
+  places are handed out afresh.
 - Every voice takes an automatic place, also one you've moved, and holds it while you hear it
   somewhere else. It counts there for later voices.
 - A friend's remembered place is known only once their card arrives. If their voice is

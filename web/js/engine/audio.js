@@ -215,6 +215,8 @@ export const rest = async () => {
 export const resumeAudio = async () => {
 	const ctx = audioContext();
 	if (!ctx) return false;
+	// Again, where the load failed.
+	loadCeiling(ctx);
 	// A browser may still call a clock running that `rest` has just told to stop: a join right
 	// after leaving starts it all the same, and the browser does the two in the order asked.
 	if (ctx.state !== 'running' || resting) {
@@ -295,7 +297,7 @@ const splice = (ctx) => {
 };
 
 // Loads the ceiling's worklet on `ctx`, once. Resolves false where it cannot be loaded, and the
-// clamp alone then holds.
+// clamp alone then holds until a later call loads it.
 export const loadCeiling = (ctx) => {
 	let load = loads.get(ctx);
 	if (!load) {
@@ -304,7 +306,10 @@ export const loadCeiling = (ctx) => {
 				loaded.add(ctx);
 				splice(ctx);
 				return true;
-			}).catch(() => false)
+			}).catch(() => {
+				loads.delete(ctx);
+				return false;
+			})
 			: Promise.resolve(false);
 		loads.set(ctx, load);
 	}
@@ -317,7 +322,9 @@ export const setCeiling = (amplitude) => {
 	ceiling = amplitude;
 	const stage = context && stages.get(context);
 	if (!stage) return;
-	const at = context.currentTime;
+	// A little ahead: two gains set for `currentTime` can land a render block apart, and for that
+	// block 1/c and c don't cancel, a click up to 24 dB louder.
+	const at = context.currentTime + 0.02;
 	stage.pre.gain.setValueAtTime(1 / ceiling, at);
 	stage.post.gain.setValueAtTime(ceiling, at);
 	if (stage.node) stage.node.parameters.get('ceiling').setValueAtTime(ceiling, at);

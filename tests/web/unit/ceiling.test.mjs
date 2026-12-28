@@ -159,3 +159,61 @@ test('an input with no channels writes nothing', () => {
 	const [a, b] = run(processor, [], 0.5);
 	assert.equal(peakOf(a) + peakOf(b), 0);
 });
+
+// The page's stage (engine/audio.js) on a stand-in clock that notes when each gain is set and
+// whether the worklet was asked for.
+const gains = [], loads = [];
+let failLoad = true;
+const param = () => ({value: 0, sets: [], setValueAtTime(value, at) { this.sets.push([value, at]); }});
+const node = () => ({connect() {}, disconnect() {}, start() {}, threshold: param(), knee: param(),
+	ratio: param(), attack: param(), release: param(), gain: param()});
+globalThis.AudioContext = class {
+	constructor() {
+		this.currentTime = 3;
+		this.state = 'running';
+		this.destination = node();
+		this.audioWorklet = {addModule: async () => {
+			loads.push(failLoad);
+			if (failLoad) throw new Error('no network');
+		}};
+	}
+	createGain() {
+		const made = node();
+		gains.push(made);
+		return made;
+	}
+	createDynamicsCompressor() { return node(); }
+	createWaveShaper() { return node(); }
+	createAnalyser() { return node(); }
+	createConstantSource() { return {...node(), offset: param()}; }
+	createOscillator() { return {...node(), frequency: param()}; }
+	async resume() {}
+};
+globalThis.AudioWorkletNode = class {
+	constructor() {
+		this.parameters = new Map([['ceiling', param()]]);
+		return Object.assign(this, {connect() {}, disconnect() {}});
+	}
+};
+const audio = await import('../../../web/js/engine/audio.js');
+
+test('a worklet that could not be loaded is asked for again at the next click', async () => {
+	const context = audio.audioContext();
+	assert.equal(await audio.loadCeiling(context), false);
+	const asked = loads.length;
+	failLoad = false;
+	await audio.resumeAudio();
+	assert.equal(loads.length, asked + 1);
+	assert.equal(await audio.loadCeiling(context), true);
+	assert.equal(loads.length, asked + 1, 'and once loaded, not again');
+});
+
+test('both of the clamp\'s gains are set at one time, far enough ahead to land together', () => {
+	const context = audio.audioContext();
+	audio.output(context);
+	const [pre, post] = gains.slice(-2);
+	audio.setCeiling(0.5);
+	assert.deepEqual(pre.gain.sets, [[2, context.currentTime + 0.02]]);
+	assert.deepEqual(post.gain.sets, [[0.5, context.currentTime + 0.02]]);
+	audio.setCeiling(1);
+});

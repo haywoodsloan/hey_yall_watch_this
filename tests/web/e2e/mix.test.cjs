@@ -155,15 +155,30 @@ scene('with the switch off no voice is placed; on, friends take left, right, and
 			}
 		});
 		await placed(ana.page, {Ben: -60, Cat: 60, Dee: 0, Eve: -30});
+		// Ana sees Ben go and come back.
+		await ana.page.evaluate(() => {
+			const seen = setInterval(() => {
+				if (![...window.__hywtTest.room().members.values()].some((member) => member.away)) return;
+				window.__hywtAway = true;
+				clearInterval(seen);
+			}, 10);
+		});
 		await ben.page.evaluate(() => window.__hywtTest.room().net.socket.close(4000));
-		await ana.page.waitForFunction(() => [...window.__hywtTest.room().members.values()]
-			.every((member) => !member.away));
-		await placed(ana.page, {Ben: -60, Cat: 60, Dee: 0, Eve: -30});
-		await ana.page.evaluate(() => window.__hywtTest.room().net.socket.close(4000));
-		await ana.page.waitForFunction(() => window.__hywtTest.room().connection === 'open');
-		await watches(ana.page, 'Cat', 'mic');
+		await ana.page.waitForFunction(() => window.__hywtAway
+			&& [...window.__hywtTest.room().members.values()].every((member) => !member.away));
 		await placed(ana.page, {Ben: -60, Cat: 60, Dee: 0, Eve: -30});
 		await ben.page.click('#room-leave');
+		await placed(ana.page, {Cat: 60, Dee: 0, Eve: -30});
+		// Ana's own resume, with Ben gone: places handed out afresh would differ.
+		await ana.page.evaluate(async () => {
+			const room = window.__hywtTest.room();
+			room.net.socket.close(4000);
+			while (room.connection !== 'reconnecting') await new Promise((done) => setTimeout(done, 10));
+		});
+		await ana.page.waitForFunction(() => window.__hywtTest.room().connection === 'open');
+		await watches(ana.page, 'Cat', 'mic');
+		// Longer than an upkeep tick, which would seat anyone anew.
+		await sleep(1000);
 		await placed(ana.page, {Cat: 60, Dee: 0, Eve: -30});
 		await spread(ana.page, false);
 		await placed(ana.page, {Cat: null, Dee: null, Eve: null});
