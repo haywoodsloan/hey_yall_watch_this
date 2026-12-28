@@ -331,8 +331,9 @@ aren't sent. A page with no color and no share has nothing to send.
 
 | When | A page sends |
 | --- | --- |
-| It gets any welcome (a join, a resume, or a rejoin), once it holds the room's keys | An Ask to everyone. |
-| It resumes its place | What it has, to everyone, before the Ask. |
+| It joins, or rejoins as a new member, once it holds any room key | An Ask to everyone. |
+| It resumes its place, once the [key check](#a-missed-key) is done | What it has, then an Ask, to everyone. |
+| A key check brings it a key it didn't hold | The same again. |
 | It gets an Ask | What it has, to the asker alone. |
 | It shares, and **Marks** changes, **Clear all** is pressed, or the server says its screen is on | Its screen's state, to everyone. |
 | A box waited 15 seconds and still couldn't be opened | An Ask to its sender, at most once every 30 seconds. |
@@ -352,7 +353,7 @@ So each way to miss something has its own cure:
 | Someone was away when a page joined | They send everyone what they have when they resume. |
 | A page's connection dropped, whether or not the server noticed | Its Ask gets what it missed, and what it sends covers what others missed. |
 | A place was lost, and the page rejoined as a new member | Its old marks go with the old id. It asks as a newcomer. |
-| The room's keys changed while someone was away | Boxes wait for the key, and one that never opens is asked for again. |
+| The room's keys changed while someone was away | [A key check](#a-missed-key). |
 | A box was refused | It's [sent again](#limits), Asks and answers too. A refused Ask isn't counted. |
 | The server says a screen stopped, then that it's on again, with no new share (its relay connection was down for over 15 seconds) | The sharer sends the screen's state again. |
 | An older page | It never answers. Nothing waits for it but its own screen, which takes no marks. |
@@ -362,6 +363,30 @@ every 30 seconds, until that member joins as a new one or comes back from away. 
 waits its turn and is never dropped. While the page has less than a quarter of its allowance
 left, an answer's lines wait too, and the rest of it goes. So a page that keeps asking can't
 use up others' allowances.
+
+### A missed key
+
+Today a page that's away while the keys change never gets the new one. The server drops the
+owner's `key` message to an away member, nothing sends it again, and a page asks for keys only
+while it has none (`RoomKeys.tick`), or when a stream it watches doesn't open. Someone who
+only shares would never see marks, and after three changes (`KEPT_SECRETS`) their **Clear
+all** and **Marks: off** would reach nobody. So this branch adds a key check:
+
+- A page that resumes sends the owner a `key_request` at once. It waits for the answer up to
+  2 seconds before it sends what it has, so that goes out under the newest key.
+- A page that has held a mark box for 2 seconds without its key also sends a `key_request`:
+  every 6 seconds at most, and after 3 that bring no new key, every 60 seconds at most.
+- When the key comes, the waiting boxes open.
+- The owner's own page never asks and never makes a new key for this, so nobody can force
+  key changes with bad boxes. A member who stood in for the owner hands over what changed, as
+  today. That's why `RoomKeys.repair` can't be used as it is.
+- A new key takes effect for streams as any other does, through `keyTurn`.
+- The check also mends chat, which has the same gap today.
+
+**A limit that stays:** if the password changed while someone was away, the owner's answer is
+sealed with the new password, which their page doesn't know. Marks and chat then don't work
+between them and the others until they reload and enter it. If they're sharing, stopping the
+share still removes every mark on their screen.
 
 ### Limits
 
@@ -376,10 +401,13 @@ use up others' allowances.
   once, when it ends. With too little left for a whole line, it takes no new marks.
 - After `marks_too_fast` (others may share the address), the page sets its own count to
   nothing left, and it fills again from there. It takes no new marks for at least 5 seconds,
-  and until the count covers what must be sent again and one whole line. Then it sends again
-  what it sent in the 2 seconds before the refusal and that still counts: whole lines still
-  showing, clears, its screen's state, Asks, and answers. From then on it sends whole lines
-  only, as with any count below half. If it's refused again, it does the same again.
+  and until the count covers what must be sent again and one whole line. It sends again what
+  it sent in the 2 seconds before the refusal and that still counts. Clears and its screen's
+  state go first, each as soon as the count covers that one box. Whole lines still showing,
+  Asks, and answers go when the wait is over. From then on it sends whole lines only, as with
+  any count below half. If it's refused again, it does the same again.
+- A **Clear mine**, **Clear all**, or **Marks** press during the wait also goes as soon as the
+  count covers it.
 - While it takes no marks, a press on the picture shows "Too many marks. Wait a moment." for
   3 seconds in the middle of the tile, where **Connecting…** shows. While the page's
   connection to the server is down, it shows "Reconnecting. Marks aren't sent." The same
@@ -433,6 +461,7 @@ and either may be the older one.
 | Someone joins later | They get kept lines and lines being drawn, not fading ones. |
 | Someone hides a screen, then shows it | Kept lines are still there. |
 | The room's keys change | Marks on show stay. New ones use the new key. |
+| The password changes while someone is away | A [limit](#a-missed-key) that exists today for chat. |
 | A page is hidden | Its marks still end on time. When it shows again, nothing expired is drawn. |
 | Two people share | Each screen has its own marks, **Draw**, and **Clear mine**. |
 | Two people have the same name | Their labels read the same, in different colors. |
@@ -474,8 +503,8 @@ and either may be the older one.
 
 Update in the same change: [features](../../docs/features.md) (marks, the tile bar, and full
 screen), [protocol](../../docs/protocol.md) (the message, the welcome's flag, the refusal,
-and what a box says), [security](../../docs/security.md) (how marks are sealed, what the
-server knows, and the allowance), [testing](../../docs/testing.md) (the hook
+and what a box says), [security](../../docs/security.md) (how marks are sealed, the key
+check, what the server knows, and the allowance), [testing](../../docs/testing.md) (the hook
 `__hywtMediaNoMarks`, which makes a page one from before marks),
 [architecture](../../docs/architecture.md) (code map), and `CLAUDE.md` (a short rule on marks).
 
@@ -636,7 +665,18 @@ server knows, and the allowance), [testing](../../docs/testing.md) (the hook
 58. When the sharer turns marks off, a viewer whose **Draw** was on hears it from the tile's live
     region.
 59. Someone leaves, so the room's keys change, while a member with kept lines is away. That
-    member resumes, and a newcomer who joined meanwhile ends with those lines.
+    member resumes, and a newcomer who joined meanwhile ends with those lines. The same holds
+    when the member away is the only one sharing and watches nothing: they see kept lines from
+    before and marks made after, and after two more people leave, their **Clear all** and
+    **Marks: off** still work on every page.
+60. After a box that never opens, a box that opens from the same sender draws within 20
+    seconds. Marks from other senders don't wait.
+61. In a unit test, boxes with unknown keys make a page send at most 3 `key_request`
+    messages in the first 20 seconds and one a minute after, and never make the owner change
+    the keys.
+62. After a refusal, a **Clear all** reaches everyone before any line is sent again.
+63. A member who was away for a key change reads chat sent after they're back, with no stream
+    to watch.
 
 ## Checks only a person can do
 
