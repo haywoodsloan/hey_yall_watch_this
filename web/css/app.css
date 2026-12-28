@@ -613,6 +613,11 @@ input[type="text"]:focus, select:focus {
 	.tile-bar .icon-button { width: 28px; height: 28px; }
 	.tile-bar .spacer { display: none; }
 }
+@container (max-height: 200px) and (max-width: 100px) {
+	/* "Reset" stays beside mute, whatever the font's width. */
+	.tile-bar { padding: 4px 2px; }
+	.tile-bar .tile-reset { padding: 3px 2px; font-size: 11px; }
+}
 /* One row where all of it fits across. A narrower tile, as a portrait screen's, wraps. */
 @container (max-height: 200px) and (min-width: 220px) {
 	.tile-bar { flex-wrap: nowrap; }
