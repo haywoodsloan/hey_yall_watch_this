@@ -23,9 +23,8 @@ The script does these things in order:
    deployed, and waits for a run that's still going. It stops and says why if the tests
    failed, the commit wasn't pushed, or there are uncommitted changes. `--untested` skips
    the check, for a fork whose tests GitHub doesn't run.
-2. **Mentions last night's evenings.** If the nightly
-   [random evenings](../../docs/testing.md#busy-evenings) went wrong, it says so and
-   carries on. What they found may be on the site already.
+2. **Mentions last night's tests.** If the [nightly tests](../../docs/testing.md#nightly-tests)
+   went wrong, it says so and carries on. What they found may be on the site already.
 3. **Runs Terraform.**
 4. **Updates the machine.** It sends the server's code and `host/setup.sh` to the machine
    and runs the script there.
@@ -86,6 +85,7 @@ only what changed.
 | coturn | The TURN and STUN server, on UDP 3478. |
 | `hywt-turn-quota.service` | A firewall rule that holds each address to its TURN allowance. |
 | unattended-upgrades, `hywt-updates.timer` | Nightly security updates, with the restarts they need held until no room is open. |
+| `hywt-turn-update.timer` | A nightly look for a [later coturn](#updating-coturn), which it builds and tries. |
 
 ## TURN
 
@@ -109,49 +109,57 @@ lost packet. The WebSocket relay remains the last resort for networks that block
 
 ### Updating coturn
 
-Ubuntu 24.04's coturn package is 4.6.1 and gets no security fixes, so the machine runs
-coturn's own release. The version and a checksum of its source are pinned at the top of
-[host/setup.sh](host/setup.sh) (`COTURN_VERSION`, `COTURN_SHA256`). The machine fetches
-that release, refuses it unless the checksum matches, builds the server alone, and keeps
-it in `/opt/hywt/coturn/<version>-<checksum>/`. OpenSSL and libevent are Ubuntu's and get
-Ubuntu's security updates.
+Ubuntu 24.04's coturn package is 4.6.1 and gets no security fixes, so the machine builds
+coturn's own release from its source and keeps it in
+`/opt/hywt/coturn/<version>-<checksum>/`. Later releases install themselves, like Ubuntu's
+[security updates](#security-updates):
+
+1. **Look.** At 1 AM Eastern, `hywt-turn-update.timer` asks coturn's repository for its
+   newest release.
+2. **Wait.** A release has to be out for three nights. coturn often mends a bad release
+   within days, and nobody checks one before it gets here. If a release's source changes
+   meanwhile, its wait starts again.
+3. **Build and try.** The machine builds the release as a user with no rights and runs it on
+   a spare port with the real configuration. It must complain about no option, give relays
+   only for a right pass, relay only to itself, stay off TCP, and write nothing. coturn
+   drops options between releases and only warns about one it doesn't know, so without this
+   an update could quietly undo what the configuration asks for.
+4. **Switch.** `hywt-updates` restarts coturn as the new release while no room is open, or at
+   3 AM the next night. If the new release doesn't answer, the old one is started again and
+   that release isn't tried again before the next deployment.
+
+A release that fails step 3 is tried again the next night. The running coturn is never
+touched before step 4, and the build before it stays on the machine.
+
+To see what happened, run `journalctl -u hywt-turn-update -u hywt-updates` on the machine.
+The next deployment also says if the last update went wrong (`Look at this: coturn did not
+update itself`), and its last line names the running version (`coturn=`). GitHub runs the
+TURN tests against coturn's newest release
+[every night](../../docs/testing.md#nightly-tests).
+
+The settings are at the top of [host/setup.sh](host/setup.sh):
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `COTURN_VERSION`, `COTURN_SHA256` | | The release a new machine starts with, and the oldest one any machine runs. |
+| `HYWT_COTURN_WAIT_DAYS` | `3` | The nights a release has to be out. |
+| `HYWT_COTURN_UPDATES` | `yes` | `no` stops the updates and holds the machine to `COTURN_VERSION`. |
+
+- **To go back to an older release,** set `HYWT_COTURN_UPDATES` to `no`, put that release in
+  `COTURN_VERSION` and `COTURN_SHA256`, and deploy.
+- **To take a release at once,** put it in the same two lines and deploy.
+  `bash infra/azure-vm/host/setup.sh turn-newest` prints both for the newest release.
+  [Run the TURN tests](../../docs/testing.md#the-turn-tests) against it first, and keep the
+  update in a commit of its own: a change under `server/` would restart the room server too
+  and end its rooms.
+
+A deployment that changes the release restarts coturn right away and nothing else
+(`turn_restarted=yes`). Anyone on a TURN connection at that moment drops to the WebSocket
+relay for a few seconds and comes back.
 
 Ubuntu's package stays installed, but only for its systemd unit and its `turnserver` user,
-which the allowance counts by. Its own program never runs.
-
-Nothing updates coturn by itself. To move to a newer release:
-
-1. In a clone of <https://github.com/coturn/coturn>, take the checksum of the release's
-   source:
-
-   ```sh
-   git archive --format=tar --prefix=coturn-<version>/ refs/tags/<version> | sha256sum
-   ```
-
-2. Put the version and that checksum in `COTURN_VERSION` and `COTURN_SHA256`. Change them
-   together.
-3. Build it and run the TURN tests against it. The build needs gcc, make, pkg-config, git,
-   libssl-dev, libevent-dev, and libsystemd-dev.
-
-   ```sh
-   bash infra/azure-vm/host/setup.sh turn-build ~/.cache/hywt-coturn
-   HYWT_TURNSERVER=~/.cache/hywt-coturn/bin/turnserver node --test --test-concurrency=1 \
-       tests/web/e2e/turn_machine.test.cjs tests/web/e2e/turn.test.cjs
-   ```
-
-   The tests start coturn with the machine's configuration and fail if it complains about
-   any line. That matters because coturn drops options between releases and only warns
-   about one it doesn't know.
-4. Deploy. The machine builds the new release, tries it on a spare port, and only then
-   restarts coturn and nothing else. Anyone on a TURN connection at that moment drops to
-   the WebSocket relay for a few seconds and comes back. The script's last line says
-   `turn_restarted=yes coturn=<version>`.
-
-A build or trial that fails stops the deployment with the old coturn still running. The
-previous build is kept on the machine, so going back is the same two lines.
-
-Keep a coturn update in a commit of its own. A change under `server/` in the same commit
-would restart the room server too and end its rooms.
+which the allowance counts by. Its own program never runs. OpenSSL and libevent are Ubuntu's
+and get Ubuntu's security updates.
 
 ## Security updates
 
@@ -164,8 +172,9 @@ carry for a moment. So the machine makes these restarts only while no room is op
   needrestart leaves the room server, coturn, and Caddy alone
   (`/etc/needrestart/conf.d/hywt.conf`). It still restarts Ubuntu's own services.
 - `hywt-updates.timer` looks every quarter hour from 2 AM to 7:45 AM Eastern
-  (`HYWT_UPDATE_HOURS`, `HYWT_UPDATE_ZONE`). If a restart is needed and the room server
-  reports no room and no socket, it restarts the machine or the services that need it.
+  (`HYWT_UPDATE_HOURS`, `HYWT_UPDATE_ZONE`). If a restart is needed, or a later coturn is
+  ready, and the room server reports no room and no socket, it restarts the machine or the
+  services that need it.
 - A restart that's still waiting the next night, because a room was open at every look,
   goes ahead at 3 AM Eastern with the room open (`HYWT_UPDATE_WAIT_DAYS`,
   `HYWT_UPDATE_LATE_TIME`). A room left open for days can't hold security fixes back.

@@ -40,8 +40,8 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
 GitHub runs all of them on each push and pull request (`.github/workflows/tests.yml`, about
 six minutes), and `deploy.py` deploys a commit only once its run has passed. After a push to
 `main`, look at that run. A red one is yours to fix. `nightly.yml` plays 40 random evenings
-a night. When `deploy.py` says the last ones went wrong, replay the evening it names and
-find out why.
+a night and runs the TURN tests on coturn's newest release. When `deploy.py` says the last
+run went wrong, find out why: replay the evening it names, or see the coturn rules below.
 
 ## Writing docs
 
@@ -499,16 +499,24 @@ marks a decision that isn't yours to change.
   while no room is open, or at 3 AM Eastern once one has waited a night (Sloan,
   2026-12-22). Never let needrestart restart those services or unattended-upgrades restart
   the machine.
-- **coturn.** The machine runs coturn's own release, pinned at the top of `setup.sh`
-  (`COTURN_VERSION` and `COTURN_SHA256`, changed together) and built there once per pin.
-  Ubuntu's package (4.6.1, never patched) is installed only for its unit and its
-  `turnserver` user, which the allowance counts by.
+- **coturn.** The machine runs coturn's own release, built there, and takes later ones by
+  itself as the OS does (Sloan, 2026-12-28; `hywt-turn-update`). The pin at the top of
+  `setup.sh` (`COTURN_VERSION` and `COTURN_SHA256`, changed together) is only the oldest it
+  runs, and a deployment never takes it back to that. Ubuntu's package (4.6.1, never
+  patched) is installed only for its unit and its `turnserver` user, which the allowance
+  counts by.
+  - The trial (`turn_accepts`, `turn_relays`) is all that stands between a new release and
+    the site. Anything the site comes to need from coturn, or needs it never to do, goes in
+    the trial and in `turn_machine.test.cjs`'s list of what fails it.
   - coturn only warns about an option it doesn't know and runs without it, and it drops
     options between releases. After changing the pin or `turn_config`, build it
     (`setup.sh turn-build <folder>`) and run `turn_machine.test.cjs` against it
-    (`HYWT_TURNSERVER`), which fails on any complaint.
+    (`HYWT_TURNSERVER`), which fails on any complaint. Do the same with the newest release
+    (`HYWT_COTURN`), which the machine may already run.
+  - `hywt-turn-update` is made of `setup.sh`'s own functions (`declare -f` in
+    `turn_update_script`). A function they come to call has to be named there too.
   - The log lines stay first in `turn_config`: coturn reads from the top and writes a
     complaint about an earlier line to a file.
-  - Changing the pin restarts coturn alone. A change under `server/` in the same commit
-    would restart the room server too and end its rooms.
+  - A pin later than the running release restarts coturn alone. A change under `server/` in
+    the same commit would restart the room server too and end its rooms.
 - **Deploy only when asked.** `infra/azure-vm/deploy.py` creates billable Azure resources.

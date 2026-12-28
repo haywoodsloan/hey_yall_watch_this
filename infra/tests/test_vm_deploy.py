@@ -360,6 +360,8 @@ def test_the_workflow_the_deployment_asks_about_runs_on_pushes_and_pull_requests
     assert needs and needs[1].split(", ") == [job.split(":")[0] for job in others]
     nightly = (deploy.ROOT / ".github" / "workflows" / deploy.NIGHTLY).read_text("utf-8")
     assert "\n  schedule:\n" in nightly and "tests/web/e2e/evening.test.cjs" in nightly
+    # The machine takes coturn's later releases by itself, so each is tested before it does.
+    assert "setup.sh turn-newest" in nightly and "tests/web/e2e/turn_machine.test.cjs" in nightly
 
 
 def night(conclusion: str, days: float = 0) -> dict:
@@ -375,10 +377,10 @@ def night(conclusion: str, days: float = 0) -> dict:
     ("look", "said"),
     [
         ([night("success", 0.5)], ""),
-        ([night("failure")], f"Look at this: the last random evenings did not pass: {RUN_PAGE}"),
+        ([night("failure")], f"Look at this: the last nightly tests did not pass: {RUN_PAGE}"),
         (
             [night("success", 4)],
-            f"Look at this: no random evenings since December 01: {RUN_PAGE}",
+            f"Look at this: no nightly tests since December 01: {RUN_PAGE}",
         ),
         # Nothing it cannot know holds a deployment up.
         ([], ""),
@@ -633,7 +635,7 @@ def test_the_turn_server_is_coturns_own_release_pinned_by_version_and_checksum()
     unit = generated("turn-unit")
     # The unit Ubuntu's package brings is kept (its user is the one the allowance counts by),
     # and only the program it starts is replaced: the one built here, never the package's.
-    program = f"/opt/hywt/coturn/{version}-{checksum[:12]}/bin/turnserver"
+    program = "/opt/hywt/coturn-current/bin/turnserver"
     assert f"ExecStart=\nExecStart={program} -c /etc/turnserver.conf --pidfile=\n" in unit
     assert "/usr/bin/turnserver" not in unit
     assert "User=" not in unit and "Type=" not in unit
@@ -644,29 +646,20 @@ def test_the_turn_server_is_coturns_own_release_pinned_by_version_and_checksum()
     # Ubuntu's package is still installed, for that unit and user.
     order = script.split("\ninstall_everything() {", 1)[1].split("\n}\n", 1)[0]
     assert "\tpackages caddy coturn nftables python3-venv curl\n" in order
+    # The tests can take another release in the pin's place, for the nightly run.
+    assert generated("turn-version", HYWT_COTURN=f"99.0.1 {checksum}").strip() == "99.0.1"
 
 
-@needs_bash
-def test_a_new_pin_is_what_restarts_the_turn_server_and_nothing_else_does(tmp_path) -> None:
-    """The unit names the build's folder, and a changed unit file is what restarts coturn:
-    the same pin writes the same file, so a deployment that leaves it alone restarts nothing."""
-    version, checksum = pinned()
-    assert generated("turn-unit") == generated("turn-unit")
-    later = tmp_path / "setup.sh"
-    for change in (
-        (f"COTURN_VERSION={version}", "COTURN_VERSION=99.0.0"),
-        (f"COTURN_SHA256={checksum}", f"COTURN_SHA256={'0' * 64}"),
-    ):
-        later.write_text(SETUP.read_text("utf-8").replace(*change), "utf-8", newline="\n")
-        other = subprocess.run(
-            [BASH, str(later), "turn-unit"], text=True, capture_output=True, check=True
-        ).stdout
-        assert other != generated("turn-unit")
-    script = SETUP.read_text(encoding="utf-8")
+def test_only_another_release_or_a_changed_configuration_restarts_the_turn_server() -> None:
+    """A deployment that leaves coturn alone restarts nothing."""
     server = functions("turn_server")
+    assert (
+        '[ "$(readlink "$ROOT/coturn-current" 2>/dev/null || true)" = "$COTURN_HOME" ] '
+        "|| changed=yes" in server
+    )
     assert 'turn_unit | write "$addition" 0644 root:root changed' in server
     assert "turn_config | write /etc/turnserver.conf 0640 root:turnserver changed" in server
-    assert script.count("systemctl restart coturn.service") == 1
+    assert server.count("systemctl restart coturn.service") == 1
     assert 'if [ -n "$changed" ] || ! systemctl is-active --quiet coturn.service; then' in server
 
 
@@ -680,7 +673,7 @@ def test_the_turn_server_is_built_and_tried_before_the_running_one_is_touched() 
     assert functions("turn_build").index('[ -f "$home/.ready" ] && return 0') < functions(
         "turn_build"
     ).index("mktemp")
-    # The source is checked against the pin before any of it is unpacked or run.
+    # The source is checked against its checksum before any of it is unpacked or run.
     compile_ = functions("turn_compile")
     assert (
         compile_.index("sha256sum --check")
@@ -689,14 +682,13 @@ def test_the_turn_server_is_built_and_tried_before_the_running_one_is_touched() 
     )
     for unused in ("SQLITE", "PQ", "MYSQL", "MONGO", "HIREDIS", "PROMETHEUS", "SCTP"):
         assert f"TURN_NO_{unused}=1" in compile_
-    # Then tried on a spare port, as coturn's user, before either file it reads is written.
-    assert server.index("turn_accepts ") < server.index('write "$addition"')
-    assert server.index("turn_accepts ") < server.index("write /etc/turnserver.conf")
-    assert '"$((HYWT_TURN_PORT + 1))" turnserver' in server
+    # Then tried on a spare port, as coturn's user, before anything it runs from is changed.
+    for changed in ('link "$COTURN_HOME"', 'write "$addition"', "write /etc/turnserver.conf"):
+        assert server.index("turn_accepts ") < server.index(changed)
+    assert '"$((HYWT_TURN_PORT + 1))" \\\n\t\t\tturnserver' in server
     # And asked whether it answers once it runs.
-    assert server.index("systemctl restart coturn.service") < server.index(
-        'turn_answers "$HYWT_PRIVATE_IP" "$HYWT_TURN_PORT"'
-    )
+    assert server.index("systemctl restart coturn.service") < server.index("turn_up ||")
+    assert 'turn_answers "$HYWT_PRIVATE_IP" "$HYWT_TURN_PORT"' in functions("turn_up")
     # What a refused configuration prints never holds a line's value, which may be the secret.
     assert "-e 's/=.*//'" in functions("turn_accepts")
 
@@ -734,28 +726,33 @@ def stand_in_coturn(folder: Path, version: str) -> tuple[str, str]:
         ).stdout
 
     folder.mkdir()
+    (folder / "program").write_text(
+        f'#!/bin/sh\n[ "$1" != --version ] || echo {version}\n', "utf-8", newline="\n"
+    )
     (folder / "configure").write_text(
-        "#!/bin/sh\n"
-        "printf 'bin/turnserver:\\n\\tmkdir -p bin\\n"
-        f'\\tprintf "#!/bin/sh\\\\necho {version}\\\\n" > $@\\n\\tchmod +x $@\\n\' > Makefile\n',
+        "#!/bin/sh\nprintf 'bin/turnserver:\\n\\tinstall -D -m 0755 program $@\\n' > Makefile\n",
         "utf-8",
         newline="\n",
     )
     (folder / "configure").chmod(0o755)
     git("init", "-q", "-b", "master")
-    git("add", "configure")
+    git("add", "configure", "program")
     git("commit", "-q", "-m", "a release")
     git("tag", "-a", "-m", version, version)
     packed = git("archive", "--format=tar", f"--prefix=coturn-{version}/", f"refs/tags/{version}")
     return f"file://{folder}", hashlib.sha256(packed).hexdigest()
 
 
+SAY = 'say() { printf \'%s\\n\' "$*"; }\nfail() { say "HYWT_FAILED $*"; exit 1; }\n'
+BUILDING = ("turn_git", "turn_newest", "turn_fetch", "turn_checksum", "turn_compile",
+            "turn_apart", "turn_build")  # fmt: skip
+
+
 def build(home: Path, version: str, checksum: str, source: str) -> subprocess.CompletedProcess:
     script = (
-        "set -euo pipefail\n"
-        'say() { printf \'%s\\n\' "$*"; }\nfail() { say "HYWT_FAILED $*"; exit 1; }\n'
+        f"set -euo pipefail\n{SAY}"
         f"COTURN_VERSION={version}\nCOTURN_SHA256={checksum}\nCOTURN_SOURCE={source}\n"
-        f'{functions("turn_compile", "turn_build")}\nturn_build "$1"\n'
+        f'{functions(*BUILDING)}\nturn_build "$1"\n'
     )
     return subprocess.run(
         [BASH, "-c", script, "bash", str(home)],
@@ -800,6 +797,269 @@ def test_source_that_is_not_what_the_checksum_names_is_never_built(tmp_path) -> 
     assert done.returncode == 1
     assert "HYWT_FAILED the coturn that was built is not 9.9.9" in done.stdout
     assert not home.exists()
+
+
+# Later releases of coturn, which install themselves -------------------------------------------
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("running", "updates", "runs"),
+    [
+        # A release the machine has moved on to by itself is kept, whatever the pin says.
+        ("5.10.0-aaaaaaaaaaaa", "yes", "5.10.0 5.10.0-aaaaaaaaaaaa"),
+        # A later pin replaces it, and so does the pin once the machine is held to it.
+        ("5.8.7-aaaaaaaaaaaa", "yes", "5.9.0 5.9.0-pin"),
+        ("5.10.0-aaaaaaaaaaaa", "no", "5.9.0 5.9.0-pin"),
+        # Another build of the pinned version, and a machine with none yet.
+        ("5.9.0-aaaaaaaaaaaa", "yes", "5.9.0 5.9.0-pin"),
+        ("", "yes", "5.9.0 5.9.0-pin"),
+    ],
+)
+def test_a_deployment_never_takes_the_turn_server_back(tmp_path, running, updates, runs) -> None:
+    if running:
+        (tmp_path / "coturn" / running).mkdir(parents=True)
+        (tmp_path / "coturn" / running / ".ready").touch()
+        (tmp_path / "coturn-current").symlink_to(tmp_path / "coturn" / running)
+    script = (
+        f"set -euo pipefail\n{SAY}ROOT={tmp_path}\nCOTURN_VERSION=5.9.0\n"
+        f"COTURN_HOME={tmp_path}/coturn/5.9.0-pin\nCOTURN_BUILD_PACKAGES=()\n"
+        f"HYWT_COTURN_UPDATES={updates}\npackages() {{ :; }}\nturn_build() {{ :; }}\n"
+        f"{functions('later', 'turn_release')}\nturn_release\n"
+        'say "$COTURN_VERSION ${COTURN_HOME##*/}"\n'
+    )
+    said = subprocess.run([BASH, "-c", script], text=True, capture_output=True, check=True)
+    assert said.stdout.strip() == runs
+
+
+def release_of_coturn(folder: Path, version: str) -> str:
+    """A release added to the stand-in repository, whose `turnserver` says its version and
+    ends; returns where the machine would build it."""
+    made = folder.parent / f"made-{version}"
+    _, checksum = stand_in_coturn(made, version)
+    subprocess.run(
+        [GIT, "push", "-q", "--force", str(folder), f"refs/tags/{version}"],
+        cwd=made, check=True, capture_output=True,
+    )  # fmt: skip
+    return f"{version}-{checksum[:12]}"
+
+
+class TurnMachine:
+    """The update script as generated, on a machine that runs coturn 4.19.2, with stand-ins
+    for what needs root or a real coturn: systemctl writes down which release each restart
+    starts, and python3, which asks a TURN server what it does, answers as told."""
+
+    def __init__(self, folder: Path, **settings: str) -> None:
+        self.root, self.state = folder / "opt", folder / "state"
+        self.upstream = folder / "upstream.git"
+        self.running = self.root / "coturn" / "4.19.2-aaaaaaaaaaaa"
+        (self.running / "bin").mkdir(parents=True)
+        (self.running / ".ready").touch()
+        self.state.mkdir()
+        self.current, self.next = self.root / "coturn-current", self.root / "coturn-next"
+        self.current.symlink_to(self.running)
+        subprocess.run([GIT, "init", "-q", "--bare", str(self.upstream)], check=True)
+        config = folder / "turnserver.conf"
+        config.write_text(generated("turn-config"), "utf-8")
+        script = generated("turn-update-script", **settings)
+        for old, new in (
+            ("ROOT=/opt/hywt\n", f"ROOT={self.root}\n"),
+            ("STATE=/var/lib/hywt\n", f"STATE={self.state}\n"),
+            ("COTURN_SOURCE=https://github.com/coturn/coturn.git\n",
+             f"COTURN_SOURCE=file://{self.upstream}\n"),
+            ("< /etc/turnserver.conf", f"< {config}"),
+        ):  # fmt: skip
+            assert script.count(old) == 1, old
+            script = script.replace(old, new)
+        self.script = folder / "hywt-turn-update"
+        self.script.write_text(script, "utf-8")
+        bin_ = folder / "bin"
+        bin_.mkdir()
+        self.log = folder / "asked"
+        for name, body in {
+            "systemctl": f'echo "$* $(basename "$(readlink {self.current})")" >> {self.log}\n'
+            'case "$*" in "restart coturn.service") '
+            '[[ "$(tail -n 1 "$LOG")" != *" ${BREAKS:-nothing}-"* ]] ;; esac',
+            # turn_answers gives it two words after the dash, and turn_relays three.
+            "python3": 'cat > /dev/null\n[ "$#" -ne 4 ] || [ -z "${WRONG:-}" ] '
+            '|| { echo "$WRONG"; exit 1; }\n[ -z "${SILENT:-}" ]',
+            "runuser": 'shift 3\nexec "$@"',
+            "chown": "exit 0",
+            "dpkg-query": 'echo "install ok installed"',
+            "sleep": "exit 0",
+        }.items():
+            (bin_ / name).write_text(f"#!/bin/bash\n{body}\n", "utf-8")
+            (bin_ / name).chmod(0o755)
+        self.path = f"{bin_}:{os.environ['PATH']}"
+
+    def run(self, step: str, *, nights: float | None = None, **env: str) -> int:
+        """One run of the script; `nights` is how long ago the newest release was first seen."""
+        if nights is not None:
+            seen = (self.state / "coturn-seen").stat().st_mtime
+            seen = datetime.datetime.now(datetime.UTC).timestamp() - nights * 86400
+            os.utime(self.state / "coturn-seen", (seen, seen))
+        self.log.write_text("", "utf-8")
+        done = subprocess.run(
+            [BASH, str(self.script), step], text=True, capture_output=True,
+            env={"PATH": self.path, "LOG": str(self.log), **env},
+        )  # fmt: skip
+        self.said = done.stdout + done.stderr
+        self.asked = self.log.read_text("utf-8").splitlines()
+        problem = self.state / "coturn-problem"
+        self.problem = problem.read_text("utf-8").strip() if problem.exists() else ""
+        return done.returncode
+
+    @staticmethod
+    def named(link: Path) -> str:
+        return link.readlink().name if link.is_symlink() else ""
+
+
+@needs_build_tools
+def test_a_later_coturn_is_taken_once_it_has_been_out_three_nights(tmp_path) -> None:
+    machine = TurnMachine(tmp_path)
+    release_of_coturn(machine.upstream, "4.19.2")
+    # Neither what runs already nor an older one, whatever order they came in, is news.
+    release_of_coturn(machine.upstream, "4.9.0")
+    assert machine.run("find") == 0, machine.said
+    assert not (machine.state / "coturn-seen").exists() and not machine.next.is_symlink()
+    # 4.20.0 is later than 4.19.2 and 4.9.0; the tags beside it are no releases.
+    made = release_of_coturn(machine.upstream, "4.20.0")
+    for other in ("docker/4.21.0-r0", "4.21.0-rc1", "v9", "upstream/9.0.0.1"):
+        subprocess.run(
+            [GIT, "update-ref", f"refs/tags/{other}", "refs/tags/4.20.0"],
+            cwd=machine.upstream, check=True,
+        )  # fmt: skip
+    assert machine.run("find") == 0, machine.said
+    assert "4.20.0 is out and waits 3 nights" in machine.said
+    assert machine.run("find", nights=2.01) == 0
+    assert not machine.next.is_symlink() and not (machine.root / "coturn" / made).exists()
+    # The third night: the look comes a few minutes early or late.
+    assert machine.run("find", nights=2.99) == 0, machine.said
+    assert machine.named(machine.next) == made
+    assert (machine.root / "coturn" / made / "bin" / "turnserver").exists()
+    # What runs is not touched: hywt-updates makes the switch.
+    assert machine.named(machine.current) == machine.running.name and machine.asked == []
+    assert machine.run("find") == 0 and machine.named(machine.next) == made
+    assert machine.run("switch") == 0, machine.said
+    assert machine.asked == [f"restart coturn.service {made}"]
+    assert machine.named(machine.current) == made and not machine.next.is_symlink()
+    # The one before stays, to go back to.
+    assert machine.running.exists() and machine.problem == ""
+    assert machine.run("find") == 0 and not machine.next.is_symlink()
+
+
+@needs_build_tools
+def test_a_release_that_is_replaced_or_changed_starts_its_wait_again(tmp_path) -> None:
+    machine = TurnMachine(tmp_path)
+    release_of_coturn(machine.upstream, "4.20.0")
+    assert machine.run("find") == 0, machine.said
+    # The same version from other source: someone moved the tag.
+    moved = tmp_path / "moved" / "upstream.git"
+    moved.parent.mkdir()
+    _, checksum = stand_in_coturn(moved.parent / "made", "4.20.0")
+    (moved.parent / "made" / "more").write_text("something else", "utf-8")
+    pushed = ("push", "-q", "--force", str(machine.upstream), "refs/tags/4.20.0")
+    for words in (("add", "more"), ("commit", "-q", "-m", "more"), ("tag", "-f", "4.20.0"), pushed):
+        subprocess.run(
+            [GIT, "-c", "user.name=t", "-c", "user.email=t@example.org", *words],
+            cwd=moved.parent / "made", check=True, capture_output=True,
+        )  # fmt: skip
+    assert machine.run("find", nights=3) == 0
+    assert "waits 3 nights" in machine.said and not machine.next.is_symlink()
+    assert checksum not in (machine.state / "coturn-seen").read_text("utf-8")
+    # A mended release takes the place of one that was ready but not yet switched to.
+    assert machine.run("find", nights=3) == 0 and machine.next.is_symlink()
+    made = release_of_coturn(machine.upstream, "4.20.1")
+    assert machine.run("find") == 0
+    assert "4.20.1 is out and waits" in machine.said and not machine.next.is_symlink()
+    assert machine.run("find", nights=3) == 0 and machine.named(machine.next) == made
+
+
+@needs_build_tools
+@pytest.mark.parametrize(
+    ("env", "why"),
+    [
+        ({"WRONG": "it listens on TCP"}, "coturn 4.20.0 cannot be used: it listens on TCP"),
+        (
+            {"SILENT": "yes"},
+            "coturn 4.20.0 cannot be used: it does not answer with this configuration",
+        ),
+    ],
+)
+def test_a_release_that_fails_its_trial_is_never_switched_to(tmp_path, env, why) -> None:
+    machine = TurnMachine(tmp_path)
+    made = release_of_coturn(machine.upstream, "4.20.0")
+    machine.run("find")
+    assert machine.run("find", nights=3, **env) == 1
+    assert machine.problem == why and not machine.next.is_symlink()
+    assert machine.named(machine.current) == machine.running.name and machine.asked == []
+    # It is tried again the next night: an update of Ubuntu's may be what it was missing.
+    assert machine.run("find") == 0
+    assert machine.named(machine.next) == made and machine.problem == ""
+
+
+@needs_build_tools
+def test_a_release_that_does_not_build_is_said_and_what_runs_is_left_alone(tmp_path) -> None:
+    machine = TurnMachine(tmp_path)
+    # As coturn 4.19.1, whose program called itself 4.19.0.
+    made = tmp_path / "made"
+    stand_in_coturn(made, "4.20.0")
+    for words in (("tag", "4.20.1", "4.20.0"),
+                  ("push", "-q", str(machine.upstream), "refs/tags/4.20.1")):  # fmt: skip
+        subprocess.run([GIT, *words], cwd=made, check=True, capture_output=True)
+    machine.run("find")
+    assert machine.run("find", nights=3) == 1
+    assert machine.problem == "the coturn that was built is not 4.20.1"
+    assert sorted(path.name for path in (machine.root / "coturn").iterdir()) == [
+        machine.running.name
+    ]
+    assert not machine.next.is_symlink() and machine.asked == []
+    # Nor does GitHub being out of reach change anything.
+    shutil.rmtree(machine.upstream)
+    assert machine.run("find") == 1
+    assert machine.problem == "coturn's releases could not be read"
+
+
+@needs_build_tools
+def test_a_release_that_does_not_run_gives_way_to_the_one_before_it(tmp_path) -> None:
+    machine = TurnMachine(tmp_path)
+    made = release_of_coturn(machine.upstream, "4.20.0")
+    machine.run("find")
+    assert machine.run("find", nights=3) == 0
+    assert machine.run("switch", BREAKS="4.20.0") == 1
+    assert machine.asked == [
+        f"restart coturn.service {made}",
+        f"reset-failed coturn.service {machine.running.name}",
+        f"restart coturn.service {machine.running.name}",
+    ]
+    assert machine.named(machine.current) == machine.running.name
+    assert machine.problem == "coturn 4.20.0 did not run, and 4.19.2 was started again"
+    # One that starts and says nothing is no better. Neither is tried again.
+    assert machine.run("find") == 1 and not machine.next.is_symlink()
+    assert "is not tried again" in machine.problem
+    made = release_of_coturn(machine.upstream, "4.20.1")
+    machine.run("find")
+    assert machine.run("find", nights=3) == 0 and machine.named(machine.next) == made
+    assert machine.run("switch", SILENT="yes") == 1
+    assert machine.named(machine.current) == machine.running.name
+
+
+@needs_bash
+def test_the_nightly_look_for_coturn_comes_before_the_nights_restarts() -> None:
+    subprocess.run([BASH, "-n", "-c", generated("turn-update-script")], check=True)
+    timer, restarts = generated("turn-update-timer"), generated("updates-timer")
+    assert "OnCalendar=*-*-* 01:00:00 America/Indiana/Indianapolis\n" in timer
+    assert "OnCalendar=*-*-* 02..07:00/15:00 America/Indiana/Indianapolis\n" in restarts
+    # A room may be open while it builds.
+    assert "CPUWeight=idle\n" in generated("turn-update-unit")
+    updates = functions("turn_updates")
+    # What was ready was tried with the configuration from before the deployment.
+    assert 'rm -f "$ROOT/coturn-next"' in updates
+    assert 'if [ "$HYWT_COTURN_UPDATES" = "yes" ]; then' in updates
+    assert "systemctl disable --now hywt-turn-update.timer" in updates
+    # And what went wrong since the last deployment is said by this one.
+    install = SETUP.read_text("utf-8").split("\ninstall_everything() {", 1)[1]
+    assert "Look at this: coturn did not update itself: ${TURN_PROBLEM}" in install
 
 
 @needs_bash
@@ -950,7 +1210,10 @@ class Machine:
         self.folder = folder
         self.waiting = folder / "restart-waiting"
         self.reboot_required = folder / "reboot-required"
+        self.coturn_next = folder / "coturn-next"
         script = generated("updates-script", **settings)
+        assert "COTURN_NEXT=/opt/hywt/coturn-next\n" in script
+        script = script.replace("COTURN_NEXT=/opt/hywt", f"COTURN_NEXT={folder}")
         script = script.replace("WAITING=/var/lib/hywt/restart-waiting", f"WAITING={self.waiting}")
         script = script.replace(
             "REBOOT_REQUIRED=/run/reboot-required", f"REBOOT_REQUIRED={self.reboot_required}"
@@ -969,6 +1232,8 @@ case "$*" in
 esac""",
             "curl": '[ -n "${HEALTH_SAYS:-}" ] || exit 7\nprintf %s "$HEALTH_SAYS"',
             "needrestart": f'echo "needrestart $*" >> {self.log}\nprintf "%b" "${{STALE:-}}"',
+            "hywt-turn-update": f'echo "hywt-turn-update $*" >> {self.log}\n'
+            f"rm {self.coturn_next}\nexit ${{SWITCH_FAILS:-0}}",
             "date": 'case "$*" in "+%s") echo "$NOW" ;; "+%H%M") echo "$TZ $HOUR" >&2; '
             'echo "$HOUR" ;; *) exit 1 ;; esac',
         }
@@ -1095,6 +1360,25 @@ def test_an_install_under_way_is_left_to_finish(tmp_path) -> None:
     machine = Machine(tmp_path)
     assert machine.run(reboot=True, stale=("hywt.service",), INSTALLING="yes") == []
     assert "needrestart" not in machine.log.read_text("utf-8")
+
+
+@needs_bash
+def test_a_later_coturn_that_is_ready_waits_for_the_rooms_as_any_restart_does(tmp_path) -> None:
+    machine = Machine(tmp_path)
+    machine.coturn_next.symlink_to("coturn/4.20.0-aaaaaaaaaaaa")
+    assert machine.run(rooms=1, hour="0200") == [] and machine.waiting.exists()
+    assert machine.run(rooms=1, waited_hours=25, hour="0245") == []
+    assert machine.run(rooms=1, waited_hours=25, hour="0300") == ["hywt-turn-update switch"]
+    assert not machine.waiting.exists()
+    # It is the restart coturn needed, so there is no second one, whether it worked or not.
+    for fails in ("0", "1"):
+        machine.coturn_next.symlink_to("coturn/4.20.0-aaaaaaaaaaaa")
+        assert machine.run(stale=("caddy.service", "coturn.service"), SWITCH_FAILS=fails) == [
+            "hywt-turn-update switch",
+            "systemctl restart caddy.service",
+        ]
+    machine.coturn_next.symlink_to("coturn/4.20.0-aaaaaaaaaaaa")
+    assert machine.run(reboot=True) == ["hywt-turn-update switch", "systemctl reboot"]
 
 
 @needs_bash

@@ -13,8 +13,8 @@ enough to run it.
 Nothing is touched until GitHub says that every test passed for the commit being deployed
 (`.github/workflows/tests.yml` runs them on each push): a run still going is waited for, and a
 failed one, a commit that was not pushed or a change not committed stops the deployment. The
-random evenings GitHub plays each night (`nightly.yml`) stop nothing: a line says so when the last
-ones went wrong, since they may show a problem that is on the site already.
+tests GitHub runs each night (`nightly.yml`) stop nothing: a line says so when the last ones went
+wrong, since they may show a problem that is on the site already.
 
 Then four steps, each safe to run again:
 
@@ -67,8 +67,8 @@ TESTS = "tests.yml"
 TESTS_SECONDS = 1800
 TESTS_SILENT_SECONDS = 160
 TESTS_LOOK_SECONDS = 40
-# The workflow that plays random evenings each night, and how old its last run may be: GitHub
-# stops a schedule by itself after 60 days without a push.
+# The workflow of the nightly tests, and how old its last run may be: GitHub stops a schedule by
+# itself after 60 days without a push.
 NIGHTLY = "nightly.yml"
 NIGHTLY_DAYS = 3
 
@@ -311,7 +311,7 @@ def tested(
 def nightly(
     run: Run, now: datetime.datetime, fetch: Callable[[str], tuple[int, bytes]] = fetch
 ) -> str:
-    """What to say about the last night's random evenings: nothing when they went well, or when
+    """What to say about the last nightly tests: nothing when they went well, or when
     GitHub does not say."""
     try:
         place = repository(run(["git", "remote", "get-url", "origin"], capture=True))
@@ -324,9 +324,9 @@ def nightly(
             return ""
         page, ended = last["html_url"], datetime.datetime.fromisoformat(last["updated_at"])
         if last["conclusion"] != "success":
-            return f"Look at this: the last random evenings did not pass: {page}"
+            return f"Look at this: the last nightly tests did not pass: {page}"
         if now - ended > datetime.timedelta(days=NIGHTLY_DAYS):
-            return f"Look at this: no random evenings since {ended:%B %d}: {page}"
+            return f"Look at this: no nightly tests since {ended:%B %d}: {page}"
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError, IndexError, TypeError):
         pass
     return ""

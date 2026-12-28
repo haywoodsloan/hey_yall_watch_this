@@ -162,17 +162,48 @@ test('two people with no direct route share a screen and talk through the TURN s
 		await ben.close();
 	});
 
-// coturn only warns about an option it does not know, and runs without it. The machine tries
-// a new coturn or configuration this way before it replaces the running one.
-test('the machine\'s coturn takes every line of its configuration', {skip: TURN.skip},
-	async () => {
-		const address = ownAddress();
-		const checked = spawnSync('bash', [SETUP, 'turn-check', TURN.program], {encoding: 'utf8', env: {
-			...process.env, HYWT_HOST: 'turn.test', HYWT_PRIVATE_IP: address, HYWT_PUBLIC_IP: '',
-			HYWT_TURN_PORT: String(await freeUdpPort(address)),
-			HYWT_TURN_SECRET: crypto.randomBytes(32).toString('hex'),
-		}});
-		assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+// The machine tries a coturn or a configuration this way before it replaces the running one, and
+// takes coturn's later releases by itself on nothing but this trial. `change` alters the setup
+// script's text first; resolves with {status, said}.
+const tried = async (change = (text) => text) => {
+	const address = ownAddress();
+	const port = await freeUdpPort(address);
+	const text = fs.readFileSync(SETUP, 'utf8');
+	const script = path.join(folder, `setup-${port}.sh`);
+	fs.writeFileSync(script, change(text));
+	const child = spawn('bash', [script, 'turn-check', TURN.program], {env: {
+		...process.env, HYWT_HOST: 'turn.test', HYWT_PRIVATE_IP: address, HYWT_PUBLIC_IP: '',
+		HYWT_TURN_PORT: String(port), HYWT_TURN_SECRET: crypto.randomBytes(32).toString('hex'),
+	}});
+	let said = '';
+	for (const stream of [child.stdout, child.stderr]) stream.on('data', (more) => { said += more; });
+	const status = await new Promise((done) => { child.once('close', done); });
+	fs.rmSync(script);
+	return {status, said};
+};
+
+test('the machine\'s coturn passes its trial, and one that does more or less than it should fails',
+	{skip: TURN.skip}, async () => {
+		const passes = tried();
+		// Each line stands for a release that no longer does what that line asks.
+		const wrong = {
+			'\nno-tcp-relay\n': ['\nno-such-option\n', 'it says .*: no-such-option'],
+			'\nno-tcp\n': ['\n', 'it listens on TCP'],
+			'\ndenied-peer-ip=0.0.0.0-255.255.255.255\n':
+				['\n', 'it does not refuse to relay to other addresses'],
+			'\nallowed-peer-ip=${HYWT_PRIVATE_IP}\n': ['\n', 'it does not relay to itself'],
+			'\nno-stdout-log\n': ['\nverbose\n', 'it writes a log'],
+		};
+		await Promise.all(Object.entries(wrong).map(async ([line, [instead, why]]) => {
+			const {status, said} = await tried((text) => {
+				assert.equal(text.split(line).length, 2, line);
+				return text.replace(line, () => instead);
+			});
+			assert.equal(status, 1, `${line}${said}`);
+			assert.match(said, new RegExp(`cannot be used: ${why}\n`));
+		}));
+		const {status, said} = await passes;
+		assert.equal(status, 0, said);
 	});
 
 test('a pass that is not the room server\'s gets no relay', {skip: TURN.skip}, async () => {
