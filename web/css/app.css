@@ -1841,6 +1841,9 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	overscroll-behavior: contain;
 }
 .dialog.settings form { gap: 22px; }
+/* In a wide font on a narrow window, Done goes under the report's button. */
+.dialog.settings .dialog-actions { flex-wrap: wrap; }
+.dialog.settings .dialog-actions .primary { margin-left: auto; }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; }
 .dialog-close { background: transparent; color: var(--muted); margin: -4px -6px -4px 0; }
 .dialog-close:hover { background: var(--raised); color: var(--text); }
@@ -1857,7 +1860,8 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .field-row select { flex: 1; min-width: 0; }
 .field-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .field-word { color: var(--muted); font-size: 13px; }
-.field-row input[type="range"] { align-self: center; }
+/* A range has a width of its own, which would widen a narrow dialog past its edge. */
+.field-row input[type="range"] { align-self: center; width: 0; }
 /* Wide enough for both of its words, so the slider beside it does not move. */
 #settings-ceiling-test { min-width: 9em; }
 #settings-ceiling-note span { display: block; }

@@ -519,9 +519,11 @@ scene('what is not a friend talking leaves screens as they were', async () => {
 	// Below -40 dBFS, a tone's amplitude of 0.008 being -45 dBFS.
 	await unchanged('a voice under the level', () => say(ben.page, 0.008));
 	await say(ben.page, 0);
+	// On the sound clock: a busy machine's timer would make the click a long one.
 	await unchanged('a click of 10 ms', () => ben.page.evaluate(() => {
-		window.__hywtVoice.value = 0.5;
-		setTimeout(() => { window.__hywtVoice.value = 0; }, 10);
+		const at = window.__hywtVoiceClock.currentTime + 0.1;
+		window.__hywtVoice.setValueAtTime(0.5, at);
+		window.__hywtVoice.setValueAtTime(0, at + 0.01);
 	}));
 	await sleep(1500);
 	for (const [what, muted, level] of [['a muted voice', true, 1], ['a voice at 0%', false, 0]]) {
@@ -726,8 +728,8 @@ scene('the new controls have names and values, a focus ring, and work from the k
 		const slider = page.getByRole('slider', {name: 'Left and right of Ben\'s mic'});
 		await slider.waitFor();
 		await slider.press('ArrowRight');
-		assert.equal(await page.getByRole('button',
-			{name: 'Auto: put Ben\'s mic back in its automatic place'}).count(), 1);
+		await page.getByRole('button', {name: 'Auto: put Ben\'s mic back in its automatic place'})
+			.waitFor();
 	});
 
 // What keeps a new control from being seen or reached: cut off by the window or its panel, or

@@ -341,6 +341,7 @@ const fakeMic = (hz = 440) => {
 		tone.frequency.value = hz;
 		level.gain.value = 0.25;
 		window.__hywtVoice = level.gain;
+		window.__hywtVoiceClock = sound;
 		tone.connect(level).connect(out);
 		tone.start();
 		return out.stream;
