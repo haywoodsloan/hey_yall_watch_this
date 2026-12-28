@@ -127,11 +127,13 @@ The gate silences a voice while it's below a threshold.
 
 - These levels are RMS over 10 ms, of the voice as it arrives (after noise cancelling where
   that's on), before your volume for it. **(choice)**
-- **Automatic** ignores stretches below -80 dBFS. They're never the quietest moment, and don't
-  count as heard. A voice often starts with, or pauses in, digital silence, which would
-  otherwise hold the threshold at -55 and let the noise after it through for 5 s.
-- **Automatic** uses -55 dBFS until it has heard 1 s of the voice, and whenever the last 5 s
-  hold nothing but silence.
+- **Automatic** learns only from heard stretches. A stretch is heard when it, and every stretch
+  within 50 ms before and after it, is at -80 dBFS or above. A voice often starts with, or
+  pauses in, digital silence, and a stretch that is partly silent reads far quieter than the
+  noise it starts, which would hold the threshold low and let that noise through for 5 s.
+- **Automatic** uses -55 dBFS while the last 5 s hold less than 1 s of heard stretches: as a
+  voice starts, and again after a long silence, so a quiet friend's first word back isn't
+  measured against itself.
 - It opens before the sound that opens it plays (10 ms of look-ahead), so first syllables
   aren't clipped. It stays open 0.25 s after the sound drops, then closes over 0.15 s.
 - Closed, the voice is at least 40 dB down.
@@ -187,12 +189,16 @@ sound. A slow computer running eight would break up.
   color isn't the only sign. **(choice)**
 - Own settings are remembered for that person in this browser, across names, rejoins, and
   rooms, as their volume is. A friend with no card (an older page) keeps them for this visit.
+  A choice you make before their card arrives wins over remembered settings, and is saved, as
+  a place is.
 - The button sits at the right of the name's line. It never leaves a name under 100 px wide:
   where it would, it takes a line of its own under the name. **(choice)**
 
 ## Loading
 
-Nothing loads until a setting needs it, also when it's already on as you enter a room.
+Nothing loads until a sound needs it. A switch turned on in the lobby, or in a room with no
+such sound, loads nothing until the first sound it acts on plays, and so does a setting that's
+already on as you enter a room. **(choice)**
 
 | Setting | Loads, on first use |
 | --- | --- |
@@ -202,7 +208,8 @@ Nothing loads until a setting needs it, also when it's already on as you enter a
 
 Until a file has loaded, the sound plays as it came for what needs it. If the comfort worklet
 fails to load, or stops, the switches that need it say "Couldn't start.", and switching one off
-and on tries again.
+and on tries again. A friend's row shows the same words, or "Noise cancelling couldn't
+start.", under a switch their own settings turned on, and that switch retries the same way.
 
 ## Where it all sits in the sound's path
 
@@ -262,7 +269,8 @@ An unknown stored value counts as the start value.
 | A very quiet friend with **Strict** | Parts of their words are cut. Use **Automatic**, or **Gentle** on their row. |
 | A friend plays music through their mic | The gate and noise cancelling may eat parts of it. Set their row's switches off. |
 | A friend's own noise cancelling is on | Yours runs on top. It's off until you ask. |
-| A friend joins while the gate is on **Automatic** | Their first second of sound uses -55 dBFS. |
+| A friend joins while the gate is on **Automatic** | -55 dBFS until 1 s of their sound is heard. |
+| A friend's mic is digitally silent for over 4 s, then sends noise | The noise passes for about 1.4 s while **Automatic** learns it. |
 | A voice's watch is made again (a lost connection) | **Automatic** learns that voice again. |
 | You turn cleanup on while someone talks | No more than 50 ms of their voice is lost or repeated. |
 | A fifth voice wants noise cancelling | It plays without. See [the limit](#the-limit-of-4). |
@@ -376,12 +384,15 @@ off. Speech is the robot voice's, and noise is seeded white noise.
 8. **Automatic**, with speech at -24 and again at -36 dBFS RMS, each with no noise and with
    noise at -55 dBFS RMS, and -24 also with noise at -45: at least 98% of the speech stretches
    change by less than 1 dB, the first stretch of a sentence included. A speech stretch is
-   10 ms in which the speech alone, without the noise, is within 20 dB of its level.
+   10 ms in which the speech alone, without the noise, is within 20 dB of its level. It holds
+   also for speech that returns after earlier speech and 7 s of digital silence.
 9. In the same runs, from 2 s after the voice's sound starts, stretches more than 0.5 s from
    any speech stretch come out at least 40 dB below their input, or below -80 dBFS.
 10. Noise alone at -45 dBFS RMS passes with **Gentle** and is at least 40 dB down with
-    **Automatic** (from 2 s after it starts, also after 7 s of digital silence) and **Strict**. A
-    tone at -20 dBFS passes at all three.
+    **Automatic** (from 2 s after it starts) and **Strict**. **Automatic** holds that after 7 s of
+    digital silence too, with the noise starting at sample offsets 0, 1, 127, 240, and 479
+    within a 10 ms stretch, both at once and with a 50 ms fade-in. A tone at -20 dBFS passes at
+    all three.
 11. A screen's sound and every room sound are unchanged by the gate and by noise cancelling.
 
 ### Extra noise cancelling
@@ -447,7 +458,9 @@ off. Speech is the robot voice's, and noise is seeded white noise.
 34. The existing tests pass.
 35. In Firefox (`tests/web/browsers/firefox.test.cjs`), an offline render, which makes no
     audible output, shows the gate closing on noise, **Even out loudness** turning a -12 dBFS
-    tone down, and noise cancelling lowering noise, each as in criteria 2, 10, and 12.
+    tone down, and noise cancelling lowering noise, each as in criteria 2, 10, and 12. It may
+    await `denoiser()` before rendering: in Playwright's Firefox 159 the ready message arrives
+    without it (checked).
 
 ## Checks only a person can do
 
