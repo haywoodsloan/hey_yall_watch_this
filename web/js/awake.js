@@ -12,7 +12,8 @@
 //   device, which the system counts as the computer being in use (audio.js's `steady`, the
 //   same silent source that keeps the sound clock in real time). It needs the click that
 //   starts the page's sound, as every stream does.
-// Nothing keeps the screen on for a page that is hidden: no browser lets a page do that.
+// Nothing keeps the screen on for a page that is hidden: no browser lets a page do that. A
+// screen popped out into a window of its own holds a lock for that window (`windowLock`).
 // Leaving gives both back at once: the lock, and the sound device by stopping the sound clock
 // (audio.js's `rest`), which the next join's click starts again.
 
@@ -21,11 +22,10 @@ import {rest, steady} from './engine/audio.js';
 // How long a refused or lost lock waits to be asked for again.
 export const RETRY_MS = 5000;
 
-let wanted = false, lock = null, asking = false, askedAt = -Infinity, listening = false;
+let wanted = false, listening = false;
 
-const shown = () => typeof document === 'object' && document.visibilityState === 'visible';
-const wakeLocks = () => {
-	const from = typeof navigator === 'object' && navigator ? navigator.wakeLock : null;
+const locksOf = (nav) => {
+	const from = nav ? nav.wakeLock : null;
 	return from && typeof from.request === 'function' ? from : null;
 };
 const giveBack = (held) => {
@@ -34,50 +34,83 @@ const giveBack = (held) => {
 	} catch (e) { /* gone already */ }
 };
 
-const ask = async (now) => {
-	const from = wakeLocks();
-	if (!wanted || lock || asking || !from || !shown()) return;
-	asking = true;
-	askedAt = now;
-	let got = null;
-	try {
-		got = await from.request('screen');
-	} catch (e) { /* refused: asked again in a while, or when the page is next shown */ }
-	asking = false;
-	if (!got) return;
-	// The person left while the browser answered.
-	if (!wanted) return giveBack(got);
-	// Hidden while it answered: the browser has taken it back already.
-	if (got.released) return;
-	lock = got;
-	got.addEventListener('release', () => {
-		if (lock === got) lock = null;
-	});
+// One window's screen wake lock: asked for while `want()` and its document, `doc()`, shows.
+const holder = (doc, nav, want) => {
+	let lock = null, asking = false, askedAt = -Infinity;
+	const ask = async (now) => {
+		const from = locksOf(nav()), page = doc();
+		if (!want() || lock || asking || !from || !page || page.visibilityState !== 'visible') return;
+		asking = true;
+		askedAt = now;
+		let got = null;
+		try {
+			got = await from.request('screen');
+		} catch (e) { /* refused: asked again in a while, or when the page is next shown */ }
+		asking = false;
+		if (!got) return;
+		// No longer wanted by the time the browser answered.
+		if (!want()) return giveBack(got);
+		// Hidden while it answered: the browser has taken it back already.
+		if (got.released) return;
+		lock = got;
+		got.addEventListener('release', () => {
+			if (lock === got) lock = null;
+		});
+	};
+	return {
+		ask,
+		tick(now = performance.now()) {
+			if (want() && !lock && now - askedAt >= RETRY_MS) ask(now);
+		},
+		drop() {
+			const held = lock;
+			lock = null;
+			if (held) giveBack(held);
+		},
+		get held() {
+			return !!lock;
+		},
+	};
 };
+
+const main = holder(() => (typeof document === 'object' ? document : null),
+	() => (typeof navigator === 'object' ? navigator : null), () => wanted);
 
 // From joining a room (`on`) until it ends, however it ends (main.js).
 export const stayAwake = (on, now = performance.now()) => {
 	wanted = !!on;
 	steady(wanted, 'room');
 	if (!wanted) {
-		const held = lock;
-		lock = null;
-		if (held) giveBack(held);
+		main.drop();
 		// The sound device is let go at once, not when the browser next finds the page silent.
 		rest();
 		return;
 	}
 	if (!listening && typeof document === 'object') {
 		listening = true;
-		document.addEventListener('visibilitychange', () => ask(performance.now()));
+		document.addEventListener('visibilitychange', () => main.ask(performance.now()));
 	}
-	ask(now);
+	main.ask(now);
 };
 
 // The room's upkeep: asks again for a lock that was refused or taken back.
-export const awakeTick = (now = performance.now()) => {
-	if (wanted && !lock && now - askedAt >= RETRY_MS) ask(now);
-};
+export const awakeTick = (now = performance.now()) => main.tick(now);
 
 // Whether the page wants the computer awake, and whether it holds the screen's lock now.
-export const awake = () => ({wanted, screen: !!lock});
+export const awake = () => ({wanted, screen: main.held});
+
+// The same for a window of its own that shows a screen (ui/popouts.js): the screen it is on
+// stays on while it shows, until `release`.
+export const windowLock = (win, now = performance.now()) => {
+	let open = true;
+	const own = holder(() => win.document, () => win.navigator, () => open);
+	win.document.addEventListener('visibilitychange', () => own.ask(performance.now()));
+	own.ask(now);
+	return {
+		tick: own.tick,
+		release() {
+			open = false;
+			own.drop();
+		},
+	};
+};

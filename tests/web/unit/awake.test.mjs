@@ -84,7 +84,7 @@ globalThis.AudioContext = class {
 	createAnalyser() { return {}; }
 };
 
-const {RETRY_MS, awake, awakeTick, stayAwake} = await import('../../../web/js/awake.js');
+const {RETRY_MS, awake, awakeTick, stayAwake, windowLock} = await import('../../../web/js/awake.js');
 const audio = await import('../../../web/js/engine/audio.js');
 const state = await import('../../../web/js/engine/state.js');
 
@@ -287,3 +287,52 @@ test('a join right after leaving starts the clock again, where a browser is slow
 		assert.equal(clock.state, 'running');
 		clock.slow = false;
 	});
+
+// A window of its own for a screen (ui/popouts.js), with its own document and wake locks.
+const popped = () => {
+	const heard = [];
+	const win = {document: {visibilityState: 'visible',
+		addEventListener(type, each) { heard.push(each); }}, navigator: {wakeLock},
+	show(shown) {
+		win.document.visibilityState = shown ? 'visible' : 'hidden';
+		for (const each of heard) each();
+	}};
+	return win;
+};
+
+test('a window of its own keeps the screen on while it is showing, until it closes', async () => {
+	const win = popped();
+	const holder = windowLock(win, 0);
+	await settle();
+	assert.equal(held().length, 1);
+	// The browser takes it back from a hidden window, which asks again once shown.
+	locks.given[0].taken();
+	win.show(false);
+	holder.tick(RETRY_MS * 2);
+	await settle();
+	assert.equal(locks.asked.length, 1, 'nothing is asked while hidden');
+	win.show(true);
+	await settle();
+	assert.equal(held().length, 1);
+	holder.release();
+	await settle();
+	assert.equal(held().length, 0);
+	holder.tick(RETRY_MS * 9);
+	win.show(true);
+	await settle();
+	assert.equal(locks.asked.length, 2, 'a closed window asks for nothing');
+});
+
+test('a refused window asks again, every few seconds and no faster', async () => {
+	locks.refuse = true;
+	const holder = windowLock(popped(), 1000);
+	await settle();
+	holder.tick(1000 + RETRY_MS - 1);
+	await settle();
+	assert.equal(locks.asked.length, 1);
+	locks.refuse = false;
+	holder.tick(1000 + RETRY_MS);
+	await settle();
+	assert.equal(held().length, 1);
+	holder.release();
+});
