@@ -105,7 +105,7 @@ page's theme, as every note does.
 
 ### Emoji signs
 
-The page can't recolor an emoji, and some mean something on their own: the status signs
+The page doesn't recolor an emoji (only forced colors does), and some mean something on their own: the status signs
 (`STATUSES` in `status.js`: Away, Bathroom, Eating, Busy, and Noisy room), the custom
 status's speech balloon, and the raised hand. One rule covers them all.
 
@@ -115,7 +115,9 @@ status's speech balloon, and the raised hand. One rule covers them all.
 - on a tile, in every theme, because the name's backing is too thin over a white picture
   for Away and Busy, and
 - with `forced-colors: active`, where the backing keeps its color
-  (`forced-color-adjust: none`), because the system's background may be white.
+  (`forced-color-adjust: none`), because the system's background may be white. Chromium draws
+  most of these emoji there as flat shapes in the text color, so a backed sign also takes
+  Dark's `text`.
 
 Elsewhere in the other ten themes, it sits on the theme's own fill.
 
@@ -411,7 +413,7 @@ Exempt or unchanged, and below the figures above:
     the waiting words each on a `rgba(0, 0, 0, .62)` pill no wider than their words need, the Relayed badge is
     `#c62828`, full screen is black, and the empty stage's words in full screen are light.
     Each status sign, the custom balloon on a tile, and the raised hand have Dark's `note-bg`
-    behind them wherever [emoji signs](#emoji-signs) says: in People rows, on tiles, on the
+    behind them (and with `forced-colors: active`, Dark's `text` as their color) wherever [emoji signs](#emoji-signs) says: in People rows, on tiles, on the
     toolbar button, and in the count on **People**. On a tile they have it in every theme,
     and with `forced-colors: active` everywhere.
 13. In each theme, the lists' arrows are that theme's `muted`, `color-scheme` is `light` only

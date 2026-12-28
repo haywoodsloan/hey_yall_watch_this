@@ -79,7 +79,14 @@ Then, rule by rule:
   They must set `color` themselves, since an inherited color is the page's.
 - `.tile-bar`: `linear-gradient(transparent, rgba(0,0,0,.72) 22px)`, and its slider track is
   `var(--muted)`.
-- `.tile-name span` becomes `.tile-name > span`, so the ellipsis rules skip the mark.
+- `.tile-name span` (line 362) clips and ellipsizes, which would cut the backing where it
+  reaches past its wrapper. The rule moves to the name's span and to a new
+  `span.status-words` that `status-badge.js` puts after the mark for a custom status. The
+  sign's wrapper gets no `overflow`. On a tile, a custom wrapper is
+  `display: flex; gap: .3em; flex: 0 1 auto; min-width: 0` (today's `flex: none` would keep
+  the words from being cut).
+- `#room-hands` gets `white-space: pre`: it's `inline-flex`, so the space in "✋ 2" would
+  collapse once the sign has its own span.
 - `.topbar .button span:not(.unread)` also excludes `.sign-mark`, or the count loses its sign
   at 860 px.
 - Focus: `:focus-visible` uses `var(--ring)`. `input[type="text"]:focus` and `select:focus`
@@ -91,7 +98,10 @@ Then, rule by rule:
   `box-shadow: 0 0 0 calc(var(--ring) * 2) #000`. With the global 2 px offset, the black would
   sit inside the white.
 - **Signs.** `.sign-mark` gets the backing under `:root[data-theme="solarized-light"]`,
-  `.tile`, and `forced-colors: active` (with `forced-color-adjust: none`). Exceptions: none
+  `.tile`, and `forced-colors: active`. There, the backed marks, and only those, also get
+  `forced-color-adjust: none` and `color: var(--text)` (Dark's): Chromium draws most sign
+  emoji as flat shapes in the text color, which would be `#073642` on the backing in
+  Solarized Light. An exempt mark keeps the system's colors. Exceptions: none
   on `.person > .status-sign.custom`, and none on `.tool.raised` above 520 px. At 520 px and
   narrower in Solarized Light, the mark stretches over the whole raised button and stays in
   flow, since it's the button's only content there: `padding: 10px 12px`, a 1 px border in
@@ -159,7 +169,7 @@ arrow" and "on a short window".
 | 9 | e2e: `securitypolicyviolation` listener. unit: `index.html` has no inline script or `style=`. |
 | 10 | unit: every literal outside palettes and data URLs is in an allow list of (selector, literal). |
 | 11 | unit: all contrast pairs; palettes, `BG`, and arrow colors equal the spec's table; the `var(--danger)` text selectors are exactly the three icon rules plus `.button.danger-quiet`, `.error`, and `.chat-count.over`, none of which sit on `raised` or `hover`. |
-| 12 | e2e, Solarized Light: tile text and pills, Relayed, full screen and its empty words, and each sign's backing in rows, on tiles, on the button (wide and 360 px, where it's the same size hand up and down), and in the count. Tiles again in another theme, and all with `forcedColors: 'active'`. |
+| 12 | e2e, Solarized Light: tile text and pills, Relayed, full screen and its empty words, and each sign's backing in rows, on tiles, on the button (wide and 360 px, where it's the same size hand up and down), and in the count. Tiles again in another theme, and all with `forcedColors: 'active'`, where Solarized Light also checks each backed mark's computed color (Dark's text) and each exempt mark's `forced-color-adjust: auto`. |
 | 13 | e2e: each theme: arrow URL holds its `muted`, computed `color-scheme`, `theme-color`. |
 | 14 | e2e: `contrast: 'more'`, on the body and on `.tile-bar`. |
 | 15 | e2e: `forcedColors: 'active'`: knob differs from switch, track has a border, a slider screenshot has more than the background color, pressed and chosen borders differ from the rest. Thumb also in person check 1. |
