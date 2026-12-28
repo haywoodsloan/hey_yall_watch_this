@@ -1,0 +1,213 @@
+# Security and privacy
+
+The server is built to know as little as it can and to write down less. Everything shared
+in a room is encrypted in the browser, the logs can't hold anyone's data, and each visitor
+is held to an allowance so one address can't run up the bill.
+
+## Encryption
+
+Every picture, sound, and chat message is sealed with AES-256-GCM in the sender's browser
+and opened only in the other members' browsers (`crypto/keys.js`, `room-keys.js`,
+`engine/seal.js`). Forwarders, the relay, and the TURN server pass bytes they can't open.
+
+A voice on [call audio](streaming.md#voices) is sealed packet by packet with the same
+keys before the browser sends it. A packet that can't be sealed is dropped, never sent in
+the clear. The browser's own DTLS-SRTP is a second layer under that, not the only one.
+
+### Room keys
+
+- **Secrets.** A room holds up to three 32-byte secrets, each with an id. The key for one
+  stream is derived from a secret with HKDF and bound to that stream's kind and sharer, so
+  bytes replayed onto another stream don't open.
+- **Who hands them out.** The room's [owner](protocol.md#the-owner). It makes the first
+  secret and sends each joiner a **key box**: the secrets sealed under a key from an ECDH
+  exchange (P-256, with a fresh key pair per visit) between owner and joiner, salted with
+  `kex` from the [password](protocol.md#passwords).
+- **When they change.** Whenever someone leaves or is kicked, or the password changes, the
+  owner makes a new secret and sends it to everyone who remains. Someone who left can't
+  open what's shared next.
+- **Repair.** A viewer whose keys don't open a stream asks the owner again.
+
+Word of a new key reaches the pages of a room at different moments, which is where the
+subtle bugs were. Two rules cover it:
+
+- **Sharing** switches to a new key 1.5 seconds after it arrives, never at once
+  (`keyTurn`). That holds even for a share that starts within those 1.5 seconds: it uses
+  the oldest key still in the list, not the newest, which may not have reached everyone.
+- **Watching** keeps opening messages under a key that has left the list for 30 more
+  seconds (`sealKit(LINGER_MS)`), in case a sharer that lost its connection hasn't heard.
+
+When the owner makes someone else the owner, the secrets stay as they are and no stream
+changes its key.
+
+### Chat and cards
+
+A chat message is sealed under a key derived from the room's current secret and bound to
+the room and the sender's member id, so a message replayed under another member's id
+doesn't open. It travels over the signaling socket.
+
+A card, which says [who someone is across rooms](#identity-across-rooms), is sealed for
+one member at a time.
+
+Text is cleaned on the page on the way out and on the way in (`cleanChat`), because the
+server can't see it to check it.
+
+### What the encryption promises
+
+- **With a password,** the server can't read the keys, even if it tampered with the public
+  keys it passes along, because it doesn't know `kex`.
+- **Without a password,** the exchange protects against a server that only watches. A
+  server that actively swapped public keys could put itself in the middle and read
+  everything. For rooms where that matters, set a password and share it some other way.
+- **The server always knows** who is in a room, their names, who shares and when, and how
+  much data flows through the relay.
+- **Members are trusted.** Anyone in the room holds its keys and can record what they see.
+  The protection is against outsiders, not against the people you invited.
+
+## Identity across rooms
+
+A **person** is an ECDSA P-256 key pair the browser makes once and keeps in `localStorage`
+(`crypto/person.js`). The **person ID** is a hash of the public key and is the same in
+every room. The private key is worth an anonymous identity and nothing more.
+
+A **card** is how a member proves who it is to another member: the public key and a
+signature over the room code, the member id, and that membership's session key. Because
+it's bound to all three, a card copied by someone else proves nothing for them.
+
+Cards travel in **card boxes**, sealed between two members under a key from their ECDH
+exchange and salted with `kex`, like key boxes (`cards.js`). The server passes them along
+unread.
+
+So the server can't follow anyone from room to room. It never receives a person ID, a
+person's public key, or a signature in a form it can read. Other members do learn the ID,
+and would recognize the same browser in another room. That's what lets their
+[volume and mute choices](features.md#the-same-person-across-names-and-rooms) follow a
+person.
+
+## What the server knows
+
+| | In memory | In the logs |
+| --- | --- | --- |
+| Pictures and sound | Never opened. Direct streams don't pass through at all. | Never |
+| Chat messages | Never opened. The last ones are held encrypted for 40 seconds for a member that reconnects. | Never |
+| A person's lasting ID | Never seen. | Never |
+| A room's password | Never. Only a SHA-256 of its verifier, while the room exists. | Never |
+| Network addresses | Never kept. Only a keyed hash of each, for the limits below. | Never |
+| Names, room codes, key boxes, WebRTC descriptions | While the room exists. | Never |
+| How much is going on | Counts. | Counts |
+
+### Addresses
+
+`visitors.py` turns the address of each connection into a keyed hash at once (an IPv6
+address by its /64), and only the hash is kept. The key is random, lives only in the
+process's memory, and is new at every start, so a hash can't be turned back into an
+address or matched to one later.
+
+Behind a proxy, the visitor's address is the last entry of `X-Forwarded-For`, which the
+proxy appends. Anything a client wrote before it is ignored (`HYWT_PROXY_HOPS`).
+
+### Logs
+
+`logs.py` gives the process one log handler that can't hold anyone's data:
+
+- A message from this package is a fixed sentence with only numbers filled in.
+- An error is logged as its type and the lines of code it passed through, never its text.
+  An exception's message routinely quotes the value that caused it.
+- A message from any other library is withheld and replaced by where it came from.
+- At most 30 lines are written a minute, so nobody can fill the log by making the server
+  complain.
+
+A line looks like this:
+
+```
+ERROR: signaling message failed (KeyError at rooms.py:447 in _key < rooms.py:216 in receive)
+```
+
+`server/tests/test_privacy.py` enforces it. It runs the real server with every kind of
+failure at once while people's data is in flight, and fails if any of it reaches the log.
+It also reads the package's source: every log call must pass a literal sentence.
+
+### The host
+
+The rest of the virtual machine is set up to write nothing about a visitor
+(`infra/azure-vm/host/setup.sh`). Caddy writes no request or error lines, coturn writes
+nothing at all, and Azure collects no flow logs or diagnostics. A test keeps it that way.
+See [what's logged](../infra/azure-vm/README.md#whats-logged).
+
+### What the browser keeps
+
+The page stores these in the browser and sends them to nobody:
+
+| Key | Holds | Bound |
+| --- | --- | --- |
+| `hywt.settings.v1` (`localStorage`) | Settings. | |
+| `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
+| `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, as plain text. | 200 messages a room, six rooms, seven days. |
+| `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people. | 200 people. |
+| `hywt.mic` (`sessionStorage`) | The room this tab's microphone is on in. | One. |
+| `hywt.seat` (`sessionStorage`) | The place this tab held, for a reload. | One, for a minute. |
+
+Anything new kept in the browser needs a bound and a row here.
+
+## Per-visitor limits
+
+The hosting bill grows with the bytes the server sends, so each visitor (everything from
+one address) has an allowance for each thing the server does for it (`limits.py`). Someone
+using the site normally never meets one. An allowance saves up to a burst and refills
+steadily:
+
+| What | Burst | Refill | Past it |
+| --- | --- | --- | --- |
+| Requests and WebSocket handshakes | 2,000 | 25 a second | `429` |
+| The page's files (a `304` is free) | 128 MB | 32 KB a second | `429` |
+| Signaling: a message's bytes plus every byte sent on because of it | 4 MB | 8 KB a second | Socket closed |
+| Failed joins | 20 | One every 10 seconds | `slow_down` |
+| Rooms created | 30 | One every 20 seconds | `slow_down` |
+| Renames, owner changes, and kicks | 30 | One every 10 seconds | `too_many_renames`, `owner_too_often`, `kick_too_often` |
+| Chat: a message's bytes times its recipients | 1 MB | 4 KB a second | `chat_too_fast` |
+| Relayed stream data received | 15 GB | 5 GB a day | Not relayed until 5% is back |
+| Stream data received through TURN | 15 GB | All of it, three days after the first byte | Dropped. The page carries on over the relay. |
+
+A visitor also holds at most 6 rooms with people in them, 32 signaling sockets, and 128
+relay sockets at once.
+
+How the costs are assigned:
+
+- **Signaling is charged to whoever caused it.** A message the server passes on or
+  broadcasts costs its sender every copy, so a room's broadcasts can't be used to multiply
+  what someone sends.
+- **The relay is charged to whoever receives.** Sharing is never counted. A viewer out of
+  allowance is closed and gets no ticket until some is back, while its page keeps trying
+  the direct route, which costs the server nothing. A day's allowance is about 1.8 hours
+  of relayed 1080p60, and three days' worth can be saved up.
+- **TURN is counted by the machine's firewall,** because coturn can't count by address. An
+  nftables rule drops what coturn sends one address past 15 GB in three days.
+
+A few more things worth knowing:
+
+- **What one address can cost.** Spending every allowance around the clock for a month
+  draws about 240 GB through the relay and 150 GB through TURN, roughly $34.
+- **No server-wide relay cap by default.** `HYWT_RELAY_SERVER_MB_PER_DAY` adds one. Without
+  it, the hosting's budget alert is what gives notice of an attack from many addresses.
+- **The host's own health check is always answered.** Refusing it would make the host
+  restart the server and end every room.
+- **This bounds cost, not availability.** A flood from many addresses can still keep one
+  small server busy. Someone who keeps at it from one address can be
+  [blocked at the network](../infra/azure-vm/README.md#blocking-an-address).
+- **Every new thing a visitor can make the server do needs an allowance.**
+
+TURN passes are an HMAC-SHA1 of the pass's name under the shared secret, which is the only
+kind coturn checks. Code scanners flag SHA-1 as weak hashing, but its broken collision
+resistance doesn't weaken an HMAC, so the alert is dismissed and not "fixed" into passes
+coturn would reject.
+
+## Content-Security-Policy
+
+The server sends `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'` (`static.py`),
+and the Static Web App is given the same headers.
+
+- No inline scripts or styles, and no `setAttribute('style')`. Set styles through
+  `element.style`.
+- Workers and worklets are real files.
+- The only WebAssembly is the two noise suppressors, which are files of the site like any
+  other. No JavaScript can be made from a string.

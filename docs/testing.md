@@ -1,0 +1,242 @@
+# Testing
+
+The tests run at five levels, from pure functions to real browsers behind a simulated home
+router. GitHub runs all of them on every push, and a deployment waits for that run.
+
+## Running the tests
+
+Set up once:
+
+```sh
+python -m venv .venv
+.venv/bin/pip install -r server/requirements.txt
+.venv/bin/pip install -r server/requirements-dev.txt
+npm install
+npx playwright install chromium
+```
+
+Install the two requirements files separately. The first is hash-pinned and the second
+isn't, and pip refuses to mix them.
+
+| Suite | Command | Needs |
+| --- | --- | --- |
+| Server and deploy script | `.venv/bin/python -m pytest` | |
+| Python lint | `.venv/bin/ruff check server infra && .venv/bin/ruff format --check server infra` | |
+| JavaScript lint | `npm run lint` | |
+| Page unit tests | `npm run test:unit` | Node.js 22 |
+| Browser tests | `npm run test:e2e` | Playwright's Chromium, and coturn for five of them |
+| Network tests | `sudo -E env "PATH=$PATH" npm run test:net` | Linux, root, `ip`, `tc`, and `iptables` |
+| Real browsers | `npm run test:browsers` | `npx playwright install firefox`, and a sound device |
+
+The browser tests start the server themselves and drive Chromium with fake capture
+devices, so they need no screen, camera, or microphone.
+
+### The TURN tests
+
+Five browser tests need the same coturn release the virtual machine runs, and fail
+without it. Either build it (Linux only):
+
+```sh
+bash infra/azure-vm/host/setup.sh turn-build ~/.cache/hywt-coturn
+export HYWT_TURNSERVER=~/.cache/hywt-coturn/bin/turnserver
+```
+
+or leave those tests out on purpose with `HYWT_NO_TURN=1 npm run test:e2e`. They fail and
+don't skip, because a skipped test is one nobody looks at.
+
+### One file, or one evening
+
+```sh
+node --test --test-concurrency=1 tests/web/e2e/chat.test.cjs
+HYWT_EVENING=4 node --test tests/web/e2e/evening.test.cjs
+```
+
+### A live deployment
+
+```sh
+node tests/web/e2e/live.cjs https://<the page>
+```
+
+This opens two browser pages on the deployed site and shares a screen between them three
+ways: as any visitors would, with only relayed routes allowed (which the TURN server has
+to carry), and with stronger compression on.
+
+## What each suite covers
+
+### Server (`server/tests`, `infra/tests`)
+
+pytest drives rooms, chat, the relay, the limits, and the real listener. Two tests guard
+contracts:
+
+- `test_protocol_drift.py` fails when the page's copy of the protocol constants differs
+  from the server's.
+- `test_privacy.py` fails when anyone's data reaches the logs, or when a log call in the
+  source passes anything but a literal sentence.
+
+`infra/tests` covers the deploy script.
+
+### Page unit tests (`tests/web/unit`)
+
+`node --test` over the pure modules: cryptography, key exchange, chat, Markdown, the
+layout, the quality ladder, playback timing, the upload measure, and every part of the
+engine that can run against a stand-in for WebRTC, the `AudioContext`, or an encoder. Test
+files are named after the module or behavior they cover.
+
+### The planner
+
+[Balancing](balancing.md) decisions are tested in three ways, because rooms played second
+by second rarely reach the rarer rules:
+
+| Files | What they do |
+| --- | --- |
+| `room-sim.mjs`, `screens-sim.mjs` | Simulators. They run the real planning code over made-up viewers that join, leave, fall behind, and come back, and count moves, codec changes, and time spent behind. |
+| `seats.test.mjs`, `cover.test.mjs`, `screens-rooms.test.mjs`, `gpu-rooms.test.mjs`, `scenarios.test.mjs` | Whole rooms played through the simulators. |
+| `*-rules.test.mjs`, built with `planned.mjs` | One rule each, in a room written down for a single tick of the planner. A ranking is tried with the viewers listed both ways round, and a limit at the last moment before it holds and the first after. |
+
+`simulator.test.cjs` holds the simulator to real pages: it plays the same rooms both ways,
+and everyone must end up watching through the same person in the same codec. If you change
+how a page asks, waits, reports, or comes back, change the simulator too.
+
+A new planning rule or tie-break gets a row in the matching `*-rules.test.mjs`.
+
+### Browser tests (`tests/web/e2e`)
+
+Several Chromium pages in one room, through the real server. They cover the features end
+to end: direct, forwarded, and relayed watching, TURN, passwords, key changes, chat,
+settings, noise cancelling, full screen, stronger compression, converters, and recovery
+from failures. Each file is named for what it covers.
+
+Each test file starts a server of its own with the limits the real site runs under, and
+each person comes from an address of their own (`person` in `helpers.cjs`). Open pages
+through `person`. Pages that share one address share one visitor's allowances, and a long
+file used to run out and fail for no real reason. A file whose server refused a page
+anything now fails and says what was refused.
+
+### Network tests (`tests/web/net`)
+
+These put one person's browser in a home of its own: a Linux network namespace behind
+another that acts as the router (`net.cjs`). A test can take the network away, lose a
+share of the packets, or give the router's uplink a queue that drops what doesn't fit, as
+a slow upload does.
+
+- `cuts.test.cjs` cuts a sharer's network for 8 seconds and a viewer's for 14, and loses
+  three packets in ten of a talker's.
+- `narrow.test.cjs` shares a game over uploads of 3 and 8 Mbit/s.
+
+The limit has to sit on a separate router. Limiting the sharer's own computer holds the
+browser back and drops nothing, which isn't what a home connection does.
+
+### Real browsers (`tests/web/browsers`)
+
+What Playwright's Chromium can't show:
+
+- `firefox.test.cjs` has a friend in real Firefox join a room where someone is already
+  talking and sharing, hear and see them, talk back, and chat.
+- `hidden.test.cjs` leaves a page behind another tab for over two minutes, in a browser
+  started without Playwright's switches (which would keep its timers running). Someone who
+  only sits in the room must never be marked away, and a share must keep its pace.
+
+## What every page is held to
+
+A test asserts what its author thought of, and most of what went wrong for real people
+was beside it: a picture that froze or a voice with holes, on a page nobody was asking
+about. So `recorder.cjs` watches every page of every browser test, and the test fails,
+whatever it was about, when a person would have noticed something:
+
+| Rule | A page fails when |
+| --- | --- |
+| `start` | A screen or voice took more than 3.5 seconds from when it was wanted to its first picture or sound. |
+| `freeze` | A moving picture stood still for more than 3 seconds. |
+| `unopened` | Any piece of a stream that had begun couldn't be decrypted. |
+| `errors` | The page or a worker logged an error, threw one, or crashed. |
+| `files` | The server answered a file request with 400 or more. |
+
+A failure here is a finding. Look for the cause first: so far, each one was real.
+
+A test that does harm on purpose takes a rule off for that one page:
+`person(browser, url, {rough: ['freeze']})`. The limits come from many runs on GitHub's
+machines. Change one only on figures from many runs, which `HYWT_SEEN_OUT=<file>` collects.
+
+## Busy evenings
+
+`evening.test.cjs` plays what friends actually do, not one thing at a time. Up to six
+people in a room join, leave, close the tab, reload, share, talk, chat, and hand the room
+over, often two or three of them within 300 ms, all through the page's own buttons. Each
+page hears from the server 10 to 150 ms late, so word of a change reaches them at
+different moments.
+
+After each such moment everyone still there must see everyone, get every screen and voice
+again, and have read every message.
+
+What happens comes from the evening's number. Every push plays the same four, and
+`nightly.yml` plays 40 new ones each night. A failure names the evening, and
+`HYWT_EVENING=<number>` plays it again. An evening that finds a problem joins the ones
+every push plays.
+
+A new way to share, watch, or join should be added to the evening's moments.
+
+## Standing in for hardware
+
+The test machines have no GPU, no HEVC, and no real sound device, so the tests fake the
+parts they need:
+
+| Missing | Stand-in |
+| --- | --- |
+| A GPU's decoder | `pooled` in `helpers.cjs` gives a page a decoder that lends out a few pictures and stops until one is closed. |
+| A GPU's encoder for converting | `__hywtMediaConvert = true` lets a page convert with the software coders. |
+| HEVC | VP9 under HEVC's name (`hevcGpu` and `hevcPlays` in `compression.test.cjs`). |
+| Firefox's way with speakers | `firefoxSpeakers` in `helpers.cjs` gives Chromium Firefox's shape. |
+| A wake lock | The headless browser refuses every one, so `room.test.cjs` gives the page a stand-in. |
+
+What still takes a real computer, and is only ever checked by hand: a GPU's encoder and
+decoder (so HEVC, and a conversion on a GPU), Windows' slow sound clock, a system actually
+staying awake, a screen capture's own frame rate, and Safari.
+
+## Test hooks
+
+The page reads these globals. They exist only for the tests.
+
+| Global | Effect |
+| --- | --- |
+| `__hywtTest` | The page exposes its room. |
+| `__hywtMediaDirectLimit`, `__hywtMediaForwardLimit` | Lower the fan-out, so a small room exercises forwarding. |
+| `__hywtMediaNoRoute` | Members this page's connections find no route to. |
+| `__hywtMediaTurnOnly` | Members reached only through the TURN servers it names. |
+| `__hywtMediaConvert` | `true` converts in software. `false` never offers to convert. |
+| `__hywtMediaUplink` | What the page's upload checks find, in bits a second. |
+| `__hywtMediaRise` | Adds to a watch's measured delay. |
+| `__hywtMediaDecodeQueue` | Makes a decoder look busier than it is. |
+| `__hywtMediaLaneDrop`, `__hywtMediaPicsDrop` | Lose a share of the sound lane's or picture lane's messages. |
+| `__hywtMediaNoCheck`, `__hywtMediaNoCall`, `__hywtMediaNoLane`, `__hywtMediaNoApart`, `__hywtMediaNoPics`, `__hywtMediaNoPicsOffer`, `__hywtMediaNoScreens` | Make a page behave like one from before that feature, to test mixed rooms. |
+
+## Continuous integration
+
+`.github/workflows/tests.yml` runs on every push to any branch and takes about six
+minutes:
+
+- Lint, the server's tests, and the page's unit tests on one machine.
+- The browser tests split by file across five machines, each with the machine's coturn
+  built for the TURN tests. They time things, so they need a machine to themselves.
+- The network tests on another.
+- Real Firefox and the hidden page on the last.
+
+A run with a skipped test fails. On `main` every commit is tested to the end, since any of
+them may be deployed.
+
+`infra/azure-vm/deploy.py` asks GitHub for the run of the commit it's deploying, waits for
+one still going, and stops unless it passed. It also says when last night's evenings went
+wrong, which stops nothing: what they found may be on the site already.
+
+After a push to `main`, look at the run. A red one is yours to fix.
+
+## Writing tests
+
+- **Prove a new test** by putting the bug back and watching it fail.
+- **`page.waitForFunction` takes a returned promise as a yes**, so its function must not be
+  `async`. Load what it needs in a `page.evaluate` first.
+- **Read the chat box with `$eval`.** It's an editable element, and Playwright's
+  `inputValue` only reads form fields.
+- **Device ids change on every page load** in the headless browser. A test of remembered
+  devices runs Chromium on a profile folder (`settings-plumbing.test.cjs`).
+- **Playwright's pages always report themselves visible and focused.** A test hides a page
+  by overriding `document.hidden` and takes its focus by dispatching `blur` on the window.

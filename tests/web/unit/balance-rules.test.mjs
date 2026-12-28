@@ -619,8 +619,9 @@ test('a cover move counts as its GPU\'s work from the moment it is told', () => 
 });
 
 test('the times and limits are the ones the documents give', async () => {
-	// docs/architecture.md and "How stream balancing works" say what each is for: a number changed
-	// here is changed there too, and some are Sloan's own (SPARE_MS, MAX_DIRECT and what decides them).
+	// docs/balancing.md, docs/codecs.md, and "How stream balancing works" say what each is for: a number
+	// changed here is changed there too, and some are Sloan's own (SPARE_MS, MAX_DIRECT and what decides
+	// them).
 	const from = async (name) => import(`../../../web/js/engine/${name}.js`);
 	const rows = {
 		direct: {FAN_OUT: 2, SHARER_FAN_OUT: 3, MAX_DIRECT: 4, MAX_DEPTH: 5, MAX_VIA: 4, TREE_MS: 1000,
