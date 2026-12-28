@@ -27,7 +27,7 @@ its n-th check only a person can do.
 | `web/js/ui/zoom.js` | `screen.draws()`: one pointer doesn't pan, and arrows don't either. |
 | `web/js/ui/room-view.js` | `draw` per screen (with the own preview's `me` entry), the note, focus, and drawing each frame. |
 | `web/js/ui/popouts.js` | Its frame loop draws marks, and each window's `focus` is watched. |
-| `web/js/ui/immersive.js` | No panel for a press on a picture or a `drawing` tile. |
+| `web/js/ui/immersive.js` | No panel for a press on a picture or a `drawing` tile, and no tap toggle on a `drawing` one. |
 | `web/js/ui/rest.js`, `tip.js` | `.tile-marks` isn't an overlay; corner controls; a note with no content doesn't open. |
 | `web/index.html` | Symbols (draw, keep, clear mine, clear all, marks), `#stage-bottom` around `#stage-back`, the note, and its live region. |
 | `web/css/app.css` | Below. |
@@ -81,7 +81,7 @@ allowance left.
 | `held(from, at)`, `gaveUp(from)` | Opens a key check 2 s after the first box that's still unopened. `ask` that sender after 15 s, once every 30 s. |
 | `asked(from)` | `have to from`, at most one each 2 s, after 3 one each 30 s. One pending, never dropped. `lines: false` while `share < 1/4`. |
 | `screen(sharer, on)`, `sharerSpoke(sharer, clears)`, `newerCount(sharer, clears)` | `ask to sharer` after 5 s without a word, every 5 s, at most 3 times. |
-| `joined`, `left`, `away(id, away)` | Reset that member's answer count, screen asks, and box numbers as the spec says. |
+| `joined`, `left`, `away(id, away)` | A new member or one back from away: that member's answer count and screen asks start over. Box numbers reset only on `left`, so a box replayed after an absence still draws nothing (AC 39). |
 | `refused(asks)` | A refused Ask isn't counted. |
 | `accept(from, n, top)` | A boolean: `top >= me`, and `n` above the last from `from`. |
 
@@ -91,7 +91,8 @@ allowance left.
 changed, or its dead socket isn't noticed yet) is asked again. An open check returns `key` at
 once, again 6 s later, and after 3 asks that bring no new key every 60 s. Resume and held
 boxes share that count and the last send's time, so bad boxes make at most 3 asks in 20 s. A
-resumed owner's check sends no `key`: it waits up to 2 s for its stand-in's handover.
+resume sends one `key` at once whatever the count and time say, and that ask still counts for
+held boxes. A resumed owner's check sends no `key`: it waits up to 2 s for its stand-in's handover.
 
 Held boxes are capped. A box pushed out counts as `gaveUp`, and the 2 s runs from the first
 unopened box, so a flood can't keep the check from opening.
@@ -132,8 +133,13 @@ never fires, and nothing changes.
   sharer says on and its `clears` equals the sharer's. Higher waits, lower goes.
 - It remembers each sender's highest point number and cleared-up-to per screen, so a resent box
   never brings one back.
-- `stream off` drops the screen's marks and the sharer's word. `stream` and `mark` messages go
-  through one queue in `marks.js`, so a box still opening can't bring back a screen that went off.
+- `stream off` drops the screen's marks and the sharer's word. `stream` and `mark` messages,
+  roster removals (`member_left`, and those a welcome brings), and new-member welcomes go
+  through one queue in `marks.js`. So a box still opening can't bring back a screen that went
+  off or a person who left.
+- A removal drops that sender's held boxes. After a box opens, and before `accept` and the
+  board, it's dropped unless its sender is still in the roster, in the membership the box
+  arrived in. `chat.js` accepts departed senders on purpose (`gone`): marks don't copy that.
 - `stream on` for this page's own screen, and a new screen capture, raise its count and send
   `screen`. A quick re-share may bring no `stream` message: the relay hands the channel to the
   new socket (`_restart`).
@@ -164,10 +170,10 @@ clock's state, the bar's opacity (`rest.js` keeps the tile on the click), and th
 | Second finger later, `pointercancel`, `lostpointercapture`, or a move without the button | The line ends. |
 | `moved()`, tile removed, Draw off, **Clear all**, connection lost | The line and any waiting click end. |
 | Touch, Draw off, bar at opacity 0, or `immersive` | No point. |
-| Touch, Draw on | `click` stops at the view, so `Immersive.tapped` never sees it. `Rest`'s capture still holds the tile. |
+| Touch, Draw on | `click` bubbles on: `room-view.js`'s `unlock` needs it to start Firefox's sound. `Immersive.tapped` ignores a target in `.tile.drawing`. |
 
 `zoom.js` swallows the `click` after a drag only where `zoomInput` is attached, and the own
-preview has none. So `marks-input.js` swallows the `click` after any drag of 4 px or more, and
+preview has none. So `marks-input.js` ignores the `click` after any drag of 4 px or more, and
 a drag never points. Keys are on `.tile-view`, so the chat box
 never sees them.
 
@@ -227,14 +233,18 @@ Each starts with its tests where the code is pure. Commit after each.
    (the new owner answers the repeat, and `onAnswer` fires) and a resumed owner's handover.
 3. `marks-sync.js` with `marks-sync.test.mjs`: walk join, away, resume, rejoin, key change,
    refusal, screen off and on, and an older page. Include a lost request, a lost answer, and an
-   owner change while the key check is open.
+   owner change while the key check is open, a resume with the ask count spent, and a box
+   replayed after its sender was away.
 4. `marks-board.js` with `marks-board.test.mjs`.
 5. `marks-send.js` with `marks-send.test.mjs`.
 6. `marks.js` and `room.js` wiring, with `marks.test.mjs`: several pages on a fake server and
-   clock with real crypto. Add `__hywtMediaNoMarks`.
+   clock with real crypto. Add `__hywtMediaNoMarks`. Include `member_left` while a box is
+   opening, and while one is held: nothing of theirs stays (AC 30, 31).
 7. `marks-place.js` and its test, then the layer, input, `zoom.js`, and tile buttons for
    others' screens. `marks.test.cjs`.
-8. Own preview: **Clear all**, **Marks**, the `hywt.marks` key, the note, and **Show it**.
+8. Own preview: **Clear all**, **Marks**, the `hywt.marks` key, the note, and **Show it**. The preview now has a
+   `.tile-view`, so change `rest.test.cjs:65` and `zoom.test.cjs:149`, which assert none, to
+   "no focus stop while Draw is off".
 9. Full screen corner, `immersive.js` fix (failing test first), pop-outs, focus, small tiles,
    themes, forced colors. `marks-ui.test.cjs`.
 10. Mixed rooms, resume, and refusal: `marks-room.test.cjs`. Add marks to `evening.test.cjs`'s
