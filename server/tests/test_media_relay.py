@@ -482,6 +482,8 @@ class LayerTest(RelayCase):
         self.share(layer(1), sock=viewer)
         self.share(config(), key(), full_config(), full_key(), sock=sharer)
         self.share(layer(0), sock=viewer)
+        # Sent before the sharer heard that nobody wants the layer: not kept either.
+        self.share(full_key(b"late"), full_delta(b"late"), sock=sharer)
         self.share(delta(b"d1"), sock=sharer)
         self.assertEqual(viewer.sent[-3:], [config(), key(), delta(b"d1")])
         self.share(layer(1), sock=viewer)
@@ -535,8 +537,8 @@ class FormTest(RelayCase):
     def test_a_plain_request_takes_a_plain_full_layer_at_its_keyframe(self) -> None:
         sharer = self.open(1, "share")
         viewer = self.open(2, "watch")
-        self.share(config(), key(), full_config(), full_key(), sock=sharer)
         self.share(layer(LAYER_PLAIN), sock=viewer)
+        self.share(config(), key(), full_config(), full_key(), sock=sharer)
         self.share(full_delta(b"fd1"), sock=sharer)
         self.assertEqual(viewer.sent[-3:], [full_config(), full_key(), full_delta(b"fd1")])
 
@@ -600,8 +602,8 @@ class KeyAskTest(RelayCase):
         sharer = self.open(1, "share")
         viewer = self.open(2, "watch")
         other = self.open(3, "watch")
-        self.share(config(), key(), full_config(), full_key(), sock=sharer)
         self.share(layer(1), sock=other)
+        self.share(config(), key(), full_config(), full_key(), sock=sharer)
         self.share(full_delta(), sock=sharer)
         self.assertEqual(asks(sharer), [])
         self.share(KEY_ASK, sock=viewer)

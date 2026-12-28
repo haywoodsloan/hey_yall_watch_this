@@ -257,6 +257,11 @@ export const refresh = (link) => {
 	link.told = told;
 	link.worker.postMessage({type: 'direct', viewers, full, plain, stepped});
 };
+// Whether a layer's cache may start at a keyframe that comes now: a share's only while a direct
+// viewer wants that layer. The worker hears a moment late that nobody does, and what it sent
+// meanwhile would wait here for the next viewer, who got it however old it was.
+const kept = (link, index) => link.role !== 'share'
+	|| serving(link).some((peer) => !index || peer.want > 0);
 // Closes a viewer's channel now, or after `delay` ms (a LEAVE on its way). One that was being
 // served stops counting in what the link needs at once (capacity.js's `eased`); one already
 // closed (demoted) was taken out then.
@@ -515,7 +520,7 @@ export const fanout = (link, bytes, slot, lost = 0) => {
 	const start = !!(flags & START), key = start && !!(flags & KEY), now = performance.now();
 	if (key) {
 		clearLayer(layer);
-		layer.keyed = true;
+		layer.keyed = kept(link, index);
 	}
 	// A forwarder's viewers follow the layer it receives, from that layer's first keyframe.
 	if (key && !made && link.role === 'watch' && index !== link.upstream) {

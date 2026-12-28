@@ -711,7 +711,12 @@ scene('a viewer that cannot decode AV1 gives the share back its AV1 while its pa
 		// Shown again, it asks as before: the full picture, in H.264, within a few seconds.
 		await visible(ben.page, true);
 		await showing(ben.page, 'avc1', 5000);
-		assert.equal((await sent(ana.page)).codec, 'avc1');
+		// Never first in the H.264 the share sent before he left. The plan itself, as the page's
+		// stats say it a tick later.
+		assert.equal(await ana.page.evaluate(async () => {
+			const {links} = await import('/js/engine/state.js');
+			return links.get(window.__hywtTest.room().streams.shares.get('screen').link).plan.codec;
+		}), 'avc1');
 		assert.ok(await pictured(ben.page, 'Ana'));
 	});
 

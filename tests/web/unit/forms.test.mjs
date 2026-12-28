@@ -133,6 +133,38 @@ test('a share moves a viewer that asked for H.264 off a strong full layer and ba
 	assert.deepEqual(got(plain).slice(mark), [[CONFIG, whole, 1], [VIDEO, whole | KEY, 2]]);
 });
 
+test('pictures on their way when nobody watches any more are not kept for whoever comes next', () => {
+	const share = link('share');
+	const peer = viewer(share, 1, {want: 2, asked: 2});
+	direct.fanout(share, message(CONFIG, whole, 1));
+	direct.fanout(share, message(VIDEO, whole | KEY, 2));
+	direct.fanout(share, message(CONFIG, whole | FULL, 3));
+	direct.fanout(share, message(VIDEO, whole | FULL | KEY, 4));
+	assert.equal(peer.layer, 1);
+	// It leaves the full layer. The worker, which hears of it a moment later, still sends some.
+	direct.fromViewer(share, peer, message(LAYER, 0, 0).buffer);
+	direct.fanout(share, message(VIDEO, whole | FULL | KEY, 5));
+	direct.fanout(share, message(VIDEO, whole | FULL, 6));
+	direct.fanout(share, message(VIDEO, whole, 7));
+	assert.equal(peer.layer, 0);
+	// Back much later, it keeps the world layer's picture until the full layer's next keyframe.
+	const mark = peer.dc.sent.length;
+	direct.fromViewer(share, peer, message(LAYER, 0, 2).buffer);
+	direct.fanout(share, message(VIDEO, whole, 8));
+	assert.deepEqual(got(peer).slice(mark), [[VIDEO, whole, 8]]);
+	direct.fanout(share, message(VIDEO, whole | FULL | KEY, 9));
+	assert.deepEqual(got(peer).slice(mark + 1), [[CONFIG, whole | FULL, 3],
+		[VIDEO, whole | FULL | KEY, 9]]);
+	// The same for the world layer once the last viewer is gone.
+	share.peers.delete(1);
+	direct.refresh(share);
+	direct.fanout(share, message(VIDEO, whole | KEY, 10));
+	const next = viewer(share, 2, {open: false});
+	direct.admit(share, next);
+	assert.deepEqual(got(next).slice(1), [[CONFIG, whole, 1]]);
+	assert.ok(next.waitingKey);
+});
+
 test('a forwarder\'s viewers follow the layer it receives, strong or not', () => {
 	const forwarder = link('watch', {tree: true});
 	const below = viewer(forwarder, 1, {want: 0, asked: 2});

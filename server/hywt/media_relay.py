@@ -559,6 +559,13 @@ class MediaRelay:
         if channel is not None and client_id in channel.viewers:
             self._ask_key(channel, client.layer)
 
+    def _full_wanted(self, channel: _Channel) -> bool:
+        return any(
+            self._clients[viewer_id].want >= LAYER_FULL
+            for viewer_id in channel.viewers
+            if viewer_id in self._clients
+        )
+
     def _ask_key(self, channel: _Channel, index: int) -> None:
         """Asks the sharer for a keyframe of layer `index`, at most once a KEY_ASK_MS a layer;
         never a held sharer, whose next socket starts with one anyway."""
@@ -669,7 +676,9 @@ class MediaRelay:
         key = start and bool(flags & FLAG_KEY)
         if key:
             self._clear_cache(layer)
-            layer.keyed = True
+            # The sharer hears a moment late that nobody wants the full layer. What it sent
+            # meanwhile is not kept, or the next viewer would start from it, however old.
+            layer.keyed = index == LAYER_WORLD or self._full_wanted(channel)
         if start:
             for viewer_id in list(channel.viewers):
                 self._switch(viewer_id, channel)
