@@ -61,6 +61,21 @@ test('a status is picked by hand, seen by all, learned by a newcomer, and kept o
 			await ben.page.waitForSelector('#room:not([hidden])');
 			await sees(ana.page, 'Ben', 'Ben: Bathroom');
 			assert.equal(await ben.page.inputValue('.person-status-pick'), 'bath');
+			// A message of one's own: typed, shown in full to the others, and kept over a reload.
+			await pick(ben.page, 'custom');
+			await ben.page.fill('#person-status-text', 'back in 5');
+			await ben.page.press('#person-status-text', 'Enter');
+			await sees(ana.page, 'Ben', 'Ben: back in 5');
+			assert.equal(await ana.page.textContent('.status-sign.custom'), '\u{1F4AC} back in 5');
+			await ben.page.reload();
+			await ben.page.waitForSelector('#room:not([hidden])');
+			await sees(ana.page, 'Ben', 'Ben: back in 5');
+			assert.equal(await ben.page.inputValue('.person-status-pick'), 'custom:back in 5');
+			// Escape leaves it as it was.
+			await pick(ben.page, 'custom');
+			await ben.page.fill('#person-status-text', 'never mind');
+			await ben.page.press('#person-status-text', 'Escape');
+			assert.equal(await ben.page.inputValue('.person-status-pick'), 'custom:back in 5');
 			// Back to Here: no sign.
 			await pick(ben.page, 'here');
 			await sees(ana.page, 'Ben', '');

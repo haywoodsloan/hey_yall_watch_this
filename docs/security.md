@@ -146,7 +146,7 @@ The page stores these in the browser and sends them to nobody:
 | `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people. | 200 people. |
 | `hywt.mic` (`sessionStorage`) | The room this tab's microphone is on in. | One. |
 | `hywt.seat` (`sessionStorage`) | The place this tab held, for a reload. | One, for a minute. |
-| `hywt.status` (`sessionStorage`) | This tab's status in its room, when it isn't Here. | One. |
+| `hywt.status` (`sessionStorage`) | This tab's status in its room, when it isn't Here: a preset, or up to 32 characters you typed. | One. |
 
 Anything new kept in the browser needs a bound and a row here.
 

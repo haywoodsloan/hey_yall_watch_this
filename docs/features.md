@@ -300,6 +300,9 @@ as in "Bill says" (`ui/speech.js`).
 Pick a status from your row under People: Here, Away, Bathroom, Eating, Busy, or Noisy room
 (`status.js`). Everyone sees its sign by your name and on your screen. Here shows nothing.
 
+Or pick **Custom…** and type your own message, up to 32 characters. Enter or clicking away
+sets it, and Escape cancels. The people panel shows all of it on its own line.
+
 You set it yourself, and nothing detects or checks it. It survives a reload, and leaving the
 room clears it. It travels in your [card](security.md#chat-and-cards), so the server never
 sees it, and someone who joins later gets it too.

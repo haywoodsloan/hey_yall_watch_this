@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {afterEach, beforeEach, test} from 'node:test';
 
 import {FakeStorage} from './fake-storage.mjs';
-import {STATUSES, cleanStatus, recallStatus, rememberStatus, statusOf}
-	from '../../../web/js/status.js';
+import {MAX_STATUS_TEXT, STATUSES, cleanStatus, customStatus, recallStatus, rememberStatus,
+	statusOf} from '../../../web/js/status.js';
 
 beforeEach(() => {
 	globalThis.sessionStorage = new FakeStorage();
@@ -26,6 +26,16 @@ test('anything not on the list is Here', () => {
 	}
 	assert.equal(cleanStatus('bath'), 'bath');
 	assert.equal(statusOf('nope').label, 'Here');
+});
+
+test('a message of one\'s own is one short line, and nothing to see is Here', () => {
+	assert.equal(customStatus('  back\u00A0in 5\n  '), 'custom:back in 5');
+	assert.deepEqual([statusOf('custom:brb').code, statusOf('custom:brb').label], ['custom', 'brb']);
+	assert.equal([...statusOf(customStatus('\u{1F355}'.repeat(100))).label].length, MAX_STATUS_TEXT);
+	for (const empty of ['', '   ', '\u200B\u200B']) assert.equal(customStatus(empty), 'here');
+	assert.equal(cleanStatus('custom'), 'here');
+	rememberStatus('ROOM1', 'custom:brb');
+	assert.equal(recallStatus('ROOM1'), 'custom:brb');
 });
 
 test('a tab keeps its status for a reload into the same room only', () => {

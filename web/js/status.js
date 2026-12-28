@@ -1,10 +1,14 @@
 // A person's status: a plain sign others see by their name, set by hand and nothing else. Nothing
 // detects it and nothing checks it, so a person may say what they like. It travels inside the
-// sealed card (cards.js), so the server never sees it, as a short code from this fixed list.
+// sealed card (cards.js), so the server never sees it, as a short code from this fixed list, or
+// as `custom:` and a message of the person's own, cleaned as a name is (`cleanName`: one line, at
+// most MAX_STATUS_TEXT characters) on the way out and on the way in.
 //
 // A tab keeps its person's status for a reload into the same room (`sessionStorage`, `hywt.status`:
 // the room's code and the status, one), as mic-memory.js keeps the microphone; a new tab or a
 // later visit starts at Here, and leaving the room on purpose forgets it.
+
+import {MAX_NAME_LENGTH, cleanName} from './net/protocol.js';
 
 // Here is the default and has no sign. `code` goes on the wire; `sign` is what is drawn.
 export const STATUSES = [
@@ -17,11 +21,31 @@ export const STATUSES = [
 ];
 export const HERE = 'here';
 
-// The status a card or a stored value names, or Here for anything not on the list.
-export const cleanStatus = (code) => (typeof code === 'string'
-	&& STATUSES.some((status) => status.code === code) ? code : HERE);
+// A message of the person's own.
+export const CUSTOM = 'custom';
+export const MAX_STATUS_TEXT = MAX_NAME_LENGTH;
+const OWN = `${CUSTOM}:`, OWN_SIGN = '\u{1F4AC}';
 
-export const statusOf = (code) => STATUSES.find((status) => status.code === cleanStatus(code));
+// The status a card or a stored value names, or Here for anything not on the list and for a
+// message with nothing in it to see.
+export const cleanStatus = (code) => {
+	if (typeof code !== 'string') return HERE;
+	if (code.startsWith(OWN)) {
+		const text = cleanName(code.slice(OWN.length));
+		return text ? OWN + text : HERE;
+	}
+	return STATUSES.some((status) => status.code === code) ? code : HERE;
+};
+
+// The status that says `text`, or Here for none.
+export const customStatus = (text) => cleanStatus(OWN + text);
+
+// {code, label, sign} of a status; a message of the person's own is its label.
+export const statusOf = (code) => {
+	const clean = cleanStatus(code);
+	if (clean.startsWith(OWN)) return {code: CUSTOM, label: clean.slice(OWN.length), sign: OWN_SIGN};
+	return STATUSES.find((status) => status.code === clean);
+};
 
 const KEY = 'hywt.status';
 

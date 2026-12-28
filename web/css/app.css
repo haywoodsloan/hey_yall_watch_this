@@ -623,6 +623,13 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 /* A status sign (status.js) is an emoji: beside a name it keeps its own size. */
 .status-sign { flex: none; font-size: 14px; line-height: 1; }
 .status-sign[hidden] { display: none; }
+/* A message of the person's own is words: cut short by a tile's name, and whole on a line of its
+   own in the people panel. */
+.person > .status-sign.custom {
+	display: block; margin: 2px 0 0 40px; color: var(--muted); font-size: 12px; line-height: 1.4;
+	overflow-wrap: anywhere;
+}
+.person-status-row input { flex: 1; min-width: 0; padding: 3px 6px; font-size: 12px; }
 .person-status-pick {
 	flex: 1; min-width: 0; padding: 3px 24px 3px 6px; font-size: 12px;
 	background-position: right 6px center; background-size: 14px;

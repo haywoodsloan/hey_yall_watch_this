@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {ASK_MS, ASK_TRIES, Cards, STATUS_GAP_MS} from '../../../web/js/cards.js';
+import {customStatus} from '../../../web/js/status.js';
 import {MAX_CARD_BOX_LENGTH} from '../../../web/js/net/protocol.js';
 import {OPEN_KEX, newIdentity} from '../../../web/js/crypto/keys.js';
 import {loadPerson} from '../../../web/js/crypto/person.js';
@@ -222,7 +223,7 @@ test('a card with the longest status stays well inside what the server passes', 
 	const room = hub();
 	const ana = await room.join(1);
 	await room.join(2);
-	ana.cards.setStatus('noisy');
+	ana.cards.setStatus(customStatus('\u{1F355}'.repeat(100)));
 	await room.settle();
 	const longest = Math.max(...cards(room).map((message) => message.box.length));
 	assert.ok(longest < MAX_CARD_BOX_LENGTH / 2, `${longest} characters`);
