@@ -446,6 +446,10 @@ scene('the test rises from silence for 1.5 s to the step, and stops when asked',
 		await sleep(600);
 		await stop();
 		await sleep(150);
+		// Closing Settings in the lobby rests the sound clock, and a resting clock's meter holds its
+		// last sound: start it again, to hear that nothing still plays.
+		await ana.page.evaluate(async () => (await import('/js/engine/audio.js')).resumeAudio());
+		await sleep(150);
 		await recorded(ana.page);
 		await sleep(400);
 		assert.deepEqual(heard(await recorded(ana.page)), [], 'silent once stopped');
