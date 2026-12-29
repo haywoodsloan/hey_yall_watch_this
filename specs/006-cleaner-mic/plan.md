@@ -42,7 +42,8 @@ input -+-> [suppressor] -> head -> [gate] -> [cough mute] -> source -> call, str
 - **The detector's edge stays.** `Mic.insert` and `remove` call a bare `input.disconnect()`,
   which would cut it and leave the detector deaf. They disconnect only the edge they replace
   (`input.disconnect(old)`, the old suppressor or `head`). `plugIn` calls `raw(input)` for each
-  new input: the first, a reopened one, and a changed microphone.
+  new input: the first, a reopened one, and a changed microphone. `raw` ignores the error from
+  disconnecting the old input, since `reopen` has already disconnected it in `unplug`.
 - A rewire disconnects, then connects, in one task (`comfort.js`'s rule). With both stages off,
   the path is `head -> source` and nothing is loaded.
 - A stage that's wanted and not yet in leaves `head` unconnected until it loads, fails, or 5 s
@@ -70,7 +71,7 @@ All in `cough.worklet.js`, in plain JavaScript.
 
 | Part | Choice |
 | --- | --- |
-| Frame | 25 ms Hann window ending at the newest sample, every 10 ms. A 2048-point FFT of its own. |
+| Frame | 25 ms Hann window ending at the newest sample, every 10 ms. An FFT of its own, at the next power of two at or above the window: 2048 at 48 kHz. |
 | Features | 40 log mel bands, 60 to 7000 Hz, at the context's own rate, so nothing is resampled and nothing above 7 kHz is heard. Normalized by figures from learning. |
 | Net | A causal 1-D convolution (40 to 32 channels, 3 frames), four depthwise separable ones dilated 1, 2, 4, and 8, then one score through a sigmoid. About 0.3 s of context and under 10,000 figures. Each layer keeps a ring of its inputs. |
 | `cough.bin` | A length, a JSON header (shapes, mel settings, normalization), then little-endian `float32`. |
@@ -173,14 +174,19 @@ with a line in the decisions log. Tasks 5 to 9 go on without it.
 - **Cancelled while opening** (**Stop**, the dialog closing, or leaving): each open has a
   number, and a capture that arrives for an old one is stopped at once, in a room or the lobby.
 - **The lobby's clock:** **Record** and **Play** call `resumeAudio()` from the click, and
-  `rest()` once recording or playback ends or is cancelled.
+  `rest()` only when the self-check is idle: nothing opening, waiting, recording, or playing.
+  Each run has a number, and `onended` or a cancel from an older one does nothing. Otherwise a
+  cancelled playback's `rest()` would suspend the clock after **Record again** had resumed it,
+  and the 0.3 s wait would never pass.
 - **Recording:** `hywt-record` hangs off `source` (its silent output to the destination, as the
   share's tap). It skips 1.5 s first where the mic is new and the gate on, keeps 5 s at most
   (both times `sampleRate`), and posts them with progress. No page timer counts.
 - **Playing:** a buffer source into a gain that undoes the limiter's make-up gain
   (`devices.js`'s `COMPRESSOR_DB`), then `output(ctx)`. No chain and no duck bus.
 - **Silence while it plays:** `source.gain` is 0 from the start until 0.3 s after the end,
-  scheduled on the audio clock. **Stop** schedules it from then.
+  scheduled on the audio clock. **Stop** schedules it from then. Every **Play** and **Stop**
+  first calls `source.gain.cancelScheduledValues`, or an earlier return would let friends hear
+  a later playback.
 - **Record again** while playing stops playback and starts recording when the gain is back,
   0.3 s later, so it never records its own silence.
 - `room.hearMutedTalk` hears 0 while recording, playing, and 2 s after.
@@ -244,7 +250,8 @@ tasks.
      `processorerror` leave the mic sending). Live, by `report`: open with **Standard**, switch
      to **Advanced**, **Off**, and **Standard**, and change microphone, and after each the
      detector still hears the input. A stereo input with noise cancelling **Off** keeps both
-     channels.
+     channels. A reopened microphone (noise cancelling where only the browser's can run) is
+     heard too.
    - `firefox.test.cjs`: the detector's scores and decisions against Node's (AC 35).
 5. **Freeze and final run**, as above. Add the hash test to `cough.test.mjs` (AC 17).
 6. **The gate.** The `own` rules, the stage in `mic-chain.js`, the mic off notice's input.
@@ -261,8 +268,10 @@ tasks.
 8. **Self-check.** `record.worklet.js`, `self-check.js`, `room.js`, the dialog.
    - `self-check.test.mjs`: states, the marked mic, Mic on and off meanwhile, early stop, a
      cancel while opening (room and lobby) that stops the late capture, the lobby's resume and
-     rest, and **Record again** during playback.
-   - `cleaner.test.cjs`: AC 23 to 28.
+     rest (none while a newer run is busy), and **Record again** during playback.
+   - `cleaner.test.cjs`: AC 23 to 28. In the lobby, **Record again** during playback finishes,
+     by the clock's real `state`: running until it ends, suspended after. **Play**, **Stop**,
+     **Play** leaves the sent sound silent until 0.3 s after the second ends.
 9. **Everywhere.**
    - `evening.test.cjs`: each level, both switches, and a self-check as moments (AC 33).
    - `firefox.test.cjs`: the mic's gate closing on noise (AC 35).
