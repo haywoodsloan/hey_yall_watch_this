@@ -1,7 +1,7 @@
 # Cleaner mic
 
 Ways to send your friends less than your whole room: your microphone can close between words,
-and it can mute your coughs and sneezes. A five second self-check lets you hear the result.
+and it can mute your coughs. A five second self-check lets you hear the result.
 Noise cancelling moves off the toolbar into Settings, beside them. All of it happens on your
 computer, to your own microphone, before anything is sent.
 
@@ -25,7 +25,7 @@ and this text differ, follow this text, and see
 | --- | --- |
 | Sent sound | Your microphone's sound after all of this: what call audio and the stream take, and what your own microphone icon shows. |
 | Gate | What **Only send my voice** does. The processor of friends' **Voice gate**, with a rule of its own. |
-| Detector | The small classifier of our own that hears coughs and sneezes. |
+| Detector | The small classifier of our own that hears coughs. |
 | Self-check | Recording 5 seconds of your sent sound and playing it back to yourself. |
 | Stretch | 10 ms of sound. |
 | dBFS | Decibels below the loudest a digital sound can be. |
@@ -40,7 +40,7 @@ Settings gets a **Noise cancelling** part in the **Sound** section, right after
 | **Noise cancelling** | One of **Standard**, **Advanced**, **Off** | **Standard**, or what you chose before | Removes background noise like fans and typing from your mic. Turn it off for music. |
 | **Only send my voice** | Switch | Off | Closes your mic between words |
 | **Strictness** | Slider: **Gentle**, **Automatic**, **Strict** | **Automatic** | None |
-| **Mute coughs and sneezes** | Switch | Off | Experimental |
+| **Mute coughs** | Switch | Off | Experimental |
 | **Hear what friends hear** | Button **Record 5 seconds** | | None |
 
 - **The toolbar button goes.** **Noise cancelling** and its menu leave the toolbar, so turning
@@ -88,12 +88,13 @@ words get through. **(choice)** Friends' **Voice gate** is unchanged.
 - Your microphone stays open and your connection stays as it is. Nothing is sent to say the
   gate closed: friends hear silence and see your microphone icon empty.
 
-## Mute coughs and sneezes
+## Mute coughs
 
 This switch ships only if the detector [passes the bar](#the-bar). If it ships:
 
 - While on, the detector listens to your microphone and silences your sent sound while it
-  hears a cough or a sneeze. Speech during a cough is silenced with it.
+  hears a cough. Speech during a cough is silenced with it. It makes no claim about sneezes:
+  there's no sneeze data to teach or test it with.
 - **Cough muting adds no delay.** (The gate's own 10 ms is separate.) Muting can only start once
   the cough has started, so its first moment is sent. The design estimates 0.1 s. The
   [evaluation](#the-evaluation) measures it.
@@ -240,33 +241,33 @@ The files are kept in `.claude/orchestrator/data/` and never committed or shippe
 
 | Data | Used for |
 | --- | --- |
-| VocalSound 16 kHz, its training split | Learning |
-| VocalSound, its validation split | Tuning |
-| VocalSound, its test split | Final test |
+| COUGHVID, recordings it scores as a cough (0.8 and up), 4 of every 5 | Learning (coughs) |
+| COUGHVID, recordings it scores as no cough (under 0.05), 4 of every 5 | Learning (not a cough) |
+| COUGHVID, the rest of both | Tuning |
 | Mini LibriSpeech `train-clean-5`, 4 of every 5 speakers | Learning (speech) |
 | Mini LibriSpeech `train-clean-5`, the other speakers | Tuning (speech) |
 | Mini LibriSpeech `dev-clean-2` | Final test only (speech) |
-| ESC-50 `audio/*-24.wav` (coughing) and `audio/*-21.wav` (sneezing) | Final test only |
+| ESC-50 `audio/*-24.wav` (coughing) | Final test only |
 
 - Before anything is downloaded, `.claude/orchestrator/data/` is added to `.git/info/exclude`.
-- No VocalSound or LibriSpeech speaker is in more than one of learning, tuning, and final test.
-  The evaluation checks their speaker IDs, and moves any VocalSound speaker found in two splits
-  wholly into the test split. ESC-50 has no speaker IDs. It's a separate collection, used only
-  for the final test.
-- COUGHVID is downloaded, for learning only, if the detector still misses the cough bar on the
-  tuning data. The final test data never takes part in that decision.
+- No LibriSpeech speaker and no COUGHVID recording is in more than one of learning, tuning,
+  and final test. ESC-50 has no speaker IDs. It's a separate collection, used only for the
+  final test.
+- VocalSound was the plan's source of coughs, sneezes, and other sounds. Its download was
+  disabled, so COUGHVID takes its place. It holds no sneezes.
+- The robot voice and made sounds (knocks, noise swells, tones, and hiss) are taught as not a
+  cough.
 
 The coughs and the speech were recorded very differently, and the detector must not learn that
 difference instead of the cough. So:
 
 - It hears nothing above 7 kHz.
-- Coughs, sneezes, and speech get the same random changes in learning: level (-12 to +6 dB),
+- Coughs and speech get the same random changes in learning: level (-12 to +6 dB),
   tone (up to 6 dB up or down in any band), and noise (15 to 40 dB below the sound).
-- VocalSound's laughs, sighs, sniffs, and throat clearing are taught as not a cough.
 - Clips have low noise around them, not digital silence, and so does some of the speech.
 
-The docs credit VocalSound (CC BY-SA 4.0), Mini LibriSpeech (CC BY 4.0), ESC-50 (CC BY-NC,
-test only), and COUGHVID (CC BY 4.0) if it's used. The detector's figures are published under
+The docs credit COUGHVID (CC BY 4.0), Mini LibriSpeech (CC BY 4.0), and ESC-50 (CC BY-NC,
+test only). The detector's figures are published under
 CC BY-SA 4.0, with a license notice and these credits in a file beside them. **(choice)**
 
 ### The evaluation
@@ -281,7 +282,7 @@ timed as with noise cancelling **Off** and no gate, so the detector has no head 
 | --- | --- |
 | Active stretch | A stretch within 20 dB of the clip's loudest stretch. |
 | Muted stretch | A stretch the muting lowers by 20 dB or more. |
-| Caught clip | A cough or sneeze clip with more than half of its active stretches muted. A clip is one trial, however many coughs it holds. |
+| Caught clip | A cough clip with more than half of its active stretches muted. A clip is one trial, however many coughs it holds. |
 | False mute | A time the muting lowers speech by 6 dB or more. Times less than 0.5 s apart count as one. |
 | False mutes per 10 minutes | False mutes ÷ all seconds of final test speech × 600. |
 | Changed speech | The final test speech with the random changes above, from a seed fixed in the committed script before the final run. |
@@ -294,24 +295,18 @@ The switch ships only if all of these hold in one run of the final test:
 
 | Measure | Data | Bar |
 | --- | --- | --- |
-| Coughs caught | VocalSound test coughs | At least 7 of 10 |
 | Coughs caught | ESC-50 cough clips | At least 7 of 10 (28 of 40) |
 | False mutes per 10 minutes | `dev-clean-2` | No more than 1.0 |
 | False mutes per 10 minutes | `dev-clean-2`, changed speech | No more than 1.0 |
 
-- Each cough set must pass on its own, so a large set can't carry a small one. **(choice)**
-- **Sneezes** are held to the same 7 of 10 on each sneeze set. If coughs and false mutes pass
-  but sneezes miss, the switch ships as **Mute coughs**, and every place that names it says
-  coughs only. **(choice)**
 - The detector's files are frozen before the final test, and the muting times live in one of
   those hashed files. Criteria 18 to 22, and the detector part of criterion 35, must already
   pass on the frozen files.
 - The final test is run once. Any later change to what decides or times a mute needs a new
   test on data no final test has used. Without one, the switch is left out.
 
-The run also reports, with no bar: leak (median and 95th percentile), the share of cough and
-sneeze energy sent, the catch rates and false mutes with every clip 12 dB quieter, and how
-often VocalSound's test laughter, sighs, throat clearing, and sniffs are muted.
+The run also reports, with no bar: leak (median and 95th percentile), the share of cough
+energy sent, and the catch rate and false mutes with every clip 12 dB quieter.
 
 The figures, the data's file counts, the detector files' SHA-256, and the verdict are written
 to `specs/006-cleaner-mic/detector-results.md` and committed.
@@ -415,7 +410,7 @@ cancelling, isn't the gate's clipping.
     notice, and switching it off and on tries again.
 16. The mic off notice appears for speech that opens the gate, and not for noise it closes on.
 
-### Coughs and sneezes
+### Coughs
 
 17. `detector-results.md` shows a run that meets [the bar](#the-bar), with the label the switch
     has, and a test fails if the shipped detector files' SHA-256 differ from the ones it names.
@@ -472,7 +467,7 @@ cancelling, isn't the gate's clipping.
    Say whether any first or last sounds of words go missing, especially "f", "s", "h", and
    "th", and whether the silence between words is comfortable or feels like a dropped call.
 2. Type, rustle, and breathe near the mic with it on, and say what still gets through.
-3. If the switch ships: cough, sneeze, and have a conversation for 10 minutes with it on. A
+3. If the switch ships: cough and have a conversation for 10 minutes with it on. A
    friend says how much of each cough they hear and whether your speech was ever cut. Also
    laugh and clear your throat.
 4. Try the self-check on headphones and on speakers, with your mic on and off. Say whether your

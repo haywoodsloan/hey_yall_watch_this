@@ -214,6 +214,7 @@ class Mic {
 			throw new Error('no sound');
 		}
 		input.connect(this.suppressor ? this.suppressor.node : this.head);
+		this.chain.raw(input);
 		this.stream = stream;
 		this.input = input;
 		this.label = String(track.label || 'Microphone').slice(0, 80);
@@ -235,11 +236,13 @@ class Mic {
 	insert(made) {
 		const old = this.suppressor;
 		made.node.connect(this.head);
-		try { this.input.disconnect(); } catch (e) { /* already gone */ }
+		// Only the edge it replaces: the cough detector keeps its own (mic-chain.js).
+		try { this.input.disconnect(old ? old.node : this.head); } catch (e) { /* already gone */ }
 		this.input.connect(made.node);
 		if (old) old.stop();
 		this.suppressor = made;
 		this.filtering = true;
+		this.tell();
 		made.onfail = () => this.lose(made, 'failed');
 		made.onslow = () => this.lose(made, 'slow');
 	}
@@ -259,9 +262,17 @@ class Mic {
 		const made = this.suppressor;
 		this.suppressor = null;
 		this.filtering = false;
-		try { this.input.disconnect(); } catch (e) { /* already gone */ }
+		try { this.input.disconnect(made.node); } catch (e) { /* already gone */ }
 		this.input.connect(this.head);
+		this.tell();
 		made.stop();
+	}
+
+	// Tells the chain what stands in front of it, which the cough mute's timing goes by.
+	tell() {
+		const made = this.suppressor;
+		this.chain.path({suppressor: made
+			? `${made.level}${this.filtering ? '' : '-passing'}` : 'none'});
 	}
 
 	// One step towards `target`.
@@ -270,6 +281,7 @@ class Mic {
 			if (this.suppressor && this.suppressor.level === target) {
 				this.suppressor.on(true);
 				this.filtering = true;
+				this.tell();
 			} else {
 				let made = null;
 				try {
@@ -294,6 +306,7 @@ class Mic {
 		if (this.suppressor && !this.can[this.suppressor.level]) this.remove();
 		else if (this.suppressor) this.suppressor.on(false);
 		this.filtering = false;
+		this.tell();
 		const browser = target === 'browser';
 		if (this.browserNoise !== browser) await this.reopen(browser);
 	}

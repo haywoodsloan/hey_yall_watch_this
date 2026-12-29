@@ -109,15 +109,15 @@ main checkout, not this worktree). Every script takes it as `--data`. Before the
 download, add `.claude/orchestrator/data/` to the main repository's `.git/info/exclude`,
 which this worktree shares, and check `git status`.
 
-Packages go in `tools/cough/.venv` (git-ignored), from `py -3.13 -m venv`, with pinned
-`numpy`, `scipy`, `soundfile`, and the CPU build of `torch` (about 200 MB from PyPI). Nothing
-else is installed, unless COUGHVID is used (below). ESLint's ignores become `**/.venv/**`,
-since `.venv/**` covers only the top one.
+Packages go in `tools/cough/.venv` (git-ignored), from `py -3.13 -m venv`, pinned in
+`tools/cough/requirements.txt`: `numpy`, `av` (PyAV, which reads COUGHVID's WebM and Ogg), and
+the CPU build of `torch`. ESLint's ignores become `**/.venv/**`, since `.venv/**` covers only
+the top one.
 
 | Script | Does |
 | --- | --- |
 | `fetch.py` | Downloads each approved set into `data/downloads/`, records its SHA-256, and extracts each into a new directory of its own. It reads the format from the file's first bytes and takes only tar or zip: tar through `tarfile`'s `data` filter, and zip after the same checks on every entry (no absolute path, `..`, link, or device). Fetches only ESC-50's `*-24.wav` and `*-21.wav`. |
-| `prepare.py` | Decodes to 48 kHz `float32` and writes a manifest for each of learning and tuning, checking speaker IDs and moving doubled VocalSound speakers to test. `--final` does the same for the final data, and only then. |
+| `prepare.py` | Decodes to 48 kHz `float32` and writes a manifest for each of learning and tuning, keeping each speaker and recording in one. `--final` does the same for the final data, and only then. |
 | `augment.mjs` | Seeded level, tone (random peaking filters), and noise changes, and the 1 s of low noise. Learning and the changed speech share it. |
 | `features.mjs` | Feature and label files from the worklet's own code, so learning and the page can't differ. |
 | `train.py` | Trains with `torch`, seeded, and writes `cough.bin`. |
@@ -125,19 +125,15 @@ since `.venv/**` covers only the top one.
 
 - Scripts stay in `tools/cough/`. Python that reads downloaded files runs with `-I`, with paths
   as arguments, from the repository, never from a data directory.
-- **Labels:** active stretches (within 20 dB of the clip's loudest) of coughs and sneezes are
-  positive. Their quiet gaps are ignored. Speech, laughter, sighs, sniffs, throat clearing,
-  and the noise around clips are negative.
-- **Held out:** VocalSound's own train, validation, and test splits. LibriSpeech speakers of
-  `train-clean-5` split 4 to 1 by a hash of the ID. `dev-clean-2` and ESC-50 only in `--final`.
-- **Tuning:** pick the net and times that catch the most tuning coughs with at most 0.5 false
-  mutes per 10 minutes of tuning speech, plain and changed. Half the bar is the margin.
-- **Go or no-go:** if tuning coughs stay under 7 of 10, add COUGHVID to learning and try once
-  more. If they're still under, take the miss path without spending the final data.
-- **Before COUGHVID is downloaded,** settle its decoding: its clips are WebM and Ogg, and
-  `soundfile` doesn't read WebM. Add a pinned `av` (PyAV) to the venv and decode a made WebM
-  and Ogg file in `prepare.py --self-test`. Only clips whose `cough_detected` score is at least
-  0.8 are used, since many of its recordings hold no cough.
+- **Labels:** active stretches (within 20 dB of the clip's loudest) of coughs are positive.
+  Their quiet gaps are ignored. Speech, COUGHVID's recordings with no cough, the robot voice,
+  made sounds, and the noise around clips are negative.
+- **Held out:** COUGHVID recordings and `train-clean-5` speakers split about 4 to 1 by a hash
+  of the ID. `dev-clean-2` and ESC-50 only in `--final`.
+- **Tuning:** pick the times that catch the most tuning coughs with at most 0.5 false mutes per
+  10 minutes of tuning speech, plain and changed. Half the bar is the margin.
+- **Go or no-go:** if tuning coughs stay under 7 of 10, take the miss path without spending the
+  final data.
 
 ### The freeze and the final run
 
@@ -153,7 +149,7 @@ since `.venv/**` covers only the top one.
    writes it before reading a clip. A crash part way is logged, and only the same frozen files
    may run again.
 5. It writes `detector-results.md`: the figures of the bar and the ones with no bar, file
-   counts, both SHA-256, the label (**Mute coughs and sneezes** or **Mute coughs**), and the
+   counts, both SHA-256, the label (**Mute coughs**), and the
    verdict.
 
 A later change to either file fails the hash test, and needs data no final test has used.
@@ -308,6 +304,6 @@ phone, and P7 people sensitive to sound. Add them to the orchestrator's `for-you
 | [testing](../../docs/testing.md) | The new tests, and how to run the evaluation. |
 | `CLAUDE.md` | The path's order, and that `cough.worklet.js` and `cough.bin` change only with a new evaluation. |
 
-`cough.LICENSE.txt` says the figures in `cough.bin` are CC BY-SA 4.0 and credits VocalSound
-(CC BY-SA 4.0), Mini LibriSpeech (CC BY 4.0), ESC-50 (CC BY-NC, test only), and COUGHVID
-(CC BY 4.0) if used, each with its link. `features.md` repeats the credits.
+`cough.LICENSE.txt` says the figures in `cough.bin` are CC BY-SA 4.0 and credits COUGHVID
+(CC BY 4.0), Mini LibriSpeech (CC BY 4.0), and ESC-50 (CC BY-NC, test only), each with its
+link. `features.md` repeats the credits.

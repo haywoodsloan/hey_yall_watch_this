@@ -1,0 +1,6 @@
+# For the detector's data and training. In tools/cough/.venv, from Python 3.13:
+#   py -3.13 -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+numpy==2.6.0
+av==19.1.0
+torch==2.16.0+cpu

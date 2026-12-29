@@ -1,8 +1,10 @@
-// Cleaner mic: Only send my voice (engine/mic-chain.js and the comfort worklet's own rule), noise
-// cancelling and the self-check in Settings. "Offline" tests render the page's own stages in an
+// Cleaner mic: Only send my voice (engine/mic-chain.js and the comfort worklet's own rule), Mute
+// coughs (engine/cough.worklet.js), noise cancelling and the self-check in Settings. "Offline" tests render the page's own stages in an
 // OfflineAudioContext; the others run real rooms. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const {after, before, test} = require('node:test');
 const {
 	closeAll, create, fakeMic, fakeNoisyMic, fakeTabWithSound, join, launch, loudness,
@@ -65,8 +67,8 @@ const rigging = async () => {
 	};
 	const dB = (level) => 20 * Math.log10(level);
 	// What comes out of the microphone's path: `level` noise cancelling ('off' or 'standard'),
-	// and the gate at `step` (null for off). `at` maps a time (s) to what runs then.
-	const render = async (input, {level = 'off', step = null, at = {}} = {}) => {
+	// the gate at `step` (null for off), and Mute coughs. `at` maps a time (s) to what runs then.
+	const render = async (input, {level = 'off', step = null, cough = false, at = {}} = {}) => {
 		const ctx = new OfflineAudioContext(1, input.length, RATE);
 		const buffer = ctx.createBuffer(1, input.length, RATE);
 		buffer.copyToChannel(input, 0);
@@ -78,12 +80,15 @@ const rigging = async () => {
 			source.connect(suppressor.node).connect(head);
 		} else source.connect(head);
 		const chain = micChain(ctx, head, ctx.destination);
-		chain.set({gate: {on: step !== null, step: step === null ? 1 : step}});
+		chain.raw(source);
+		chain.set({gate: {on: step !== null, step: step === null ? 1 : step}, cough: {on: cough}});
 		await chain.ready();
 		for (const [time, run] of Object.entries(at)) {
 			ctx.suspend(Number(time)).then(async () => {
 				await run(chain);
 				await chain.ready();
+				// A message to a worklet is taken before the rendering goes on.
+				await new Promise((done) => setTimeout(done, 100));
 				ctx.resume();
 			});
 		}
@@ -245,9 +250,9 @@ test('noise alone is shut out, a tone passes, 10 ms are added, and switching lea
 		}
 		// Switched on, off, and on again while the tone goes on.
 		const switched = await m.render(tone, {at: {
-			2: (chain) => chain.set({gate: {on: true, step: 1}}),
-			3: (chain) => chain.set({gate: {on: false, step: 1}}),
-			4: (chain) => chain.set({gate: {on: true, step: 1}})}});
+			2: (chain) => chain.set({gate: {on: true, step: 1}, cough: {on: false}}),
+			3: (chain) => chain.set({gate: {on: false, step: 1}, cough: {on: false}}),
+			4: (chain) => chain.set({gate: {on: true, step: 1}, cough: {on: false}})}});
 		let gap = 0, longest = 0;
 		for (let at = RATE / 10; at + 480 <= switched.length; at += 480) {
 			gap = m.dB(m.rms(switched, at)) < -40 ? gap + 1 : 0;
@@ -283,7 +288,7 @@ test('after Advanced the gate keeps the speech and shuts the gaps', async () => 
 		source.buffer = buffer;
 		source.connect(suppressor.node).connect(head);
 		const chain = micChain(ctx, head, into);
-		chain.set({gate: {on: true, step: 1}});
+		chain.set({gate: {on: true, step: 1}, cough: {on: false}});
 		await chain.ready();
 		const record = (from) => new Promise((resolve) => {
 			const node = new AudioWorkletNode(ctx, 'hywt-record', {channelCount: 1,
@@ -322,6 +327,89 @@ test('after Advanced the gate keeps the speech and shuts the gaps', async () => 
 // How loud a fakeNoisyMic's hiss is at `db` dBFS RMS.
 const hissGain = (db) => 10 ** (db / 20) * Math.sqrt(3);
 const setVoice = (page, gain) => page.evaluate((value) => { window.__hywtVoice.value = value; }, gain);
+test('with nothing detected Mute coughs changes no sample, and the robot voice is never muted',
+	async () => {
+		const page = await renderer();
+		const got = await page.evaluate(async (phrases) => {
+			const {render, speech, track, RATE} = window.__mic;
+			const said = await speech(phrases);
+			let times = 1;
+			while (track(said, -25, times).sound.length < 60 * RATE) times++;
+			const {sound} = track(said, -25, times);
+			const out = await render(sound, {cough: true});
+			let differ = 0;
+			for (let i = 0; i < sound.length; i++) if (Math.abs(out[i] - sound[i]) > 1e-6) differ++;
+			return {seconds: sound.length / RATE, differ};
+		}, PHRASES);
+		assert.ok(got.seconds >= 60);
+		assert.equal(got.differ, 0, 'samples changed');
+	});
+
+test('a marked cough is down within 10 ms and back within 0.3 s, with no click at either edge',
+	async () => {
+		const page = await renderer();
+		const got = await page.evaluate(async () => {
+			const {render, rms, dB, RATE} = window.__mic;
+			const sound = Float32Array.from({length: 4 * RATE},
+				(_, i) => 0.2 * Math.sin(2 * Math.PI * 300 * i / RATE));
+			const out = await render(sound, {cough: true, at: {
+				1: (chain) => chain.mark(true), 2: (chain) => chain.mark(false)}});
+			let step = 0;
+			for (let i = 1; i < out.length; i++) step = Math.max(step, Math.abs(out[i] - out[i - 1]));
+			const own = 0.2 * 2 * Math.PI * 300 / RATE;
+			const at = (seconds) => dB(rms(out, Math.round(seconds * RATE)) / rms(sound, RATE));
+			return {before: at(0.98), down: at(1.01), held: at(2.1), back: at(2.3), step: step / own};
+		});
+		assert.ok(got.before > -0.1 && got.down <= -20 && got.held <= -20 && got.back > -0.1,
+			JSON.stringify(got));
+		assert.ok(got.step < 1.5, `an edge steps ${got.step} times the sound's own`);
+	});
+
+test('the page scores a sound as Node does', async () => {
+	const page = await renderer();
+	const RATE = 48000;
+	let seed = 5;
+	const sound = Float32Array.from({length: RATE}, (_, i) => {
+		seed = (seed * 48271) % 2147483647;
+		return (seed / 2147483647 - 0.5) * (i % 12000 < 4000 ? 0.6 : 0.01);
+	});
+	const inPage = await page.evaluate(async (values) => {
+		const {addModule} = await import('/js/engine/worklet.js');
+		const ctx = new OfflineAudioContext(1, values.length, 48000);
+		await addModule(ctx, new URL('/js/engine/cough.worklet.js', location.href));
+		const model = await (await fetch('/js/engine/cough.bin')).arrayBuffer();
+		const node = new AudioWorkletNode(ctx, 'hywt-cough', {numberOfInputs: 2,
+			outputChannelCount: [2], processorOptions: {model, path: {}, report: true}});
+		const scores = [];
+		node.port.onmessage = ({data}) => scores.push(data.score);
+		const buffer = ctx.createBuffer(1, values.length, 48000);
+		buffer.copyToChannel(Float32Array.from(values), 0);
+		const source = ctx.createBufferSource();
+		source.buffer = buffer;
+		source.connect(node, 0, 1);
+		node.connect(ctx.destination);
+		source.start();
+		await ctx.startRendering();
+		await new Promise((done) => setTimeout(done, 200));
+		return scores;
+	}, Array.from(sound));
+	globalThis.sampleRate = RATE;
+	globalThis.AudioWorkletProcessor = class {
+		constructor() { this.port = {postMessage() {}}; }
+	};
+	globalThis.registerProcessor = () => {};
+	const {Frames, Net, parseModel} = await import('../../../web/js/engine/cough.worklet.js');
+	const bytes = fs.readFileSync(path.join(__dirname, '../../../web/js/engine/cough.bin'));
+	const model = parseModel(Uint8Array.from(bytes).buffer);
+	const frames = new Frames(RATE, model.header.mel), net = new Net(model);
+	const inNode = [];
+	for (const sample of sound) if (frames.push(sample)) inNode.push(net.score(frames.features));
+	assert.ok(inPage.length >= 99);
+	for (const [i, score] of inPage.entries()) {
+		assert.ok(Math.abs(score - inNode[i]) < 1e-6, `frame ${i}: ${score} and ${inNode[i]}`);
+	}
+});
+
 const gatedMic = (page) => page.evaluate(() => !!window.__hywtTest.room().mic?.chain.gated);
 const onlyVoice = async (page) => {
 	await page.click('#room-settings');
@@ -437,6 +525,56 @@ scene('a gate that cannot load leaves the mic sending, says so, and is tried aga
 	await ben.page.click('#settings-only-voice');
 	await ben.page.waitForFunction(() => window.__hywtTest.room().mic.chain.gated);
 	assert.equal(await ben.page.isVisible('#settings-only-voice-warning'), false);
+});
+
+scene('Mute coughs loads nothing until it is used, silences a marked cough for friends, and says '
+	+ 'where it cannot start', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code, init: `(${fakeMic})();`});
+	await ben.page.evaluate(() => {
+		const real = window.fetch;
+		window.__broken = true;
+		window.fetch = (url, options) => (window.__broken && String(url).includes('cough.bin')
+			? Promise.reject(new TypeError('no network')) : real(url, options));
+	});
+	await join(ben.page, 'Ben');
+	await pickLevel(ben.page, 'off');
+	await ben.page.click('#tool-mic');
+	await watches(ana.page, 'Ben', 'mic');
+	const asked = () => ben.page.evaluate(() => performance.getEntriesByType('resource')
+		.filter((entry) => /cough\./.test(entry.name)).length);
+	assert.equal(await asked(), 0, 'nothing before the switch is used');
+	await ben.page.click('#room-settings');
+	await ben.page.click('#settings-mute-coughs');
+	await toasted(ben.page, 'Mute coughs couldn\'t start, so your coughs aren\'t muted.');
+	await ben.page.waitForFunction(() => document.getElementById('settings-mute-coughs-warning')
+		?.textContent === 'Couldn\'t start.');
+	assert.ok(await heard(ana.page) > 0.1, 'the voice goes on');
+	await ben.page.evaluate(() => { window.__broken = false; });
+	await ben.page.click('#settings-mute-coughs');
+	await ben.page.click('#settings-mute-coughs');
+	await ben.page.click('#settings-done');
+	await ben.page.waitForFunction(() => window.__hywtTest.room().mic.chain.muting);
+	assert.ok(await asked() > 0);
+	await ben.page.evaluate(() => window.__hywtTest.room().mic.chain.mark(true));
+	await sleep(1000);
+	assert.ok(await heard(ana.page) < 0.01, 'a cough is silence');
+	await ben.page.evaluate(() => window.__hywtTest.room().mic.chain.mark(false));
+	await sleep(1000);
+	assert.ok(await heard(ana.page) > 0.1, 'and then the voice is back');
+	// Noise cancelling changed under it, and another microphone, keep it in the path and working.
+	for (const level of ['standard', 'off']) {
+		await pickLevel(ben.page, level);
+		await ben.page.evaluate(() => window.__hywtTest.room().mic.chain.mark(true));
+		await sleep(1000);
+		assert.ok(await heard(ana.page) < 0.01, `muted with noise cancelling ${level}`);
+		await ben.page.evaluate(() => window.__hywtTest.room().mic.chain.mark(false));
+		await sleep(1000);
+	}
+	await ben.page.reload();
+	await ben.page.waitForSelector('#tool-mic[aria-pressed="true"]');
+	await ben.page.waitForFunction(() => window.__hywtTest.room().mic.chain.muting);
 });
 
 scene('the mic off notice goes by what friends would have heard', async () => {
@@ -689,6 +827,8 @@ scene('Settings holds it all, in the lobby and in a room, and the choices are ke
 	assert.equal(await focused(), 'settings-only-voice');
 	await page.keyboard.press('Tab');
 	assert.equal(await focused(), 'settings-strictness');
+	await page.keyboard.press('Tab');
+	assert.equal(await focused(), 'settings-mute-coughs');
 	await page.keyboard.press('Tab');
 	assert.equal(await focused(), 'settings-self-main');
 	assert.ok(await page.$eval('#settings-self-main',

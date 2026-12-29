@@ -24,7 +24,7 @@ import {Duck} from './duck.js';
 import {audioContext, duck, loudness, resumeAudio} from './engine/audio.js';
 import {loadAdvanced} from './engine/deepfilter.js';
 import {canDenoise} from './engine/denoise.js';
-import {GATE_FAILED} from './engine/mic-chain.js';
+import {STAGE_FAILED} from './engine/mic-chain.js';
 import {engine} from './engine/index.js';
 import {HandToasts} from './hand.js';
 import {RUNGS, codecName} from './engine/ladder.js';
@@ -801,7 +801,7 @@ export class Room {
 	async openMic() {
 		const capture = await captureMic({on: settings.get('noiseCancel'),
 			level: settings.get('noiseLevel'), onTrouble: (why) => this.noiseTrouble(why),
-			onStageFail: () => this.onNotice(GATE_FAILED)},
+			onStageFail: (stage) => this.onNotice(STAGE_FAILED[stage])},
 		settings.get('micId'));
 		if (this.connection !== 'closed') return capture;
 		capture.stop();

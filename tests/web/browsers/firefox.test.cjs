@@ -10,6 +10,8 @@
 // starts late.
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const {after, before, test} = require('node:test');
 const {firefox} = require('playwright');
 const { pickLevel,closeAll, create, fakeMic, fakeTabWithSound, join, launch, loudness, person, pictured, sleep,
@@ -149,7 +151,7 @@ test('the voice gate, Even out loudness, and noise cancelling work in Firefox', 
 			const ctx = new OfflineAudioContext(1, samples.length, RATE);
 			const head = ctx.createGain();
 			const chain = micChain(ctx, head, ctx.destination);
-			chain.set({gate: {on, step: 1}});
+			chain.set({gate: {on, step: 1}, cough: {on: false}});
 			await chain.ready();
 			const buffer = ctx.createBuffer(1, samples.length, RATE);
 			buffer.copyToChannel(samples, 0);
@@ -175,6 +177,54 @@ test('the voice gate, Even out loudness, and noise cancelling work in Firefox', 
 	assert.ok(got.own <= -40, `your own microphone's gate: ${got.own} dB`);
 	assert.ok(Math.abs(got.even + 9) <= 1.5, `Even out: ${got.even} dB`);
 	assert.ok(got.noise <= -30, `noise cancelling: ${got.noise} dB`);
+	assert.deepEqual(fay.errors, [], 'no page threw');
+	await fay.close();
+});
+
+// Mute coughs' detector, offline: the same scores as Node's from the same sound.
+test('the cough detector scores a sound in Firefox as it does in Node', async () => {
+	const fay = await person(fox, server.url);
+	const RATE = 48000;
+	let seed = 5;
+	const sound = Float32Array.from({length: RATE}, (_, i) => {
+		seed = (seed * 48271) % 2147483647;
+		return (seed / 2147483647 - 0.5) * (i % 12000 < 4000 ? 0.6 : 0.01);
+	});
+	const inPage = await fay.page.evaluate(async (values) => {
+		const {addModule} = await import('/js/engine/worklet.js');
+		const ctx = new OfflineAudioContext(1, values.length, 48000);
+		await addModule(ctx, new URL('/js/engine/cough.worklet.js', location.href));
+		const model = await (await fetch('/js/engine/cough.bin')).arrayBuffer();
+		const node = new AudioWorkletNode(ctx, 'hywt-cough', {numberOfInputs: 2,
+			outputChannelCount: [2], processorOptions: {model, path: {}, report: true}});
+		const scores = [];
+		node.port.onmessage = ({data}) => scores.push(data.score);
+		const buffer = ctx.createBuffer(1, values.length, 48000);
+		buffer.copyToChannel(Float32Array.from(values), 0);
+		const source = ctx.createBufferSource();
+		source.buffer = buffer;
+		source.connect(node, 0, 1);
+		node.connect(ctx.destination);
+		source.start();
+		await ctx.startRendering();
+		await new Promise((done) => setTimeout(done, 500));
+		return scores;
+	}, Array.from(sound));
+	globalThis.sampleRate = RATE;
+	globalThis.AudioWorkletProcessor = class {
+		constructor() { this.port = {postMessage() {}}; }
+	};
+	globalThis.registerProcessor = () => {};
+	const {Frames, Net, parseModel} = await import('../../../web/js/engine/cough.worklet.js');
+	const bytes = fs.readFileSync(path.join(__dirname, '../../../web/js/engine/cough.bin'));
+	const model = parseModel(Uint8Array.from(bytes).buffer);
+	const frames = new Frames(RATE, model.header.mel), net = new Net(model);
+	const inNode = [];
+	for (const sample of sound) if (frames.push(sample)) inNode.push(net.score(frames.features));
+	assert.ok(inPage.length >= 99, `${inPage.length} scores`);
+	for (const [i, score] of inPage.entries()) {
+		assert.ok(Math.abs(score - inNode[i]) < 1e-6, `frame ${i}: ${score} and ${inNode[i]}`);
+	}
 	assert.deepEqual(fay.errors, [], 'no page threw');
 	await fay.close();
 });

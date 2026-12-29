@@ -17,7 +17,7 @@ const node = (name) => {
 };
 globalThis.AudioWorkletNode = class {
 	constructor(ctx, name, options) {
-		const gate = Object.assign(node('gate'), {options: options.processorOptions});
+		const gate = Object.assign(node(name.slice(5)), {options: options.processorOptions});
 		made.push(gate);
 		return gate;
 	}
@@ -25,9 +25,9 @@ globalThis.AudioWorkletNode = class {
 const {micChain, stages, retryStages} = await import('../../../web/js/engine/mic-chain.js');
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-const on = (step = 1) => ({gate: {on: true, step}});
-const off = {gate: {on: false, step: 1}};
-const rig = ({load = async () => true, wait = 5000, set = off} = {}) => {
+const on = (step = 1) => ({gate: {on: true, step}, cough: {on: false}});
+const off = {gate: {on: false, step: 1}, cough: {on: false}};
+const rig = ({load = async () => ({}), wait = 5000, set = off} = {}) => {
 	const head = node('head'), into = node('into'), failed = [];
 	const chain = micChain({}, head, into, {load, wait, onFail: () => failed.push(1)});
 	chain.set(set);
@@ -46,7 +46,7 @@ const rig = ({load = async () => true, wait = 5000, set = off} = {}) => {
 
 test('off, the head goes straight on and nothing is loaded', () => {
 	let loads = 0;
-	const {path} = rig({load: async () => { loads++; return true; }});
+	const {path} = rig({load: async () => { loads++; return {}; }});
 	assert.equal(path(), 'head into');
 	assert.equal(loads, 0);
 });
@@ -84,7 +84,7 @@ test('switched off while loading, nothing is put in', async () => {
 
 test('a load that fails, or takes too long, leaves the mic sending and says so once', async () => {
 	for (const options of [{load: async () => false}, {load: () => new Promise(() => {}), wait: 5}]) {
-		retryStages();
+		retryStages('gate');
 		const {chain, path, failed} = rig({...options, set: on()});
 		await chain.ready();
 		assert.equal(path(), 'head into');
@@ -97,7 +97,7 @@ test('a load that fails, or takes too long, leaves the mic sending and says so o
 
 test('off and on again tries again, and a gate that stops is taken out', async () => {
 	let works = false;
-	const {chain, path, failed} = rig({load: async () => works, set: on()});
+	const {chain, path, failed} = rig({load: async () => works && {}, set: on()});
 	await chain.ready();
 	works = true;
 	chain.set(off);
@@ -118,4 +118,47 @@ test('stopping the chain stops the gate', async () => {
 	chain.stop();
 	assert.ok(gate.stopped);
 	assert.equal(head.to.size, 0);
+});
+
+// The cough stage: its own node, after the gate, with an edge of its own from the microphone.
+const both = {gate: {on: true, step: 1}, cough: {on: true}};
+
+test('the cough mute comes after the gate, and hears the microphone itself', async () => {
+	const {chain, head, path} = rig();
+	const mic = node('mic');
+	mic.connect = (next) => mic.to.add(next);
+	mic.disconnect = (next) => (next ? mic.to.delete(next) : mic.to.clear());
+	mic.connect(head);
+	chain.raw(mic);
+	chain.path({suppressor: 'standard'});
+	chain.set(both);
+	await chain.ready();
+	assert.equal(path(), 'head gate cough into');
+	const [muter] = made.slice(-1).filter((each) => each.name === 'cough');
+	assert.ok(mic.to.has(muter) && mic.to.has(head));
+	assert.deepEqual(muter.told, {type: 'path', suppressor: 'standard', gate: true});
+	chain.path({suppressor: 'standard-passing'});
+	assert.equal(muter.told.suppressor, 'standard-passing');
+	chain.set({...both, gate: {on: false, step: 1}});
+	assert.equal(path(), 'head cough into');
+	assert.equal(muter.told.gate, false);
+	chain.set(off);
+	assert.ok(!mic.to.has(muter) && mic.to.has(head), 'only its own edge is cut');
+	assert.ok(muter.stopped);
+});
+
+test('a new microphone waits for both stages, and one that fails leaves the other', async () => {
+	retryStages('gate');
+	retryStages('cough');
+	let release;
+	const held = new Promise((resolve) => { release = resolve; });
+	const {chain, path, failed} = rig({set: both,
+		load: async (ctx, stage) => (stage === 'cough' ? held : {})});
+	await settle();
+	assert.equal(path(), 'head (open)', 'the gate alone is not enough');
+	release(false);
+	await chain.ready();
+	assert.equal(path(), 'head gate into');
+	assert.equal(stages.cough, 'failed');
+	assert.equal(failed.length, 1);
 });
