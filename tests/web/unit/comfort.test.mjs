@@ -253,6 +253,57 @@ test('a strictness change keeps what was learned, and a stopped gate ends', () =
 	assert.equal(processor.process([[]], [[new Float32Array(128)]]), false);
 });
 
+// Your own microphone's gate (`own`): the same processor, opening much closer to the quiet.
+const mine = (strictness = 1) =>
+	new processors['hywt-gate']({processorOptions: {strictness, own: true}});
+
+test('your mic\'s gate starts at -65 (Strict -62) before it has heard anything', () => {
+	for (const [strictness, at] of [[0, -65], [1, -65], [2, -62]]) {
+		const over = gated(mine(strictness), tone(at + 3 + 0.5, 0.3));
+		assert.ok(peakOf(over, RATE / 4) > 0, `opens over ${at}`);
+		assert.equal(peakOf(gated(mine(strictness), tone(at + 3 - 0.5, 0.3))), 0,
+			`shut under ${at}`);
+	}
+});
+
+test('your mic\'s gate opens 2, 3, or 4 dB over the quietest moment, within its range', () => {
+	// The noise, what opens it, and what does not, for each step.
+	for (const [strictness, above] of [[0, 2], [1, 3], [2, 4]]) {
+		const processor = mine(strictness);
+		gated(processor, noise(-50, 4));
+		const threshold = 10 * Math.log10(processor.threshold);
+		assert.ok(Math.abs(threshold - (-50 + above)) < 1.6, `${strictness}: ${threshold}`);
+	}
+	for (const [strictness, low, high] of [[0, -65, -42], [1, -65, -40], [2, -62, -38]]) {
+		const quiet = mine(strictness);
+		gated(quiet, noise(-75, 3));
+		near(10 * Math.log10(quiet.threshold), low, 1e-9, `${strictness} floor`);
+		const loud = mine(strictness);
+		gated(loud, noise(-30, 3));
+		near(10 * Math.log10(loud.threshold), high, 1e-9, `${strictness} ceiling`);
+	}
+});
+
+test('your mic\'s gate holds 0.4, 0.25, or 0.15 s, and changes with the strictness', () => {
+	for (const [strictness, hold] of [[0, 0.4], [1, 0.25], [2, 0.15]]) {
+		const into = join(tone(-20, 0.5), noise(-90, 1));
+		const out = gated(mine(strictness), into);
+		assert.ok(Math.abs(kept(out, into, 0.5 + 0.01, 0.5 + hold - 0.01)) < 0.01, `held ${hold}`);
+		assert.ok(kept(out, into, 0.5 + hold + 0.05, 0.5 + hold + 0.1) < -6, `closing ${hold}`);
+	}
+	const processor = mine(0);
+	processor.port.onmessage({data: {type: 'strictness', value: 2}});
+	assert.equal(processor.hold, Math.round(0.15 * RATE));
+});
+
+test('friends\' gate is as it was', () => {
+	const processor = gate(1);
+	near(10 * Math.log10(processor.threshold), -55, 1e-9, 'start');
+	assert.equal(processor.hold, RATE / 4);
+	gated(processor, noise(-50, 4));
+	near(10 * Math.log10(processor.threshold), -40, 1.6, '10 over');
+});
+
 const {chain, state} = await import('../../../web/js/engine/comfort.js');
 // A clock as far as a chain goes: gains and analysers that note what they lead to.
 const wired = () => {

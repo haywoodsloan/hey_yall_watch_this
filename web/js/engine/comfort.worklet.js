@@ -74,15 +74,23 @@ const GENTLE = -55, STRICT = -35;
 // Automatic learns from the last KEPT stretches (5 s), and needs ENOUGH heard ones (1 s) of
 // them; a stretch is heard where it and the BORDER on each side are at -80 dBFS or above.
 const KEPT = 500, ENOUGH = 100, BORDER = 5, HEARD = 10 ** (-80 / 10);
+// Your own microphone's gate (`own`, engine/mic-chain.js), a rule of its own for each step
+// (Gentle, Automatic, Strict): it opens this far over the quietest moment, never lower than LOW
+// or higher than HIGH, is at LOW until it has heard 1 s, and stays open this long (s). It opens
+// much closer to the quiet than a friend's, so that the soft start of a word gets through.
+const OWN = {above: [2, 3, 4], low: [-65, -65, -62], high: [-42, -40, -38],
+	hold: [0.4, 0.25, 0.15]};
 
 // Silences a voice below its threshold, 10 ms late, so the sound that opens it is let through
-// whole. With no input it runs on zeros, so digital silence counts.
+// whole. With no input it runs on zeros, so digital silence counts. With `own` it goes by OWN's
+// rule, a friend's voice (comfort.js) by the one above.
 class Gate extends AudioWorkletProcessor {
 	constructor(options) {
 		super();
 		const given = (options && options.processorOptions) || {};
 		// 0 Gentle, 1 Automatic, 2 Strict.
 		this.strictness = given.strictness ?? 1;
+		this.own = !!given.own;
 		this.stopped = false;
 		// The delayed sound, each channel's, and the squares of the last DELAY samples.
 		this.delayed = [new Float32Array(DELAY), new Float32Array(DELAY)];
@@ -111,16 +119,29 @@ class Gate extends AudioWorkletProcessor {
 		};
 	}
 
-	// The threshold, as a mean square.
+	// The quietest moment heard in the last KEPT stretches (dB); null until ENOUGH were heard.
+	quietest() {
+		if (this.heard < ENOUGH) return null;
+		let least = Infinity;
+		for (const each of this.kept) if (each !== null && each < least) least = each;
+		return least;
+	}
+
+	// The threshold, as a mean square, and how long it stays open.
 	choose() {
+		if (this.own) {
+			const at = this.strictness, quietest = this.quietest();
+			const db = quietest === null ? OWN.low[at]
+				: Math.min(OWN.high[at], Math.max(OWN.low[at], quietest + OWN.above[at]));
+			this.threshold = 10 ** (db / 10);
+			this.hold = Math.round(OWN.hold[at] * sampleRate);
+			return;
+		}
 		let db = this.strictness === 0 ? GENTLE : STRICT;
 		if (this.strictness === 1) {
 			db = GENTLE;
-			if (this.heard >= ENOUGH) {
-				let quietest = Infinity;
-				for (const each of this.kept) if (each !== null && each < quietest) quietest = each;
-				db = Math.min(STRICT, Math.max(GENTLE, quietest + 10));
-			}
+			const quietest = this.quietest();
+			if (quietest !== null) db = Math.min(STRICT, Math.max(GENTLE, quietest + 10));
 		}
 		this.threshold = 10 ** (db / 10);
 	}
