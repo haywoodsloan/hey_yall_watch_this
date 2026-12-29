@@ -39,6 +39,10 @@ input -+-> [suppressor] -> head -> [gate] -> [cough mute] -> source -> call, str
 - `mic-chain.js` exports `micChain(ctx, head, into)`, returning `{set({gate, cough}), raw(node),
   path({suppressor}), ready(), state, stop()}`. It runs in an `OfflineAudioContext` too, so
   tests render the real path.
+- **The detector's edge stays.** `Mic.insert` and `remove` call a bare `input.disconnect()`,
+  which would cut it and leave the detector deaf. They disconnect only the edge they replace
+  (`input.disconnect(old)`, the old suppressor or `head`). `plugIn` calls `raw(input)` for each
+  new input: the first, a reopened one, and a changed microphone.
 - A rewire disconnects, then connects, in one task (`comfort.js`'s rule). With both stages off,
   the path is `head -> source` and nothing is loaded.
 - A stage that's wanted and not yet in leaves `head` unconnected until it loads, fails, or 5 s
@@ -48,6 +52,11 @@ input -+-> [suppressor] -> head -> [gate] -> [cough mute] -> source -> call, str
   says the notice once. Turning the switch on again retries (`worklet.js`'s `addModule`).
 - The gate loads through `loadComfort`. The detector loads `cough.worklet.js` and `cough.bin`
   the first time the switch is used.
+- The cough node has two inputs, so its output would default to mono and lose the right
+  channel with noise cancelling **Off**. It sets `channelCount: 2`, `channelCountMode:
+  'explicit'`, and `outputChannelCount: [2]`, and mutes both. A mono mic becomes two equal
+  channels, which changes nothing sent: the share's tap already makes stereo, and call audio
+  mixes to mono. The detector hears the two mixed.
 
 ### The gate
 
@@ -74,13 +83,23 @@ values come from the tuning data.
 
 - Muting starts when the score reaches `ON`, and ends once it has stayed under `OFF` for
   `HOLD` (at most 0.2 s) plus the head start.
-- The gain ramps over 240 samples (5 ms) each way.
+- Times are in seconds, turned into samples with `sampleRate`: the 25 ms window, the 10 ms
+  step, the 5 ms ramp each way, and the rest. Nothing counts on 48 kHz.
 - One mute lasts 3 s at most. Then the sound passes for 0.5 s at least.
-- **Head start:** the page only names the path, `{suppressor: 'none' | 'passing' | 'standard'
-  | 'advanced', gate}`. The file holds each one's delay: 0, 480, 1440, and for Advanced a
-  figure measured in task 4 (about 2400), plus 480 with the gate.
+- **Head start:** the page only names the node in place, `{suppressor: 'none' | 'standard' |
+  'standard-passing' | 'advanced' | 'advanced-passing', gate}`. Off keeps the suppressor in
+  place (`Mic.apply`), so it's `-passing`, not `none`. The file holds each one's delay in
+  samples (suppressors run only at 48 kHz): 0, 1440, 480, and for both Advanced ones a figure
+  measured in task 4 (about 2400, since a switched-off DeepFilterNet holds sound back as far).
+  The gate adds its 480.
+- **Advanced's delay grows** when its worker is late: up to `MOST` (8) frames wait against the
+  usual `WAIT` (2), so up to 60 ms more, until it skips back. The figure in the file is the
+  usual one, and `HOLD` is at least 60 ms so the end of a cough stays muted through it. The
+  file's comment lists this.
 - With nothing detected, output samples are copied, untouched (AC 18).
-- Port messages for tests: `mark` (holds the score at 1) and, with `report`, each frame's score.
+- Port messages for tests: `mark` acts at once, on the next sample, without waiting for a
+  frame, so the 5 ms ramp meets AC 19's 10 ms. With `report`, the node posts each frame's
+  score and the level of what the detector heard.
 
 ### Data and tools
 
@@ -91,11 +110,12 @@ which this worktree shares, and check `git status`.
 
 Packages go in `tools/cough/.venv` (git-ignored), from `py -3.13 -m venv`, with pinned
 `numpy`, `scipy`, `soundfile`, and the CPU build of `torch` (about 200 MB from PyPI). Nothing
-else is installed.
+else is installed, unless COUGHVID is used (below). ESLint's ignores become `**/.venv/**`,
+since `.venv/**` covers only the top one.
 
 | Script | Does |
 | --- | --- |
-| `fetch.py` | Downloads each approved set into `data/downloads/`, records its SHA-256, and extracts each into a new directory of its own (`tarfile`'s `data` filter). Fetches only ESC-50's `*-24.wav` and `*-21.wav`. |
+| `fetch.py` | Downloads each approved set into `data/downloads/`, records its SHA-256, and extracts each into a new directory of its own. It reads the format from the file's first bytes and takes only tar or zip: tar through `tarfile`'s `data` filter, and zip after the same checks on every entry (no absolute path, `..`, link, or device). Fetches only ESC-50's `*-24.wav` and `*-21.wav`. |
 | `prepare.py` | Decodes to 48 kHz `float32` and writes a manifest for each of learning and tuning, checking speaker IDs and moving doubled VocalSound speakers to test. `--final` does the same for the final data, and only then. |
 | `augment.mjs` | Seeded level, tone (random peaking filters), and noise changes, and the 1 s of low noise. Learning and the changed speech share it. |
 | `features.mjs` | Feature and label files from the worklet's own code, so learning and the page can't differ. |
@@ -113,17 +133,25 @@ else is installed.
   mutes per 10 minutes of tuning speech, plain and changed. Half the bar is the margin.
 - **Go or no-go:** if tuning coughs stay under 7 of 10, add COUGHVID to learning and try once
   more. If they're still under, take the miss path without spending the final data.
+- **Before COUGHVID is downloaded,** settle its decoding: its clips are WebM and Ogg, and
+  `soundfile` doesn't read WebM. Add a pinned `av` (PyAV) to the venv and decode a made WebM
+  and Ogg file in `prepare.py --self-test`. Only clips whose `cough_detected` score is at least
+  0.8 are used, since many of its recordings hold no cough.
 
 ### The freeze and the final run
 
 1. Tune until AC 18 to 22 and the detector part of AC 35 pass. AC 18 failing on the robot
    voice is fixed here, on tuning data.
-2. Commit `cough.worklet.js` and `cough.bin`, and note their SHA-256. They're LF files with
-   `core.autocrlf` off, so the hashes are the same here and in CI.
-3. Run `evaluate.mjs --split final` once. It refuses if `data/final-run.json` exists, and
+2. Dry-run `prepare.py --final` and `evaluate.mjs --split final` on a made data directory, in
+   the layout of the real sets, so the one run can't fail on a path or a format. Its marker and
+   results go to that directory.
+3. Commit `cough.worklet.js`, `cough.bin`, `evaluate.mjs`, `augment.mjs`, and `prepare.py`,
+   with the changed speech's seed in it, and note the first two's SHA-256. They're LF files
+   with `core.autocrlf` off, so the hashes are the same here and in CI.
+4. Run `evaluate.mjs --split final` once. It refuses if `data/final-run.json` exists, and
    writes it before reading a clip. A crash part way is logged, and only the same frozen files
    may run again.
-4. It writes `detector-results.md`: the figures of the bar and the ones with no bar, file
+5. It writes `detector-results.md`: the figures of the bar and the ones with no bar, file
    counts, both SHA-256, the label (**Mute coughs and sneezes** or **Mute coughs**), and the
    verdict.
 
@@ -141,14 +169,20 @@ with a line in the decisions log. Tasks 5 to 9 go on without it.
   lobby, gives it a microphone.
 - **A mic of its own.** With none open it opens one as **Mic** would. In a room it's kept as
   `room.heldMic`, marked as the self-check's. `startMic` takes it and clears the mark, so only
-  a still-marked mic is stopped afterwards. In the lobby it calls `captureMic`, then `rest()`.
+  a still-marked mic is stopped afterwards.
+- **Cancelled while opening** (**Stop**, the dialog closing, or leaving): each open has a
+  number, and a capture that arrives for an old one is stopped at once, in a room or the lobby.
+- **The lobby's clock:** **Record** and **Play** call `resumeAudio()` from the click, and
+  `rest()` once recording or playback ends or is cancelled.
 - **Recording:** `hywt-record` hangs off `source` (its silent output to the destination, as the
-  share's tap). It skips 72,000 samples first where the mic is new and the gate on, keeps
-  240,000 at most, and posts them with progress. No page timer counts.
+  share's tap). It skips 1.5 s first where the mic is new and the gate on, keeps 5 s at most
+  (both times `sampleRate`), and posts them with progress. No page timer counts.
 - **Playing:** a buffer source into a gain that undoes the limiter's make-up gain
   (`devices.js`'s `COMPRESSOR_DB`), then `output(ctx)`. No chain and no duck bus.
 - **Silence while it plays:** `source.gain` is 0 from the start until 0.3 s after the end,
   scheduled on the audio clock. **Stop** schedules it from then.
+- **Record again** while playing stops playback and starts recording when the gain is back,
+  0.3 s later, so it never records its own silence.
 - `room.hearMutedTalk` hears 0 while recording, playing, and 2 s after.
 - A track that ends ends the recording and keeps it. Closing the dialog, `onClosed`, and
   `shutdown` drop it.
@@ -192,7 +226,8 @@ tasks.
 
 1. **Data.** The exclude line, the venv, `fetch.py`, `prepare.py`.
    - `prepare.py --self-test`, on small files it makes itself: speaker moves, no speaker in two
-     sets, and no final file in a learning or tuning manifest.
+     sets, and no final file in a learning or tuning manifest. `fetch.py --self-test`: a tar and
+     a zip with a path that climbs out are refused.
 2. **Detector code.** `cough.worklet.js` with a random net, `augment.mjs`, `features.mjs`,
    `evaluate.mjs`.
    - `cough.test.mjs`: the FFT against a direct transform, nothing above 7 kHz changes a
@@ -206,7 +241,10 @@ tasks.
    Measure Advanced's delay.
    - `cleaner.test.cjs`, offline: AC 18 (also the robot voice, 60 s), 19 for each head start,
      21 (page scores equal Node's). Live: AC 22 (no request until stored on, a 404 and a
-     `processorerror` leave the mic sending).
+     `processorerror` leave the mic sending). Live, by `report`: open with **Standard**, switch
+     to **Advanced**, **Off**, and **Standard**, and change microphone, and after each the
+     detector still hears the input. A stereo input with noise cancelling **Off** keeps both
+     channels.
    - `firefox.test.cjs`: the detector's scores and decisions against Node's (AC 35).
 5. **Freeze and final run**, as above. Add the hash test to `cough.test.mjs` (AC 17).
 6. **The gate.** The `own` rules, the stage in `mic-chain.js`, the mic off notice's input.
@@ -221,7 +259,9 @@ tasks.
    - `cleaner.test.cjs`: AC 1 to 4, 29, 30 (360 and 1440x900, room, full screen, lobby, eleven
      themes), and each switch's "Couldn't start." after a failed load (AC 15, 22).
 8. **Self-check.** `record.worklet.js`, `self-check.js`, `room.js`, the dialog.
-   - `self-check.test.mjs`: states, the marked mic, Mic on and off meanwhile, early stop.
+   - `self-check.test.mjs`: states, the marked mic, Mic on and off meanwhile, early stop, a
+     cancel while opening (room and lobby) that stops the late capture, the lobby's resume and
+     rest, and **Record again** during playback.
    - `cleaner.test.cjs`: AC 23 to 28.
 9. **Everywhere.**
    - `evening.test.cjs`: each level, both switches, and a self-check as moments (AC 33).
