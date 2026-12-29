@@ -536,6 +536,8 @@ scene('with the mic off, or never on, a self-check sends nothing', async () => {
 	const ben = await visit({hash: code, init: `(${fakeMic})();${trackSpy}`});
 	await join(ben.page, 'Ben');
 	await ben.page.click('#room-settings');
+	// Past the chime of his joining.
+	await sleep(2000);
 	// Never on: open only while it records.
 	await main(ben.page);
 	await inPhase(ben.page, 'recording');
@@ -734,3 +736,20 @@ for (const [label, viewport] of [['360 pixels', {width: 360, height: 800}],
 		await themes('recorded');
 	});
 }
+
+scene('a room left under an open Settings takes the recording with it', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code, init: fakeMic});
+	await join(ben.page, 'Ben');
+	await ben.page.click('#tool-mic');
+	await ben.page.click('#room-settings');
+	await main(ben.page);
+	await inPhase(ben.page, 'recording');
+	await sleep(500);
+	await ben.page.evaluate(() => window.__hywtTest.room().leave());
+	await ben.page.waitForSelector('#room', {state: 'hidden'});
+	await sleep(500);
+	assert.equal(await phase(ben.page), 'ready');
+	assert.equal(await ben.page.evaluate(() => window.__hywtTest.selfCheck().samples), null);
+});

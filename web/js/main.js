@@ -63,6 +63,8 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 		room = null;
 		stayAwake(false);
 		view.close();
+		// Settings may stay open over the lobby: the room's recording goes with the room.
+		settingsDialog.selfCheck.drop();
 		document.title = TITLE;
 		// Leaving on purpose, or being kicked, forgets the room; losing it keeps its code to join
 		// again.
