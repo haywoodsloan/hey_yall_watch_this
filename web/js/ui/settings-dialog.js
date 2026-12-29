@@ -22,7 +22,7 @@ import {onChange as onComfort, state as comfortState, unable} from '../engine/co
 import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
 import {advancedStatus, advancedStored} from '../engine/deepfilter.js';
-import {STAGE_FAILED, onStages, stages as micStages} from '../engine/mic-chain.js';
+import {GATE_FAILED, onStages, stages as micStages} from '../engine/mic-chain.js';
 import {micCleanup} from '../mic-cleanup.js';
 import {ERROR_TEXT, cleanName} from '../net/protocol.js';
 import {noSignals} from '../pad.js';
@@ -619,18 +619,6 @@ export class SettingsDialog {
 		switches.at(-1)();
 		micCleanup.onChange(() => this.refreshSwitches());
 		onStages(() => this.refreshSwitches());
-		addSwitch(part, {
-			id: 'settings-mute-coughs',
-			label: 'Mute coughs',
-			note: () => (unable('worklet') ? CANNOT_SAY.worklet : 'Experimental'),
-			warning: () => (micCleanup.value.cough.on && micStages.cough === 'failed'
-				? FAILED_SAY.worklet : ''),
-			get: () => !unable('worklet') && micCleanup.value.cough.on,
-			set: (on) => micCleanup.set('cough', {on}),
-		});
-		const mute = part.querySelector('#settings-mute-coughs');
-		switches.push(() => { mute.disabled = unable('worklet'); });
-		switches.at(-1)();
 		this.addSelfCheck(part);
 	}
 
@@ -698,7 +686,7 @@ export class SettingsDialog {
 		const toastBad = (text) => toast(text, true);
 		const check = new SelfCheck({
 			open: opener(() => this.room(), {
-				onStageFail: (stage) => toastBad(STAGE_FAILED[stage]),
+				onStageFail: () => toastBad(GATE_FAILED),
 				onTrouble: () => settings.set('noiseLevel', 'standard'),
 			}),
 			current: () => this.room()?.mic || null,

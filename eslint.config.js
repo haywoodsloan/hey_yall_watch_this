@@ -50,7 +50,7 @@ export default [
 		languageOptions: {globals: {...browser, ...worker}},
 	},
 	{
-		files: ['web/**/*.worklet.js'],
+		files: ['web/**/*.worklet.js', 'tools/**/*.worklet.js'],
 		languageOptions: {globals: worklet},
 	},
 	{

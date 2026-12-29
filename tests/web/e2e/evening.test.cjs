@@ -225,7 +225,6 @@ const evening = async (number) => {
 		...['standard', 'advanced', 'off'].map((level) => [`sets noise cancelling to ${level}`,
 			(page) => page.click(`#settings-level-${level} + span`)]),
 		['turns Only send my voice on or off', (page) => page.click('#settings-only-voice')],
-		['turns Mute coughs on or off', (page) => page.click('#settings-mute-coughs')],
 		['moves Strictness, where it shows', async (page) => {
 			const slider = page.locator('#settings-strictness');
 			if (await slider.isVisible()) await slider.fill(String(Math.floor(mix() * 3)));

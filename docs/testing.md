@@ -109,6 +109,10 @@ stronger compression, converters, and recovery from failures. Each file is named
 `cleaner.test.cjs` covers Only send my voice and the self-check. Its speech tests render phrases
 of the page's robot voice through the microphone's own stages in an `OfflineAudioContext`.
 
+`tools/cough/` holds a cough detector that isn't on the page, since it missed
+[its bar](../specs/006-cleaner-mic/detector-results.md). `cough-eval.test.mjs` checks the terms
+its evaluation counts in.
+
 Each test file starts a server of its own with the limits the real site runs under, and
 each person comes from an address of their own (`person` in `helpers.cjs`). Open pages
 through `person`. Pages that share one address share one visitor's allowances, and a long

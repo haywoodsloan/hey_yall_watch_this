@@ -1,5 +1,6 @@
 // Measures the detector as the spec's evaluation defines it, on tuning data or, once, on the final
-// test's. It runs the page's own worklet, causally.
+// test's. It runs the detector's worklet, causally. The detector missed the bar and isn't on the
+// page (specs/006-cleaner-mic/detector-results.md).
 //
 //   node evaluate.mjs --data DIR --split tune [--model FILE] [--sweep]
 //   node evaluate.mjs --data DIR --split final --out detector-results.md
@@ -18,7 +19,7 @@ globalThis.AudioWorkletProcessor = class {
 	constructor() { this.port = {postMessage() {}}; }
 };
 globalThis.registerProcessor = (name, made) => { Cough = made; };
-const worklet = await import('../../web/js/engine/cough.worklet.js');
+const worklet = await import('./cough.worklet.js');
 const {Frames, Net, Muting, parseModel, TIMES} = worklet;
 
 // The changed speech's seed in the final run, fixed before it.
@@ -204,11 +205,10 @@ const main = () => {
 		return at < 0 ? otherwise : args[at + 1];
 	};
 	const data = value('--data'), split = value('--split', 'tune');
-	const web = new URL('../../web/js/engine/', import.meta.url);
-	const file = value('--model', new URL('cough.bin', web));
+	const file = value('--model', join(data, 'model', 'cough.bin'));
 	const bytes = new Uint8Array(readFileSync(file)).slice().buffer;
 	const final = split === 'final';
-	const hashes = {'cough.worklet.js': sha(new URL('cough.worklet.js', web)),
+	const hashes = {'cough.worklet.js': sha(new URL('cough.worklet.js', import.meta.url)),
 		'cough.bin': sha(file)};
 	if (final) {
 		// Once. A crash part way may run again, on the same frozen files only.

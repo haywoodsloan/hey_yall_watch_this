@@ -12,7 +12,7 @@ import {made, read, robot} from './sounds.mjs';
 
 globalThis.AudioWorkletProcessor = class {};
 globalThis.registerProcessor = () => {};
-const {Frames} = await import('../../web/js/engine/cough.worklet.js');
+const {Frames} = await import('./cough.worklet.js');
 
 const data = process.argv[process.argv.indexOf('--data') + 1];
 const items = JSON.parse(readFileSync(join(data, 'learn.json'), 'utf8'));

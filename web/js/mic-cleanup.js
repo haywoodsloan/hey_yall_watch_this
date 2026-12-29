@@ -8,7 +8,6 @@ import {retryStages} from './engine/mic-chain.js';
 const KEY = 'hywt.mic-cleanup';
 // Only send my voice: its strictness is Gentle, Automatic, or Strict.
 const START = {on: false, step: 1};
-// Mute coughs is a switch alone.
 
 const one = (stored) => ({
 	on: !!stored && stored.on === true,
@@ -21,8 +20,7 @@ export const read = (text) => {
 	try {
 		stored = JSON.parse(text);
 	} catch (e) { /* none, or not ours */ }
-	const given = stored && typeof stored === 'object' ? stored : {};
-	return {gate: one(given.gate), cough: {on: !!given.cough && given.cough.on === true}};
+	return {gate: one(stored && typeof stored === 'object' ? stored.gate : null)};
 };
 
 // `storage` is localStorage and `events` the window, unless a test gives others.
@@ -51,14 +49,14 @@ export const createMicCleanup = ({storage, events}) => {
 		get value() {
 			return value;
 		},
-		// Sets some of what `name` ('gate' or 'cough') holds.
+		// Sets some of `name`'s {on, step}.
 		set(name, change) {
 			const next = read(JSON.stringify({...value, [name]: {...value[name], ...change}}));
 			try {
 				storage.setItem(KEY, JSON.stringify(next));
 			} catch (e) { /* private browsing or full: this page load only */ }
 			// Turning a switch on tries again what failed to load.
-			if (next[name].on && !value[name].on) retryStages(name);
+			if (next[name].on && !value[name].on) retryStages();
 			take(next);
 		},
 		// `listener` runs on every change, also one made in another tab; returns what stops it.

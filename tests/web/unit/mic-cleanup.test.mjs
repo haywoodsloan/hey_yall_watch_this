@@ -9,7 +9,7 @@ const {createMicCleanup, read} = await import('../../../web/js/mic-cleanup.js');
 const {settings} = await import('../../../web/js/settings.js');
 
 const KEY = 'hywt.mic-cleanup';
-const START = {gate: {on: false, step: 1}, cough: {on: false}};
+const START = {gate: {on: false, step: 1}};
 const made = (storage) => {
 	const events = new EventTarget();
 	return {events, cleanup: createMicCleanup({storage, events})};
@@ -19,11 +19,8 @@ const storedIn = (events, key) => events.dispatchEvent(Object.assign(new Event('
 test('it starts off and Automatic, and an unknown stored value reads as that', () => {
 	assert.deepEqual(read(null), START);
 	for (const text of ['', 'x', '7', '{"gate":1}', '{"gate":{"on":1,"step":9}}',
-		'{"gate":{"on":"yes","step":1.5}}', '{"cough":{"on":1}}']) {
-		assert.deepEqual(read(text), START, text);
-	}
-	assert.deepEqual(read('{"gate":{"on":true,"step":2},"cough":{"on":true}}'),
-		{gate: {on: true, step: 2}, cough: {on: true}});
+		'{"gate":{"on":"yes","step":1.5}}']) assert.deepEqual(read(text), START, text);
+	assert.deepEqual(read('{"gate":{"on":true,"step":2}}'), {gate: {on: true, step: 2}});
 });
 
 test('a choice is kept, told, and a slider keeps its step while off', () => {
@@ -34,7 +31,7 @@ test('a choice is kept, told, and a slider keeps its step while off', () => {
 	cleanup.set('gate', {step: 2});
 	cleanup.set('gate', {on: true});
 	assert.deepEqual(cleanup.value.gate, {on: true, step: 2});
-	assert.deepEqual(JSON.parse(storage.getItem(KEY)), {...START, gate: {on: true, step: 2}});
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)), {gate: {on: true, step: 2}});
 	assert.equal(heard.length, 2);
 	stop();
 	cleanup.set('gate', {on: false});
