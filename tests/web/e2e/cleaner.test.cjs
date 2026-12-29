@@ -823,3 +823,46 @@ scene('a self-check says it is getting ready, and then that it records', async (
 	await page.waitForFunction(() => document.getElementById('settings-self-live').textContent
 		.startsWith('Recording'));
 });
+
+const rested = async (page, what) => {
+	for (const until = Date.now() + 5000; ;) {
+		const got = await clock(page);
+		if (got.state === 'suspended' && !got.held) return;
+		assert.ok(Date.now() < until, `${what}: the clock is ${JSON.stringify(got)}`);
+		await sleep(50);
+	}
+};
+
+scene('closing Settings on a test sound, or leaving the room on one, rests the sound clock',
+	async () => {
+		const ben = await visit({init: fakeMic});
+		const {page} = ben;
+		for (const button of ['#settings-speaker-test', '#settings-ceiling-test',
+			'#settings-voice-test']) {
+			await page.click('#lobby-settings');
+			await page.click(button);
+			await sleep(300);
+			assert.equal((await clock(page)).state, 'running', button);
+			await page.click('#settings-done');
+			await rested(page, `closed on ${button}`);
+		}
+		// Out of a room, with Settings closed first, and with it open as the room ends (a kick, or
+		// a lost connection), which closes it.
+		for (const open of [false, true]) {
+			await create(page, 'Ben');
+			await page.click('#room-settings');
+			await page.click('#settings-voice-test');
+			await sleep(300);
+			if (!open) await page.click('#settings-done');
+			await page.evaluate(() => window.__hywtTest.room().leave());
+			await page.waitForSelector('#room', {state: 'hidden'});
+			await rested(page, `left with Settings ${open ? 'open' : 'closed'}`);
+			assert.equal(await page.isVisible('#settings-done'), false);
+		}
+		// A computer voice doesn't play on the page's clock, and so doesn't hold it.
+		await page.click('#lobby-settings');
+		await page.evaluate(() => { window.speechSynthesis.speak = () => {}; });
+		await page.selectOption('#settings-voice', 'system');
+		await page.click('#settings-voice-test');
+		assert.equal((await clock(page)).held, false);
+	});

@@ -17,7 +17,7 @@ import {
 	testCeiling, testSpeaker,
 } from '../devices.js';
 import {canShareMic} from '../capture.js';
-import {outputId, steady} from '../engine/audio.js';
+import {outputId, rest, steady} from '../engine/audio.js';
 import {onChange as onComfort, state as comfortState, unable} from '../engine/comfort.js';
 import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
@@ -409,10 +409,19 @@ export class SettingsDialog {
 		if (this.applyName()) this.dialog.close();
 	}
 
-	closed() {
-		this.selfCheck.drop();
+	// Stops whatever test sound plays, which lets the sound clock go.
+	stopTests() {
 		stopSpeakerTest();
 		this.stopCeilingTest();
+		this.stopVoiceTest();
+	}
+
+	closed() {
+		this.selfCheck.drop();
+		this.stopTests();
+		// A test sound held the clock, which in the lobby nothing else stops. In a room the room
+		// holds it, and this does nothing.
+		rest();
 		if (this.unwatch) this.unwatch();
 		this.unwatch = null;
 		this.listing++;
@@ -714,23 +723,18 @@ export class SettingsDialog {
 				el('div', {className: 'self-buttons'}, main, again)),
 			progress, lines, live));
 		// The test sounds and a recording would be heard in each other.
-		const stopTests = () => {
-			stopSpeakerTest();
-			this.stopCeilingTest();
-			this.stopVoiceTest();
-		};
 		main.addEventListener('click', () => {
 			if (check.phase === 'ready') {
-				stopTests();
+				this.stopTests();
 				check.start();
 			} else if (check.phase === 'recorded') {
-				stopTests();
+				this.stopTests();
 				check.playRecording();
 			} else if (check.phase === 'playing') check.stopPlaying();
 			else check.stopRecording();
 		});
 		again.addEventListener('click', () => {
-			stopTests();
+			this.stopTests();
 			check.start();
 		});
 		let last = '';
@@ -806,8 +810,9 @@ export class SettingsDialog {
 			title: 'Read a short line in this voice', text: 'Test',
 			on: {click: () => {
 				this.stopVoiceTest();
-				// Held until it ends, as the other test sounds hold the clock (devices.js).
-				steady(true, 'test-voice');
+				// The robot voice plays on the page's clock, so it holds it until it ends, as the other
+				// test sounds do (devices.js). The computer's voices don't.
+				if (!select.value || !canUseSystem()) steady(true, 'test-voice');
 				this.selfCheck.halt();
 				speaker.speak([{text: 'Hey y\'all, watch this.', pitch: 1, rate: 1, volume: 1}],
 					() => steady(false, 'test-voice'), select.value, settings.get('ttsVolume'));

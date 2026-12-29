@@ -213,7 +213,7 @@ mic -> browser (echo cancelling, gain) -+-> noise cancelling -> [gate] -> [cough
 | Strictness | "Strictness" | The step's word |
 | Self-check buttons | "Record 5 seconds", "Stop recording", "Play recording", "Stop playing", "Record again" | |
 | Progress | "Recording" or "Playback", a progress bar | Seconds done of seconds in all |
-| Changes of state | A polite live region: "Recording", "Recording ready", "Playing", and the two mic lines | |
+| Changes of state | A polite live region: "Getting ready", "Recording", "Recording ready", "Playing", and the two mic lines | |
 
 New controls take their colors from the theme: all eleven, `prefers-contrast: more`, and
 forced colors.
