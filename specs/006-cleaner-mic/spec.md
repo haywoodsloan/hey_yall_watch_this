@@ -46,6 +46,8 @@ Settings gets a **Noise cancelling** part in the **Sound** section, right after
 - **The toolbar button goes.** **Noise cancelling** and its menu leave the toolbar, so turning
   it off takes a few clicks. **Mic** stays. Every other toolbar button stays.
 - **Strictness** shows only while **Only send my voice** is on. Its word shows beside its name.
+- While noise cancelling is **Off**, a line under **Only send my voice** adds "Works best with
+  noise cancelling on", whether the switch is on or off. **(choice)**
 - Each change applies to an open microphone at once, on or off, without a new share.
 - The three switches and levels are independent. The gate and the cough switch also work with
   noise cancelling **Off**. **(choice)**
@@ -80,9 +82,9 @@ words get through. **(choice)** Friends' **Voice gate** is unchanged.
   silence.
 - It listens after noise cancelling.
 - It adds 10 ms to your voice while on.
-- Steady noise, such as hiss, closes it. With noise cancelling **Off**, uneven noise, such as
-  traffic or a rumbling fan, can hold it open. That's the price of keeping soft words.
-  **(choice)**
+- What noise cancelling leaves of steady noise closes it. With noise cancelling **Off**, steady
+  hiss closes it, but most fans and room noise hold it open, even perfectly steady pink noise
+  and low fan noise. That's the price of keeping soft words. **(choice)**
 - Your microphone stays open and your connection stays as it is. Nothing is sent to say the
   gate closed: friends hear silence and see your microphone icon empty.
 
@@ -120,6 +122,9 @@ The row reads **Hear what friends hear** and **Record 5 seconds**.
 | Recorded | "After cleanup", **Play**, and **Record again** | **Record again** drops the old recording and starts a new one. |
 | Playing | "After cleanup", **Stop**, **Record again**, and a progress bar | The recording plays on your chosen speakers. |
 
+- With **Only send my voice** on, a self-check that opens the microphone starts recording about
+  1.5 s later, once the gate has learned. Until then the row shows "Getting ready" and **Stop**,
+  which closes the microphone and keeps nothing. **(choice)**
 - What's recorded is your sent sound, taken before it's encoded, so your cleanup choices are in
   it. A change of choice doesn't alter a recording already made: record again.
 - **With no microphone open**, in the lobby or a room, the button opens one as **Mic** would,
@@ -171,8 +176,9 @@ mic -> browser (echo cancelling, gain) -+-> noise cancelling -> [gate] -> [cough
 
 | Case | What happens |
 | --- | --- |
-| Steady noise louder than about -41 dBFS | The gate stays open. Use noise cancelling. |
-| Uneven noise with noise cancelling **Off** | The gate may stay open. |
+| A fan or room noise with noise cancelling **Off** | Most hold the gate open, even perfectly steady pink noise and low fan noise. Use noise cancelling. |
+| Noise louder than about -41 dBFS that reaches the gate | The gate stays open. |
+| You breathe near the mic | It passes at every step. |
 | Loud typing near the mic | It may open the gate. Noise cancelling takes most of it out first. |
 | You play an instrument or sing softly | Turn noise cancelling and both switches off. |
 | Your mic opens in a noisy room | The noise passes for about 1.5 s while the gate learns it. |
@@ -297,8 +303,9 @@ The switch ships only if all of these hold in one run of the final test:
 - **Sneezes** are held to the same 7 of 10 on each sneeze set. If coughs and false mutes pass
   but sneezes miss, the switch ships as **Mute coughs**, and every place that names it says
   coughs only. **(choice)**
-- The detector's files and muting times are frozen before the final test. Criteria 18 and
-  20 to 22 must already pass on them.
+- The detector's files are frozen before the final test, and the muting times live in one of
+  those hashed files. Criteria 18 to 22, and the detector part of criterion 35, must already
+  pass on the frozen files.
 - The final test is run once. Any later change to what decides or times a mute needs a new
   test on data no final test has used. Without one, the switch is left out.
 
@@ -363,7 +370,8 @@ feeds the microphone. Speech is the robot voice's, and noise is seeded white noi
 1. The toolbar has no noise cancelling button or menu, in a room at any width, and keeps every
    other button.
 2. Settings shows the part, its controls, and its lines, word for word, in a room and in the
-   lobby. **Strictness** is there only while **Only send my voice** is on.
+   lobby. **Strictness** is there only while **Only send my voice** is on, and "Works best with
+   noise cancelling on" only while noise cancelling is **Off**.
 3. Choosing **Standard**, **Advanced**, or **Off** switches an open microphone, on or off,
    without a new share, and the choice survives a reload. **Advanced** downloads nothing until
    chosen, shows its words and progress, and falls back to **Standard** as today.
@@ -382,9 +390,11 @@ cancelling, isn't the gate's clipping.
 
 6. At every **Strictness** step, with noise cancelling **Off** and **Standard**, speech at -24
    and -36 dBFS RMS, and no noise or white noise at -55 or -45 dBFS RMS: at least 98% of
-   counted stretches change by less than 1 dB from the same run with the gate off.
+   counted stretches change by less than 1 dB from the same run with the gate off. In the
+   **Standard** runs, from 0.6 s after each phrase until 30 ms before the next, the sent sound
+   is below -80 dBFS.
 7. In the same runs, so do at least 95% of counted stretches in the first 50 ms after a pause
-   of 0.5 s or more.
+   of 0.5 s or more. Each of these runs has at least 100 counted stretches of that kind.
 8. **Automatic** and **Strict**: white noise alone at -45 dBFS RMS, from 2 s after it starts,
    is at least 40 dB down with **Off** and with **Standard**.
 9. A steady -20 dBFS tone passes at every step.
