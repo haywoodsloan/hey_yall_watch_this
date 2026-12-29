@@ -133,7 +133,8 @@ What Playwright's Chromium can't show:
 
 - `firefox.test.cjs` has a friend in real Firefox join a room where someone is already
   talking and sharing, hear and see them, talk back, and chat. It also renders the
-  [loudness ceiling](features.md#loudness-ceiling) there.
+  [loudness ceiling](features.md#loudness-ceiling) there, and, offline,
+  [sound comfort](features.md#sound-comfort)'s gate, evening out, and noise cancelling.
 - `hidden.test.cjs` leaves a page behind another tab for over two minutes, in a browser
   started without Playwright's switches (which would keep its timers running). Someone who
   only sits in the room must never be marked away, and a share must keep its pace.

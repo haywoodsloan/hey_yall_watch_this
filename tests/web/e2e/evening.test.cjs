@@ -219,7 +219,9 @@ const evening = async (number) => {
 	const mixes = [['spreads voices or not', (page) => page.click('#settings-spread')],
 		['quiets screens or not', (page) => page.click('#settings-quiet-screens')],
 		['moves the ceiling',
-			(page) => page.fill('#settings-ceiling', String(Math.floor(mix() * 5)))]];
+			(page) => page.fill('#settings-ceiling', String(Math.floor(mix() * 5)))],
+		...['even', 'gentle', 'clear', 'gate', 'denoise'].map((name) => [
+			`turns ${name} on or off`, (page) => page.click(`#settings-comfort-${name}`)])];
 	const mixer = (one) => {
 		const [words, change] = mixes[Math.floor(mix() * mixes.length)];
 		return [`${one.name} ${words}`, () => byHand(one, async () => {

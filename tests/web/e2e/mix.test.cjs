@@ -829,3 +829,78 @@ for (const [width, height] of [[360, 640], [1440, 900]]) {
 		await apart(page, ROW, 'full screen');
 	});
 }
+
+// Sound comfort (comfort.js) with the mix: its choices, set as the switches would.
+const comfortable = (page, names, step = 2, on = true) => page.evaluate(async ([list, at, is]) => {
+	const {comfort} = await import('/js/comfort.js');
+	for (const name of list) comfort.set(name, {on: is, step: at});
+}, [names, step, on]);
+
+scene('with Even out loudness at Strong, a friend talking still turns a screen down 12 dB',
+	async () => {
+		const {ana, ben} = await quietRoom();
+		await comfortable(ana.page, ['even']);
+		await sleep(2000);
+		const base = await screenLevel(ana.page);
+		await say(ben.page, 0.1);
+		await sleep(1500);
+		const held = await screenLevel(ana.page);
+		assert.ok(Math.abs(held - (base + DUCK_DB)) <= 1, `${held} against ${base}`);
+	});
+
+scene('with every preset and both kinds of cleanup, a voice stays in its place', async () => {
+	const ana = await host();
+	await friend(ana.code, 'Ben');
+	await watches(ana.page, 'Ben', 'mic');
+	await spread(ana.page, true);
+	// How much lower the far ear is than the near one, at each place.
+	const apart = async () => {
+		const got = [];
+		for (const at of [-60, 0, 100]) {
+			await choose(ana.page, 'Ben', at);
+			const [left, right] = await ears(ana.page);
+			got.push(left - right);
+		}
+		return got;
+	};
+	const off = await apart();
+	await comfortable(ana.page, ['even', 'gentle', 'clear', 'gate']);
+	// Light: a steady tone is noise to the suppressor, which would otherwise take it all.
+	await comfortable(ana.page, ['denoise'], 0);
+	await sleep(2000);
+	const on = await apart();
+	near(on[0], off[0], 0.5, '60 left');
+	near(on[1], off[1], 0.5, 'center');
+	assert.ok(off[2] < -40 && on[2] < -40, `full right: ${off[2]}, ${on[2]}`);
+});
+
+scene('changing sound comfort sends nothing of its own, and no one else\'s page changes',
+	async () => {
+		const ana = await host({init: noteSends});
+		const ben = await friend(ana.code, 'Ben');
+		await watches(ana.page, 'Ben', 'mic');
+		await sleep(3000);
+		await sent(ana.page);
+		await sleep(4000);
+		const quiet = await sent(ana.page);
+		const fetched = [];
+		ana.page.on('request', (request) => fetched.push(request.url()));
+		const others = () => ben.page.evaluate(() => [localStorage.getItem('hywt.people.v1'),
+			localStorage.getItem('hywt.comfort'), localStorage.getItem('hywt.settings.v1')]);
+		const before = await others();
+		await comfortable(ana.page, ['even', 'gentle', 'clear', 'gate', 'denoise']);
+		await ana.page.locator('.cleanup-button').click();
+		await ana.page.getByRole('switch', {name: 'Voice gate for Ben'}).click();
+		await ana.page.locator('.cleanup-usual').click();
+		await sleep(4000);
+		await comfortable(ana.page, ['even', 'gentle', 'clear', 'gate', 'denoise'], 1, false);
+		await sleep(1000);
+		const changing = await sent(ana.page);
+		const fresh = [...new Set(changing)].filter((each) => !quiet.includes(each));
+		assert.deepEqual(fresh, [], 'nothing of a new kind');
+		assert.ok(changing.length <= quiet.length * 1.5 + 6,
+			`${changing.length} sent while changing, ${quiet.length} in as long a quiet`);
+		// Only what Sound comfort loads, on first use.
+		for (const url of fetched) assert.match(url, /rnnoise|worklet/, url);
+		assert.deepEqual(await others(), before);
+	});

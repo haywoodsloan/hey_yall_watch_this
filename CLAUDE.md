@@ -486,6 +486,13 @@ marks a decision that isn't yours to change.
   To hold a whole random room against real pages, use the kit in the project's files
   (`balancing/sim-vs-real/`) on a quiet machine. Late pages make moves of their own.
 
+### Playback
+
+- **Sound chain.** Every sound this page plays, but the speaker test and the ceiling's test,
+  enters a chain in `engine/comfort.js`, which leads to the rest in this order: cleanup, meter,
+  presets, volume, place, duck bus, limiter, ceiling. A new sound goes in through `chain` or
+  `roomHead`, and a chain is stopped with its sound. With everything off a chain is a gain of 1.
+
 ### The room
 
 - **Mic off.** A microphone turned off stays open and sends nothing (`room.heldMic`), so
