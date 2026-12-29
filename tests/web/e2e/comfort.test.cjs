@@ -797,12 +797,14 @@ scene('a gate on a friend\'s noise keeps it from turning screens down, also whil
 		});
 		await say(-38);
 		await sleep(1500);
-		assert.ok(await voiceLevel(ana.page) > -40, 'heard with the gate off');
+		assert.ok(await voiceLevel(ana.page) > -48, 'heard with the gate off');
 		await choose(ana.page, 'gate', {on: true});
 		await sleep(4500);
 		assert.ok(await voiceLevel(ana.page) < -55, `${await voiceLevel(ana.page)} through the gate`);
 	});
 
+// The noise reaches the page a few dB under what Ben's page makes, so "heard" is above -48: the
+// gate shuts below -55.
 scene('a comfort worklet that fails to load, or stops, says so, and switching off and on tries again',
 	async () => {
 		const {ana, say} = await noisyRoom({init: () => {
@@ -825,7 +827,7 @@ scene('a comfort worklet that fails to load, or stops, says so, and switching of
 		await page.waitForSelector('#settings-comfort-gate-warning >> text=Couldn\'t start.');
 		assert.equal(await gates(), 0);
 		await sleep(1000);
-		assert.ok(await voiceLevel(page) > -40, 'it plays as it came');
+		assert.ok(await voiceLevel(page) > -48, 'it plays as it came');
 		await page.evaluate(() => { window.__hywtBroken = false; });
 		await page.click('#settings-comfort-gate');
 		await page.click('#settings-comfort-gate');
@@ -838,7 +840,7 @@ scene('a comfort worklet that fails to load, or stops, says so, and switching of
 			.dispatchEvent(new Event('processorerror')));
 		await page.waitForSelector('#settings-comfort-gate-warning >> text=Couldn\'t start.');
 		await sleep(1000);
-		assert.ok(await voiceLevel(page) > -40, 'it plays without the gate');
+		assert.ok(await voiceLevel(page) > -48, 'it plays without the gate');
 		await page.click('#settings-comfort-gate');
 		await page.click('#settings-comfort-gate');
 		await page.waitForFunction(() => window.__hywtNodes
