@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
+	pickLevel,
 	create, fakeMic, fakeTabWithSound, join, launch, loudness, person,
 	pickQuality, pictured, room, sleep, startServer, watches, watching,
 } = require('./helpers.cjs');
@@ -707,7 +708,7 @@ scene('a microphone\'s icons fill with how loud it is, for its owner and for the
 	assert.equal(await micFilled(ben.page, '', 0, 0), 0);
 	assert.equal(await ben.page.locator('.person .mic-fill').count(), 0);
 	// His microphone holds a steady note, which noise cancelling would treat as noise.
-	await ben.page.click('#tool-noise');
+	await pickLevel(ben.page, 'off');
 	await ben.page.click('#tool-mic');
 	await watches(ana.page, 'Ben', 'mic');
 	const everywhere = [[ben.page, ''], [ben.page, 'Ben'], [ana.page, 'Ben']];
@@ -885,19 +886,19 @@ scene('a share\'s sound and preview are set before or during a share, and rememb
 	const ana = await visit();
 	await create(ana.page, 'Ana');
 	const {page} = ana;
-	// One group holds what belongs to the screen share, and another the microphone with its
-	// noise cancelling beside it.
+	// One group holds what belongs to the screen share, and another the microphone.
 	assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.tool-group')].map(
 		(group) => [group.getAttribute('aria-label'),
 			...[...group.querySelectorAll(':is(button.tool, select)')].map((tool) => tool.id)])),
 	[['Your screen', 'tool-screen', 'tool-quality', 'tool-audio', 'tool-self'],
-		['Your microphone', 'tool-mic', 'tool-noise']]);
+		['Your microphone', 'tool-mic']]);
 	const pressed = (tool) => page.getAttribute(tool, 'aria-pressed');
 	const muted = () => room(page, () => window.__hywtTest.room().streams.shares.get('screen').muted);
 	// Nothing is shared yet, and every control takes a click: what is set now is what the
 	// next share starts with.
-	for (const tool of ['#tool-screen', '#tool-quality', '#tool-audio', '#tool-self', '#tool-mic',
-		'#tool-noise']) assert.ok(await page.isEnabled(tool), tool);
+	for (const tool of ['#tool-screen', '#tool-quality', '#tool-audio', '#tool-self', '#tool-mic']) {
+		assert.ok(await page.isEnabled(tool), tool);
+	}
 	assert.match(await page.getAttribute('#tool-audio', 'title'), /sound/);
 	assert.match(await page.getAttribute('#tool-self', 'title'), /tile/);
 	await page.click('#tool-audio');
@@ -935,14 +936,15 @@ scene('a share\'s sound and preview are set before or during a share, and rememb
 	await page.waitForFunction(() => !document.getElementById('room').classList.contains('immersive'));
 	// Another visit, another room: stream audio, self view and noise cancelling are as left.
 	await page.click('#tool-self');
-	await page.click('#tool-noise');
+	await pickLevel(page, 'off');
 	const storage = await ana.context.storageState();
 	const again = await visit({storage});
 	await again.page.click('#lobby-create');
 	await again.page.waitForSelector('#room:not([hidden])');
-	for (const tool of ['#tool-audio', '#tool-self', '#tool-noise']) {
+	for (const tool of ['#tool-audio', '#tool-self']) {
 		assert.equal(await again.page.getAttribute(tool, 'aria-pressed'), 'false', tool);
 	}
+	assert.ok(await again.page.isChecked('#settings-level-off'), 'noise cancelling');
 });
 
 scene('a share with nothing playing sends next to no sound, and it comes back whole', async () => {

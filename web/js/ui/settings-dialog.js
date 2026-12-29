@@ -13,16 +13,23 @@ import {SCREEN_SHARING_ONLY, mayShareScreen} from '../browser.js';
 import {STEPS, ceiling} from '../ceiling.js';
 import {WHICH, comfort} from '../comfort.js';
 import {
-	allowDevices, canPickSpeaker, listDevices, onDevicesChanged, setSpeaker, testCeiling, testSpeaker,
+	allowDevices, canPickSpeaker, listDevices, onDevicesChanged, setSpeaker, stopSpeakerTest,
+	testCeiling, testSpeaker,
 } from '../devices.js';
+import {canShareMic} from '../capture.js';
 import {outputId} from '../engine/audio.js';
 import {onChange as onComfort, state as comfortState, unable} from '../engine/comfort.js';
 import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
+import {advancedStatus, advancedStored} from '../engine/deepfilter.js';
+import {GATE_FAILED, onStages, stages as micStages} from '../engine/mic-chain.js';
+import {micCleanup} from '../mic-cleanup.js';
 import {ERROR_TEXT, cleanName} from '../net/protocol.js';
 import {noSignals} from '../pad.js';
+import {SelfCheck, opener} from '../self-check.js';
 import {settings, strongOn} from '../settings.js';
 import {$, el, icon} from './dom.js';
+import {captureTrouble} from './room-view.js';
 import {SYSTEM_VOICE, Speaker, canSpeak, canUseSystem, voiceChoices} from './speech.js';
 import {themePicker} from './theme-picker.js';
 import {toast} from './toast.js';
@@ -65,6 +72,25 @@ const PRESETS = [
 		note: 'Brings out the parts of speech that carry words.'},
 ];
 const STRICTNESS = ['Gentle', 'Automatic', 'Strict'];
+// Noise cancelling for your own microphone, and what is said under it.
+const LEVEL_WORDS = {standard: 'Standard', advanced: 'Advanced', off: 'Off'};
+const LEVEL_NOTE = 'Removes background noise like fans and typing from your mic. Turn it off for '
+	+ 'music.';
+const NEEDS_DOWNLOAD = 'Needs a one-time 10 MB download.';
+const WORKS_BEST = 'Works best with noise cancelling on';
+const FRIENDS_HEAR = 'Your friends hear you while this records.';
+const MIC_PAUSED = 'Your mic is paused while this plays.';
+const FELL_BACK = 'Recorded with Standard: Advanced isn\'t downloaded yet.';
+const NO_RECORDING = 'The recording could not start.';
+const SELF_TITLES = {ready: 'Hear what friends hear', waiting: 'Getting ready',
+	recording: 'Recording', recorded: 'After cleanup', playing: 'After cleanup'};
+// The main button's words and its accessible name, by the self-check's phase.
+const SELF_BUTTONS = {ready: ['Record 5 seconds', 'Record 5 seconds'],
+	waiting: ['Stop', 'Stop recording'], recording: ['Stop', 'Stop recording'],
+	recorded: ['Play', 'Play recording'], playing: ['Stop', 'Stop playing']};
+// What the live region says when the self-check reaches a phase.
+const SELF_SAYS = {waiting: 'Recording', recording: 'Recording', recorded: 'Recording ready',
+	playing: 'Playing'};
 // What a switch that cannot work here says, and one that did not start, by what it needs.
 const CANNOT_SAY = {worklet: 'This browser can\'t do this.',
 	noise: 'This browser can\'t cancel noise here.'};
@@ -169,6 +195,7 @@ export class SettingsDialog {
 				set: (on) => settings.set('statusNotes', on),
 			});
 		}
+		this.addNoise($('settings-section-sound'));
 		addSwitch($('settings-section-sound'), {
 			id: 'settings-spread',
 			label: 'Spread voices left and right',
@@ -322,7 +349,10 @@ export class SettingsDialog {
 		this.name.addEventListener('input', () => this.refreshSwitches());
 		this.mic.addEventListener('change', () => this.pickMic(this.mic.value));
 		this.speaker.addEventListener('change', () => this.pickSpeaker(this.speaker.value));
-		$('settings-speaker-test').addEventListener('click', () => testSpeaker());
+		$('settings-speaker-test').addEventListener('click', () => {
+			this.selfCheck.halt();
+			testSpeaker();
+		});
 		$('settings-report').addEventListener('click', () => this.copyReport());
 		$('settings-devices-allow').addEventListener('click', async () => {
 			if (!(await allowDevices())) toast(BLOCKED, true);
@@ -380,6 +410,8 @@ export class SettingsDialog {
 	}
 
 	closed() {
+		this.selfCheck.drop();
+		stopSpeakerTest();
 		this.stopCeilingTest();
 		if (this.unwatch) this.unwatch();
 		this.unwatch = null;
@@ -426,6 +458,7 @@ export class SettingsDialog {
 		};
 		button.addEventListener('click', () => {
 			if (stop) return this.stopCeilingTest();
+			this.selfCheck.halt();
 			show(true);
 			const mine = testCeiling(() => {
 				if (stop !== mine) return;
@@ -537,6 +570,208 @@ export class SettingsDialog {
 			word.textContent = words[step];
 		});
 		switches.at(-1)();
+	}
+
+	// Your own microphone: noise cancelling, Only send my voice, and the self-check.
+	addNoise(section) {
+		const part = el('div', {className: 'noise', id: 'settings-noise'});
+		part.setAttribute('role', 'group');
+		part.setAttribute('aria-labelledby', 'settings-noise-title');
+		part.append(el('h4', {className: 'comfort-title', id: 'settings-noise-title',
+			text: 'Noise cancelling'}));
+		section.append(part);
+		this.addLevels(part);
+		addSwitch(part, {
+			id: 'settings-only-voice',
+			label: 'Only send my voice',
+			note: () => (unable('worklet') ? CANNOT_SAY.worklet : 'Closes your mic between words'),
+			warning: () => (micCleanup.value.gate.on && micStages.gate === 'failed'
+				? FAILED_SAY.worklet : ''),
+			get: () => !unable('worklet') && micCleanup.value.gate.on,
+			set: (on) => micCleanup.set('gate', {on}),
+		});
+		const button = part.querySelector('#settings-only-voice');
+		const best = el('p', {id: 'settings-works-best', className: 'settings-note noise-extra',
+			text: WORKS_BEST});
+		const slider = el('input', {type: 'range', id: 'settings-strictness', min: '0', max: '2',
+			step: '1'});
+		slider.setAttribute('aria-label', 'Strictness');
+		const word = el('span', {className: 'field-word'});
+		slider.addEventListener('input',
+			() => micCleanup.set('gate', {step: Number(slider.value)}));
+		const field = el('div', {className: 'field comfort-step'},
+			el('div', {className: 'field-head'},
+				el('label', {className: 'field-label', htmlFor: slider.id, text: 'Strictness'}), word),
+			slider);
+		part.append(best, field);
+		switches.push(() => {
+			button.disabled = unable('worklet');
+			const {on, step} = micCleanup.value.gate;
+			const shown = on && !button.disabled;
+			// Another tab turned it off under a focused slider: the switch takes the focus.
+			if (!shown && document.activeElement === slider) button.focus();
+			field.hidden = !shown;
+			best.hidden = settings.get('noiseCancel');
+			if (slider.value !== String(step)) slider.value = String(step);
+			slider.setAttribute('aria-valuetext', STRICTNESS[step]);
+			word.textContent = STRICTNESS[step];
+		});
+		switches.at(-1)();
+		micCleanup.onChange(() => this.refreshSwitches());
+		onStages(() => this.refreshSwitches());
+		this.addSelfCheck(part);
+	}
+
+	// Standard, Advanced, or Off, and how far Advanced's download is.
+	addLevels(part) {
+		const radios = Object.keys(LEVEL_WORDS).map((level) => {
+			const radio = el('input', {type: 'radio', name: 'settings-level', value: level,
+				id: `settings-level-${level}`});
+			radio.addEventListener('change', () => this.pickLevel(level));
+			return radio;
+		});
+		const group = el('div', {className: 'levels', id: 'settings-levels'},
+			...radios.map((radio) => el('label', {className: 'level'}, radio,
+				el('span', {text: LEVEL_WORDS[radio.value]}))));
+		group.setAttribute('role', 'radiogroup');
+		group.setAttribute('aria-labelledby', 'settings-noise-title');
+		group.setAttribute('aria-describedby', 'settings-level-note settings-level-download');
+		const download = el('p', {id: 'settings-level-download', className: 'settings-note'});
+		part.append(group, el('p', {id: 'settings-level-note', className: 'settings-note',
+			text: LEVEL_NOTE}), download);
+		// Whether Advanced's files are kept here, asked when the dialog opens and as they load.
+		let stored = true, asked = '';
+		const words = () => {
+			const {state, fraction} = advancedStatus();
+			if (state === 'loading') return `Advanced ${Math.floor(fraction * 100)}%`;
+			return stored ? '' : NEEDS_DOWNLOAD;
+		};
+		this.drawLevels = (ask = false) => {
+			const chosen = settings.get('noiseCancel') ? settings.get('noiseLevel') : 'off';
+			for (const radio of radios) {
+				radio.checked = radio.value === chosen;
+				radio.disabled = !canShareMic();
+			}
+			const {state} = advancedStatus();
+			if (ask || state !== asked) {
+				asked = state;
+				advancedStored().then((kept) => {
+					stored = kept;
+					this.drawLevels();
+				});
+			}
+			const text = words();
+			if (download.textContent !== text) download.textContent = text;
+			download.hidden = !text;
+		};
+		switches.push(() => this.drawLevels());
+		this.drawLevels(true);
+	}
+
+	pickLevel(level) {
+		const room = this.room(), on = level !== 'off';
+		const kept = on ? level : settings.get('noiseLevel');
+		if (room) room.setNoiseCancel(on, kept);
+		else {
+			settings.set('noiseCancel', on);
+			settings.set('noiseLevel', kept);
+			// The lobby's self-check may have a microphone open.
+			this.selfCheck.got?.capture.denoise(on, kept, true);
+		}
+		this.refreshSwitches();
+	}
+
+	// Record 5 seconds of your sent sound, and hear it (self-check.js).
+	addSelfCheck(part) {
+		const toastBad = (text) => toast(text, true);
+		const check = new SelfCheck({
+			open: opener(() => this.room(), {
+				onStageFail: () => toastBad(GATE_FAILED),
+				onTrouble: () => settings.set('noiseLevel', 'standard'),
+			}),
+			current: () => this.room()?.mic || null,
+		});
+		this.selfCheck = check;
+		const title = el('span', {className: 'self-title', id: 'settings-self-title'});
+		const main = el('button', {type: 'button', id: 'settings-self-main', className: 'button'});
+		const again = el('button', {type: 'button', id: 'settings-self-again', className: 'button',
+			text: 'Record again'});
+		const progress = el('progress', {className: 'self-progress', id: 'settings-self-progress'});
+		const lines = el('div', {className: 'self-lines settings-note', id: 'settings-self-lines'});
+		const live = el('p', {className: 'visually-hidden', id: 'settings-self-live'});
+		live.setAttribute('aria-live', 'polite');
+		part.append(el('div', {className: 'self-check'},
+			el('div', {className: 'self-row'}, title,
+				el('div', {className: 'self-buttons'}, main, again)),
+			progress, lines, live));
+		main.addEventListener('click', () => {
+			if (check.phase === 'ready') {
+				// The test sounds and a recording would be heard in each other.
+				stopSpeakerTest();
+				this.stopCeilingTest();
+				check.start();
+			} else if (check.phase === 'recorded') {
+				stopSpeakerTest();
+				this.stopCeilingTest();
+				check.playRecording();
+			} else if (check.phase === 'playing') check.stopPlaying();
+			else check.stopRecording();
+		});
+		again.addEventListener('click', () => {
+			stopSpeakerTest();
+			this.stopCeilingTest();
+			check.start();
+		});
+		let last = '';
+		const draw = () => {
+			const {phase} = check;
+			const cannot = unable('worklet') || !canShareMic();
+			const [words, name] = SELF_BUTTONS[phase];
+			if (title.textContent !== SELF_TITLES[phase]) title.textContent = SELF_TITLES[phase];
+			if (main.textContent !== words) main.textContent = words;
+			main.setAttribute('aria-label', name);
+			main.disabled = cannot;
+			main.classList.toggle('primary', phase === 'recorded');
+			const more = phase === 'recorded' || phase === 'playing';
+			// It goes as the recording starts: the button that took its place takes the focus.
+			if (!more && document.activeElement === again) main.focus();
+			again.hidden = !more;
+			const running = phase === 'waiting' || phase === 'recording' || phase === 'playing';
+			progress.hidden = !running;
+			progress.max = check.of || 1;
+			progress.value = check.done;
+			progress.setAttribute('aria-label', phase === 'playing' ? 'Playback' : 'Recording');
+			progress.setAttribute('aria-valuetext',
+				`${Math.round(check.done)} of ${Math.round(check.of)} seconds`);
+			const room = this.room();
+			const sending = !!room && room.captures.has('mic');
+			const said = cannot ? [CANNOT_SAY.worklet] : [
+				sending && (phase === 'waiting' || phase === 'recording') ? FRIENDS_HEAR : '',
+				sending && phase === 'playing' ? MIC_PAUSED : '',
+				check.fellBack && (phase === 'recorded' || phase === 'playing') ? FELL_BACK : '',
+			].filter(Boolean);
+			if (lines.dataset.said !== said.join('|')) {
+				lines.dataset.said = said.join('|');
+				lines.replaceChildren(...said.map((text) => el('p', {text})));
+			}
+			const now = [SELF_SAYS[phase] || '', ...said].filter(Boolean).join('. ');
+			if (now !== last) {
+				last = now;
+				live.textContent = now;
+			}
+		};
+		check.onChange = draw;
+		check.onError = (error) => toastBad(captureTrouble(error, 'mic') || NO_RECORDING);
+		this.drawSelf = draw;
+		switches.push(draw);
+		draw();
+	}
+
+	// Every upkeep tick while it is open (main.js): the download's and the self-check's progress.
+	tick() {
+		this.drawLevels();
+		this.selfCheck.tick();
+		this.drawSelf();
 	}
 
 	// The voice a chat message is read aloud in: the robot voice, the computer's default, or any

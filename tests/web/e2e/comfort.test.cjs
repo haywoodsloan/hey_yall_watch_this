@@ -5,6 +5,7 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
+	pickLevel,
 	closeAll, create, fakeMic, fakeNoisyMic, join, launch, meterStage, person, sleep, stagePeak,
 	startServer, watches,
 } = require('./helpers.cjs');
@@ -63,12 +64,10 @@ scene('a noise cancelling worklet that failed to load is loaded by switching it 
 	await create(ben.page, 'Ben');
 	await ben.page.click('#tool-mic');
 	await suppressedBy(ben.page, 'browser');
-	await ben.page.click('#tool-noise');
+	await pickLevel(ben.page, 'off');
 	await suppressedBy(ben.page, 'off');
 	await ben.page.evaluate(() => { window.__hywtBroken = false; });
-	await ben.page.click('#tool-noise');
-	await ben.page.waitForSelector('#noise-menu:not([hidden])');
-	await ben.page.click('#noise-menu [data-level="standard"]');
+	await pickLevel(ben.page, 'standard');
 	await suppressedBy(ben.page, 'standard');
 	assert.deepEqual(await ben.page.evaluate(() => window.__hywtModules),
 		['denoise.worklet.js', 'denoise.worklet.js?retry=1']);

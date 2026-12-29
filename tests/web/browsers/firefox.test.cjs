@@ -12,7 +12,7 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {firefox} = require('playwright');
-const {closeAll, create, fakeMic, fakeTabWithSound, join, launch, loudness, person, pictured, sleep,
+const { pickLevel,closeAll, create, fakeMic, fakeTabWithSound, join, launch, loudness, person, pictured, sleep,
 	startServer, watches, watching} = require('../e2e/helpers.cjs');
 
 let server, chrome, fox;
@@ -42,7 +42,7 @@ test('a friend on Firefox sees, hears, talks, and chats', async () => {
 	const ana = await person(chrome, server.url,
 		{init: `(${fakeTabWithSound})();(${fakeMic})();`});
 	const code = await create(ana.page, 'Ana');
-	await ana.page.click('#tool-noise');
+	await pickLevel(ana.page, 'off');
 	await ana.page.click('#tool-mic');
 	await ana.page.click('#tool-screen');
 	await sleep(2000);

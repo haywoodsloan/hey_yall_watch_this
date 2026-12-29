@@ -147,6 +147,13 @@ const person = async (browser, url, options = {}) => {
 	return {page, context, errors, close: () => context.close()};
 };
 
+// Picks a noise cancelling level ('standard', 'advanced', or 'off') in the room's Settings.
+const pickLevel = async (page, level) => {
+	await page.click('#room-settings');
+	await page.click(`#settings-level-${level} + span`);
+	await page.click('#settings-done');
+};
+
 // Creates a room and returns its code.
 const create = async (page, name) => {
 	await page.fill('#lobby-name', name);
@@ -492,6 +499,6 @@ const rgb = (color) => {
 };
 
 module.exports = {WAIT_MS, asFirefox, closeAll, create, fakeGame, fakeMic, fakeNoisyMic, fakeTabWithSound,
-	firefoxSpeakers, join, launch, loudness, meterStage, person, pickQuality, pictured, pooled,
+	firefoxSpeakers, join, launch, loudness, meterStage, person, pickLevel, pickQuality, pictured, pooled,
 	rgb, room, sleep,
 	stagePeak, stagePeaks, startServer, turnServer, watches, watching};

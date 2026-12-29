@@ -105,6 +105,8 @@ const upkeep = () => {
 	const now = performance.now();
 	// The windows screens are popped out into, which must close even once the room is left.
 	view.popouts.tick(now);
+	// Settings works in the lobby too.
+	if (settingsDialog.isOpen) settingsDialog.tick();
 	if (!room) return;
 	room.tick(now);
 	view.marks();
@@ -121,7 +123,10 @@ try {
 }
 
 // The end-to-end tests read the room through this; nothing else sets it.
-if (globalThis.__hywtTest) globalThis.__hywtTest.room = () => room;
+if (globalThis.__hywtTest) {
+	globalThis.__hywtTest.room = () => room;
+	globalThis.__hywtTest.selfCheck = () => settingsDialog.selfCheck;
+}
 
 const frame = (now) => {
 	if (room) {

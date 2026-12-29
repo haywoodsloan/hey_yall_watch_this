@@ -1582,13 +1582,6 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .place-icon.gpu, .place-tag.gpu { color: var(--green); }
 .place-icon.cpu, .place-tag.cpu { color: var(--accent); }
 .divider { width: 1px; height: 32px; background: var(--control-border); margin: 0 4px; }
-/* A second, smaller line under a button's name (which level noise cancelling is on at). The
-   button keeps the height of the others: two tighter lines in less padding. */
-.tool-lines { display: flex; flex-direction: column; align-items: flex-start; }
-.tool.two-lines { padding-top: 5px; padding-bottom: 5px; }
-.tool.two-lines .tool-lines { line-height: 1.18; }
-.tool-sub { color: var(--green); font-size: 12px; font-weight: 500; }
-
 /* The menu a toolbar button opens (ui/menu.js): above the button, inside the toolbar, so in
    full screen it floats with it. */
 .menu-anchor { position: relative; display: inline-flex; }
@@ -1625,8 +1618,6 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .menu-item:focus-visible { outline-offset: -2px; }
 .menu-item-name { font-weight: 600; }
 .menu-item-note { color: var(--muted); font-size: 13px; line-height: 1.4; text-wrap: pretty; }
-/* A smaller, dimmer line under the note, set a little apart (Advanced's first download). */
-.menu-item-sub { margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.35; }
 /* The quality menu: a check by the quality in use, its name, and its GPU or CPU mark, then
    a few lines on what the marks mean. */
 .quality-items { display: flex; flex-direction: column; gap: 2px; }
@@ -1913,6 +1904,31 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .comfort-step { margin: -4px 0 0 52px; }
 .comfort-step input[type="range"] { width: 100%; margin: 0; }
 
+/* Noise cancelling (ui/settings-dialog.js): your own microphone, a part of Sound. The levels
+   are radios drawn as buttons. */
+.noise { display: grid; gap: 12px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
+.levels { display: flex; flex-wrap: wrap; gap: 6px; }
+.level {
+	position: relative;
+	padding: 6px 14px;
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius);
+	font-size: 14px;
+	cursor: pointer;
+}
+.level input { position: absolute; margin: 0; opacity: 0; pointer-events: none; }
+.level:has(:checked) { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.level:has(:focus-visible) { outline: var(--ring) solid var(--accent); outline-offset: 2px; }
+.level:has(:disabled) { opacity: .45; cursor: default; }
+.noise > .settings-note { margin-top: -6px; }
+.noise-extra { margin: -8px 0 0 52px; }
+.self-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.self-title { color: var(--muted); font-size: 13px; font-weight: 550; }
+.self-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.self-progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.self-lines { display: grid; gap: 4px; }
+.self-lines:empty { display: none; }
+
 /* Appearance (ui/theme-picker.js): each choice in its own theme's colors, with the page's accent
    and border around it. */
 .theme-picker { --page-accent: var(--accent); --page-edge: var(--control-border); }
@@ -1994,6 +2010,8 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	/* A switch's knob, and a slider's track and thumb. */
 	.switch::after { background: CanvasText; forced-color-adjust: none; }
 	.cleanup-button.own { border: 2px solid Highlight; }
+	/* The level chosen, which a fill alone would say. */
+	.level:has(:checked) { padding: 5px 13px; border: 2px solid Highlight; }
 	.cleanup-dot { forced-color-adjust: none; background: CanvasText; }
 	.switch[aria-checked="true"]::after { background: Highlight; }
 	input[type="range"] { border: 1px solid CanvasText; }

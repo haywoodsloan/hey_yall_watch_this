@@ -5,7 +5,6 @@ import {SCREEN_SHARING_ONLY, mayShareScreen} from '../browser.js';
 import {canShareMic, canShareScreen} from '../capture.js';
 import {generatePassword} from '../crypto/password.js';
 import {audioContext, resumeAudio} from '../engine/audio.js';
-import {advancedStatus, advancedStored} from '../engine/deepfilter.js';
 import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
 import {ERROR_TEXT} from '../net/protocol.js';
@@ -70,16 +69,8 @@ const rungName = (rung) => {
 	return `${size}p · ${rate} fps`;
 };
 
-// The level noise cancelling is on at, as the toolbar shows it under its name.
-const noiseLevelText = () => {
-	if (settings.get('noiseLevel') !== 'advanced') return 'Standard';
-	const loading = advancedStatus();
-	return loading.state === 'loading' ? `Advanced ${Math.floor(loading.fraction * 100)}%`
-		: 'Advanced';
-};
-
 // Why a capture could not start, or '' when the person just closed the picker.
-const captureTrouble = (error, what) => {
+export const captureTrouble = (error, what) => {
 	const name = error && error.name;
 	if (name === 'NotAllowedError' || name === 'AbortError') {
 		return what === 'mic' ? 'The microphone is blocked for this site. Allow it in the '
@@ -166,26 +157,6 @@ export class RoomView {
 		document.addEventListener('visibilitychange', () => this.render());
 		$('tool-screen').addEventListener('click', () => this.toggleScreen());
 		$('tool-mic').addEventListener('click', () => this.toggleMic());
-		// Noise cancelling: on, one click turns it off; off, a click asks at which level to turn it
-		// on, starting at the last one chosen.
-		this.noiseMenu = new Menu($('tool-noise'), $('noise-menu'), (level) => {
-			if (this.room) this.room.setNoiseCancel(true, level);
-		});
-		$('tool-noise').addEventListener('click', () => {
-			if (!this.room) return;
-			if (settings.get('noiseCancel')) {
-				this.room.setNoiseCancel(false);
-				return;
-			}
-			if (this.noiseMenu.open) {
-				this.noiseMenu.close(false);
-				return;
-			}
-			this.noiseMenu.show(settings.get('noiseLevel'));
-			// Advanced says it downloads, until it is kept here.
-			$('noise-download').hidden = true;
-			advancedStored().then((kept) => { $('noise-download').hidden = kept; });
-		});
 		$('tool-audio').addEventListener('click', () => {
 			if (!this.room || !mayShareScreen) return;
 			this.room.setStreamAudio(!settings.get('streamAudio'));
@@ -309,7 +280,6 @@ export class RoomView {
 		this.root.hidden = false;
 		$('room-code').textContent = room.code;
 		$('tool-mic').disabled = !canShareMic();
-		$('tool-noise').disabled = !canShareMic();
 		if (!mayShareScreen) this.screenSharingOff();
 		else {
 			$('tool-screen').disabled = !canShareScreen();
@@ -338,7 +308,6 @@ export class RoomView {
 		// Settings acts on the room it was opened in: with the room gone, it closes too.
 		if ($('settings-dialog').open) $('settings-dialog').close();
 		this.immersive.exit();
-		this.noiseMenu.close(false);
 		if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 		this.root.hidden = true;
 	}
@@ -554,18 +523,6 @@ export class RoomView {
 		$('tool-mic').setAttribute('aria-pressed', String(mic));
 		$('tool-mic').classList.toggle('muted', !mic && canShareMic());
 		swap($('tool-mic-icon'), mic ? 'mic' : 'mic-off');
-		// Set before the microphone is on, or while it is: it switches in place. On, a line under
-		// its name says at which level, and how far Advanced has downloaded the first time.
-		const quiet = settings.get('noiseCancel'), noise = $('tool-noise');
-		noise.setAttribute('aria-pressed', String(quiet));
-		if (noise.hasAttribute('aria-haspopup') === quiet) {
-			if (quiet) noise.removeAttribute('aria-haspopup');
-			else noise.setAttribute('aria-haspopup', 'menu');
-		}
-		swap($('tool-noise-icon'), quiet ? 'denoise' : 'denoise-off');
-		set($('tool-noise-level'), 'hidden', !quiet);
-		noise.classList.toggle('two-lines', quiet);
-		set($('tool-noise-level'), 'textContent', noiseLevelText());
 		this.renderQuality(room);
 		this.renderHand(room);
 		const self = settings.get('selfView');

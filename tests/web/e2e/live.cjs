@@ -15,7 +15,7 @@
 // sharers' pages did not plan together.
 // It needs `npm install` and `npx playwright install chromium`, as the browser tests do.
 
-const {create, fakeMic, join, launch, loudness, person, pictured, watches} =
+const { pickLevel,create, fakeMic, join, launch, loudness, person, pictured, watches} =
 	require('./helpers.cjs');
 
 // Runs in each page before the site does: a moving picture stands in for the screen picker,
@@ -83,7 +83,7 @@ const chatted = async (from, to, code) => {
 // Ben talks to Ana: whether she hears him, and on call audio (engine/call.js) or the stream.
 const talked = async (ana, ben) => {
 	try {
-		await ben.click('#tool-noise');
+		await pickLevel(ben, 'off');
 		await ben.click('#tool-mic');
 		const seen = await watches(ana, 'Ben', 'mic');
 		const call = await ana.evaluate(() => {

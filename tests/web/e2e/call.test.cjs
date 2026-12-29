@@ -6,7 +6,7 @@
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
-const {create, fakeMic, join, launch, loudness, person, sleep, startServer, watches} =
+const { pickLevel,create, fakeMic, join, launch, loudness, person, sleep, startServer, watches} =
 	require('./helpers.cjs');
 
 let server, browser;
@@ -92,7 +92,7 @@ const sounds = (page, name) => page.evaluate((who) => {
 }, name);
 // Someone talks (Ben, a steady note, noise cancelling off) to someone else.
 const talk = async (listener, speaker, name = 'Ben') => {
-	await speaker.page.click('#tool-noise');
+	await pickLevel(speaker.page, 'off');
 	await speaker.page.click('#tool-mic');
 	await watches(listener.page, name, 'mic');
 };
@@ -194,7 +194,7 @@ scene('a page from before call audio hears a voice on the stream, and is heard s
 	// The other way round: Ben's page is the old one.
 	const cy = await visit({hash: code, init: `${talker}${noCall}`});
 	await join(cy.page, 'Cy');
-	await cy.page.click('#tool-noise');
+	await pickLevel(cy.page, 'off');
 	await cy.page.click('#tool-mic');
 	await watches(ana.page, 'Cy', 'mic');
 	await watches(ben.page, 'Cy', 'mic');
@@ -228,7 +228,7 @@ scene('a listener whose call opens nothing goes back to the stream by itself', a
 scene('a voice already talking is heard on the call by a page whose sound starts late', async () => {
 	const ana = await visit({init: talker});
 	const code = await create(ana.page, 'Ana');
-	await ana.page.click('#tool-noise');
+	await pickLevel(ana.page, 'off');
 	await ana.page.click('#tool-mic');
 	const ben = await visit({hash: code, init: lateClock});
 	await join(ben.page, 'Ben');
