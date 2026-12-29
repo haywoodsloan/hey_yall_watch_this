@@ -16,7 +16,7 @@
 
 import {ceiling} from './ceiling.js';
 import {
-	audioContext, canChooseOutput, output, outputIsPiped, resumeAudio, setOutput,
+	audioContext, canChooseOutput, output, outputIsPiped, resumeAudio, setOutput, steady,
 } from './engine/audio.js';
 import {settings} from './settings.js';
 
@@ -123,12 +123,19 @@ export const stopSpeakerTest = () => {
 	testAsked++;
 	if (testTone) testTone.stop();
 	testTone = null;
+	steady(false, 'test-speaker');
 };
 export const testSpeaker = async () => {
 	stopSpeakerTest();
 	const asked = testAsked;
+	// A test sound holds the clock from the click until it ends: a self-check that stops for it
+	// would otherwise rest the clock under it (self-check.js).
+	steady(true, 'test-speaker');
 	const ctx = audioContext();
-	if (!ctx || !(await resumeAudio()) || asked !== testAsked) return false;
+	if (!ctx || !(await resumeAudio()) || asked !== testAsked) {
+		if (asked === testAsked) steady(false, 'test-speaker');
+		return false;
+	}
 	const tone = ctx.createOscillator(), level = ctx.createGain(), at = ctx.currentTime;
 	tone.frequency.value = 660;
 	// Faded in and out, so it does not click.
@@ -137,7 +144,12 @@ export const testSpeaker = async () => {
 	level.gain.setValueAtTime(0.3, at + TONE_S - 0.05);
 	level.gain.linearRampToValueAtTime(0, at + TONE_S);
 	tone.connect(level).connect(output(ctx));
-	tone.onended = () => level.disconnect();
+	tone.onended = () => {
+		level.disconnect();
+		if (testTone !== tone) return;
+		testTone = null;
+		steady(false, 'test-speaker');
+	};
 	tone.start(at);
 	tone.stop(at + TONE_S);
 	testTone = tone;
@@ -156,8 +168,10 @@ export const testCeiling = (done) => {
 	const finish = () => {
 		if (over) return;
 		over = true;
+		steady(false, 'test-ceiling');
 		queueMicrotask(done);
 	};
+	steady(true, 'test-ceiling');
 	const start = async () => {
 		const ctx = audioContext();
 		if (!ctx || !(await resumeAudio()) || over) return finish();

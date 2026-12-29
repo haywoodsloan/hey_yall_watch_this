@@ -753,3 +753,73 @@ scene('a room left under an open Settings takes the recording with it', async ()
 	assert.equal(await phase(ben.page), 'ready');
 	assert.equal(await ben.page.evaluate(() => window.__hywtTest.selfCheck().samples), null);
 });
+
+// The sound clock: whether it runs, and whether something holds it (engine/audio.js).
+const clock = (page) => page.evaluate(async () => {
+	const audio = await import('/js/engine/audio.js');
+	return {state: audio.existingContext()?.state, held: audio.steadied()};
+});
+
+scene('a test sound started during a lobby recording keeps the sound clock, and Record stops the '
+	+ 'voice', async () => {
+	const ben = await visit({init: fakeMic});
+	const {page} = ben;
+	await page.click('#lobby-settings');
+	for (const button of ['#settings-speaker-test', '#settings-ceiling-test',
+		'#settings-voice-test']) {
+		await page.click(await page.isVisible('#settings-self-again')
+			? '#settings-self-again' : '#settings-self-main');
+		await inPhase(page, 'recording');
+		await sleep(500);
+		await page.click(button);
+		await inPhase(page, 'recorded');
+		await sleep(200);
+		assert.deepEqual(await clock(page), {state: 'running', held: true}, button);
+		// It ends by itself and lets the clock go.
+		for (const until = Date.now() + 20000; (await clock(page)).held;) {
+			assert.ok(Date.now() < until, `${button} never ends`);
+			await sleep(100);
+		}
+	}
+	assert.equal(await page.textContent('#settings-ceiling-test'), 'Test');
+	// Record and Play each cut the voice off.
+	for (const button of ['#settings-self-again', '#settings-self-main']) {
+		await page.click('#settings-voice-test');
+		assert.equal((await clock(page)).held, true);
+		await page.click(button);
+		assert.equal((await clock(page)).held, false, button);
+		if (button === '#settings-self-again') {
+			await inPhase(page, 'recording');
+			await sleep(500);
+			await main(page);
+			await inPhase(page, 'recorded');
+		}
+	}
+});
+
+const advanced = `localStorage.setItem('hywt.settings.v1', '{"noiseLevel":"advanced"}');`;
+for (const where of ['lobby', 'room']) {
+	scene(`a self-check in the ${where} that cannot download Advanced chooses Standard and says so`,
+		async () => {
+			const ben = await visit({init: `(${fakeMic})();${advanced}`, rough: ['files']});
+			const {page} = ben;
+			await page.route('**/vendor/deepfilternet/*', (route) => route.fulfill({status: 404}));
+			if (where === 'room') await create(page, 'Ben');
+			await page.click(where === 'room' ? '#room-settings' : '#lobby-settings');
+			assert.ok(await page.isChecked('#settings-level-advanced'));
+			await main(page);
+			await toasted(page, 'Advanced noise cancelling could not be downloaded, so Standard is on');
+			await page.waitForSelector('#settings-level-standard:checked');
+		});
+}
+
+scene('a self-check says it is getting ready, and then that it records', async () => {
+	const ben = await visit({init: `(${fakeMic})();${store(true)}`});
+	const {page} = ben;
+	await page.click('#lobby-settings');
+	await main(page);
+	await page.waitForFunction(() => document.getElementById('settings-self-live').textContent
+		.startsWith('Getting ready'));
+	await page.waitForFunction(() => document.getElementById('settings-self-live').textContent
+		.startsWith('Recording'));
+});

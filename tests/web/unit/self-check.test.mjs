@@ -41,6 +41,7 @@ const rig = ({own = true, gated = false, refuse = false, room = null} = {}) => {
 		resume: async () => true,
 		idle: () => made.rests++,
 		record: async (source, options) => {
+			made.onRecord?.();
 			const each = {...options, stopped: false, closed: false,
 				stop: () => { each.stopped = true; }, close: () => { each.closed = true; }};
 			made.records.push(each);
@@ -222,4 +223,15 @@ test('a microphone that stops ends the recording', async () => {
 	await made.opens();
 	for (const run of made.opened[0].stops) run();
 	assert.ok(made.records[0].stopped);
+});
+
+test('a microphone that stops while the recorder loads records nothing', async () => {
+	const made = rig();
+	made.check.start();
+	// It stops after it is handed over, before the recorder is in.
+	made.onRecord = () => { made.opened[0].stopped = true; };
+	await made.opens();
+	assert.equal(made.check.phase, 'ready');
+	assert.ok(made.records.every((each) => each.closed));
+	assert.equal(made.released, 1);
 });

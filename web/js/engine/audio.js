@@ -66,7 +66,8 @@ export const existingContext = () => context;
 //
 // Sound going to the device is also what keeps a computer from going to sleep while the page
 // is hidden, where a browser gives it no wake lock: so the room holds this from joining to
-// leaving as well (`who`: awake.js), and it lasts until the last of its holders lets go.
+// leaving as well (`who`: awake.js), and a test sound in Settings holds it while it plays, so
+// that nothing rests the clock under it. It lasts until the last of its holders lets go.
 let keeper = null;
 const holders = new Set();
 export const steady = (on, who = 'streams') => {

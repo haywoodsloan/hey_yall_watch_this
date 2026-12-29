@@ -17,11 +17,11 @@ import {
 	testCeiling, testSpeaker,
 } from '../devices.js';
 import {canShareMic} from '../capture.js';
-import {outputId} from '../engine/audio.js';
+import {outputId, steady} from '../engine/audio.js';
 import {onChange as onComfort, state as comfortState, unable} from '../engine/comfort.js';
 import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
-import {advancedStatus, advancedStored} from '../engine/deepfilter.js';
+import {ADVANCED_SAY, advancedStatus, advancedStored} from '../engine/deepfilter.js';
 import {GATE_FAILED, onStages, stages as micStages} from '../engine/mic-chain.js';
 import {micCleanup} from '../mic-cleanup.js';
 import {ERROR_TEXT, cleanName} from '../net/protocol.js';
@@ -89,7 +89,7 @@ const SELF_BUTTONS = {ready: ['Record 5 seconds', 'Record 5 seconds'],
 	waiting: ['Stop', 'Stop recording'], recording: ['Stop', 'Stop recording'],
 	recorded: ['Play', 'Play recording'], playing: ['Stop', 'Stop playing']};
 // What the live region says when the self-check reaches a phase.
-const SELF_SAYS = {waiting: 'Recording', recording: 'Recording', recorded: 'Recording ready',
+const SELF_SAYS = {waiting: 'Getting ready', recording: 'Recording', recorded: 'Recording ready',
 	playing: 'Playing'};
 // What a switch that cannot work here says, and one that did not start, by what it needs.
 const CANNOT_SAY = {worklet: 'This browser can\'t do this.',
@@ -687,7 +687,16 @@ export class SettingsDialog {
 		const check = new SelfCheck({
 			open: opener(() => this.room(), {
 				onStageFail: () => toastBad(GATE_FAILED),
-				onTrouble: () => settings.set('noiseLevel', 'standard'),
+				// The lobby's microphone: a room's own says these itself (room.js).
+				onTrouble: (why) => {
+					settings.set('noiseLevel', 'standard');
+					toastBad(ADVANCED_SAY[why] || ADVANCED_SAY.failed);
+					this.refreshSwitches();
+				},
+				onNotice: (text) => {
+					toastBad(text);
+					this.refreshSwitches();
+				},
 			}),
 			current: () => this.room()?.mic || null,
 		});
@@ -704,22 +713,24 @@ export class SettingsDialog {
 			el('div', {className: 'self-row'}, title,
 				el('div', {className: 'self-buttons'}, main, again)),
 			progress, lines, live));
+		// The test sounds and a recording would be heard in each other.
+		const stopTests = () => {
+			stopSpeakerTest();
+			this.stopCeilingTest();
+			this.stopVoiceTest();
+		};
 		main.addEventListener('click', () => {
 			if (check.phase === 'ready') {
-				// The test sounds and a recording would be heard in each other.
-				stopSpeakerTest();
-				this.stopCeilingTest();
+				stopTests();
 				check.start();
 			} else if (check.phase === 'recorded') {
-				stopSpeakerTest();
-				this.stopCeilingTest();
+				stopTests();
 				check.playRecording();
 			} else if (check.phase === 'playing') check.stopPlaying();
 			else check.stopRecording();
 		});
 		again.addEventListener('click', () => {
-			stopSpeakerTest();
-			this.stopCeilingTest();
+			stopTests();
 			check.start();
 		});
 		let last = '';
@@ -788,10 +799,19 @@ export class SettingsDialog {
 			select.value = choices.some((choice) => choice.uri === saved) ? saved : '';
 		};
 		select.addEventListener('change', () => settings.set('voiceId', select.value));
+		this.stopVoiceTest = () => {
+			if (speaker.speaking) speaker.stop();
+		};
 		const test = el('button', {type: 'button', id: 'settings-voice-test', className: 'button',
 			title: 'Read a short line in this voice', text: 'Test',
-			on: {click: () => speaker.speak([{text: 'Hey y\'all, watch this.', pitch: 1, rate: 1,
-				volume: 1}], () => {}, select.value, settings.get('ttsVolume'))}});
+			on: {click: () => {
+				this.stopVoiceTest();
+				// Held until it ends, as the other test sounds hold the clock (devices.js).
+				steady(true, 'test-voice');
+				this.selfCheck.halt();
+				speaker.speak([{text: 'Hey y\'all, watch this.', pitch: 1, rate: 1, volume: 1}],
+					() => steady(false, 'test-voice'), select.value, settings.get('ttsVolume'));
+			}}});
 		section.append(el('div', {className: 'field', id: 'settings-voice-field'},
 			el('label', {className: 'field-label', htmlFor: 'settings-voice',
 				text: 'Voice for reading messages aloud'}),

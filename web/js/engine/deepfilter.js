@@ -176,6 +176,15 @@ const load = async () => {
 	return {module, model};
 };
 
+// What is said where Advanced gives way to Standard: its download failed, this computer is too
+// slow for it, or it broke while running.
+export const ADVANCED_SAY = {
+	download: 'Advanced noise cancelling could not be downloaded, so Standard is on. Try again in '
+		+ 'a moment.',
+	slow: 'This computer is too busy for Advanced noise cancelling, so Standard is on.',
+	failed: 'Advanced noise cancelling stopped working, so Standard is on.',
+};
+
 // The compiled module and the model, downloaded once and kept; a failure is tried again on
 // the next call.
 export const loadAdvanced = () => {

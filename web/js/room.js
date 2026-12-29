@@ -22,7 +22,7 @@ import {Marks} from './marks.js';
 import './devices.js';
 import {Duck} from './duck.js';
 import {audioContext, duck, loudness, resumeAudio} from './engine/audio.js';
-import {loadAdvanced} from './engine/deepfilter.js';
+import {ADVANCED_SAY, loadAdvanced} from './engine/deepfilter.js';
 import {canDenoise} from './engine/denoise.js';
 import {GATE_FAILED} from './engine/mic-chain.js';
 import {engine} from './engine/index.js';
@@ -1025,8 +1025,7 @@ export class Room {
 		}, () => {
 			if (!wanted()) return;
 			settings.set('noiseLevel', 'standard');
-			this.onNotice('Advanced noise cancelling could not be downloaded, so Standard is on. '
-				+ 'Try again in a moment.');
+			this.onNotice(ADVANCED_SAY.download);
 			this.onChange();
 		});
 	}
@@ -1035,9 +1034,7 @@ export class Room {
 	// is already back on Standard, and Standard is what is remembered.
 	noiseTrouble(why) {
 		settings.set('noiseLevel', 'standard');
-		this.onNotice(why === 'slow'
-			? 'This computer is too busy for Advanced noise cancelling, so Standard is on.'
-			: 'Advanced noise cancelling stopped working, so Standard is on.');
+		this.onNotice(why === 'slow' ? ADVANCED_SAY.slow : ADVANCED_SAY.failed);
 		this.onChange();
 	}
 

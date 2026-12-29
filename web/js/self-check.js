@@ -9,7 +9,7 @@
 import {captureMic} from './capture.js';
 import {COMPRESSOR_DB} from './devices.js';
 import {audioContext, output, rest, resumeAudio} from './engine/audio.js';
-import {advancedReady, advancedStored, loadAdvanced} from './engine/deepfilter.js';
+import {ADVANCED_SAY, advancedReady, advancedStored, loadAdvanced} from './engine/deepfilter.js';
 import {addModule} from './engine/worklet.js';
 import {micCleanup} from './mic-cleanup.js';
 import {settings} from './settings.js';
@@ -189,6 +189,13 @@ export class SelfCheck {
 					if (run === this.run) this.finish(samples);
 				}});
 			if (run !== this.run) return recorder.close();
+			// Gone while the recorder loaded: there is nothing to record.
+			if (got.capture.stopped) {
+				recorder.close();
+				this.release();
+				this.go('ready');
+				return this.idle();
+			}
 			this.recorder = recorder;
 			// A microphone that stops (unplugged) ends the recording, which is kept.
 			got.capture.stops.add(recorder.stop);
@@ -302,12 +309,20 @@ export class SelfCheck {
 
 // What opens the microphone for a self-check: the room's own (room.js's `lendMic`), or in the
 // lobby one opened here, as Mic would. Advanced is used where it is kept here already; where it
-// is not, it downloads meanwhile and this recording is made with Standard.
-export const opener = (room, {onStageFail, onTrouble}) => async () => {
-	if (settings.get('noiseCancel') && settings.get('noiseLevel') === 'advanced'
-		&& !advancedReady()) {
-		if (await advancedStored()) await loadAdvanced().catch(() => {});
-		else loadAdvanced().catch(() => {});
+// is not, it downloads meanwhile and this recording is made with Standard. A download that fails
+// chooses Standard and says so: in a room as the room does (`wantAdvanced`), and in the lobby
+// through `onNotice`.
+export const opener = (room, {onStageFail, onTrouble, onNotice}) => async () => {
+	const wanted = () => settings.get('noiseCancel') && settings.get('noiseLevel') === 'advanced';
+	if (wanted() && !advancedReady()) {
+		const stored = await advancedStored();
+		room()?.wantAdvanced();
+		const load = loadAdvanced().catch(() => {
+			if (room() || !wanted()) return;
+			settings.set('noiseLevel', 'standard');
+			onNotice(ADVANCED_SAY.download);
+		});
+		if (stored) await load;
 	}
 	const current = room();
 	if (current) return current.lendMic();

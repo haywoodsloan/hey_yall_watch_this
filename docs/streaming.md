@@ -148,29 +148,6 @@ in one task, reusing the chain's nodes. The sound that covers a gap on the lane 
 head too. Each watch, and each robot voice reading, has a chain of its own, and the chimes share
 one on each sound clock. A chain is taken out with what it played.
 
-### Your own microphone
-
-What your microphone sends goes through noise cancelling and then the stages that are on
-(`engine/mic-chain.js`), before the share, the call, and the level icon:
-
-```text
-mic -> [noise cancelling] -> head -> [gate] -> source -> call, stream, level icon, recorder
-```
-
-A newly opened microphone isn't shared until the stages that are on are in, so nothing goes out
-unfiltered. A stage turned on while the microphone is open replaces the old path once it's made.
-A stage that fails to load within 5 seconds, or stops, is left out, and the microphone sends
-without it.
-
-The gate is the same `hywt-gate` as a friend's (below) with a rule of its own, because it works
-on sound that noise cancelling already cleaned. It opens 2, 3, or 4 dB over the quietest moment
-it has heard (Gentle, Automatic, or Strict), kept between -65 and -42 dBFS, -65 and -40, or -62
-and -38. It holds 0.4, 0.25, or 0.15 seconds. Until it has heard a second of sound, it opens at
-the low end.
-
-The self-check records `source` in a worklet (`record.worklet.js`, `self-check.js`) and plays
-it past the [presets](#the-sounds-path), at the level it was sent.
-
 The presets run in this order, each only while it's on for that sound:
 
 | Preset | Built from |
@@ -221,6 +198,29 @@ milliseconds through. So two things follow it:
 
 The worklet loads with the sound clock at every step, so choosing a step fetches nothing.
 Where it can't load, or its processor stops, the clamp holds alone.
+
+### Your own microphone
+
+What your microphone sends goes through noise cancelling and then the stages that are on
+(`engine/mic-chain.js`), before the share, the call, and the level icon:
+
+```text
+mic -> [noise cancelling] -> head -> [gate] -> source -> call, stream, level icon, recorder
+```
+
+A newly opened microphone isn't shared until the stages that are on are in, so nothing goes out
+unfiltered. A stage turned on while the microphone is open replaces the old path once it's made.
+A stage that fails to load within 5 seconds, or stops, is left out, and the microphone sends
+without it.
+
+The gate is the same `hywt-gate` as a friend's (above) with a rule of its own, because it works
+on sound that noise cancelling already cleaned. It opens 2, 3, or 4 dB over the quietest moment
+it has heard (Gentle, Automatic, or Strict), kept between -65 and -42 dBFS, -65 and -40, or -62
+and -38. It holds 0.4, 0.25, or 0.15 seconds. Until it has heard a second of sound, it opens at
+the low end.
+
+The self-check records `source` in a worklet (`record.worklet.js`, `self-check.js`) and plays
+it past the [presets](#the-sounds-path), at the level it was sent.
 
 ### Playing in step
 
