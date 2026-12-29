@@ -167,6 +167,7 @@ The page stores these in the browser and sends them to nobody:
 | `hywt.settings.v1` (`localStorage`) | Settings. | |
 | `hywt.theme` (`localStorage`) | The color theme. | One. |
 | `hywt.ceiling` (`localStorage`) | The loudness ceiling's step. | One. |
+| `hywt.mic-cleanup` (`localStorage`) | [Only send my voice](features.md#only-send-my-voice): on or off, and its strictness. | One. |
 | `hywt.comfort` (`localStorage`) | [Sound comfort](features.md#sound-comfort)'s switches, steps, and which sounds they act on. | One. |
 | `hywt.marks` (`localStorage`) | Whether marks are on for screens you share. | One. |
 | `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
@@ -175,6 +176,9 @@ The page stores these in the browser and sends them to nobody:
 | `hywt.mic` (`sessionStorage`) | The room this tab's microphone is on in. | One. |
 | `hywt.seat` (`sessionStorage`) | The place this tab held, for a reload. | One, for a minute. |
 | `hywt.status` (`sessionStorage`) | This tab's status in its room, when it isn't Here: a preset, or up to 32 characters you typed. | One. |
+
+The [self-check's](features.md#hear-what-friends-hear) recording is only ever in the page's
+memory: it isn't stored or sent.
 
 Anything new kept in the browser needs a bound and a row here.
 

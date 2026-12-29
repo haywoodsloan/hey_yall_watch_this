@@ -221,7 +221,22 @@ const evening = async (number) => {
 		['moves the ceiling',
 			(page) => page.fill('#settings-ceiling', String(Math.floor(mix() * 5)))],
 		...['even', 'gentle', 'clear', 'gate', 'denoise'].map((name) => [
-			`turns ${name} on or off`, (page) => page.click(`#settings-comfort-${name}`)])];
+			`turns ${name} on or off`, (page) => page.click(`#settings-comfort-${name}`)]),
+		...['standard', 'advanced', 'off'].map((level) => [`sets noise cancelling to ${level}`,
+			(page) => page.click(`#settings-level-${level} + span`)]),
+		['turns Only send my voice on or off', (page) => page.click('#settings-only-voice')],
+		['moves Strictness, where it shows', async (page) => {
+			const slider = page.locator('#settings-strictness');
+			if (await slider.isVisible()) await slider.fill(String(Math.floor(mix() * 3)));
+		}],
+		// Recording, stopping, and playing it back, as far as it gets before the dialog closes.
+		['records what friends hear and plays it', async (page) => {
+			const main = page.locator('#settings-self-main');
+			for (const wait of [1500, 300, 500]) {
+				await main.click({timeout: 2000}).catch(() => {});
+				await sleep(wait);
+			}
+		}]];
 	const mixer = (one) => {
 		const [words, change] = mixes[Math.floor(mix() * mixes.length)];
 		return [`${one.name} ${words}`, () => byHand(one, async () => {

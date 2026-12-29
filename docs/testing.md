@@ -106,6 +106,8 @@ Several Chromium pages in one room, through the real server. They cover the feat
 to end: direct, forwarded, and relayed watching, TURN, passwords, key changes, chat,
 settings, noise cancelling, full screen, zoom, popped-out windows, overlays at rest, marks,
 stronger compression, converters, and recovery from failures. Each file is named for what it covers.
+`cleaner.test.cjs` covers Only send my voice and the self-check. Its speech tests render phrases
+of the page's robot voice through the microphone's own stages in an `OfflineAudioContext`.
 
 Each test file starts a server of its own with the limits the real site runs under, and
 each person comes from an address of their own (`person` in `helpers.cjs`). Open pages
@@ -134,7 +136,8 @@ What Playwright's Chromium can't show:
 - `firefox.test.cjs` has a friend in real Firefox join a room where someone is already
   talking and sharing, hear and see them, talk back, and chat. It also renders the
   [loudness ceiling](features.md#loudness-ceiling) there, and, offline,
-  [sound comfort](features.md#sound-comfort)'s gate, evening out, and noise cancelling.
+  [sound comfort](features.md#sound-comfort)'s gate, evening out, and noise cancelling, and the
+  gate on your own microphone.
 - `hidden.test.cjs` leaves a page behind another tab for over two minutes, in a browser
   started without Playwright's switches (which would keep its timers running). Someone who
   only sits in the room must never be marked away, and a share must keep its pace.

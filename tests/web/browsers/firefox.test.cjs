@@ -143,16 +143,36 @@ test('the voice gate, Even out loudness, and noise cancelling work in Firefox', 
 			chain.stop();
 			return 10 * Math.log10(out.reduce((sum, each) => sum + each * each, 0) / out.length || 1e-20);
 		};
+		// The gate on your own microphone, on noise alone.
+		const {micChain} = await import('/js/engine/mic-chain.js');
+		const own = async (samples, on) => {
+			const ctx = new OfflineAudioContext(1, samples.length, RATE);
+			const head = ctx.createGain();
+			const chain = micChain(ctx, head, ctx.destination);
+			chain.set({gate: {on, step: 1}});
+			await chain.ready();
+			const buffer = ctx.createBuffer(1, samples.length, RATE);
+			buffer.copyToChannel(samples, 0);
+			const source = ctx.createBufferSource();
+			source.buffer = buffer;
+			source.connect(head);
+			source.start();
+			const out = (await ctx.startRendering()).getChannelData(0).subarray(2 * RATE);
+			chain.stop();
+			return 10 * Math.log10(out.reduce((sum, each) => sum + each * each, 0) / out.length || 1e-20);
+		};
 		const gated = {gate: true, strictness: 1, denoise: false, strength: 1};
 		const cancelled = {gate: false, strictness: 1, denoise: true, strength: 2};
 		const quiet = noise(-45), hiss = noise(-30), loud = tone(-12);
 		return {
 			gate: await level(quiet, gated, false) - await level(quiet, null, false),
+			own: await own(quiet, true) - await own(quiet, false),
 			even: await level(loud, null, true) - await level(loud, null, false),
 			noise: await level(hiss, cancelled, false) - await level(hiss, null, false),
 		};
 	});
 	assert.ok(got.gate <= -40, `the gate: ${got.gate} dB`);
+	assert.ok(got.own <= -40, `your own microphone's gate: ${got.own} dB`);
 	assert.ok(Math.abs(got.even + 9) <= 1.5, `Even out: ${got.even} dB`);
 	assert.ok(got.noise <= -30, `noise cancelling: ${got.noise} dB`);
 	assert.deepEqual(fay.errors, [], 'no page threw');

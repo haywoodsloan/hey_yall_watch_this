@@ -126,6 +126,7 @@ style, which is why it, workers, and audio worklets are separate files.
 | `ceiling.js` | The loudness ceiling this person chose. |
 | `duck.js` | When a friend's talking turns shared screens down. |
 | `comfort.js` | Sound comfort's choices: kept, read, and handed to the engine. |
+| `mic-cleanup.js`, `self-check.js` | Your own microphone's switches, and recording what it sends to play it back. |
 | `voice-cleanup.js` | Friends' own cleanup switches, and whose voices get noise cancelling. |
 | `voice-places.js` | Where each friend's voice sits between left and right. |
 | `awake.js`, `version.js`, `chimes.js`, `muted-talk.js`, `report.js` | Small features: staying awake, reloading after a deployment, sounds, the muted-talk warning, and the connection report. |
@@ -142,6 +143,7 @@ style, which is why it, workers, and audio worklets are separate files.
 | --- | --- |
 | Sharing | `share.js`, `encoder.worker.js`, `tap.worklet.js`, `ladder.js`, `quality.js`, `content.js`, `boost.js` |
 | Sound comfort | `comfort.js`, `comfort.worklet.js` |
+| Your own microphone | `mic-chain.js`, `record.worklet.js` |
 | Watching | `watch.js`, `audio.js`, `ceiling.worklet.js`, `sync.js`, `timing.js`, `rise.js` |
 | Connections | `peers.js`, `lane.js`, `pictures.js`, `call.js`, `call.worker.js`, `upload-check.js` |
 | The viewer tree | `direct.js`, `joins.js`, `capacity.js`, `seats.js`, `rescue.js`, `screens.js` |

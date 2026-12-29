@@ -495,6 +495,10 @@ marks a decision that isn't yours to change.
 
 ### The room
 
+- **Mic path.** Noise cancelling, then the stages of `mic-chain.js`, then `source`, which is all
+  the share, call, level icon, and self-check ever read. Nothing new may tap the microphone
+  ahead of them, and a new microphone is never shared before the stages that are on are in
+  (`chain.ready`).
 - **Mic off.** A microphone turned off stays open and sends nothing (`room.heldMic`), so
   the page can say when its person talks into it (`muted-talk.js`). That applies only to
   one the person turned on in this room, never one opened by itself on joining (Sloan,

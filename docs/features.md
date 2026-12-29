@@ -150,7 +150,7 @@ The toolbar groups what belongs together:
 - **Screen:** Share screen, Quality, Stream audio, and See my screen. Each works before a
   share, as what the next share starts with, and during one, where it takes effect at
   once.
-- **Microphone:** Mic and Noise cancelling.
+- **Microphone:** Mic. [How it sounds](#noise-cancelling) is set in Settings.
 - **Full screen** stands apart.
 
 Every control in the screen group is switched off in a browser that can't share a screen.
@@ -169,7 +169,7 @@ the front page. Everything applies at once.
 | --- | --- |
 | You | Your name, "Always ask for my name before joining", and "Post a chat note when I pick a status". |
 | Appearance | The [color theme](#themes). |
-| Sound | Microphone, speakers with a test tone, [left and right voices](#left-and-right-voices), the [loudness ceiling](#loudness-ceiling) with its own test, [quieter screen sound](#quieter-screen-sound), the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, "Play /tts messages", and [sound comfort](#sound-comfort). |
+| Sound | Microphone with [noise cancelling](#noise-cancelling), [Only send my voice](#only-send-my-voice), and [Hear what friends hear](#hear-what-friends-hear), speakers with a test tone, [left and right voices](#left-and-right-voices), the [loudness ceiling](#loudness-ceiling) with its own test, [quieter screen sound](#quieter-screen-sound), the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, "Play /tts messages", and [sound comfort](#sound-comfort). |
 | Streaming | The bandwidth saver and stronger compression. |
 
 - **Renaming** in a room asks the server. The new name is yours, here and for everyone,
@@ -393,12 +393,13 @@ measured as it arrives, before your volume setting for them.
 
 ## Noise cancelling
 
-**Noise cancelling** sits beside Mic and has two levels. One click turns it off, for music
-or an instrument. Turning it on asks which level.
+**Noise cancelling** is a choice in Settings, under the microphone: **Standard**, **Advanced**, or
+**Off**, for music or an instrument. It works in the lobby too, and a change moves an open
+microphone over without a new share.
 
 | Level | What it is | Cost |
 | --- | --- | --- |
-| Standard | [RNNoise](../web/vendor/rnnoise/README.md), the suppressor OBS and Jitsi Meet use. Removes fans, typing, and background voices. | About 6% of one core. Adds 10 ms. |
+| Standard | [RNNoise](../web/vendor/rnnoise/README.md), the suppressor OBS and Jitsi Meet use. Removes fans, typing, and background voices. | About 6% of one core. Delays your voice 30 ms. |
 | Advanced | [DeepFilterNet 3](../web/vendor/deepfilternet/README.md), for loud places like a TV, a crowd, or traffic. Much stronger, and the voice can come out a little thinner. | A 10 MB download the first time, more CPU, and 60 to 70 ms. |
 
 Measured with a spoken sentence under noise 9 dB louder, Standard removed 22 dB of the
@@ -418,6 +419,37 @@ noise and Advanced 36 dB.
 
 With one of ours running, the microphone is opened without the browser's noise
 suppression. Echo cancelling and gain control stay on.
+
+## Only send my voice
+
+The switch **Only send my voice** puts the [gate](streaming.md#your-own-microphone) on your own
+microphone, after noise cancelling. Your friends get silence between your words instead of the
+room around you. It's off to start with.
+
+**Strictness** says how loud a sound must be to open it: **Gentle**, **Automatic** (the middle,
+and the default), or **Strict**. The gate learns the quietest your microphone gets, so it needs
+no level set. It delays your voice 10 ms. With noise cancelling off, Settings says that the gate
+works best with it on.
+
+If the gate can't start, your microphone sends everything and a message says so. Off and on again
+tries again. The [mic-off notice](#talking-while-muted) goes by what the gate lets through.
+
+## Hear what friends hear
+
+**Record** takes 5 seconds of what your microphone sends, after noise cancelling and Only send my
+voice, and **Play** plays it back once on your chosen speakers. The recording stays in the page:
+nothing is uploaded or kept, and closing Settings, leaving, or a reload drops it.
+
+- **With your mic on,** your friends hear you while it records. While it plays, and for 0.3
+  seconds after, your mic sends silence, so the recording doesn't reach them a second time.
+- **With your mic off** in a room, nothing is sent. The microphone opens and stays open, as with
+  Mic off.
+- **In the lobby,** or before you first turn on your mic, the microphone is open only while it
+  records.
+- With Advanced chosen and not yet downloaded, it records with Standard and says so.
+
+The first 1.5 seconds with the gate on and no earlier sound are for it to learn the room, and
+aren't recorded. A loudness test or a speaker test and this stop each other.
 
 ## Devices
 
