@@ -117,9 +117,18 @@ export const setSpeaker = async (deviceId) => {
 
 // A half-second tone on the speakers chosen now, through the limiter every stream plays
 // through. Resolves true once it plays. Call it from a click: the clock starts only after one.
+// The test tone that plays now, and a number for each test asked for.
+let testTone = null, testAsked = 0;
+export const stopSpeakerTest = () => {
+	testAsked++;
+	if (testTone) testTone.stop();
+	testTone = null;
+};
 export const testSpeaker = async () => {
+	stopSpeakerTest();
+	const asked = testAsked;
 	const ctx = audioContext();
-	if (!ctx || !(await resumeAudio())) return false;
+	if (!ctx || !(await resumeAudio()) || asked !== testAsked) return false;
 	const tone = ctx.createOscillator(), level = ctx.createGain(), at = ctx.currentTime;
 	tone.frequency.value = 660;
 	// Faded in and out, so it does not click.
@@ -131,6 +140,7 @@ export const testSpeaker = async () => {
 	tone.onended = () => level.disconnect();
 	tone.start(at);
 	tone.stop(at + TONE_S);
+	testTone = tone;
 	return true;
 };
 
@@ -139,7 +149,8 @@ export const testSpeaker = async () => {
 // leave the page, so the tone goes in as much lower as the compressor raises it. `done` runs
 // once, never before this returns, when the tone ends, is stopped, or cannot start. Call it
 // from a click, and stop it with the function returned.
-const RISE_S = 1, CEILING_TEST_S = 1.5, FADE_S = 0.02, COMPRESSOR_DB = 1.7;
+export const COMPRESSOR_DB = 1.7;
+const RISE_S = 1, CEILING_TEST_S = 1.5, FADE_S = 0.02;
 export const testCeiling = (done) => {
 	let over = false, tone = null, fade = null;
 	const finish = () => {

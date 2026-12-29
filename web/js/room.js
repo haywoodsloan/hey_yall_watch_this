@@ -24,6 +24,7 @@ import {Duck} from './duck.js';
 import {audioContext, duck, loudness, resumeAudio} from './engine/audio.js';
 import {loadAdvanced} from './engine/deepfilter.js';
 import {canDenoise} from './engine/denoise.js';
+import {GATE_FAILED} from './engine/mic-chain.js';
 import {engine} from './engine/index.js';
 import {HandToasts} from './hand.js';
 import {RUNGS, codecName} from './engine/ladder.js';
@@ -41,6 +42,7 @@ import {
 import {Signaling} from './net/signaling.js';
 import {PersonPrefs} from './person-prefs.js';
 import {RoomKeys} from './room-keys.js';
+import {hushed, silence} from './self-check.js';
 import {browserName, reportText, shareLines, watchLines} from './report.js';
 import {keepSeat, seatIn, seatTaken} from './seat-memory.js';
 import {settings, strongOn} from './settings.js';
@@ -107,6 +109,11 @@ export class Room {
 		// The microphone while it is off: still open, sending nothing, so the page hears when
 		// this person talks into it anyway (`micOff`). Null while it is on or closed.
 		this.heldMic = null;
+		// The one of those the self-check opened, to be closed when it has recorded (`lendMic`),
+		// the opening of it under way, and whether `startMic` is waiting to take it.
+		this.lent = null;
+		this.lending = null;
+		this.claiming = false;
 		this.mutedTalk = new MutedTalk();
 		this.talking = new Duck();
 		// Where each friend's voice sits while voices are spread, and whose card has been asked
@@ -793,7 +800,8 @@ export class Room {
 	// room ended while the browser was asked.
 	async openMic() {
 		const capture = await captureMic({on: settings.get('noiseCancel'),
-			level: settings.get('noiseLevel'), onTrouble: (why) => this.noiseTrouble(why)},
+			level: settings.get('noiseLevel'), onTrouble: (why) => this.noiseTrouble(why),
+			onStageFail: () => this.onNotice(GATE_FAILED)},
 		settings.get('micId'));
 		if (this.connection !== 'closed') return capture;
 		capture.stop();
@@ -804,8 +812,17 @@ export class Room {
 	// opened. Call it from a click: opening may ask the browser's permission.
 	async startMic() {
 		await resumeAudio();
+		// A microphone being opened for the self-check is taken once it is in, and one it has
+		// open already is this person's from now on.
+		this.claiming = true;
+		try {
+			if (this.lending) await this.lending.catch(() => {});
+		} finally {
+			this.claiming = false;
+		}
 		let capture = this.heldMic;
 		this.heldMic = null;
+		this.lent = null;
 		if (!capture || capture.stopped) capture = await this.openMic();
 		if (!capture) return null;
 		this.stopCapture('mic');
@@ -816,11 +833,41 @@ export class Room {
 			this.onNotice('Your microphone stopped.');
 			this.onChange();
 		};
+		// A self-check's playback may be running: none of it is sent.
+		silence(capture);
 		this.shareCapture('mic', capture);
 		rememberMic(this.code);
 		this.onChange();
 		this.wantAdvanced();
 		return capture;
+	}
+
+	// A microphone for the self-check (self-check.js): the one open, on or off, or else one opened
+	// as Mic would and kept as if off, which `release` closes unless this person has taken it.
+	// Resolves null where the room ended meanwhile.
+	async lendMic() {
+		if (this.mic) return {capture: this.mic, own: false};
+		this.lending = this.openMic().then((capture) => {
+			if (!capture) return null;
+			this.heldMic = capture;
+			this.lent = capture;
+			capture.onEnded = () => {
+				if (this.heldMic !== capture) return;
+				this.heldMic = null;
+				this.onChange();
+			};
+			return capture;
+		}).finally(() => { this.lending = null; });
+		const capture = await this.lending;
+		return capture && {capture, own: true, release: () => this.returnMic(capture)};
+	}
+
+	returnMic(capture) {
+		if (this.claiming || this.lent !== capture || this.heldMic !== capture) return;
+		this.lent = null;
+		this.heldMic = null;
+		capture.stop();
+		this.onChange();
 	}
 
 	// Turns the microphone off. The room is sent nothing from then on, but the microphone stays
@@ -1101,7 +1148,9 @@ export class Room {
 		const capture = this.mic;
 		if (!capture) return;
 		const seen = typeof document === 'undefined' || document.visibilityState === 'visible';
-		if (this.mutedTalk.hear(loudness(capture.gauge), now, capture === this.heldMic, seen)) {
+		// What a self-check records and plays is not someone talking into a mic that is off.
+		const level = performance.now() < hushed.until ? 0 : loudness(capture.gauge);
+		if (this.mutedTalk.hear(level, now, capture === this.heldMic, seen)) {
 			this.onNotice(MUTED_TALK, MUTED_TALK_MS);
 		}
 	}

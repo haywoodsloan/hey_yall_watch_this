@@ -19,6 +19,8 @@ const ALLOWED = {
 	'engine/call.js': ['new Audio'],
 	// A share's tap, which puts out silence.
 	'engine/share.js': ['.destination'],
+	// The self-check's recorder, which puts out silence too.
+	'self-check.js': ['.destination'],
 };
 
 const scripts = (dir) => readdirSync(dir, {withFileTypes: true}).flatMap((entry) =>
