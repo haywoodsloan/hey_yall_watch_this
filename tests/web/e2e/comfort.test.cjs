@@ -1011,3 +1011,263 @@ scene('a suppressor\'s file that fails to load says so, and switching off and on
 		await sleep(1500);
 		assert.ok(await voiceLevel(page) < -40, `${await voiceLevel(page)} cancelled`);
 	});
+
+// Ana watching friends who have their microphones on.
+const friendsRoom = async (names, options = {}) => {
+	const ana = await visit(options);
+	const code = await create(ana.page, 'Ana');
+	const friends = {};
+	for (const name of names) {
+		const each = await visit();
+		await each.page.evaluate(fakeMic);
+		assert.equal(await join(each.page, name, {code}), '');
+		await each.page.click('#tool-mic');
+		await watches(ana.page, name, 'mic');
+		friends[name] = each;
+	}
+	return {ana, code, friends};
+};
+const rowOf = (page, name) => page.locator('.person', {has: page.locator(
+	`.person-name:text-is("${name}")`)});
+const cleanupButton = (page, name) => rowOf(page, name).locator('.cleanup-button');
+const openCleanup = (page, name) => cleanupButton(page, name).click();
+const switchOf = (page, name, which) => rowOf(page, name).getByRole('switch', {name: which});
+const lines = (page, name) => rowOf(page, name).locator('.person-cleanup').innerText();
+const storedOwn = (page) => page.evaluate(() => Object.values(
+	JSON.parse(localStorage.getItem('hywt.people.v1') || '{}')).map((entry) => entry.mic?.own));
+
+scene('a friend\'s row has Cleanup while their mic is on, with their own settings apart', async () => {
+	const {ana, friends} = await friendsRoom(['Ben', 'Cat']);
+	const {page} = ana;
+	assert.equal(await rowOf(page, 'Ana (you)').locator('.cleanup-button').count(), 0);
+	const button = cleanupButton(page, 'Ben');
+	assert.equal(await button.getAttribute('aria-label'), 'Cleanup for Ben\'s mic');
+	assert.equal(await button.getAttribute('aria-expanded'), 'false');
+	await button.focus();
+	await page.keyboard.press('Enter');
+	assert.equal(await button.getAttribute('aria-expanded'), 'true');
+	await openCleanup(page, 'Cat');
+	const gate = switchOf(page, 'Ben', 'Voice gate for Ben');
+	const denoise = switchOf(page, 'Ben', 'Extra noise cancelling for Ben');
+	assert.equal(await gate.getAttribute('aria-checked'), 'false');
+	assert.ok(await rowOf(page, 'Ben').locator('.cleanup-usual').isHidden());
+	// By keyboard: Tab from the button to the switches, each with a focus ring.
+	await button.focus();
+	// Past the mic's mute and volume.
+	const focused = () => page.evaluate(() => document.activeElement.getAttribute('aria-label'));
+	for (let i = 0; i < 5 && await focused() !== 'Voice gate for Ben'; i++) {
+		await page.keyboard.press('Tab');
+	}
+	assert.equal(await focused(), 'Voice gate for Ben');
+	assert.notEqual(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle),
+		'none');
+	await page.keyboard.press('Space');
+	assert.equal(await gate.getAttribute('aria-checked'), 'true');
+	assert.equal(await denoise.getAttribute('aria-checked'), 'false');
+	assert.equal(await button.getAttribute('aria-label'), 'Cleanup for Ben\'s mic, own settings');
+	assert.ok(await button.evaluate((each) => each.classList.contains('own')
+		&& getComputedStyle(each.querySelector('.cleanup-dot')).display !== 'none'));
+	assert.ok(await cleanupButton(page, 'Cat').evaluate((each) => !each.classList.contains('own')));
+	// The usual switches no longer move Ben's, and do move Cat's.
+	await choose(page, 'denoise', {on: true});
+	await choose(page, 'gate', {on: false});
+	await page.waitForFunction(() => window.__hywtTest.room().streams.watchers.size === 2);
+	await sleep(700);
+	assert.equal(await gate.getAttribute('aria-checked'), 'true');
+	assert.equal(await denoise.getAttribute('aria-checked'), 'false');
+	assert.equal(await switchOf(page, 'Cat', 'Extra noise cancelling for Cat')
+		.getAttribute('aria-checked'), 'true');
+	const link = rowOf(page, 'Ben').locator('.cleanup-usual');
+	assert.equal(await link.getAttribute('aria-label'), 'Use my usual settings for Ben');
+	await link.focus();
+	await page.keyboard.press('Enter');
+	assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')),
+		'Cleanup for Ben\'s mic');
+	assert.equal(await denoise.getAttribute('aria-checked'), 'true');
+	// Both off is still settings of their own.
+	await denoise.click();
+	assert.deepEqual(await storedOwn(page), [{gate: false, denoise: false}]);
+	assert.equal(await button.getAttribute('aria-label'), 'Cleanup for Ben\'s mic, own settings');
+	// Mic off takes the button and the block away, and the focus is not left in them.
+	await denoise.focus();
+	await friends.Ben.page.click('#tool-mic');
+	await page.waitForFunction(() => !document.querySelector('.person-cleanup [aria-label*="Ben"]'));
+	assert.equal(await cleanupButton(page, 'Ben').count(), 0);
+	assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
+	await friends.Ben.page.click('#tool-mic');
+	await cleanupButton(page, 'Ben').waitFor();
+	assert.equal(await cleanupButton(page, 'Ben').getAttribute('aria-expanded'), 'false');
+});
+
+scene('own settings survive a reload, a rejoin under another name, and a volume change', async () => {
+	const {ana, code, friends} = await friendsRoom(['Ben']);
+	const {page} = ana;
+	await openCleanup(page, 'Ben');
+	await switchOf(page, 'Ben', 'Voice gate for Ben').click();
+	await switchOf(page, 'Ben', 'Voice gate for Ben').click();
+	await page.waitForFunction(() => localStorage.getItem('hywt.people.v1'));
+	await rowOf(page, 'Ben').getByRole('button', {name: /Mute Ben/}).click();
+	await sleep(1500);
+	assert.deepEqual(await storedOwn(page), [{gate: false, denoise: false}]);
+	await rowOf(page, 'Ben').getByRole('button', {name: /Unmute Ben/}).click();
+	// Saved with the room's tick.
+	await sleep(1500);
+	await friends.Ben.page.click('#room-leave');
+	assert.equal(await join(friends.Ben.page, 'Benjamin', {code}), '');
+	await friends.Ben.page.click('#tool-mic');
+	await watches(page, 'Benjamin', 'mic');
+	await page.waitForFunction(() => document.querySelector('.cleanup-button.own'));
+	await page.reload();
+	await page.waitForSelector('#room:not([hidden])');
+	await watches(page, 'Benjamin', 'mic');
+	await page.waitForFunction(() => document.querySelector('.cleanup-button.own'));
+});
+
+scene('a friend\'s settings change no one else, but the limit of 4 moves a place, and says so', async () => {
+	const {ana} = await friendsRoom(['Ben', 'Cat', 'Dan', 'Eve', 'Fay'], {init: countSuppressors});
+	const {page} = ana;
+	await choose(page, 'denoise', {on: true});
+	await page.waitForFunction(() => window.__hywtSuppressors.filter((s) => !s.stopped).length === 4);
+	await openCleanup(page, 'Fay');
+	await page.waitForFunction(() => document.body.textContent
+		.includes('Noise not cancelled: 4 voices at a time.'));
+	assert.ok((await lines(page, 'Fay')).includes('Noise not cancelled: 4 voices at a time.'));
+	// Own settings come first: Fay gets a place, and Eve none.
+	await switchOf(page, 'Fay', 'Voice gate for Fay').click();
+	await sleep(1000);
+	assert.deepEqual((await cleanedOf(page)).limited, ['Eve']);
+	assert.ok(!(await lines(page, 'Fay')).includes('4 voices'));
+});
+
+// Settings, and each friend's row with its block open, at this window.
+const fits = async (page, where) => page.evaluate((selector) => {
+	const problems = [];
+	for (const root of document.querySelectorAll(selector)) {
+		const box = root.getBoundingClientRect();
+		const shown = [...root.querySelectorAll('button, input, label, .cleanup-line, .settings-note, '
+			+ '.switch-note, .person-name')].filter((each) => each.offsetParent !== null);
+		for (const each of shown) {
+			const b = each.getBoundingClientRect();
+			if (b.right > box.right + 0.5 || b.left < box.left - 0.5) {
+				problems.push(`${each.className || each.id} sticks out`);
+			}
+			for (const other of shown) {
+				if (other === each || each.contains(other) || other.contains(each)) continue;
+				const o = other.getBoundingClientRect();
+				if (b.left < o.right - 1 && o.left < b.right - 1 && b.top < o.bottom - 1
+					&& o.top < b.bottom - 1) problems.push(`${each.textContent} covers ${other.textContent}`);
+			}
+		}
+	}
+	return problems;
+}, where);
+
+for (const [label, viewport] of [['360 pixels', {width: 360, height: 800}],
+	['1440x900', {width: 1440, height: 900}]]) {
+	scene(`nothing new is clipped or covered at ${label}, in any theme`, async () => {
+		const {ana} = await friendsRoom(['Bartholomew', 'Cat'], {viewport});
+		const {page} = ana;
+		await choose(page, 'even', {on: true});
+		await choose(page, 'gate', {on: true});
+		await choose(page, 'denoise', {on: true});
+		if (!await page.isVisible('#people')) await page.click('#room-people-toggle');
+		await openCleanup(page, 'Bartholomew');
+		await switchOf(page, 'Bartholomew', 'Voice gate for Bartholomew').click();
+		const names = async () => page.$$eval('.person-name', (all) => all.map((each) =>
+			[each.textContent, each.getBoundingClientRect().width, each.scrollWidth]));
+		for (const [name, width, whole] of await names()) {
+			assert.ok(width >= Math.min(100, whole) - 1, `${name}: ${width} of ${whole}`);
+		}
+		const themes = await page.evaluate(async () => [...document.querySelectorAll('.theme-choice')]
+			.map((each) => each.dataset.theme));
+		assert.equal(themes.length, 11);
+		for (const theme of themes) {
+			await page.evaluate((id) => window.hywtTheme.set(id), theme);
+			assert.deepEqual(await fits(page, '.person'), [], theme);
+		}
+		await page.click('#room-settings');
+		await page.locator('#settings-comfort').scrollIntoViewIfNeeded();
+		assert.deepEqual(await fits(page, '#settings-comfort'), []);
+	});
+}
+
+// Each ear's level at the end of this page's sound (dBFS RMS), the middle of `ms` of readings.
+const heardAt = (page, ms = 1000) => page.evaluate(async (span) => {
+	const {audioContext, stageEnd} = await import('/js/engine/audio.js');
+	const context = audioContext(), meter = context.createAnalyser();
+	meter.fftSize = 2048;
+	stageEnd(context).connect(meter);
+	const samples = new Float32Array(meter.fftSize), readings = [];
+	for (const end = performance.now() + span; performance.now() < end;) {
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		meter.getFloatTimeDomainData(samples);
+		readings.push(Math.sqrt(samples.reduce((sum, each) => sum + each * each, 0) / samples.length));
+	}
+	stageEnd(context).disconnect(meter);
+	readings.sort((a, b) => a - b);
+	return 20 * Math.log10(readings[Math.floor(readings.length / 2)] || 1e-9);
+}, ms);
+
+for (const [route, init] of [['call audio', undefined],
+	['streamed', () => { window.__hywtMediaNoCall = true; }]]) {
+	scene(`on a ${route} voice, the gate, evening, and noise cancelling act as offline`, async () => {
+		const ana = await visit({init});
+		const code = await create(ana.page, 'Ana');
+		const ben = await visit({init});
+		await ben.page.evaluate(() => localStorage.setItem('hywt.settings.v1',
+			JSON.stringify({noiseCancel: false})));
+		await ben.page.reload();
+		await ben.page.evaluate(fakeNoisyMic);
+		assert.equal(await join(ben.page, 'Ben', {code}), '');
+		await ben.page.click('#tool-mic');
+		await ben.page.waitForFunction(() => window.__hywtVoice);
+		const say = (db) => ben.page.evaluate((amplitude) => {
+			window.__hywtVoice.value = amplitude;
+		}, 10 ** (db / 20) * Math.sqrt(3));
+		const {page} = ana;
+		await say(-45);
+		await watches(page, 'Ben', 'mic');
+		await sleep(1500);
+		const settled = async () => {
+			await sleep(3000);
+			return heardAt(page);
+		};
+		const open = await settled();
+		assert.ok(open > -52 && open < -38, `${open}`);
+		await choose(page, 'gate', {on: true});
+		assert.ok(await settled() < -70, 'the gate shuts on noise');
+		await choose(page, 'gate', {on: false});
+		await say(-30);
+		const loud = await settled();
+		await choose(page, 'denoise', {on: true, step: 2});
+		assert.ok(await settled() < loud - 20, 'noise cancelling lowers noise');
+		await choose(page, 'denoise', {on: false});
+		// Evening goes by a sound's peak, so this part is a tone's: Ben leaves, and Cat talks.
+		await ben.page.click('#room-leave');
+		const cat = await visit({init});
+		await cat.page.evaluate(() => localStorage.setItem('hywt.settings.v1',
+			JSON.stringify({noiseCancel: false})));
+		await cat.page.reload();
+		await cat.page.evaluate(fakeMic);
+		assert.equal(await join(cat.page, 'Cat', {code}), '');
+		await cat.page.click('#tool-mic');
+		await watches(page, 'Cat', 'mic');
+		await cat.page.evaluate(() => { window.__hywtVoice.value = 10 ** (-12 / 20); });
+		const whole = await settled();
+		await choose(page, 'even', {on: true, step: 2});
+		const evened = await settled();
+		near(evened - whole, -9, 2, 'Even out at Strong');
+		if (route === 'streamed') return;
+		// The call goes back to the stream on the same watch: evened still, and heard once.
+		await page.evaluate(async () => {
+			const {links} = await import('/js/engine/state.js');
+			const {hangUp} = await import('/js/engine/call.js');
+			const {WIRE, CALL} = await import('/js/net/protocol.js');
+			const link = [...links.values()].find((each) => each.voice && each.call);
+			hangUp(link);
+			link.dc.send(new Uint8Array([WIRE, CALL, 0, 0]));
+		});
+		await sleep(2000);
+		near(await settled(), evened, 1.5, 'streamed again');
+	});
+}

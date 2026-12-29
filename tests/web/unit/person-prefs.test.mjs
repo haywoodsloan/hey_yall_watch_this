@@ -138,3 +138,37 @@ test('volume and mute keep the place, and a place alone is nothing set for the m
 	prefs.setPlace(ANA, null);
 	assert.deepEqual(JSON.parse(storage.getItem(KEY)), {[ANA]: {at: 1000, mic: {muted: true}}});
 });
+
+test('own cleanup settings are kept with both off, and by volume, mute, and place changes', () => {
+	const storage = new FakeStorage();
+	const prefs = new PersonPrefs(storage, () => 1000);
+	const off = {gate: false, denoise: false};
+	assert.equal(prefs.own(ANA), null);
+	prefs.setOwn(ANA, off);
+	assert.deepEqual(prefs.own(ANA), off, 'both off differs from none');
+	assert.equal(prefs.has(ANA, 'mic'), false, 'so a volume changed before the card stays');
+	prefs.set(ANA, 'mic', {level: 2, muted: true});
+	prefs.setPlace(ANA, 30);
+	prefs.set(ANA, 'mic', DEFAULTS);
+	assert.deepEqual(prefs.own(ANA), off);
+	assert.deepEqual(new PersonPrefs(storage).own(ANA), off);
+	prefs.setPlace(ANA, null);
+	prefs.setOwn(ANA, {gate: true, denoise: false, extra: 1});
+	assert.deepEqual(prefs.own(ANA), {gate: true, denoise: false});
+	prefs.setOwn(ANA, null);
+	assert.equal(prefs.own(ANA), null);
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)), {});
+});
+
+test('own settings of a wrong shape are ignored, and so is a bad person', () => {
+	const storage = new FakeStorage();
+	for (const own of [true, 1, 'on', [], {gate: true}, {gate: 'yes', denoise: false}, null]) {
+		storage.setItem(KEY, JSON.stringify({[ANA]: {at: 1, mic: {own, muted: true}}}));
+		const prefs = new PersonPrefs(storage);
+		assert.equal(prefs.own(ANA), null, JSON.stringify(own));
+		assert.equal(prefs.get(ANA, 'mic').muted, true);
+	}
+	const prefs = new PersonPrefs(new FakeStorage());
+	prefs.setOwn('nobody', {gate: true, denoise: true});
+	assert.equal(prefs.own('nobody'), null);
+});

@@ -1230,6 +1230,39 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .place-right { flex: none; color: var(--muted); font-size: 12px; }
 .person-auto { flex: none; margin-left: 4px; font-size: 12px; }
 .person-auto.unchosen { visibility: hidden; }
+
+/* A friend's cleanup (ui/people.js). The head's line wraps only while the button shows, so the
+   button takes a line of its own where the name would get under 100px. */
+.person-head.cleanable { flex-wrap: wrap; justify-content: flex-end; }
+/* The tags' box fills the name's line, so the button ends up at the right either way. */
+.person-head.cleanable > .person-end { flex: 1 0 auto; justify-content: flex-end; margin-left: 0; }
+.person-head.cleanable .person-name { flex: 1 1 100px; max-width: max-content; }
+.cleanup-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	flex: none;
+	padding: 2px 8px;
+	border: 1px solid var(--control-border);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--muted);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+.cleanup-button:hover, .cleanup-button[aria-expanded="true"] { background: var(--hover); color: var(--text); }
+/* Own settings: the accent and a dot, as color alone is not enough. */
+.cleanup-button.own { border-color: var(--accent); color: var(--accent); }
+.cleanup-dot { display: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.cleanup-button.own .cleanup-dot { display: block; }
+.person-cleanup { display: grid; gap: 8px; margin: 8px 0 4px 34px; }
+.cleanup-switch { display: flex; align-items: flex-start; gap: 10px; }
+.cleanup-label { display: block; font-size: 13px; cursor: pointer; }
+.cleanup-line { color: var(--muted); font-size: 12px; line-height: 1.35; }
+.cleanup-line:not(p) { display: block; }
+.cleanup-line[hidden] { display: none; }
+.cleanup-usual { justify-self: start; font-size: 12px; }
 @media (forced-colors: active) {
 	.place-track::before { background: CanvasText; forced-color-adjust: none; }
 }
@@ -1877,7 +1910,7 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .comfort-which input { margin: 0; accent-color: var(--accent); }
 /* Under its switch, clear of the switch itself. */
 .comfort-step { margin: -4px 0 0 52px; }
-.comfort-step input[type="range"] { width: 100%; }
+.comfort-step input[type="range"] { width: 100%; margin: 0; }
 
 /* Appearance (ui/theme-picker.js): each choice in its own theme's colors, with the page's accent
    and border around it. */
@@ -1959,6 +1992,8 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 @media (forced-colors: active) {
 	/* A switch's knob, and a slider's track and thumb. */
 	.switch::after { background: CanvasText; forced-color-adjust: none; }
+	.cleanup-button.own { border: 2px solid Highlight; }
+	.cleanup-dot { forced-color-adjust: none; background: CanvasText; }
 	.switch[aria-checked="true"]::after { background: Highlight; }
 	input[type="range"] { border: 1px solid CanvasText; }
 	/* The thumb's ring shows it over a picture as dark as itself. */

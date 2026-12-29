@@ -346,6 +346,17 @@ cancelling](#noise-cancelling), on each friend's voice as it arrives.
   place that frees up goes to the next.
 - It makes the voice mono. A friend whose own noise cancelling is on gets yours on top.
 
+### Settings for one friend
+
+A friend's row has a **Cleanup** button while their microphone is on. It opens the same two
+switches for that voice alone.
+
+- Once you use one, both switches are that friend's own, and your usual ones no longer move
+  them. The button takes the accent color and a dot. **Use my usual settings** undoes it.
+- Own settings are remembered for the person, so they return when that person rejoins, even
+  under another name.
+- Strength and strictness are always your usual ones.
+
 ## Microphone
 
 ### Mic off keeps the microphone open

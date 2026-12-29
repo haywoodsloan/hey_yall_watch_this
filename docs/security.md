@@ -171,7 +171,7 @@ The page stores these in the browser and sends them to nobody:
 | `hywt.marks` (`localStorage`) | Whether marks are on for screens you share. | One. |
 | `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
 | `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, status notes included, as plain text. | 200 messages a room, six rooms, seven days. |
-| `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people, and the [place](features.md#left-and-right-voices) you chose for a voice, a number from -100 to 100 in tens. | 200 people. |
+| `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people, and the [place](features.md#left-and-right-voices) you chose for a voice, a number from -100 to 100 in tens, and a voice's own [cleanup switches](features.md#settings-for-one-friend). | 200 people. |
 | `hywt.mic` (`sessionStorage`) | The room this tab's microphone is on in. | One. |
 | `hywt.seat` (`sessionStorage`) | The place this tab held, for a reload. | One, for a minute. |
 | `hywt.status` (`sessionStorage`) | This tab's status in its room, when it isn't Here: a preset, or up to 32 characters you typed. | One. |

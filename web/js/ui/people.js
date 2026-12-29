@@ -11,9 +11,18 @@ import {micMeter} from './mic-meter.js';
 import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
 import {statusBadge} from './status-badge.js';
+import {onChange as onComfort, state as comfortState, unable} from '../engine/comfort.js';
 import {settings} from '../settings.js';
 import {CUSTOM, HERE, MAX_STATUS_TEXT, STATUSES, customStatus, statusOf} from '../status.js';
 import {volumeControl} from './volume.js';
+
+// The cleanup switches on a friend's row, what they need, and what a failure says.
+const SWITCHES = [
+	{name: 'gate', label: 'Voice gate', needs: 'worklet', failed: 'Couldn\'t start.'},
+	{name: 'denoise', label: 'Extra noise cancelling', needs: 'noise',
+		failed: 'Noise cancelling couldn\'t start.'},
+];
+const LIMITED = 'Noise not cancelled: 4 voices at a time.';
 
 class Person {
 	constructor(room, id, changed, handOver, kick) {
@@ -60,6 +69,9 @@ class Person {
 		this.mic = null;
 		// The row for where this member's voice sits, while voices are spread.
 		this.place = null;
+		// The "Cleanup" button at the end of the head's line, and the switches it opens, while this
+		// member's microphone is on.
+		this.cleanup = null;
 		// The microphone tag's meter, while this member's microphone is on.
 		this.meter = null;
 		this.tagged = '';
@@ -181,6 +193,100 @@ class Person {
 		const chosen = this.room.placeChosen(this.id);
 		if (!chosen && document.activeElement === auto) auto.blur();
 		auto.classList.toggle('unchosen', !chosen);
+	}
+
+	// "Cleanup" at the right of the name's line, and under the sliders the block it opens. Its
+	// open state is not stored.
+	makeCleanup() {
+		const id = `person-cleanup-${this.id}`;
+		const dot = el('span', {className: 'cleanup-dot'});
+		dot.setAttribute('aria-hidden', 'true');
+		const button = el('button', {type: 'button', className: 'cleanup-button'}, dot,
+			el('span', {text: 'Cleanup'}));
+		button.setAttribute('aria-expanded', 'false');
+		button.setAttribute('aria-controls', id);
+		const rows = SWITCHES.map((each) => {
+			const toggle = el('button', {type: 'button', id: `${id}-${each.name}`, className: 'switch'});
+			toggle.setAttribute('role', 'switch');
+			const line = el('span', {id: `${id}-${each.name}-line`, className: 'cleanup-line',
+				hidden: true});
+			toggle.setAttribute('aria-describedby', line.id);
+			toggle.addEventListener('click', (event) => {
+				event.stopPropagation();
+				this.room.switchCleanup(this.id, each.name);
+				this.changed();
+			});
+			const label = el('label', {className: 'cleanup-label', htmlFor: toggle.id, text: each.label});
+			return {...each, toggle, line,
+				node: el('div', {className: 'cleanup-switch'}, toggle, el('div', {}, label, line))};
+		});
+		const limit = el('p', {className: 'cleanup-line', text: LIMITED, hidden: true});
+		const usual = el('button', {type: 'button', className: 'link cleanup-usual',
+			text: 'Use my usual settings'});
+		usual.addEventListener('click', (event) => {
+			event.stopPropagation();
+			// The link is going: the focus moves to the button that opened it.
+			button.focus();
+			this.room.usualCleanup(this.id);
+			this.changed();
+		});
+		const block = el('div', {id, className: 'person-cleanup', hidden: true},
+			...rows.map((row) => row.node), limit, usual);
+		button.addEventListener('click', (event) => {
+			event.stopPropagation();
+			block.hidden = !block.hidden;
+			button.setAttribute('aria-expanded', String(!block.hidden));
+			this.changed();
+		});
+		this.head.append(button);
+		this.root.insertBefore(block, this.note);
+		return {button, block, rows, limit, usual};
+	}
+
+	syncCleanup(on) {
+		let row = this.cleanup;
+		if (row && !on) {
+			// A browser may leave the focus in a control that is gone (as an owner's button).
+			if (row.button === document.activeElement || row.block.contains(document.activeElement)) {
+				document.activeElement.blur();
+			}
+			row.button.remove();
+			row.block.remove();
+			row = null;
+		} else if (!row && on) {
+			row = this.makeCleanup();
+		}
+		this.cleanup = row;
+		this.head.classList.toggle('cleanable', !!row);
+		if (!row) return;
+		const who = this.room.nameOf(this.id), now = this.room.cleanupOf(this.id);
+		const name = `Cleanup for ${who}'s mic${now.own ? ', own settings' : ''}`;
+		if (row.button.getAttribute('aria-label') !== name) {
+			row.button.setAttribute('aria-label', name);
+			row.usual.setAttribute('aria-label', `Use my usual settings for ${who}`);
+		}
+		row.button.classList.toggle('own', now.own);
+		for (const each of row.rows) {
+			const cannot = unable(each.needs);
+			const checked = String(!cannot && now[each.name]);
+			if (each.toggle.getAttribute('aria-checked') !== checked) {
+				each.toggle.setAttribute('aria-checked', checked);
+			}
+			set(each.toggle, 'disabled', cannot);
+			const label = `${each.label} for ${who}`;
+			if (each.toggle.getAttribute('aria-label') !== label) {
+				each.toggle.setAttribute('aria-label', label);
+			}
+			const words = cannot ? (each.needs === 'noise' ? 'This browser can\'t cancel noise here.'
+				: 'This browser can\'t do this.')
+				: now[each.name] && comfortState[each.needs] === 'failed' ? each.failed : '';
+			set(each.line, 'textContent', words);
+			set(each.line, 'hidden', !words);
+		}
+		set(row.limit, 'hidden', !now.limited);
+		// Another tab, or a card, took the settings away under a focused link.
+		if (!now.own && document.activeElement === row.usual) row.button.focus();
+		set(row.usual, 'hidden', !now.own);
 	}
 
 	// The select on this person's own row: Here and the signs others see by their name, their own
@@ -305,6 +411,7 @@ class Person {
 			this.sync('screen', 'screen', 'Screen', screen);
 			this.sync('mic', 'mic', 'Mic', mic);
 			this.syncPlace(mic && settings.get('spreadVoices'));
+			this.syncCleanup(mic);
 			this.relay.show(member.name, ['screen', 'mic'].filter((kind) =>
 				this[kind] && this[kind].watcher.relayed));
 			this.lowered.show(member.name, this.screen && this.screen.watcher.lowered);
@@ -328,6 +435,8 @@ export class People {
 		this.kick = kick;
 		this.room = null;
 		this.rows = new Map();
+		// A file that loads or fails changes what a row's switches say.
+		onComfort(() => this.render());
 	}
 
 	open(room) {

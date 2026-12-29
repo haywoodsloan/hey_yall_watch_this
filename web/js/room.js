@@ -13,7 +13,7 @@ import {Cards, serial} from './cards.js';
 import {Chat} from './chat.js';
 import {ChatStore} from './chat-store.js';
 import {Chimes} from './chimes.js';
-import {comfort} from './comfort.js';
+import {comfort, tryAgain} from './comfort.js';
 import {MEDIA_URL, SIGNAL_URL} from './config.js';
 import {newIdentity, passwordKeys} from './crypto/keys.js';
 import {loadPerson} from './crypto/person.js';
@@ -1123,7 +1123,43 @@ export class Room {
 		this.placed.set(id, person);
 		const chosen = this.places.known(id, this.prefs.place(person));
 		if (chosen !== undefined) this.prefs.setPlace(person, chosen);
+		const own = this.cleanup.known(id, this.prefs.own(person));
+		if (own !== undefined) this.prefs.setOwn(person, own);
 		this.placeVoices();
+		this.cleanVoices();
+	}
+
+	// The cleanup that applies to member `id`'s voice, {gate, denoise, own, limited}: its own
+	// switches, or the usual ones.
+	cleanupOf(id) {
+		this.cleanVoices();
+		const own = this.cleanup.own(id);
+		const usual = comfort.value;
+		const watcher = [...this.streams.watchers.values()]
+			.find((each) => each.voice && each.sharer === id);
+		return {gate: own ? own.gate : usual.gate.on, denoise: own ? own.denoise : usual.denoise.on,
+			own: !!own, limited: !!watcher && watcher.limited};
+	}
+
+	// A switch on member `id`'s row: from now both are that voice's own, as they stood with
+	// `name` turned over. Remembered for their person.
+	switchCleanup(id, name) {
+		const now = this.cleanupOf(id);
+		const own = {gate: now.gate, denoise: now.denoise, [name]: !now[name]};
+		if (own[name]) tryAgain(name);
+		this.keepCleanup(id, own);
+	}
+
+	// "Use my usual settings" on member `id`'s row.
+	usualCleanup(id) {
+		this.keepCleanup(id, null);
+	}
+
+	keepCleanup(id, own) {
+		this.cleanup.choose(id, own);
+		const person = this.cards && this.cards.personOf(id);
+		if (person) this.prefs.setOwn(person, own);
+		this.cleanVoices();
 	}
 
 	// Sets each voice watch's cleanup (engine/comfort.js): the usual switches in Settings, or
