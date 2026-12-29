@@ -328,6 +328,7 @@ export class RoomView {
 		this.hands.close();
 		this.topic.close();
 		this.room = null;
+		this.people.close();
 		this.micWaits = false;
 		this.clearTiles();
 		this.busy.clear();

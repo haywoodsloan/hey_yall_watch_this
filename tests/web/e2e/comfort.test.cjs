@@ -1188,6 +1188,17 @@ for (const [label, viewport] of [['360 pixels', {width: 360, height: 800}],
 		await page.click('#room-settings');
 		await page.locator('#settings-comfort').scrollIntoViewIfNeeded();
 		assert.deepEqual(await fits(page, '#settings-comfort'), []);
+		await page.click('#settings-done');
+		// In full screen the panel is held out by the focus in it.
+		if (await page.isVisible('#tool-full')) {
+			await page.click('#tool-full');
+			await page.waitForSelector('.room.immersive');
+			await page.keyboard.press('Shift');
+			await cleanupButton(page, 'Bartholomew').focus();
+			await page.waitForSelector('.room.show-people');
+			assert.ok(await switchOf(page, 'Bartholomew', 'Voice gate for Bartholomew').isVisible());
+			assert.deepEqual(await fits(page, '.person'), [], 'full screen');
+		}
 	});
 }
 

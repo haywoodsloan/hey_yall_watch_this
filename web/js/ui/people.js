@@ -445,6 +445,11 @@ export class People {
 		this.list.replaceChildren();
 	}
 
+	// The room is left: a file that loads or fails later redraws nothing.
+	close() {
+		this.room = null;
+	}
+
 	// Once a display frame: each microphone that is on fills its icon with how loud it is, this
 	// person's own as the room is sent it and anyone else's as it arrives.
 	frame(now) {
