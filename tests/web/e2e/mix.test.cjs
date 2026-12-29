@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
-	closeAll, create, fakeMic, fakeTabWithSound, join, launch, meterStage, person, sleep,
+	closeAll, create, fakeMic, fakeNoisyMic, fakeTabWithSound, join, launch, meterStage, person, sleep,
 	stagePeaks, startServer, watches,
 } = require('./helpers.cjs');
 
@@ -903,4 +903,41 @@ scene('changing sound comfort sends nothing of its own, and no one else\'s page 
 		// Only what Sound comfort loads, on first use.
 		for (const url of fetched) assert.match(url, /rnnoise|worklet/, url);
 		assert.deepEqual(await others(), before);
+	});
+
+// Noise at -36 dBFS RMS as Ben sends it, a few dB less as it arrives: over what turns a screen
+// down, and, being steady, under what opens the Automatic gate.
+scene('with the gate on, a friend\'s steady noise leaves a screen as loud as with no one talking',
+	async () => {
+		const ana = await host();
+		const ben = await visit();
+		await ben.page.evaluate(() => localStorage.setItem('hywt.settings.v1',
+			JSON.stringify({noiseCancel: false})));
+		await ben.page.reload();
+		await ben.page.evaluate(fakeNoisyMic);
+		await ben.page.evaluate(fakeTabWithSound);
+		assert.equal(await join(ben.page, 'Ben', {code: ana.code}), '');
+		await ben.page.click('#tool-mic');
+		await ben.page.waitForFunction(() => window.__hywtVoice);
+		const noise = (db) => say(ben.page, db === null ? 0 : 10 ** (db / 20) * Math.sqrt(3));
+		await noise(null);
+		await watches(ana.page, 'Ben', 'mic');
+		await shareScreen(ana, ben);
+		await quietScreens(ana.page, true);
+		await listen(ana.page);
+		await sleep(1000);
+		const base = await screenLevel(ana.page);
+		await noise(-36);
+		await sleep(1500);
+		const off = await screenLevel(ana.page);
+		assert.ok(off < base + DUCK_DB + 1, `gate off: ${off} against ${base}`);
+		await comfortable(ana.page, ['gate'], 1);
+		await noise(null);
+		await sleep(3000);
+		await noise(-36);
+		await sleep(4000);
+		await heardSoFar(ana.page);
+		await sleep(2000);
+		const on = (await heardSoFar(ana.page)).map((row) => row[1]);
+		assert.ok(middle(on) > base - 1, `gate on: ${middle(on)} against ${base}`);
 	});

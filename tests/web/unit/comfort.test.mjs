@@ -18,7 +18,7 @@ const {curve} = await import('../../../web/js/engine/comfort.worklet.js');
 // Noise cancelling's loader (engine/denoise.js) on a stand-in clock. As in Chromium, a module URL
 // that failed once never loads.
 const asked = [], broken = new Set(), nodes = [];
-let failModule = false, failStart = false;
+let failModule = false, failStart = false, failNext = 0;
 const EMPTY_WASM = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
 globalThis.fetch = async () => ({ok: true, arrayBuffer: async () => EMPTY_WASM.buffer.slice(0)});
 globalThis.AudioWorkletNode = class {
@@ -27,8 +27,9 @@ globalThis.AudioWorkletNode = class {
 		this.cut = false;
 		this.port = {postMessage: (message) => this.sent.push(message)};
 		nodes.push(this);
+		const fails = failNext > 0 && failNext--;
 		queueMicrotask(() => {
-			if (failStart) this.onprocessorerror();
+			if (failStart || fails) this.onprocessorerror();
 			else this.port.onmessage({data: {type: 'ready'}});
 		});
 	}
@@ -252,7 +253,7 @@ test('a strictness change keeps what was learned, and a stopped gate ends', () =
 	assert.equal(processor.process([[]], [[new Float32Array(128)]]), false);
 });
 
-const {chain} = await import('../../../web/js/engine/comfort.js');
+const {chain, state} = await import('../../../web/js/engine/comfort.js');
 // A clock as far as a chain goes: gains and analysers that note what they lead to.
 const wired = () => {
 	const node = () => ({gain: {value: 1}, to: [], connect(other) { this.to.push(other); },
@@ -320,6 +321,26 @@ test('a suppressor that starts after its chain stopped, or was switched off, is 
 		made.stop();
 	}
 });
+
+test('one suppressor failing while another starts leaves neither voice uncleaned in silence',
+	async () => {
+		const ctx = wired(), into = ctx.createGain();
+		// The files are in, so both starts are under way at once: the first one's fails.
+		const before = chain(ctx, 'voice', into, {clean: CLEAN});
+		await settle();
+		before.stop();
+		const count = nodes.length;
+		const two = [1, 2].map(() => chain(ctx, 'voice', into, {clean: CLEAN}));
+		failNext = 1;
+		await settle();
+		await settle();
+		assert.ok(nodes.length - count >= 2);
+		const warned = state.noise === 'failed';
+		for (const each of two) {
+			assert.ok(warned || each.cancelling, 'cleaned, or the switch says why not');
+		}
+		for (const each of two) each.stop();
+	});
 
 const {createComfort, read} = await import('../../../web/js/comfort.js');
 const {FakeStorage} = await import('./fake-storage.mjs');

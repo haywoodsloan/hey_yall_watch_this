@@ -162,7 +162,9 @@ const start = (chain) => {
 		chain.noise = made;
 		made.mix(MIX[made.strength]);
 		say('noise', '');
-		rewire(chain);
+		// Every chain: clearing the warning also sends the ones that another's failure left
+		// without a suppressor to start one again.
+		rewireAll();
 	}, () => {
 		chain.starting = false;
 		say('noise', 'failed');
@@ -237,7 +239,7 @@ const stages = (chain, load) => {
 
 // Connects `chain` as its settings ask. Everything is disconnected first, then connected, in one
 // task: the other way round would cut the new connections of a reused node.
-const rewire = (chain, load = chain.kind !== 'room') => {
+const rewire = (chain, load = chain !== rooms.get(chain.ctx)) => {
 	if (chain.stopped) return;
 	const between = stages(chain, load);
 	// A voice that was silent and is to be cleaned by a suppressor that is loaded already stays
@@ -264,7 +266,8 @@ const rewireAll = () => {
 };
 
 // Takes the presets and which sounds they act on, {which, even, gentle, clear}, each preset
-// {on, step} with `step` 0 to 2, and rewires every live chain. It loads nothing for the room's.
+// {on, step} with `step` 0 to 2, and rewires every live chain. It loads nothing for the chimes'
+// chain (roomHead), which may have no sound for a long time.
 export const setPresets = (next) => {
 	config = {...config, ...next};
 	rewireAll();

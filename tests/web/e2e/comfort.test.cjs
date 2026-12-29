@@ -483,6 +483,36 @@ scene('entering a room with everything off loads nothing new; a chime loads what
 	assert.deepEqual(await files(cat.page), ['comfort.worklet.js']);
 });
 
+scene('a reading that is the first sound is shaped, also where the preset comes on in the middle',
+	async () => {
+		for (const late of [false, true]) {
+			const page = (await visit({init: () => {
+				window.__hywtShaped = 0;
+				const Node = window.AudioWorkletNode;
+				window.AudioWorkletNode = class extends Node {
+					constructor(...args) {
+						super(...args);
+						if (args[1] === 'hywt-even') window.__hywtShaped++;
+					}
+				};
+			}})).page;
+			await page.click('#lobby-settings');
+			await page.click('#settings-done');
+			if (!late) await choose(page, 'even', {on: true});
+			await page.evaluate(async () => {
+				await (await import('/js/engine/audio.js')).resumeAudio();
+				const {speakRobot} = await import('/js/ui/robot/voice.js');
+				speakRobot([{text: 'A long sentence, which goes on for a while, and then for a while '
+					+ 'longer, so that there is time to change a setting.', volume: 1}], () => {}, 1);
+			});
+			if (late) {
+					await sleep(1500);
+				await choose(page, 'even', {on: true});
+			}
+			await page.waitForFunction(() => window.__hywtShaped > 0, null, {timeout: 8000});
+		}
+	});
+
 scene('the speaker test and the ceiling\'s test are never shaped', async () => {
 	const ana = await visit();
 	await ana.page.click('#lobby-settings');
@@ -987,6 +1017,23 @@ scene('with six friends\' microphones on, four are noise cancelled, in join orde
 	await sleep(500);
 	assert.equal(await running(ana.page), 4);
 	assert.deepEqual((await cleanedOf(ana.page)).limited, ['Gil']);
+	await friends.Ben.page.click('#tool-mic');
+	await watches(ana.page, 'Ben', 'mic');
+	await ana.page.waitForFunction(() => [...window.__hywtTest.room().streams.watchers.values()]
+		.filter((each) => each.limited).length === 2);
+	const why = 'Noise not cancelled: 4 voices at a time.';
+	for (const name of names) {
+		await openCleanup(ana.page, name);
+		assert.equal((await lines(ana.page, name)).includes(why), ['Fay', 'Gil'].includes(name), name);
+	}
+	// Own settings come first: Gil's ask for it, so Gil is in and the last by join order is out.
+	await switchOf(ana.page, 'Gil', 'Voice gate for Gil').click();
+	await sleep(700);
+	assert.deepEqual(await cleanedOf(ana.page),
+		{cancelled: ['Ben', 'Cat', 'Dan', 'Gil'], limited: ['Eve', 'Fay']});
+	assert.equal(await running(ana.page), 4);
+	// Own settings would keep Gil's on.
+	await rowOf(ana.page, 'Gil').locator('.cleanup-usual').click();
 	await choose(ana.page, 'denoise', {on: false});
 	await ana.page.waitForFunction(() => window.__hywtSuppressors.every((s) => s.stopped));
 });
@@ -1045,6 +1092,7 @@ scene('a friend\'s row has Cleanup while their mic is on, with their own setting
 	const button = cleanupButton(page, 'Ben');
 	assert.equal(await button.getAttribute('aria-label'), 'Cleanup for Ben\'s mic');
 	assert.equal(await button.getAttribute('aria-expanded'), 'false');
+	assert.ok((await button.boundingBox()).height >= 24);
 	await button.focus();
 	await page.keyboard.press('Enter');
 	assert.equal(await button.getAttribute('aria-expanded'), 'true');
@@ -1189,7 +1237,10 @@ for (const [label, viewport] of [['360 pixels', {width: 360, height: 800}],
 		}
 		await page.click('#room-settings');
 		await page.locator('#settings-comfort').scrollIntoViewIfNeeded();
-		assert.deepEqual(await fits(page, '#settings-comfort'), []);
+		for (const theme of themes) {
+			await page.evaluate((id) => window.hywtTheme.set(id), theme);
+			assert.deepEqual(await fits(page, '#settings-comfort'), [], theme);
+		}
 		await page.click('#settings-done');
 		// In full screen the panel is held out by the focus in it.
 		if (await page.isVisible('#tool-full')) {

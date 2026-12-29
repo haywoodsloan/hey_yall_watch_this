@@ -1242,6 +1242,7 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	align-items: center;
 	gap: 5px;
 	flex: none;
+	min-height: 24px;
 	padding: 2px 8px;
 	border: 1px solid var(--control-border);
 	border-radius: 999px;
