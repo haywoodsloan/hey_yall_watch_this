@@ -722,10 +722,11 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 .person-status-row { margin-top: 6px; }
 .person-row-label { flex: none; color: var(--muted); font-size: 12px; }
-/* A stream's buttons sit close by its label, so that the slider gets the rest. The percentage's
-   words end where the row does, and its box a little past that. */
+/* A stream's buttons sit near its label, so that the slider gets the rest, and a microphone's
+   first one is in line with a screen's: the label's width is set, with room for "Screen" in a wide
+   font. The percentage's words end where the row does, and its box a little past that. */
 .person-row { gap: 2px; }
-.person-row .person-row-label { min-width: 38px; }
+.person-row .person-row-label { width: 45px; }
 .person-row .icon-button { width: 26px; height: 28px; }
 .person-row .icon-button .icon { width: 16px; height: 16px; }
 .person-row .volume { gap: 4px; }

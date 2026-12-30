@@ -74,6 +74,10 @@ const setChoices = async (ana, ben) => {
 	await known(ben.page, 'Ana');
 	const row = (label) => ben.page.locator('.person', {hasText: 'Ana'}).locator('.person-row',
 		{hasText: label});
+	// The first button of each row, one under the other.
+	const [first, second] = await ben.page.locator('.person-row').evaluateAll((rows) =>
+		rows.map((each) => each.querySelector('.icon-button').getBoundingClientRect().left));
+	assert.equal(second, first);
 	await row('Mic').locator('input[type=range]').fill('150');
 	await row('Screen').locator('.icon-button').first().click();
 	await row('Screen').locator('.volume .icon-button').click();
