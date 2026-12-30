@@ -119,6 +119,52 @@ test('a tap opens a status\'s note, and a new status takes the old note away', a
 	}
 });
 
+test('the status list looks like plain words until it is pointed at or used', async () => {
+	try {
+		const {page} = await visit();
+		await create(page, 'Ana');
+		const list = page.locator('.person-status-pick');
+		// Whether its box shows, once it has faded in or out, and where the list lies.
+		const boxed = (shown) => page.waitForFunction((wanted) => {
+			const style = getComputedStyle(document.querySelector('.person-status-pick'));
+			const clear = [style.borderTopColor, style.backgroundColor]
+				.map((color) => color === 'rgba(0, 0, 0, 0)');
+			return clear.every((each) => each === !wanted);
+		}, shown);
+		await boxed(false);
+		const lies = await list.boundingBox();
+		await list.hover();
+		await boxed(true);
+		assert.deepEqual(await list.boundingBox(), lies, 'nothing moves as its box shows');
+		await page.mouse.move(300, 300);
+		await boxed(false);
+		// Open, it keeps its box while the pointer is elsewhere. Closed again, a click's focus
+		// does not hold it.
+		await list.click();
+		await page.mouse.move(300, 300);
+		await boxed(true);
+		await list.click();
+		await page.mouse.move(300, 300);
+		await boxed(false);
+		// Nor does a message typed after picking Custom… with the pointer.
+		await pick(page, 'custom');
+		await page.fill('#person-status-text', 'back in 5');
+		await page.press('#person-status-text', 'Enter');
+		await boxed(false);
+		// The keyboard's focus does, there already or come back.
+		await page.keyboard.press('Shift');
+		await boxed(true);
+		await page.keyboard.press('Shift+Tab');
+		await boxed(false);
+		await page.keyboard.press('Tab');
+		await boxed(true);
+	} finally {
+		const errors = open.flatMap((visitor) => visitor.errors);
+		await Promise.all(open.splice(0).map((visitor) => visitor.close()));
+		assert.deepEqual(errors, [], 'no page threw');
+	}
+});
+
 test('a tile keeps its sharer\'s name whole, and cuts a long message short beside it', async () => {
 	try {
 		const ana = await visit();

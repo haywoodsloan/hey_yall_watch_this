@@ -676,13 +676,26 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	line-height: inherit;
 }
 .person-status-row input { flex: 1; min-width: 0; padding: 3px 6px; font-size: 12px; }
+.person-status-row .person-row-label { width: auto; }
+/* The list is as wide as its status, and reads as plain words with a faint arrow after them until
+   it is pointed at, open, or reached by the keyboard. Then it is a list like any other, in the
+   same place. The focus a click left (`.pointed`: ui/people.js) does not keep it so. */
 .person-status-pick {
-	flex: 1;
+	flex: 0 1 auto;
+	width: auto;
 	min-width: 0;
+	field-sizing: content;
 	padding: 3px 24px 3px 6px;
 	font-size: 12px;
+	text-overflow: ellipsis;
 	background-position: right 6px center;
 	background-size: 14px;
+	transition: background-color .12s, border-color .12s;
+}
+.person-status-pick:not(:is(:hover, :open, :focus-visible:not(.pointed))) {
+	border-color: transparent;
+	background-color: transparent;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235f6878' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
 }
 /* The owner's ways to make this member the owner and to kick them: muted beside the owner's own
    star, and no taller than the avatar, so a row is as high with them as without. */

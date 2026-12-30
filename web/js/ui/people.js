@@ -149,6 +149,11 @@ class Person {
 			this.room.setStatus(this.picker.value);
 			this.changed();
 		});
+		// Chromium takes a click's focus on a list for the keyboard's. The list says which it has
+		// (app.css), so that one picked from by pointer goes back to plain words.
+		this.picker.addEventListener('pointerdown', () => this.pointed(true));
+		this.picker.addEventListener('keydown', () => this.pointed(false));
+		this.picker.addEventListener('blur', () => this.pointed(false));
 		this.text = el('input', {type: 'text', id: 'person-status-text', hidden: true,
 			maxLength: MAX_STATUS_TEXT, placeholder: 'Your message', autocomplete: 'off'});
 		this.text.setAttribute('aria-label', 'Your status message');
@@ -158,6 +163,7 @@ class Person {
 			event.stopPropagation();
 			this.written(event.key === 'Enter');
 			this.picker.focus();
+			this.pointed(this.byPointer);
 		});
 		// Leaving the box keeps what was typed. Another window taking the focus is not leaving it.
 		this.text.addEventListener('blur', () => {
@@ -170,8 +176,14 @@ class Person {
 			this.picker, this.text), this.note);
 	}
 
+	// Notes whether the focus on the select is a pointer's.
+	pointed(on) {
+		this.picker.classList.toggle('pointed', on);
+	}
+
 	// The box for a message of one's own, in the select's place while it is typed.
 	write() {
+		this.byPointer = this.picker.classList.contains('pointed');
 		const {code, label} = statusOf(this.room.statusOf(this.id));
 		this.text.value = code === CUSTOM ? label : '';
 		this.picker.hidden = true;
