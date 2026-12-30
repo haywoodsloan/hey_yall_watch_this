@@ -754,10 +754,16 @@ scene('a screen is shared with its sound, and Stream audio turns the sound off',
 	await ben.page.locator('.tile .volume .icon-button').click();
 	await sleep(500);
 	assert.ok(await loudness(ben.page) < 0.001, 'muted here');
-	await ben.page.locator('.tile .volume input').fill('100');
+	await ben.page.locator('.tile .volume input[type=range]').fill('100');
 	await sleep(500);
 	const normal = await loudness(ben.page);
-	await ben.page.locator('.tile .volume input').fill('300');
+	// Its percentage takes a number typed over it, and two quick clicks there are no request for
+	// full screen.
+	await ben.page.locator('.tile .volume-value').dblclick();
+	await ben.page.keyboard.press('ControlOrMeta+a');
+	await ben.page.keyboard.type('300');
+	await ben.page.keyboard.press('Enter');
+	assert.equal(await ben.page.evaluate(() => document.fullscreenElement), null);
 	await sleep(500);
 	assert.ok(await loudness(ben.page) > normal * 1.5, 'louder past 100%');
 });
@@ -772,18 +778,50 @@ scene('anyone can talk: a microphone is heard, muted and turned up to 500%', asy
 	assert.ok(await loudness(ana.page) > 0.01, 'the voice is heard');
 	assert.equal(await ana.page.locator('.tile').count(), 0, 'a voice has no tile');
 	const row = ana.page.locator('.person', {hasText: 'Ben'}).locator('.person-row');
+	const value = row.locator('.volume-value');
+	const level = () => room(ana.page, () =>
+		[...window.__hywtTest.room().streams.watchers.values()][0].level);
 	await row.locator('input[type=range]').fill('500');
-	assert.equal((await row.locator('.volume-value').textContent()).trim(), '500%');
-	assert.equal(await room(ana.page, () =>
-		[...window.__hywtTest.room().streams.watchers.values()][0].level), 5);
+	assert.equal(await value.inputValue(), '500%');
+	assert.equal(await level(), 5);
+	// A number typed over the percentage, kept by Enter or by leaving the box.
+	await value.click();
+	await ana.page.keyboard.type('137');
+	await ana.page.keyboard.press('Enter');
+	assert.equal(await value.inputValue(), '137%');
+	assert.equal(await level(), 1.37);
+	await value.click();
+	await ana.page.keyboard.type('9000');
+	await ana.page.click('.person-name');
+	assert.equal(await value.inputValue(), '500%');
+	assert.equal(await level(), 5);
+	// Escape keeps what was there, and so does anything that is no number.
+	await value.click();
+	await ana.page.keyboard.type('20');
+	await ana.page.keyboard.press('Escape');
+	await value.click();
+	await ana.page.keyboard.type('loud');
+	await ana.page.keyboard.press('Enter');
+	assert.equal(await value.inputValue(), '500%');
+	assert.equal(await level(), 5);
 	// Muting a voice stops receiving it; unmuting brings it back.
 	await row.locator('.icon-button').click();
 	await ana.page.waitForFunction(() =>
 		![...window.__hywtTest.room().streams.watchers.values()][0].link);
-	assert.equal((await row.locator('.volume-value').textContent()).trim(), 'Muted');
-	await row.locator('.icon-button').click();
+	assert.equal(await value.inputValue(), 'Muted');
+	// Looking at the number of a muted one leaves it muted; typing one is asking to hear it.
+	await value.click();
+	assert.equal(await value.inputValue(), '500%');
+	await ana.page.keyboard.press('Enter');
+	assert.equal(await value.inputValue(), 'Muted');
+	await value.click();
+	await ana.page.keyboard.type('80%');
+	await ana.page.keyboard.press('Enter');
+	assert.equal(await value.inputValue(), '80%');
 	await watches(ana.page, 'Ben', 'mic');
-	// Turning the microphone off takes its controls away.
+	// Turning the microphone off takes its controls away, also while someone types in them.
+	await value.click();
+	await ana.page.keyboard.type('60');
 	await ben.page.click('#tool-mic');
 	await ana.page.waitForFunction(() => !document.querySelector('.person-row'));
 });

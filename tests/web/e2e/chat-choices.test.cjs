@@ -100,8 +100,8 @@ const asSet = async (page, name) => {
 	const row = (label) => page.locator('.person', {hasText: name}).locator('.person-row',
 		{hasText: label});
 	await page.waitForFunction(() => document.querySelectorAll('.person-row').length === 2);
-	assert.equal((await row('Mic').locator('.volume-value').textContent()).trim(), '150%');
-	assert.equal((await row('Screen').locator('.volume-value').textContent()).trim(), 'Muted');
+	assert.equal(await row('Mic').locator('.volume-value').inputValue(), '150%');
+	assert.equal(await row('Screen').locator('.volume-value').inputValue(), 'Muted');
 	await page.waitForSelector('#stage-hidden:not([hidden])');
 	assert.equal(await page.textContent('#stage-hidden'), '1 screen hidden · Show');
 	assert.equal(await page.locator('.tile').count(), 0);

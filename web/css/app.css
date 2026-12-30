@@ -521,6 +521,18 @@ input[type="text"]:focus, select:focus {
 	text-align: right;
 }
 .tile .volume-value { color: var(--text); }
+/* A stream's percentage can be typed over: plain words, as a status is on a person's own row,
+   until it is pointed at or typed in. */
+input.volume-value {
+	width: 4.2em;
+	padding: 3px 4px;
+	border-radius: 6px;
+	color: var(--muted);
+	font-size: 12px;
+	transition: background-color .12s, border-color .12s;
+}
+input.volume-value:is(:hover, :focus) { color: var(--text); }
+input.volume-value:not(:is(:hover, :focus)) { border-color: transparent; background: transparent; }
 input[type="range"] {
 	appearance: none;
 	height: 4px;
@@ -676,7 +688,6 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	line-height: inherit;
 }
 .person-status-row input { flex: 1; min-width: 0; padding: 3px 6px; font-size: 12px; }
-.person-status-row .person-row-label { width: auto; }
 /* The list is as wide as its status, and reads as plain words with a faint arrow after them until
    it is pointed at, open, or reached by the keyboard. Then it is a list like any other, in the
    same place. The focus a click left (`.pointed`: ui/people.js) does not keep it so. */
@@ -710,7 +721,15 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	margin: 4px 0 0 40px;
 }
 .person-status-row { margin-top: 6px; }
-.person-row-label { width: 46px; flex: none; color: var(--muted); font-size: 12px; }
+.person-row-label { flex: none; color: var(--muted); font-size: 12px; }
+/* A stream's buttons sit close by its label, so that the slider gets the rest. The percentage's
+   words end where the row does, and its box a little past that. */
+.person-row { gap: 2px; }
+.person-row .person-row-label { min-width: 38px; }
+.person-row .icon-button { width: 26px; height: 28px; }
+.person-row .icon-button .icon { width: 16px; height: 16px; }
+.person-row .volume { gap: 4px; }
+.person-row .volume-value { margin-right: -5px; }
 
 /* Chat (ui/chat-view.js): under People, its heading level with theirs, and its messages, the
    line that marks an absence, and the box all 16px from the panel's sides, where the people's
