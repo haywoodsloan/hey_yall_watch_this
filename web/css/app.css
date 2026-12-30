@@ -441,6 +441,34 @@ input[type="text"]:focus, select:focus {
 .tip .tip-names { margin: 10px 0 12px; padding-left: 22px; color: var(--text); font-weight: 600; }
 .tip .tip-names li { margin: 4px 0; }
 .tip > :last-child { margin-bottom: 0; }
+/* A few words, as a label: over the middle of what it names, with an arrow to it that
+   ui/tip.js keeps there (`--arrow`). It waits a moment, so a pointer on its way past shows none. */
+.tip.small {
+	max-width: min(260px, calc(100vw - 16px));
+	padding: 5px 10px;
+	border-color: #3a4150;
+	border-radius: 8px;
+	background: var(--hover);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
+	font-size: 12.5px;
+	font-weight: 550;
+	overflow-wrap: anywhere;
+	animation: tip-in .12s ease-out .08s both;
+}
+.tip.small::after {
+	content: '';
+	position: absolute;
+	left: var(--arrow);
+	bottom: -5px;
+	width: 8px;
+	height: 8px;
+	border: solid #3a4150;
+	border-width: 0 1px 1px 0;
+	background: var(--hover);
+	transform: translateX(-50%) rotate(45deg);
+}
+.tip.small.under::after { top: -5px; bottom: auto; border-width: 1px 0 0 1px; }
+@keyframes tip-in { from { opacity: 0; } }
 /* A note with a button in it (ui/tip.js) takes the pointer, so the button can be pressed. */
 .tip.acts { pointer-events: auto; }
 /* That button: the site's plain button, smaller, a shade lighter than the note behind it, and
@@ -625,18 +653,20 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .person-tags .owner .icon { fill: currentColor; }
 .person-tags .live { color: var(--on); }
 /* A status sign (status.js) is an emoji: beside a name it keeps its own size. */
-.status-sign { flex: none; font-size: 14px; line-height: 1; }
-/* A message of the person's own is words. In the people panel it is whole, on a line of its own,
-   as a row's note is. On a tile the name keeps its place and the message is cut short beside it,
-   lighter than the name, with room always left for its sign. */
-.person > .status-sign.custom {
-	display: block;
-	margin: 2px 0 0 40px;
-	color: var(--muted);
-	font-size: 12px;
-	line-height: 1.4;
-	overflow-wrap: anywhere;
+.status-sign {
+	flex: none;
+	border-radius: 6px;
+	font-size: 14px;
+	line-height: 1;
+	cursor: default;
+	user-select: none;
 }
+/* Its padding makes it easier to point at and tap, and takes no room. */
+.person-status { margin: -5px; padding: 5px; }
+/* A tile's name lets the pointer through to the picture. Its sign has a note to show. */
+.tile-name .status-sign { pointer-events: auto; }
+/* A message of the person's own is words, on a tile: the name keeps its place and the message is
+   cut short beside it, lighter than the name, with room always left for its sign. */
 .tile-name .status-sign.custom {
 	flex: 0 1000 auto;
 	min-width: 3em;
@@ -664,8 +694,9 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	margin: 4px 0 0 34px;
+	margin: 4px 0 0 40px;
 }
+.person-status-row { margin-top: 6px; }
 .person-row-label { width: 46px; flex: none; color: var(--muted); font-size: 12px; }
 
 /* Chat (ui/chat-view.js): under People, its heading level with theirs, and its messages, the

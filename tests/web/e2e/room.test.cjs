@@ -538,6 +538,14 @@ scene('the owner is asked before the room gets a new owner', async () => {
 	const page = ana.page, star = page.locator('[aria-label="Make Ben the room owner"]');
 	const title = () => page.textContent('#owner-title');
 	const gone = () => page.waitForSelector('#owner-dialog', {state: 'hidden'});
+	// The star says what it does, in the page's own words and not the browser's, until pressed.
+	await star.hover();
+	assert.equal(await page.textContent('#tip'), 'Make Ben the room owner');
+	assert.ok(!(await star.getAttribute('title')));
+	await page.mouse.down();
+	assert.ok(!(await page.isVisible('#tip')), 'a press takes its words away');
+	await page.mouse.move(400, 300);
+	await page.mouse.up();
 	// The question names who it is about, and starts on Cancel: Enter there changes nothing.
 	await star.focus();
 	await page.keyboard.press('Enter');
@@ -584,10 +592,13 @@ scene('the owner is asked before someone is kicked from the room', async () => {
 	const page = ana.page, way = page.locator('[aria-label="Kick Ben from the room"]');
 	const gone = () => page.waitForSelector('#kick-dialog', {state: 'hidden'});
 	const ways = (where) => where.locator('.person-kick:not([hidden])').evaluateAll((buttons) =>
-		buttons.map((button) => button.title));
+		buttons.map((button) => button.getAttribute('aria-label')));
 	// Only the owner has the way to do it, on everyone's row but their own.
 	assert.deepEqual(await ways(page), ['Kick Ben from the room', 'Kick Cy from the room']);
 	assert.deepEqual(await ways(ben.page), []);
+	await way.hover();
+	assert.equal(await page.textContent('#tip'), 'Kick Ben from the room');
+	assert.ok(!(await way.getAttribute('title')));
 	// The question names who it is about, and starts on Cancel: Enter there changes nothing.
 	await way.focus();
 	await page.keyboard.press('Enter');

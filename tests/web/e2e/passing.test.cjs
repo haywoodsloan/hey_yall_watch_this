@@ -157,7 +157,7 @@ scene('an owner makes someone else the owner, and the streams and the keys carry
 	await watches(cy.page, 'Ana');
 	// Only the owner has the way to do it, on everyone's row but their own.
 	const ways = (page) => page.locator('.person-hand:not([hidden])').evaluateAll((buttons) =>
-		buttons.map((button) => button.title));
+		buttons.map((button) => button.getAttribute('aria-label')));
 	assert.deepEqual(await ways(ana.page), ['Make Ben the room owner', 'Make Cy the room owner']);
 	assert.deepEqual(await ways(ben.page), []);
 	const epoch = () => room(cy.page, () => window.__hywtTest.room().keys.epoch);

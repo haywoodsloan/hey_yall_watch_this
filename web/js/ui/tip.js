@@ -8,6 +8,11 @@
 // page), Shift+Tab goes back, Tab from its last button goes on past the element, and Escape
 // closes it. A plain note is only read: it lets the pointer through and closes as it leaves.
 //
+// Two smaller things look like a label instead of a note, over the middle of their element with
+// an arrow to it: a `small` note, a few words that a sign stands for (ui/status-badge.js), and a
+// `hint`, the name of a button that is only an icon. A hint shows for a pointer or the keyboard's
+// focus and leaves pressing the button to the button.
+//
 // The note is placed with `element.style` (the page's CSP allows no style attributes), and
 // it lives inside whatever is full screen, or nothing outside that element would be drawn.
 // With the whole page full screen (ui/immersive.js) that is the page's body as usual.
@@ -19,23 +24,28 @@ const GAP = 8, EDGE = 8, CHECK_MS = 250;
 // the pointer can cross the gap between them.
 const LEAVE_MS = 250;
 const note = el('div', {className: 'tip', id: 'tip', role: 'tooltip', hidden: true});
-let anchor = null, pinned = false, timer = 0, acts = false, leaving = 0;
+let anchor = null, pinned = false, timer = 0, acts = false, tiny = false, leaving = 0;
 // Set while the note hands the keyboard's focus back to its element, which then does not open
 // it again.
 let quiet = false;
 
 // Under the anchor if there is room, else above it; along it from whichever of its sides is
-// nearer the window's edge, and always inside the window.
+// nearer the window's edge, and always inside the window. A small one goes over the anchor's
+// middle instead, above it if there is room, and its arrow (app.css) stays on that middle.
 const place = () => {
 	const box = anchor.getBoundingClientRect();
 	const width = note.offsetWidth, height = note.offsetHeight;
 	const middle = (box.left + box.right) / 2;
-	const along = middle > window.innerWidth / 2 ? box.right - width : box.left;
-	const left = Math.max(EDGE, Math.min(along, window.innerWidth - width - EDGE));
+	const along = tiny ? middle - width / 2
+		: middle > window.innerWidth / 2 ? box.right - width : box.left;
+	const left = Math.round(Math.max(EDGE, Math.min(along, window.innerWidth - width - EDGE)));
 	const below = box.bottom + GAP, above = box.top - GAP - height;
-	const top = below + height + EDGE <= window.innerHeight || above < EDGE ? below : above;
-	note.style.left = `${Math.round(left)}px`;
-	note.style.top = `${Math.round(Math.max(EDGE, top))}px`;
+	const under = tiny ? above < EDGE
+		: below + height + EDGE <= window.innerHeight || above < EDGE;
+	note.style.left = `${left}px`;
+	note.style.top = `${Math.round(Math.max(EDGE, under ? below : above))}px`;
+	note.classList.toggle('under', under);
+	note.style.setProperty('--arrow', `${Math.round(middle - left)}px`);
 };
 
 const stay = () => {
@@ -63,7 +73,7 @@ export const closeTip = (from) => {
 	const was = anchor, focused = note.contains(document.activeElement);
 	anchor.removeAttribute('aria-describedby');
 	anchor.removeAttribute('aria-controls');
-	anchor.setAttribute('aria-expanded', 'false');
+	if (anchor.hasAttribute('aria-expanded')) anchor.setAttribute('aria-expanded', 'false');
 	anchor = null;
 	pinned = false;
 	acts = false;
@@ -75,21 +85,24 @@ export const closeTip = (from) => {
 	if (focused && was.isConnected) focusQuietly(was);
 };
 
-const open = (node, content) => {
+const open = (node, content, small) => {
 	if (anchor !== node) closeTip();
 	stay();
 	anchor = node;
 	note.replaceChildren(...content());
 	acts = !!note.querySelector('button');
+	tiny = small;
 	note.classList.toggle('acts', acts);
+	note.classList.toggle('small', small);
 	note.setAttribute('role', acts ? 'group' : 'tooltip');
 	const full = document.fullscreenElement;
 	const home = full && full !== document.documentElement ? full : document.body;
 	if (note.parentNode !== home) home.append(note);
 	note.hidden = false;
 	node.removeAttribute(acts ? 'aria-describedby' : 'aria-controls');
-	node.setAttribute(acts ? 'aria-controls' : 'aria-describedby', note.id);
-	node.setAttribute('aria-expanded', 'true');
+	// A small one says what its element is already named, so it describes nothing.
+	if (!small) node.setAttribute(acts ? 'aria-controls' : 'aria-describedby', note.id);
+	if (node.hasAttribute('aria-expanded')) node.setAttribute('aria-expanded', 'true');
 	place();
 	// The anchor can move, or go, while the note is open.
 	clearInterval(timer);
@@ -143,19 +156,20 @@ note.addEventListener('focusout', (event) => {
 });
 
 // Gives `node` a note; `content` returns the nodes to show, read each time the note opens. A
-// button in them that has acted can close the note with `closeTip()`.
-export const tip = (node, content) => {
+// button in them that has acted can close the note with `closeTip()`. With `small` they are a
+// few words, the same as the element's own name for a screen reader.
+export const tip = (node, content, {small = false} = {}) => {
 	node.tabIndex = 0;
 	node.setAttribute('role', 'button');
 	node.setAttribute('aria-expanded', 'false');
-	node.addEventListener('pointerenter', () => open(node, content));
+	node.addEventListener('pointerenter', () => open(node, content, small));
 	node.addEventListener('pointerleave', (event) => {
 		if (pinned || anchor !== node) return;
 		if (!acts) closeTip(node);
 		else if (!note.contains(event.relatedTarget)) leaveSoon();
 	});
 	node.addEventListener('focus', () => {
-		if (!quiet) open(node, content);
+		if (!quiet) open(node, content, small);
 	});
 	node.addEventListener('blur', (event) => {
 		if (!note.contains(event.relatedTarget)) closeTip(node);
@@ -163,7 +177,7 @@ export const tip = (node, content) => {
 	node.addEventListener('click', (event) => {
 		event.stopPropagation();
 		const pin = !(anchor === node && pinned);
-		if (pin) open(node, content);
+		if (pin) open(node, content, small);
 		else closeTip(node);
 		pinned = pin;
 	});
@@ -179,5 +193,25 @@ export const tip = (node, content) => {
 			event.preventDefault();
 			first.focus();
 		}
+	});
+};
+
+// Shows `button`'s name (its `aria-label`, read each time) while the pointer is on it or the
+// keyboard's focus is, until it is pressed. A finger only presses it. The button must have no
+// `title`, or the browser shows its own as well.
+export const hint = (button) => {
+	const show = () => open(button, () => [button.getAttribute('aria-label') || ''], true);
+	const hide = () => closeTip(button);
+	button.addEventListener('pointerenter', (event) => {
+		if (event.pointerType !== 'touch') show();
+	});
+	button.addEventListener('focus', () => {
+		if (button.matches(':focus-visible')) show();
+	});
+	for (const event of ['pointerleave', 'pointerdown', 'click', 'blur']) {
+		button.addEventListener(event, hide);
+	}
+	button.addEventListener('keydown', (event) => {
+		if (event.key === 'Escape') hide();
 	});
 };

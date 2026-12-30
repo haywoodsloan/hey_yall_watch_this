@@ -51,25 +51,32 @@ test('a status is picked by hand, seen by all, learned by a newcomer, and kept o
 			assert.equal(await ana.page.locator('.person-status-pick').count(), 1,
 				'only this person\'s own row has the picker');
 			await pick(ben.page, 'bath');
-			await sees(ana.page, 'Ben', 'Ben: Bathroom');
+			await sees(ana.page, 'Ben', 'Bathroom');
 			assert.equal(await signOf(ben.page, 'Ben'), 'Bathroom');
 			const cy = await visit({hash: code});
 			assert.equal(await join(cy.page, 'Cy'), '');
-			await sees(cy.page, 'Ben', 'Ben: Bathroom');
+			await sees(cy.page, 'Ben', 'Bathroom');
 			// A reload into the same room keeps it.
 			await ben.page.reload();
 			await ben.page.waitForSelector('#room:not([hidden])');
-			await sees(ana.page, 'Ben', 'Ben: Bathroom');
+			await sees(ana.page, 'Ben', 'Bathroom');
 			assert.equal(await ben.page.inputValue('.person-status-pick'), 'bath');
 			// A message of one's own: typed, shown in full to the others, and kept over a reload.
 			await pick(ben.page, 'custom');
 			await ben.page.fill('#person-status-text', 'back in 5');
 			await ben.page.press('#person-status-text', 'Enter');
-			await sees(ana.page, 'Ben', 'Ben: back in 5');
-			assert.equal(await ana.page.textContent('.status-sign.custom'), '\u{1F4AC} back in 5');
+			await sees(ana.page, 'Ben', 'back in 5');
+			// The panel has its sign by the name, and the words in the sign's note.
+			const sign = ana.page.locator('.person-head .person-status:not([hidden])');
+			assert.equal(await sign.textContent(), '\u{1F4AC}');
+			await sign.hover();
+			assert.equal(await ana.page.textContent('#tip'), 'back in 5');
+			assert.equal(await sign.getAttribute('title'), null, 'no note of the browser\'s own too');
+			await ana.page.mouse.move(300, 300);
+			assert.ok(!(await ana.page.isVisible('#tip')));
 			await ben.page.reload();
 			await ben.page.waitForSelector('#room:not([hidden])');
-			await sees(ana.page, 'Ben', 'Ben: back in 5');
+			await sees(ana.page, 'Ben', 'back in 5');
 			assert.equal(await ben.page.inputValue('.person-status-pick'), 'custom:back in 5');
 			// Escape leaves it as it was.
 			await pick(ben.page, 'custom');
@@ -86,6 +93,31 @@ test('a status is picked by hand, seen by all, learned by a newcomer, and kept o
 			assert.deepEqual(errors, [], 'no page threw');
 		}
 	});
+
+test('a tap opens a status\'s note, and a new status takes the old note away', async () => {
+	try {
+		const ana = await visit();
+		const code = await create(ana.page, 'Ana');
+		const ben = await visit({hash: code, touch: true});
+		assert.equal(await join(ben.page, 'Ben'), '');
+		await pick(ana.page, 'eat');
+		await sees(ben.page, 'Ana', 'Eating');
+		await ben.page.tap('.person-status:not([hidden])');
+		assert.equal(await ben.page.textContent('#tip'), 'Eating');
+		assert.ok(await ben.page.isVisible('#tip'));
+		await pick(ana.page, 'busy');
+		await sees(ben.page, 'Ana', 'Busy');
+		assert.ok(!(await ben.page.isVisible('#tip')));
+		// A person's own line starts where their name does.
+		const [name, line] = await ana.page.evaluate(() => ['.person-name', '.person-status-row']
+			.map((each) => document.querySelector(each).getBoundingClientRect().left));
+		assert.equal(line, name);
+	} finally {
+		const errors = open.flatMap((visitor) => visitor.errors);
+		await Promise.all(open.splice(0).map((visitor) => visitor.close()));
+		assert.deepEqual(errors, [], 'no page threw');
+	}
+});
 
 test('a tile keeps its sharer\'s name whole, and cuts a long message short beside it', async () => {
 	try {
@@ -111,6 +143,10 @@ test('a tile keeps its sharer\'s name whole, and cuts a long message short besid
 		assert.deepEqual(laid, {name: 'Ana', nameCut: false, statusCut: true, status: laid.status,
 			inside: true});
 		assert.ok(laid.status >= 30, 'the message keeps room for its sign');
+		// All of it is in the sign's note.
+		await ben.page.hover('.tile-status');
+		assert.equal(await ben.page.textContent('#tip'), 'W'.repeat(32));
+		assert.ok(await ben.page.isVisible('#tip'));
 	} finally {
 		const errors = open.flatMap((visitor) => visitor.errors);
 		await Promise.all(open.splice(0).map((visitor) => visitor.close()));

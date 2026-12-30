@@ -38,8 +38,8 @@ class Tile {
 	}
 
 	// The sharer's status beside their name (status.js); nothing while it is Here.
-	showStatus(code, who) {
-		this.status.show(code, who);
+	showStatus(code) {
+		this.status.show(code);
 	}
 
 	// The size the picture is drawn at, in CSS pixels, inside a `width` by `height` cell.

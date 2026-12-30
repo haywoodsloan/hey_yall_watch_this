@@ -540,7 +540,7 @@ export class RoomView {
 			const tile = this.tiles.get(key);
 			if (tile) tile.update(name);
 			else this.tiles.set(key, new ScreenTile(watcher, name, () => this.render()));
-			this.tiles.get(key).showStatus(room.statusOf(watcher.sharer), name);
+			this.tiles.get(key).showStatus(room.statusOf(watcher.sharer));
 		}
 		if (mine && !this.tiles.has('me')) {
 			this.tiles.set('me', new SelfTile(mine, () => {
@@ -554,7 +554,7 @@ export class RoomView {
 		if (capture && capture.el.paused && !capture.stopped) capture.el.play().catch(() => {});
 		const me = this.tiles.get('me'), share = room.streams.shares.get('screen');
 		if (me) {
-			me.showStatus(room.statusOf(room.me), '');
+			me.showStatus(room.statusOf(room.me));
 			const stats = share && share.stats;
 			me.update(stats ? stats.viewers : 0, capture.hasSound && settings.get('streamAudio'),
 				room.plainSent, room.plainFor, room.behindFor, room.plainCodec);

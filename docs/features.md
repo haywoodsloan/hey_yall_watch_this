@@ -299,11 +299,12 @@ starts with who sent it, as in "Bill says" (`ui/speech.js`).
 ## Status
 
 Pick a status from your row under People: Here, Away, Bathroom, Eating, Busy, or Noisy room
-(`status.js`). Everyone sees its sign by your name and on your screen. Here shows nothing.
+(`status.js`). Everyone sees its sign by your name and on your screen, and pointing at the
+sign, or tapping it, says what it means. Here shows nothing.
 
 Or pick **Custom…** and type your own message, up to 32 characters. Enter or clicking away
-sets it, and Escape cancels. The people panel shows all of it on its own line. A tile keeps
-your name whole and cuts the message short beside it.
+sets it, and Escape cancels. The people panel shows a speech bubble by your name, and pointing
+at it shows the message. A tile keeps your name whole and cuts the message short beside it.
 
 You set it yourself, and nothing detects or checks it. It survives a reload, and leaving the
 room clears it. It travels in your [card](security.md#chat-and-cards), so the server never
