@@ -50,7 +50,8 @@ edge.
 - A sharer chooses whether their own screen shows as a tile (**See my screen**).
 
 Volume runs from 0% to 500% per stream. Drag the slider, or click the percentage and type a
-number. Everything plays through a limiter, so 500% is loud and not clipped.
+number, which also unmutes the stream. Everything plays through a limiter, so 500% is loud and
+not clipped.
 
 ### Badges
 

@@ -809,15 +809,21 @@ scene('anyone can talk: a microphone is heard, muted and turned up to 500%', asy
 	await ana.page.waitForFunction(() =>
 		![...window.__hywtTest.room().streams.watchers.values()][0].link);
 	assert.equal(await value.inputValue(), 'Muted');
-	// Looking at the number of a muted one leaves it muted; typing one is asking to hear it.
+	// Looking at the number of a muted one leaves it muted.
 	await value.click();
 	assert.equal(await value.inputValue(), '500%');
-	await ana.page.keyboard.press('Enter');
+	await ana.page.click('.person-name');
 	assert.equal(await value.inputValue(), 'Muted');
-	await value.click();
-	await ana.page.keyboard.type('80%');
-	await ana.page.keyboard.press('Enter');
-	assert.equal(await value.inputValue(), '80%');
+	// Entering one is asking to hear it: with its sign or without, another or the same, typed or
+	// only confirmed.
+	for (const [typed, shown] of [['80%', '80%'], ['120', '120%'], ['120%', '120%'], ['', '120%']]) {
+		if (await value.inputValue() !== 'Muted') await row.locator('.icon-button').click();
+		assert.equal(await value.inputValue(), 'Muted');
+		await value.click();
+		if (typed) await ana.page.keyboard.type(typed);
+		await ana.page.keyboard.press('Enter');
+		assert.equal(await value.inputValue(), shown, `typed "${typed}"`);
+	}
 	await watches(ana.page, 'Ben', 'mic');
 	// Turning the microphone off takes its controls away, also while someone types in them.
 	await value.click();
