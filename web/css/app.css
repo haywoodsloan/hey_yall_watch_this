@@ -1312,13 +1312,17 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
-.dialog.settings form { gap: 22px; }
+.dialog.settings form { gap: 24px; }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; }
 .dialog-close { background: transparent; color: var(--muted); margin: -4px -6px -4px 0; }
 .dialog-close:hover { background: var(--raised); color: var(--text); }
-.settings-section { display: grid; gap: 12px; }
+/* Every setting is 20px from the next, whichever kinds they are. A heading and a line under it
+   stay close to what they are about (12px), and well clear of the section before (36px). */
+.settings-section { display: grid; gap: 20px; }
+.settings-section + .settings-section { margin-top: 12px; }
+.settings-title, .settings-section > .settings-note { margin-bottom: -8px; }
 .settings-title {
-	margin: 12px 0;
+	margin-top: 0;
 	color: #7b8394;
 	font-size: 12px;
 	font-weight: 700;
@@ -1330,8 +1334,6 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 
 /* A switch (`addSwitch`): the button, then its name and a dimmer line on what it does. */
 .switch-row { display: flex; align-items: flex-start; gap: 12px; }
-/* Under a field, clear of its box, and a field as clear of the switch before it. */
-.field + .switch-row, .switch-row + .field { margin-top: 8px; }
 /* A slider runs the dialog's width, as its fields do, with its figure at the right end. */
 .dialog .volume input[type="range"] { max-width: none; }
 .switch-text { display: grid; gap: 2px; min-width: 0; }

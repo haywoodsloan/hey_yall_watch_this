@@ -421,27 +421,43 @@ scene('every list draws the page\'s own arrow, clear of its text', async () => {
 	}
 });
 
-scene('a field and a switch sit as far apart either way round, and a slider is as wide as a field',
+scene('settings sit evenly apart, each heading by its own section, and a slider is as wide as a field',
 	async () => {
 		const {page} = await visit();
 		await page.click('#lobby-settings');
+		// The space above each heading and each setting shown, with the line about the device
+		// names and without it.
+		const spaces = (noted) => page.evaluate((shown) => {
+			document.getElementById('settings-devices-note').hidden = !shown;
+			const parts = [...document.querySelectorAll('.settings-section > *')]
+				.filter((node) => !node.hidden);
+			return parts.slice(1).map((node, index) => ({
+				kind: node.className,
+				after: parts[index].className,
+				space: node.getBoundingClientRect().top - parts[index].getBoundingClientRect().bottom,
+			}));
+		}, noted);
+		for (const noted of [false, true]) {
+			const found = await spaces(noted);
+			assert.equal(found.filter(({kind}) => kind === 'settings-note').length, noted ? 1 : 0);
+			assert.ok(found.length >= 8, JSON.stringify(found));
+			for (const {kind, after, space} of found) {
+				const wanted = kind === 'settings-title' ? 36
+					: after === 'settings-title' || after === 'settings-note' ? 12 : 20;
+				assert.ok(Math.abs(space - wanted) < 0.1, `${kind} after ${after}: ${space}`);
+			}
+		}
 		const laid = await page.evaluate(() => {
 			const box = (id) => document.getElementById(id).getBoundingClientRect();
-			const row = (id) => document.getElementById(id).closest('.switch-row')
-				.getBoundingClientRect();
+			const right = (part) => document.querySelector(`#settings-tts-volume-field ${part}`)
+				.getBoundingClientRect().right;
 			return {
-				under: row('settings-sounds').top - box('settings-speaker-field').bottom,
-				over: box('settings-voice-field').top - row('settings-chat-sound').bottom,
-				slider: box('settings-tts-volume-field').right
-					- document.querySelector('#settings-tts-volume-field .volume')
-						.getBoundingClientRect().right,
-				value: box('settings-tts-volume-field').right
-					- document.querySelector('#settings-tts-volume-field .volume-value')
-						.getBoundingClientRect().right,
+				slider: box('settings-tts-volume-field').right - right('.volume'),
+				value: box('settings-tts-volume-field').right - right('.volume-value'),
 				wide: box('settings-tts-volume').width > box('settings-mic').width * 0.8,
 			};
 		});
-		assert.deepEqual(laid, {under: 20, over: 20, slider: 0, value: 0, wide: true});
+		assert.deepEqual(laid, {slider: 0, value: 0, wide: true});
 	});
 
 scene('the bandwidth saver is remembered and makes every watch an end of the tree', async () => {
