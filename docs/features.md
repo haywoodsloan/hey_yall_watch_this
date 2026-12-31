@@ -73,7 +73,8 @@ The toolbar groups what belongs together:
 
 - **Screen:** Share screen, Quality, Stream audio, and See my screen. Each works before a
   share, as what the next share starts with, and during one, where it takes effect at
-  once.
+  once. Stream audio turns amber with a warning sign while it's on but the share has no
+  sound, because audio was left off in the browser's picker. Its note says how to fix it.
 - **Microphone:** Mic and Noise cancelling.
 - **Full screen** stands apart.
 

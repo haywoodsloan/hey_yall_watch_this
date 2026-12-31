@@ -1119,6 +1119,74 @@ scene('a share\'s sound and preview are set before or during a share, and rememb
 	}
 });
 
+scene('Stream audio turns amber, and says why, while a share has no sound to send', async () => {
+	const words = 'Audio wasn\'t enabled for the current screen share, to enable audio restart the '
+		+ 'screen share with audio toggled on';
+	const {page} = await visit({init: fakeTabWithSound});
+	await create(page, 'Ana');
+	// The browser's picker, with its own audio switch left off until `__hywtSwitch` is set.
+	await page.evaluate(() => {
+		const pick = navigator.mediaDevices.getDisplayMedia;
+		navigator.mediaDevices.getDisplayMedia = async () => {
+			const stream = await pick();
+			if (!window.__hywtSwitch) stream.removeTrack(stream.getAudioTracks()[0]);
+			return stream;
+		};
+	});
+	const tool = () => page.evaluate(() => {
+		const button = document.getElementById('tool-audio');
+		return {warns: button.classList.contains('warning'), title: !!button.title,
+			icon: document.getElementById('tool-audio-icon').getAttribute('href'),
+			on: button.getAttribute('aria-pressed') === 'true'};
+	});
+	const fine = {warns: false, title: true, icon: '#i-sound', on: true};
+	const warned = {warns: true, title: false, icon: '#i-warning', on: true};
+	const share = async () => {
+		await page.click('#tool-screen');
+		await page.waitForFunction(() =>
+			document.getElementById('tool-screen-text').textContent === 'Stop sharing');
+	};
+	// Nothing is shared, so there is nothing to warn of.
+	assert.deepEqual(await tool(), fine);
+	await page.hover('#tool-audio');
+	assert.equal(await tipText(page), '');
+	await share();
+	assert.deepEqual(await tool(), warned);
+	// Its note opens for a pointer and for the keyboard, and closes as they leave.
+	assert.equal(await tipText(page), '');
+	await page.hover('#tool-audio');
+	assert.equal(await tipText(page), words);
+	await page.hover('#tool-mic');
+	assert.equal(await tipText(page), '');
+	await page.focus('#tool-quality');
+	await page.keyboard.press('Tab');
+	assert.equal(await tipText(page), words);
+	assert.equal(await page.getAttribute('#tool-audio', 'aria-describedby'), 'tip');
+	await page.keyboard.press('Tab');
+	assert.equal(await tipText(page), '');
+	// The button still turns the sound off, which is then no mistake, and on again, which says so
+	// at once under the pointer.
+	await page.click('#tool-audio');
+	assert.deepEqual(await tool(), {warns: false, title: true, icon: '#i-sound-off', on: false});
+	assert.equal(await tipText(page), '');
+	await page.click('#tool-audio');
+	assert.deepEqual(await tool(), warned);
+	assert.equal(await tipText(page), words);
+	// The share ends, and the warning with it.
+	await room(page, () => window.__hywtTest.room().stopCapture('screen'));
+	await page.waitForFunction(() =>
+		document.getElementById('tool-screen-text').textContent === 'Share screen');
+	assert.deepEqual(await tool(), fine);
+	assert.equal(await tipText(page), '');
+	// Shared again with its sound, there is none.
+	await page.evaluate(() => { window.__hywtSwitch = true; });
+	await share();
+	assert.deepEqual(await tool(), fine);
+	// The button said it all: no toast did.
+	assert.deepEqual((await page.locator('#toasts .toast').allTextContents())
+		.filter((text) => /sound|audio/i.test(text)), []);
+});
+
 scene('a share with nothing playing sends next to no sound, and it comes back whole', async () => {
 	const ana = await visit({init: fakeTabWithSound});
 	const code = await create(ana.page, 'Ana');

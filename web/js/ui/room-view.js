@@ -20,7 +20,7 @@ import {Menu} from './menu.js';
 import {People} from './people.js';
 import {stageEmpty} from './stage-empty.js';
 import {ScreenTile, SelfTile} from './tiles.js';
-import {tip} from './tip.js';
+import {tip, warn} from './tip.js';
 import {JOIN_SHOWN_MS, toast} from './toast.js';
 
 // The space between tiles (app.css's --gap), and in full screen, where they nearly touch.
@@ -37,8 +37,10 @@ const QUALITY_TITLE = 'The most your screen is sent at, before or while you shar
 const PLACE_WORDS = {gpu: 'GPU', cpu: 'CPU'};
 // Who does the encoding: a quality's tooltip ends `at this quality.`, the button's names one.
 const PLACE_WHO = {gpu: 'Your graphics card (GPU)', cpu: 'Your processor (CPU)'};
-const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
-	+ 'turn on "Also share audio" in the browser\'s picker.';
+// Stream audio's note while it is on and the browser gave the share no sound, in Sloan's words
+// (2026-12-31).
+const NO_SOUND = 'Audio wasn\'t enabled for the current screen share, to enable audio restart the '
+	+ 'screen share with audio toggled on';
 
 // The stronger codecs a quality's strong plan can be in here (engine.encodePlaces), by name.
 const STRONG_NAMES = {av01: 'AV1', hvc1: 'HEVC'};
@@ -163,9 +165,8 @@ export class RoomView {
 		$('tool-audio').addEventListener('click', () => {
 			if (!this.room || !mayShareScreen) return;
 			this.room.setStreamAudio(!settings.get('streamAudio'));
-			const capture = this.room.captures.get('screen');
-			if (settings.get('streamAudio') && capture && !capture.hasSound) toast(NO_SOUND);
 		});
+		this.warnSilent = warn($('tool-audio'), () => [el('p', {text: NO_SOUND})]);
 		$('tool-self').addEventListener('click', () => {
 			if (!mayShareScreen) return;
 			settings.set('selfView', !settings.get('selfView'));
@@ -445,10 +446,13 @@ export class RoomView {
 		swap($('tool-screen-icon'), sharing ? 'screen-off' : 'screen');
 		set($('tool-screen-text'), 'textContent', sharing ? 'Stop sharing' : 'Share screen');
 		// A share's sound and its preview here are remembered choices, set before a share (the
-		// next one starts with them) or during one (it changes at once).
+		// next one starts with them) or during one (it changes at once). Sound that is on and was
+		// not shared in the browser's picker is a warning on its button.
 		const audio = settings.get('streamAudio');
+		const silent = audio && sharing && !room.captures.get('screen').hasSound;
 		$('tool-audio').setAttribute('aria-pressed', String(audio));
-		swap($('tool-audio-icon'), audio ? 'sound' : 'sound-off');
+		swap($('tool-audio-icon'), silent ? 'warning' : audio ? 'sound' : 'sound-off');
+		this.warnSilent(silent);
 		// Off, it is red, as a share that is on is: the room cannot hear this person.
 		const mic = room.captures.has('mic');
 		$('tool-mic').setAttribute('aria-pressed', String(mic));
@@ -631,9 +635,7 @@ export class RoomView {
 		if (room.captures.has('screen')) return room.stopCapture('screen');
 		this.busy.add('screen');
 		try {
-			const capture = await room.startScreen();
-			if (this.room !== room) return;
-			if (settings.get('streamAudio') && !capture.hasSound) toast(NO_SOUND);
+			await room.startScreen();
 		} catch (error) {
 			const trouble = captureTrouble(error, 'screen');
 			if (trouble) toast(trouble, true);

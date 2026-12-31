@@ -11,7 +11,8 @@
 // Two smaller things look like a label instead of a note, over the middle of their element with
 // an arrow to it: a `small` note, a few words that a sign stands for (ui/status-badge.js), and a
 // `hint`, the name of something that is only an icon. A hint shows for a pointer or the keyboard's
-// focus and leaves pressing the button to the button.
+// focus and leaves pressing the button to the button. So does a `warn`, a full note on a button
+// whose warning comes and goes.
 //
 // The note is placed with `element.style` (the page's CSP allows no style attributes), and
 // it lives inside whatever is full screen, or nothing outside that element would be drawn.
@@ -196,22 +197,52 @@ export const tip = (node, content, {small = false} = {}) => {
 	});
 };
 
-// Shows the name of `button`, or of anything else that is only an icon (its `aria-label`, read
-// each time), while the pointer is on it or the keyboard's focus is, until it is pressed. A finger
-// only presses it. It must have no `title`, or the browser shows its own as well.
-export const hint = (button) => {
-	const show = () => open(button, () => [button.getAttribute('aria-label') || ''], true);
-	const hide = () => closeTip(button);
+// Calls `show` as a pointer comes onto `button` or the keyboard's focus reaches it, and `hide` as
+// they leave or on Escape. A finger only presses it.
+const reached = (button, show, hide) => {
 	button.addEventListener('pointerenter', (event) => {
 		if (event.pointerType !== 'touch') show();
 	});
 	button.addEventListener('focus', () => {
 		if (button.matches(':focus-visible')) show();
 	});
-	for (const event of ['pointerleave', 'pointerdown', 'click', 'blur']) {
-		button.addEventListener(event, hide);
-	}
+	button.addEventListener('pointerleave', hide);
+	button.addEventListener('blur', hide);
 	button.addEventListener('keydown', (event) => {
 		if (event.key === 'Escape') hide();
 	});
+};
+
+// Shows the name of `button`, or of anything else that is only an icon (its `aria-label`, read
+// each time), while the pointer is on it or the keyboard's focus is, until it is pressed. It must
+// have no `title`, or the browser shows its own as well.
+export const hint = (button) => {
+	const hide = () => closeTip(button);
+	reached(button, () => open(button, () => [button.getAttribute('aria-label') || ''], true), hide);
+	button.addEventListener('pointerdown', hide);
+	button.addEventListener('click', hide);
+};
+
+// Gives `button` a warning that comes and goes: call what this returns with whether it holds now.
+// While it does, the button is a `warning` (app.css), and a note with `content`'s nodes takes the
+// place of its `title`, at once if the pointer or the keyboard's focus is already there. Pressing
+// the button is left to the button.
+export const warn = (button, content) => {
+	const {title} = button;
+	let on = false;
+	const show = () => {
+		if (on) open(button, content, false);
+	};
+	// The button may have another note (`tip`), which is not this one's to close.
+	reached(button, show, () => {
+		if (on) closeTip(button);
+	});
+	return (now) => {
+		if (now === on) return;
+		on = now;
+		button.classList.toggle('warning', on);
+		button.title = on ? '' : title;
+		if (!on) closeTip(button);
+		else if (button.matches(':hover, :focus-visible')) show();
+	};
 };

@@ -1036,6 +1036,9 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tool[aria-pressed="true"]:hover { background: #1b3b27; }
 .tool.sharing, .tool.muted { border-color: #5a2a30; background: var(--danger-bg); color: #ffb4b4; }
 .tool.sharing:hover, .tool.muted:hover { background: #4a2228; }
+/* On, but not doing what it says: Stream audio while the share has no sound (ui/tip.js's `warn`). */
+.tool.warning { border-color: #6b5220; background: #33270f; color: #ffd57a; }
+.tool.warning:hover { background: #413213; }
 /* Quality: its name in the muted colour, the quality in use, a mark for what encodes it here
    (the GPU or the CPU), and an arrow for the menu it opens. */
 .tool.quality { gap: 6px; padding-right: 10px; }
