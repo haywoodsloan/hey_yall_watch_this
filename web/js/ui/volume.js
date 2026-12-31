@@ -47,6 +47,7 @@ export const volumeControl = (watcher, what, changed) => {
 		if (open) return;
 		open = true;
 		keep = false;
+		value.classList.remove('words');
 		value.value = `${Math.round(watcher.level * 100)}%`;
 		value.select();
 	});
@@ -85,6 +86,7 @@ export const volumeControl = (watcher, what, changed) => {
 			set(slider, 'value', String(percent));
 		}
 		if (!open) set(value, 'value', watcher.muted ? 'Muted' : `${percent}%`);
+		value.classList.toggle('words', watcher.muted && !open);
 	};
 	update();
 	return {node, update};

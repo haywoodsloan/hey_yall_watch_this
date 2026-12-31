@@ -522,15 +522,17 @@ input[type="text"]:focus, select:focus {
 }
 .tile .volume-value { color: var(--text); }
 /* A stream's percentage can be typed over: plain words, as a status is on a person's own row,
-   until it is pointed at or typed in. */
+   until it is pointed at or typed in. Its box is as wide as "500%" in any font (a % is about one
+   and a half digits), and "Muted", which is wider, takes the difference from the gap before it. */
 input.volume-value {
-	width: 4.2em;
+	width: calc(4.6ch + 10px);
 	padding: 3px 4px;
 	border-radius: 6px;
 	color: var(--muted);
 	font-size: 12px;
 	transition: background-color .12s, border-color .12s;
 }
+input.volume-value.words { width: calc(5.5ch + 10px); margin-left: -1ch; }
 input.volume-value:is(:hover, :focus) { color: var(--text); }
 input.volume-value:not(:is(:hover, :focus)) { border-color: transparent; background: transparent; }
 input[type="range"] {
