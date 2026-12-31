@@ -532,7 +532,7 @@ input.volume-value {
 	font-size: 12px;
 	transition: background-color .12s, border-color .12s;
 }
-input.volume-value.words { width: calc(5.5ch + 10px); margin-left: -1ch; }
+input.volume-value.words { width: calc(5.5ch + 10px); margin-left: -.9ch; }
 input.volume-value:is(:hover, :focus) { color: var(--text); }
 input.volume-value:not(:is(:hover, :focus)) { border-color: transparent; background: transparent; }
 input[type="range"] {
