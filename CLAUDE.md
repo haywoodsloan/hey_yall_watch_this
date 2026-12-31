@@ -200,6 +200,10 @@ marks a decision that isn't yours to change.
   with nothing after it, which stops that (`steady` in `audio.js`, from `create` to `drop`
   in `state.js`). Take a link out of `links` only through `drop`, and never connect that
   analyser to anything.
+- **Advanced's stages.** DeepFilterNet's own limits skip a stage on clear speech, which then
+  comes out 12 dB too quiet. `openStages` (`deepfilter-stages.js`) opens them before the first
+  frame. Check a change to Advanced with speech (`said` in `deepfilter.test.mjs`): made-up
+  vowels hardly show it.
 - **Decoder queues.** A long `decodeQueueSize` isn't a slow decoder while the page holds
   decoded pictures (`HELD_FREE` in `watch.js`). A GPU's decoder lends out a few pictures
   and stops until the page closes one, and the page keeps them for the room's delay. Every

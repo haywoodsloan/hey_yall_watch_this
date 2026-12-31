@@ -156,7 +156,7 @@ or an instrument. Turning it on asks which level.
 | Advanced | [DeepFilterNet 3](../web/vendor/deepfilternet/README.md), for loud places like a TV, a crowd, or traffic. Much stronger, and the voice can come out a little thinner. | A 10 MB download the first time, more CPU, and 60 to 70 ms. |
 
 Measured with a spoken sentence under noise 9 dB louder, Standard removed 22 dB of the
-noise and Advanced 36 dB.
+noise and Advanced 34 dB.
 
 - **Standard** runs in an audio worklet (`engine/denoise.js`, `denoise.worklet.js`).
 - **Advanced** runs in a worker, because the audio thread must never wait for it
@@ -166,6 +166,9 @@ noise and Advanced 36 dB.
 - **Quiet voices.** DeepFilterNet mutes anything quieter than about -47 dBFS outright. So
   the worker lifts quiet sound toward -30 dBFS before the network sees it and lowers the
   result by the same amount.
+- **Clear voices.** DeepFilterNet's library skips its second stage on clear speech unless
+  told otherwise, which takes about 12 dB out of the voice. So the page has both stages run
+  on every frame (`deepfilter-stages.js`), as the project's own command line does.
 - **Too slow.** If Advanced can't keep up on this computer, the microphone moves to
   Standard and says so.
 - **Fallback.** Where neither can run, the browser's own noise suppression stands in.

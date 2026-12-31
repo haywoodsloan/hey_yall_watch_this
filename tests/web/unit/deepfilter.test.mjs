@@ -5,7 +5,9 @@ import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {gunzipSync} from 'node:zlib';
 
+import {openStages} from '../../../web/js/engine/deepfilter-stages.js';
 import {DOWNLOAD_BYTES, FILES, STORE} from '../../../web/js/engine/deepfilter.js';
+import {startFlite} from '../../../web/js/ui/robot/flite.js';
 
 const read = (url) => readFileSync(fileURLToPath(url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -192,11 +194,12 @@ const advanced = () => ({
 const alone = async (input) => {
 	const df = await import('../../../web/vendor/deepfilternet/df.js');
 	const {module, model} = advanced();
-	df.initSync(module);
+	const program = df.initSync(module);
 	const worker = source('deepfilter.worker.js');
 	const setting = (name) => Number(new RegExp(`const ${name} = ([\\d.]+);`).exec(worker)[1]);
 	const state = df.df_create(new Uint8Array(model), setting('ATTENUATION_DB'));
 	df.df_set_post_filter_beta(state, setting('POST_FILTER'));
+	openStages(program.memory, state);
 	const output = new Float32Array(input.length);
 	for (let at = 0; at < output.length; at += FRAME) {
 		output.set(df.df_process_frame(state, input.slice(at, at + FRAME)), at);
@@ -244,5 +247,49 @@ test('Advanced hands loud sound to the network untouched', async () => {
 	for (const [level, under] of [[-12, 30], [-24, -9]]) {
 		const {input} = spoken(2, level, under);
 		assert.deepEqual(await throughWorker(input), await alone(input), `${level} dBFS`);
+	}
+});
+
+// Speech, at `level` dBFS after a second of nothing, over a hiss at `hiss` dBFS: the robot voice
+// (ui/robot/), which is speech enough for the network to take for a person's. `dipped` is the
+// share of the frames that carry it which came out more than 6 dB quieter than they went in.
+const said = async (text, level, hiss) => {
+	const vendored = new URL('../../../web/vendor/flite/flite.wasm.gz.bin', import.meta.url);
+	const engine = await startFlite(await WebAssembly.compile(gunzipSync(read(vendored))));
+	const {samples, rate} = engine.say(text);
+	const times = RATE / rate, clean = new Float32Array(RATE
+		+ Math.floor(samples.length * times / FRAME) * FRAME);
+	let sum = 0;
+	for (let i = RATE; i < clean.length; i++) {
+		const at = (i - RATE) / times, before = Math.floor(at), part = at - before;
+		clean[i] = samples[before] * (1 - part) + (samples[before + 1] || 0) * part;
+		sum += clean[i] * clean[i];
+	}
+	const gain = 10 ** (level / 20) / Math.sqrt(sum / (clean.length - RATE));
+	let seed = 1;
+	const rand = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff) * 2 - 1;
+	const input = clean.map((sample) => sample * gain + rand() * Math.sqrt(3) * 10 ** (hiss / 20));
+	const power = (sound, frame) => {
+		let total = 0;
+		for (let i = frame * FRAME; i < (frame + 1) * FRAME; i++) total += sound[i] * sound[i];
+		return total;
+	};
+	const voiced = [];
+	const loud = clean.map((sample) => sample * gain);
+	const powers = Array.from({length: clean.length / FRAME - LATE}, (_, frame) => power(loud, frame));
+	const loudest = Math.max(...powers);
+	powers.forEach((each, frame) => { if (each > loudest / 100) voiced.push(frame); });
+	const dipped = (output) => voiced.filter((frame) =>
+		power(output, frame + LATE) < powers[frame] / 4).length / voiced.length;
+	return {input, dipped};
+};
+
+test('Advanced lets clear speech through whole, from its first word', async () => {
+	// With the library's own limits a quarter to a half of these frames came out about 12 dB
+	// quieter than they went in.
+	for (const [level, hiss] of [[-20, -50], [-20, -40], [-26, -60]]) {
+		const {input, dipped} = await said('Everyone in the room heard what we said.', level, hiss);
+		const share = dipped(await throughWorker(input));
+		assert.ok(share < 0.02, `${level} over ${hiss} dBFS: ${Math.round(share * 100)}% dipped`);
 	}
 });

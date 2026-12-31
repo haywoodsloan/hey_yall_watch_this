@@ -10,6 +10,7 @@
 
 import {df_create, df_get_frame_length, df_process_frame, df_set_post_filter_beta, initSync}
 	from '../../vendor/deepfilternet/df.js';
+import {openStages} from './deepfilter-stages.js';
 
 // The frame the worklet sends: 10 ms at 48 kHz, DeepFilterNet 3's hop.
 const FRAME = 480;
@@ -92,9 +93,10 @@ const run = (port) => {
 onmessage = ({data}) => {
 	if (!data || data.type !== 'start' || state) return;
 	try {
-		initSync(data.module);
+		const program = initSync(data.module);
 		state = df_create(new Uint8Array(data.model), ATTENUATION_DB);
 		df_set_post_filter_beta(state, POST_FILTER);
+		openStages(program.memory, state);
 		if (df_get_frame_length(state) !== FRAME) throw new Error('unexpected frame');
 	} catch (e) {
 		postMessage({type: 'failed'});
