@@ -298,6 +298,9 @@ starts with who sent it, as in "Bill says" (`ui/speech.js`).
 - **The voice** is a robot one by default (`ui/robot/`): Flite, in a worker on your computer,
   in English only. It's about 3 MB, downloaded the first time it speaks, and it plays on the
   speakers chosen in Settings.
+- **The first word** is heard whole on headsets that doze off in silence, because a room
+  [keeps the speakers awake](streaming.md#awake-speakers). Outside a room, as for the sample
+  in Settings, the robot voice first gives them a second to wake.
 - **Your computer's voices** can be chosen instead. They play on the computer's default
   output, because the browser can't move them, and Settings says so while one is chosen.
 

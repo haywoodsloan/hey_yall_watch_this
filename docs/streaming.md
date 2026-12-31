@@ -171,6 +171,15 @@ nothing connected after it. So the page keeps exactly such an analyser, fed by a
 speaker hears, for as long as any share or watch exists (`steady` in `audio.js`). Never
 connect that analyser to anything.
 
+### Awake speakers
+
+Many wireless headsets, and speakers on a screen's cable, doze off while they get nothing but
+zeros, and then miss up to a second of the next sound. A quiet room is nothing but zeros:
+noise cancelling takes the pauses in a voice below what 16-bit sound can hold. So for as long
+as the page keeps that analyser, it also plays a sound nobody can hear (`hum` in `audio.js`):
+a 20 Hz tone and a faint hiss, about -74 dBFS as they reach the device. Any louder than
+-72 dBFS and Chromium marks the tab as playing sound.
+
 ### Decoders that fall behind
 
 A viewer whose decoder can't keep up with the full layer takes it in a lighter form, one

@@ -1,7 +1,7 @@
 // The robot voice: Flite (flite.js) in a worker, on the speakers chosen in Settings. Its program
 // is downloaded the first time the voice speaks.
 
-import {audioContext, output, resumeAudio} from '../../engine/audio.js';
+import {audioContext, output, resumeAudio, steady, wakingFor} from '../../engine/audio.js';
 import {pieces} from './text.js';
 
 let worker = null, asked = 0;
@@ -29,16 +29,23 @@ const make = (piece) => new Promise((resolve) => {
 	worker.postMessage({id, text: piece.text, pitch: piece.pitch, rate: piece.rate});
 });
 
-// Speaks a list of utterances one after another, at `volume` (0 to 1). `done` runs when the
-// last ends, or at once where nothing can play. Returns a function that cuts it off, after
-// which `done` does not run.
+// Speaks a list of utterances one after another, at `volume` (0 to 1), once the speakers have had
+// time to wake: in a room they are kept awake, so only outside one is there anything to wait for.
+// `done` runs when the last ends, or at once where nothing can play. Returns a function that
+// cuts it off, after which `done` does not run.
 export const speakRobot = (list, done, volume = 1) => {
-	let cut = false, playing = null;
+	let cut = false, playing = null, waking = 0;
+	// Two readings at once (a message and Settings' sample) each keep the speakers awake.
+	const reading = Symbol('reading');
+	const end = () => {
+		steady(false, reading);
+		done();
+	};
 	const queue = list.flatMap((item) => pieces(item.text).map((text) => ({...item, text})));
 	// Each piece is made while the one before it plays.
 	const play = async (index, made) => {
 		if (index >= queue.length) {
-			done();
+			end();
 			return;
 		}
 		const {samples, rate} = await made;
@@ -62,13 +69,27 @@ export const speakRobot = (list, done, volume = 1) => {
 	};
 	resumeAudio().then((running) => {
 		if (cut) return;
-		if (running) play(0, queue.length ? make(queue[0]) : null);
-		else done();
+		if (!running) {
+			end();
+			return;
+		}
+		steady(true, reading);
+		const first = queue.length ? make(queue[0]) : null;
+		// Asked again after each wait: a sound clock that only just started may lag the page's own.
+		// With nothing to wait for there is no timer, which a hidden page would be held up by.
+		const begin = () => {
+			const wait = wakingFor();
+			if (wait > 0) waking = setTimeout(begin, wait);
+			else play(0, first);
+		};
+		begin();
 	}).catch(() => {
-		if (!cut) done();
+		if (!cut) end();
 	});
 	return () => {
 		cut = true;
+		steady(false, reading);
+		clearTimeout(waking);
 		if (playing) {
 			playing.onended = null;
 			playing.stop();

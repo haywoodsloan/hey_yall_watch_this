@@ -96,13 +96,19 @@ test('a /tts message is read on every page, and its code only with /code-aloud',
 test('the robot voice reads a /tts message from the page\'s own sound, from its own program',
 	async () => {
 		try {
-			// Notes how long each sound it plays is, and whether the computer's voice was used.
+			// Notes how long each sound it plays is and when it starts, when the hum that keeps the
+			// speakers awake starts, and whether the computer's voice was used.
 			const sounds = () => {
 				window.__hywtPlayed = [];
+				window.__hywtStarts = [];
+				window.__hywtHums = [];
 				window.__hywtSystem = 0;
 				const start = window.AudioBufferSourceNode.prototype.start;
 				window.AudioBufferSourceNode.prototype.start = function (...args) {
-					if (this.buffer.sampleRate === 16000) window.__hywtPlayed.push(this.buffer.duration);
+					if (this.buffer.sampleRate === 16000) {
+						window.__hywtPlayed.push(this.buffer.duration);
+						window.__hywtStarts.push(this.context.currentTime);
+					} else if (this.loop) window.__hywtHums.push(this.context.currentTime);
 					return start.apply(this, args);
 				};
 				window.speechSynthesis.speak = () => { window.__hywtSystem++; };
@@ -117,6 +123,10 @@ test('the robot voice reads a /tts message from the page\'s own sound, from its 
 			await ana.page.waitForFunction(() => window.__hywtPlayed.length === 2);
 			assert.ok(await ana.page.evaluate(() => window.__hywtPlayed.every((each) => each > 0.3)));
 			assert.equal(await ana.page.evaluate(() => window.__hywtSystem), 0);
+			// The room's hum started once, and the first word waited for speakers that doze off.
+			const [hums, starts] = await ana.page.evaluate(() => [window.__hywtHums, window.__hywtStarts]);
+			assert.equal(hums.length, 1);
+			assert.ok(starts[0] - hums[0] >= 0.99, `the first word came ${starts[0] - hums[0]} s in`);
 		} finally {
 			const errors = open.flatMap((visitor) => visitor.errors);
 			await Promise.all(open.splice(0).map((visitor) => visitor.close()));
