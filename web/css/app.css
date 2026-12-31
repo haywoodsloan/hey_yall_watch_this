@@ -639,6 +639,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	font-weight: 700;
 	text-transform: uppercase;
 }
+/* This person's own (ui/people.js). */
+.avatar.me { background: var(--accent); color: var(--accent-ink); }
 .person.away .avatar { opacity: .45; }
 .person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 /* The head's right end: the warnings (ui/people.js), then the tags. Either may be empty. */

@@ -157,7 +157,7 @@ scene('a name changed in Settings reaches the room and the next visit, and an em
 	await page.click('#settings-done');
 	assert.ok(!(await isOpen(page)));
 	assert.equal(await remembered(page, 'name'), 'Benjamin');
-	assert.deepEqual((await names(ana.page)).sort(), ['Ana (you)', 'Benjamin']);
+	assert.deepEqual((await names(ana.page)).sort(), ['Ana', 'Benjamin']);
 	// Another visit's lobby has it.
 	const again = await visit({storage: await ben.context.storageState()});
 	assert.equal(await again.page.inputValue('#lobby-name'), 'Benjamin');
@@ -186,7 +186,7 @@ scene('a name the server does not take stays typed, with why, until one is taken
 	assert.ok(await page.isVisible('#settings-name-error'));
 	assert.equal(await page.inputValue('#settings-name'), 'Benjamin');
 	assert.equal(await remembered(page, 'name'), 'Ben');
-	assert.deepEqual((await names(ana.page)).sort(), ['Ana (you)', 'Ben']);
+	assert.deepEqual((await names(ana.page)).sort(), ['Ana', 'Ben']);
 	// Asked again once the server will take it: the line goes and the name is theirs.
 	await spoil(false);
 	await page.press('#settings-name', 'Enter');
@@ -204,7 +204,7 @@ scene('a name the server does not take stays typed, with why, until one is taken
 	// Settings opens on the name they still have.
 	await page.click('#room-settings');
 	assert.equal(await page.inputValue('#settings-name'), 'Benjamin');
-	assert.deepEqual((await names(ana.page)).sort(), ['Ana (you)', 'Benjamin']);
+	assert.deepEqual((await names(ana.page)).sort(), ['Ana', 'Benjamin']);
 });
 
 scene('an invite link with a remembered name joins straight away, unless asked not to', async () => {

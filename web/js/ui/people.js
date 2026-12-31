@@ -4,7 +4,8 @@
 // own H.264), then its tags (sharing a screen, microphone on, and last, at the row's right end,
 // owns the room), and for the room's owner, two buttons on everyone else's: a star that makes
 // them the owner instead, and one that kicks them from the room. A status is a sign by the name
-// (ui/status-badge.js), and this person's own row has the list to pick theirs from.
+// (ui/status-badge.js), and this person's own row has the list to pick theirs from. That row is
+// told apart by its avatar, in the site's amber.
 
 import {el, icon, iconButton, relabel, set} from './dom.js';
 import {loweredBadge} from './lowered-badge.js';
@@ -121,7 +122,6 @@ class Person {
 	// The select on this person's own row: Here and the signs others see by their name, their own
 	// message while it is their status, and "Custom…", which opens a box to type one.
 	pick(status) {
-		if (!this.picker) this.makePicker();
 		const {code, sign, label} = statusOf(status);
 		const own = code === CUSTOM;
 		if (own) {
@@ -130,6 +130,15 @@ class Person {
 		}
 		set(this.own, 'hidden', !own);
 		set(this.picker, 'value', status);
+	}
+
+	// What only this person's own row has.
+	makeOwn() {
+		this.avatar.classList.add('me');
+		this.avatar.setAttribute('role', 'img');
+		this.avatar.setAttribute('aria-label', 'You');
+		hint(this.avatar);
+		this.makePicker();
 	}
 
 	makePicker() {
@@ -204,11 +213,14 @@ class Person {
 		const room = this.room, me = this.id === room.me;
 		const screen = room.sharing(this.id, 'screen'), mic = room.sharing(this.id, 'mic');
 		set(this.avatar, 'textContent', [...member.name][0] || '?');
-		set(this.name, 'textContent', me ? `${member.name} (you)` : member.name);
+		set(this.name, 'textContent', member.name);
 		this.root.classList.toggle('away', !!member.away);
 		const status = room.statusOf(this.id);
 		this.status.show(status);
-		if (me) this.pick(status);
+		if (me) {
+			if (!this.picker) this.makeOwn();
+			this.pick(status);
+		}
 		const owner = this.id === room.owner;
 		const tagged = `${owner}|${screen}|${mic}`;
 		if (tagged !== this.tagged) {

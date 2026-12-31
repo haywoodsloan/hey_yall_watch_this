@@ -10,7 +10,7 @@
 //
 // Two smaller things look like a label instead of a note, over the middle of their element with
 // an arrow to it: a `small` note, a few words that a sign stands for (ui/status-badge.js), and a
-// `hint`, the name of a button that is only an icon. A hint shows for a pointer or the keyboard's
+// `hint`, the name of something that is only an icon. A hint shows for a pointer or the keyboard's
 // focus and leaves pressing the button to the button.
 //
 // The note is placed with `element.style` (the page's CSP allows no style attributes), and
@@ -196,9 +196,9 @@ export const tip = (node, content, {small = false} = {}) => {
 	});
 };
 
-// Shows `button`'s name (its `aria-label`, read each time) while the pointer is on it or the
-// keyboard's focus is, until it is pressed. A finger only presses it. The button must have no
-// `title`, or the browser shows its own as well.
+// Shows the name of `button`, or of anything else that is only an icon (its `aria-label`, read
+// each time), while the pointer is on it or the keyboard's focus is, until it is pressed. A finger
+// only presses it. It must have no `title`, or the browser shows its own as well.
 export const hint = (button) => {
 	const show = () => open(button, () => [button.getAttribute('aria-label') || ''], true);
 	const hide = () => closeTip(button);

@@ -50,6 +50,13 @@ test('a status is picked by hand, seen by all, learned by a newcomer, and kept o
 			await sees(ana.page, 'Ben', '');
 			assert.equal(await ana.page.locator('.person-status-pick').count(), 1,
 				'only this person\'s own row has the picker');
+			// And only its avatar says that it is theirs.
+			for (const [page, name] of [[ana.page, 'Ana'], [ben.page, 'Ben']]) {
+				assert.deepEqual(await page.locator('.person', {has: page.locator('.avatar.me')})
+					.locator('.person-name').allTextContents(), [name]);
+			}
+			await ana.page.hover('.avatar.me');
+			assert.equal(await ana.page.textContent('#tip'), 'You');
 			await pick(ben.page, 'bath');
 			await sees(ana.page, 'Ben', 'Bathroom');
 			assert.equal(await signOf(ben.page, 'Ben'), 'Bathroom');

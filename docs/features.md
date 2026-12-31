@@ -299,10 +299,10 @@ starts with who sent it, as in "Bill says" (`ui/speech.js`).
 
 ## Status
 
-Pick a status from your row under People: Here, Away, Bathroom, Eating, Busy, or Noisy room
-(`status.js`). Everyone sees its sign by your name and on your screen, and pointing at the
-sign, or tapping it, says what it means. Here shows nothing. The list looks like plain text
-until you point at it or reach it with the keyboard.
+Pick a status from your row under People, the one with the amber icon: Here, Away, Bathroom,
+Eating, Busy, or Noisy room (`status.js`). Everyone sees its sign by your name and on your
+screen, and pointing at the sign, or tapping it, says what it means. Here shows nothing. The
+list looks like plain text until you point at it or reach it with the keyboard.
 
 Or pick **Custom…** and type your own message, up to 32 characters. Enter or clicking away
 sets it, and Escape cancels. The people panel shows a speech bubble by your name, and pointing
