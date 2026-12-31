@@ -699,7 +699,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	padding: 3px 24px 3px 6px;
 	font-size: 12px;
 	text-overflow: ellipsis;
-	background-position: right 6px center;
+	/* In the middle of the words, which sit a little below the middle of the box. */
+	background-position: right 6px top calc(50% + 1px);
 	background-size: 14px;
 	transition: background-color .12s, border-color .12s;
 }
