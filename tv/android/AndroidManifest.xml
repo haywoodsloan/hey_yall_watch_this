@@ -3,8 +3,8 @@
      built, and how to put it on a TV. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
 	package="hywt.tv"
-	android:versionCode="2"
-	android:versionName="1.1">
+	android:versionCode="3"
+	android:versionName="1.2">
 
 	<!-- 26 is Android 8, whose WebView still got versions with everything the page needs. -->
 	<uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />

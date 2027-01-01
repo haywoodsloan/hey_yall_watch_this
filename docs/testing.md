@@ -151,10 +151,10 @@ What Playwright's Chromium can't show:
 `app.test.cjs` installs the Android TV app on an emulated TV and uses it with key presses
 alone: it types the code on the TV's keyboard, watches a screen shared from Chromium, leaves
 with Home and comes back, and leaves with Back. It also ends the page's process, as Android
-does to one that takes too much memory, and installs the signed app and the app a store makes
-from the bundle. The rest of the TV view is in the browser tests (`tv.test.cjs`). An emulator
-has no video chip, so how fast a stick plays is only ever checked on a real one: its menu
-says the size, rate, and codec.
+does to one that takes too much memory, opens a site whose certificate the TV doesn't trust,
+and installs the signed app and the app a store makes from the bundle. The rest of the TV view
+is in the browser tests (`tv.test.cjs`). An emulator has no video chip, so how fast a stick
+plays is only ever checked on a real one: its menu says the size, rate, and codec.
 
 ## What every page is held to
 
@@ -263,7 +263,8 @@ After a push to `main`, look at both runs. A red one is yours to fix.
 
 `.github/workflows/tv.yml` builds the [TV app](../tv/android/README.md) and runs its tests when
 the app, or the page's side of it, changes. It's apart from the other tests, so a deployment
-never waits for an emulator.
+never waits for an emulator. The run keeps pictures of the TV's screen (`shots`), and prints
+them in its log for a computer that can't fetch a run's files.
 
 ### Nightly tests
 

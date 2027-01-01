@@ -3,6 +3,10 @@ package hywt.tv;
 import android.app.Activity;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
@@ -218,7 +222,7 @@ public final class MainActivity extends Activity {
 		return made;
 	}
 
-	/** Says what is wrong, with a button to try again. */
+	/** Says what is wrong, with a button to try again, in the page's own look (web/css/app.css). */
 	private void trouble(int what) {
 		sleepy();
 		float unit = getResources().getDisplayMetrics().density;
@@ -229,11 +233,21 @@ public final class MainActivity extends Activity {
 		TextView words = new TextView(this);
 		words.setText(what);
 		words.setTextSize(20);
-		words.setTextColor(Color.WHITE);
+		words.setTextColor(getColor(R.color.text));
 		words.setGravity(Gravity.CENTER);
-		words.setPadding(0, 0, 0, (int) (24 * unit));
+		words.setPadding(0, 0, 0, (int) (22 * unit));
 		Button again = new Button(this);
 		again.setText(R.string.again);
+		again.setAllCaps(false);
+		again.setTextSize(18);
+		again.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+		again.setTextColor(getColor(R.color.accent_ink));
+		again.setBackground(button(unit));
+		// Android's own button lifts and casts a shadow, which the page's never do.
+		again.setStateListAnimator(null);
+		again.setMinHeight(0);
+		again.setMinimumHeight(0);
+		again.setPadding((int) (34 * unit), (int) (17 * unit), (int) (34 * unit), (int) (17 * unit));
 		again.setOnClickListener(new View.OnClickListener() {
 			@Override
 			public void onClick(View view) {
@@ -245,6 +259,24 @@ public final class MainActivity extends Activity {
 				ViewGroup.LayoutParams.WRAP_CONTENT));
 		setContentView(box);
 		again.requestFocus();
+	}
+
+	/**
+	 * The page's main button with the remote on it, which here it always is: amber, inside a ring
+	 * of the same a little way out.
+	 */
+	private Drawable button(float unit) {
+		int accent = getColor(R.color.accent), gap = (int) (6 * unit);
+		GradientDrawable ring = new GradientDrawable();
+		ring.setColor(Color.TRANSPARENT);
+		ring.setStroke((int) (3 * unit), accent);
+		ring.setCornerRadius(16 * unit);
+		GradientDrawable face = new GradientDrawable();
+		face.setColor(accent);
+		face.setCornerRadius(10 * unit);
+		LayerDrawable both = new LayerDrawable(new Drawable[] {ring, face});
+		both.setLayerInset(1, gap, gap, gap, gap);
+		return both;
 	}
 
 	/**

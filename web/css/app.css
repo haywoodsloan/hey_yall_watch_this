@@ -1395,6 +1395,12 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tv .card { width: calc(var(--u) * 520); padding: calc(var(--u) * 22) calc(var(--u) * 28); }
 .tv .brand { font-size: calc(var(--u) * 28); }
 .tv .tagline { margin: calc(var(--u) * 6) 0 calc(var(--u) * 14); }
+/* A room's password takes the tagline's place, and the card closes up a little, or the button
+   under it would leave the screen. */
+.tv .lobby.asking .tagline { display: none; }
+.tv .lobby.asking .brand { margin-bottom: calc(var(--u) * 12); }
+.tv .lobby.asking .card { padding-block: calc(var(--u) * 16); }
+.tv .lobby.asking .lobby-form { gap: calc(var(--u) * 8); }
 .tv .lobby-form { gap: calc(var(--u) * 12); }
 .tv .lobby input { padding: .5em .7em; font-size: calc(var(--u) * 20); }
 .tv :is(.field-label, .fine, .error, .dialog-text, .notice) { font-size: calc(var(--u) * 14); }

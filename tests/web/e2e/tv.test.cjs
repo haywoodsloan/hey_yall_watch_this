@@ -174,6 +174,59 @@ scene('left and right show one screen at a time, and the voices can be turned of
 	assert.deepEqual(await shown(page), ['Ana', 'Ben']);
 });
 
+// The app's bridge alone: the boxes take typing only from OK on them.
+const inApp = () => {
+	window.HywtTV = {plays: () => true, awake: () => {}};
+};
+
+scene('the front page keeps the remote its place, and everything it asks and says fits the screen', async () => {
+	const ana = await visit(), code = await create(ana.page, 'Ana');
+	await ana.page.evaluate(() => window.__hywtTest.room().setPassword('lakehouse'));
+	const {page} = await visit('?tv', {...TV, init: inApp});
+	await page.waitForSelector('#lobby:not([hidden])');
+	const type = async (text) => {
+		await press(page, 'Enter');
+		await page.keyboard.press('Control+A');
+		await page.keyboard.type(text);
+	};
+	const told = () => page.waitForSelector('#lobby-error:not([hidden])').then(() => page.textContent('#lobby-error'));
+	// No code: a remote pastes nothing, so the words don't ask it to.
+	await press(page, 'ArrowDown', 'ArrowDown', 'Enter');
+	assert.equal(await told(), 'Enter the room code.');
+	assert.equal(await focused(page), 'lobby-code');
+	// A code no room has: the remote is on the code again, to change it.
+	await type('QRS789');
+	await press(page, 'ArrowDown', 'ArrowDown', 'Enter');
+	assert.equal(await told(), 'No room has that code. Check it with whoever invited you.');
+	assert.equal(await focused(page), 'lobby-code', 'a join that failed leaves the remote somewhere');
+	// A room with a password, and a wrong one: the remote is on the password.
+	await type(code);
+	await press(page, 'ArrowDown', 'ArrowDown', 'Enter');
+	await page.waitForSelector('#lobby-password-field:not([hidden])');
+	assert.equal(await focused(page), 'lobby-password');
+	await type('lakehous');
+	await press(page, 'ArrowDown', 'ArrowDown', 'Enter');
+	assert.equal(await told(), 'That password is not right.');
+	assert.equal(await focused(page), 'lobby-password');
+	// The most the page ever shows there, with its longest words: all of it inside the part of
+	// the screen that every TV shows.
+	const longest = await page.evaluate(async () => {
+		const {ERROR_TEXT} = await import('/js/net/protocol.js');
+		const [words] = Object.values(ERROR_TEXT).sort((a, b) => b.length - a.length);
+		document.getElementById('lobby-error').textContent = words;
+		return words;
+	});
+	const low = await page.evaluate(() => Object.fromEntries(['#lobby-join', '#lobby .fine']
+		.map((which) => [which, document.querySelector(which).getBoundingClientRect().bottom
+			/ window.innerHeight])));
+	for (const [which, at] of Object.entries(low)) {
+		assert.ok(at <= 0.95, `${which} ends at ${Math.round(at * 100)}% of the screen, saying "${longest}"`);
+	}
+	await type('lakehouse');
+	await press(page, 'ArrowDown', 'ArrowDown', 'Enter');
+	await inRoom(page);
+});
+
 // The app, on a chip with H.264 and HEVC up to 1080p60.
 const onStick = () => {
 	window.__said = [];
