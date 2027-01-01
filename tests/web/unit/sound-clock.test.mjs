@@ -108,8 +108,10 @@ test('the speakers are never handed dead silence meanwhile, and nobody hears wha
 		const most = Math.max(...samples.subarray(at, at + rate / 20).map(Math.abs));
 		assert.ok(most > 4 * step, `${most / step} steps at ${at}`);
 	}
-	// It joins up with itself.
-	assert.ok(Math.abs(samples[0] - samples[samples.length - 1]) < 3 * step);
+	// It joins up with itself: the tone under the hiss, which is random and alone differs by up to
+	// 4.5 steps from one sample to the next.
+	const mean = (list) => list.reduce((sum, each) => sum + each, 0) / list.length;
+	assert.ok(Math.abs(mean(samples.subarray(0, 50)) - mean(samples.subarray(-50))) < 3 * step);
 	audio.steady(true);
 	audio.steady(false, 'room');
 	assert.equal(hum.stopped, 0, 'a stream still wants it');
