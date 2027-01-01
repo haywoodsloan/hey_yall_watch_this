@@ -69,12 +69,14 @@ scene('Settings opens from the lobby and the room, and closes every way', async 
 	await page.click('#lobby-settings');
 	assert.ok(await isOpen(page));
 	assert.deepEqual(await page.locator('.settings-title').allTextContents(),
-		['You', 'Appearance', 'Sound', 'Streaming']);
+		['You', 'Appearance', 'Sound', 'Focus', 'Streaming']);
 	assert.deepEqual(await page.locator('.switch-label').allTextContents(),
 		['Always ask for my name before joining', 'Post a chat note when I pick a status',
 			'Only send my voice', 'Spread voices left and right', 'Quieter screen sound while someone talks',
 			'Join and stream sounds', 'Chat message sound', 'Play /tts messages', 'Even out loudness',
-			'Gentler sound', 'Clearer speech', 'Voice gate', 'Extra noise cancelling', 'Bandwidth saver', 'Stronger compression']);
+			'Gentler sound', 'Clearer speech', 'Voice gate', 'Extra noise cancelling', 'Join and chat chimes',
+			'Pop-up notices', 'Pointing ripples', 'Drawings on screens', 'Reading messages aloud', 'Motion',
+			'Bandwidth saver', 'Stronger compression']);
 	// With no name remembered, the note says so.
 	assert.equal(await page.textContent('#settings-ask-name-note'),
 		'When off, an invite link takes you straight into the room under the last name you used.');

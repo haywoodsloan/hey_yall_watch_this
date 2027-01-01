@@ -7,7 +7,8 @@
 // Bandwidth saver's and Stronger compression's under Streaming are. `get` is read each time the
 // dialog opens and after each click; `set` gets the room this page is in, or null in the
 // lobby. `note` may be a function, read as often, for words that change, and `warning` is a
-// second line, marked as one, shown while it has words.
+// second line, marked as one, shown while it has words. `quieted` says whether Focus
+// (focus.js) is overriding the switch, and `describes` names what describes it first.
 
 import {SCREEN_SHARING_ONLY, mayShareScreen} from '../browser.js';
 import {STEPS, ceiling} from '../ceiling.js';
@@ -23,6 +24,7 @@ import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
 import {ADVANCED_SAY, advancedStatus, advancedStored} from '../engine/deepfilter.js';
 import {GATE_FAILED, onStages, stages as micStages} from '../engine/mic-chain.js';
+import {MOTION, focusMode} from '../focus.js';
 import {micCleanup} from '../mic-cleanup.js';
 import {ERROR_TEXT, cleanName} from '../net/protocol.js';
 import {noSignals} from '../pad.js';
@@ -35,6 +37,18 @@ import {themePicker} from './theme-picker.js';
 import {toast} from './toast.js';
 
 const SYSTEM_DEFAULT = 'System default';
+const QUIETING = 'Focus is quieting this.';
+const ASKS_STILL = 'Your computer already asks for this.';
+const ALL_OFF = 'All Focus switches are off.';
+// Focus's switches (focus.js), by the choice each one keeps.
+const FOCUS = {
+	chimes: 'Join and chat chimes',
+	notices: 'Pop-up notices',
+	ripples: 'Pointing ripples',
+	drawings: 'Drawings on screens',
+	reading: 'Reading messages aloud',
+	motion: 'Motion',
+};
 // What the switch does, in Sloan's words (2026-12-20), by the codec this computer's stronger
 // compression is in (`engine.encodePlaces`'s `codec`): AV1, or a GPU's HEVC.
 const strongLine = (codec) => `Enables ${codec === 'hvc1' ? 'HEVC' : 'AV1'} compression, which `
@@ -104,10 +118,12 @@ let currentRoom = () => null;
 
 // Adds an on/off switch as the last row of `section`, with `label` for its name and `note`
 // (a string, or a function that returns one) for a dimmer line under it. `warning`, the same
-// way, is a line under that with a warning sign, shown only while it has words. `get()` says
-// whether it is on; `set(on, room)` turns it on or off, `room` being the one this page is in or
+// way, is a line under that with a warning sign, shown only while it has words. While
+// `quieted()` is true, a line says Focus is quieting it. `describes` are the IDs that lead its
+// `aria-describedby`. `get()` says whether it is on; `set(on, room)` turns it on or off, `room` being the one this page is in or
 // null. Returns {row, button, refresh}; `refresh()` redraws it from `get`.
-export const addSwitch = (section, {id, label, note, warning, get, set}) => {
+export const addSwitch = (section,
+	{id, label, note, warning, get, set, describes = [], quieted}) => {
 	const button = el('button', {type: 'button', id, className: 'switch'});
 	button.setAttribute('role', 'switch');
 	button.setAttribute('aria-labelledby', `${id}-label`);
@@ -117,19 +133,33 @@ export const addSwitch = (section, {id, label, note, warning, get, set}) => {
 	const words = note ? el('span', {id: `${id}-note`, className: 'switch-note'}) : null;
 	const caution = warning ? el('span', {className: 'switch-warning', hidden: true},
 		icon('warning'), el('span', {id: `${id}-warning`})) : null;
+	const quiet = quieted
+		? el('span', {id: `${id}-quiet`, className: 'switch-note', text: QUIETING, hidden: true}) : null;
 	if (words) text.append(words);
 	if (caution) text.append(caution);
-	const described = [words && words.id, caution && `${id}-warning`].filter(Boolean).join(' ');
-	if (described) button.setAttribute('aria-describedby', described);
+	if (quiet) text.append(quiet);
 	const refresh = () => {
 		const on = String(!!get());
 		if (button.getAttribute('aria-checked') !== on) button.setAttribute('aria-checked', on);
-		const line = typeof note === 'function' ? note() : note;
-		if (words && words.textContent !== line) words.textContent = line;
-		if (!caution) return;
+		const line = (typeof note === 'function' ? note() : note) || '';
+		if (words) {
+			if (words.textContent !== line) words.textContent = line;
+			if (words.hidden !== !line) words.hidden = !line;
+		}
 		const alarm = (typeof warning === 'function' ? warning() : warning) || '';
-		if (caution.lastChild.textContent !== alarm) caution.lastChild.textContent = alarm;
-		if (caution.hidden !== !alarm) caution.hidden = !alarm;
+		if (caution) {
+			if (caution.lastChild.textContent !== alarm) caution.lastChild.textContent = alarm;
+			if (caution.hidden !== !alarm) caution.hidden = !alarm;
+		}
+		const held = !!quiet && quieted();
+		if (quiet && quiet.hidden !== !held) quiet.hidden = !held;
+		// A hidden line that is still named would still be read out.
+		const described = [...describes, words && line && words.id, caution && alarm && `${id}-warning`,
+			held && quiet.id].filter(Boolean).join(' ');
+		if (!described) button.removeAttribute('aria-describedby');
+		else if (button.getAttribute('aria-describedby') !== described) {
+			button.setAttribute('aria-describedby', described);
+		}
 	};
 	button.addEventListener('click', () => {
 		const done = set(!get(), currentRoom());
@@ -217,6 +247,7 @@ export class SettingsDialog {
 			label: 'Join and stream sounds',
 			note: 'Play a short sound when someone joins or starts sharing their screen.',
 			get: () => settings.get('roomSounds'),
+			quieted: () => focusMode.value.chimes,
 			set: (on) => settings.set('roomSounds', on),
 		});
 		addSwitch($('settings-section-sound'), {
@@ -224,6 +255,7 @@ export class SettingsDialog {
 			label: 'Chat message sound',
 			note: 'A soft sound when someone else sends a message.',
 			get: () => settings.get('chatSound'),
+			quieted: () => focusMode.value.chimes,
 			set: (on) => settings.set('chatSound', on),
 		});
 		if (canSpeak()) {
@@ -236,10 +268,12 @@ export class SettingsDialog {
 					+ 'its code blocks too, all of each. The robot voice plays on the speakers above; the '
 					+ 'computer\'s voices play on its default output.',
 				get: () => settings.get('ttsPlay'),
+				quieted: () => focusMode.value.reading,
 				set: (on) => settings.set('ttsPlay', on),
 			});
 		}
 		this.addComfort($('settings-section-sound'));
+		this.addFocus();
 		addSwitch($('settings-section-streaming'), {
 			id: 'settings-saver',
 			label: 'Bandwidth saver',
@@ -371,6 +405,7 @@ export class SettingsDialog {
 		this.applied = this.currentName();
 		this.name.value = this.applied;
 		this.say('');
+		$('settings-focus-said').textContent = '';
 		this.refreshSwitches();
 		this.showDevices();
 		$('settings-report').hidden = !this.room();
@@ -497,6 +532,32 @@ export class SettingsDialog {
 			el('div', {className: 'field-row'}, slider, button),
 			el('p', {id: 'settings-ceiling-note', className: 'settings-note'},
 				...CEILING_LINES.map((text) => el('span', {text})))));
+	}
+
+	// Focus (focus.js): what this person quiets, a section of its own.
+	addFocus() {
+		const said = $('settings-focus-said'), computer = window.matchMedia(MOTION);
+		for (const [name, label] of Object.entries(FOCUS)) {
+			if (name === 'reading' && !canSpeak()) continue;
+			addSwitch($('settings-focus-switches'), {
+				id: `settings-focus-${name}`,
+				label,
+				note: name === 'motion' ? () => (computer.matches ? ASKS_STILL : '') : undefined,
+				describes: ['settings-focus-intro'],
+				get: () => focusMode.value[name],
+				set: (on) => {
+					// So that a later All off is said again.
+					if (on) said.textContent = '';
+					focusMode.set(name, on);
+				},
+			});
+		}
+		$('settings-focus-off').addEventListener('click', () => {
+			focusMode.allOff();
+			said.textContent = ALL_OFF;
+		});
+		focusMode.onChange(() => this.refreshSwitches());
+		computer.addEventListener('change', () => this.refreshSwitches());
 	}
 
 	// Sound comfort (comfort.js), the last part of Sound: how things sound, and cleaning up

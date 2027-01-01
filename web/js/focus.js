@@ -5,7 +5,7 @@
 
 const KEY = 'hywt.focus';
 export const NAMES = ['chimes', 'notices', 'ripples', 'drawings', 'reading', 'motion'];
-const MOTION = '(prefers-reduced-motion: reduce)';
+export const MOTION = '(prefers-reduced-motion: reduce)';
 
 // What `text`, the stored value, says. Only `true` is on.
 export const read = (text) => {

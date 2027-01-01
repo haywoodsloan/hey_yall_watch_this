@@ -82,7 +82,7 @@ scene('Appearance is in Settings between You and Sound, with the themes in their
 	const {page} = await visit();
 	const look = async () => {
 		assert.deepEqual(await page.locator('.settings-title').allTextContents(),
-			['You', 'Appearance', 'Sound', 'Streaming']);
+			['You', 'Appearance', 'Sound', 'Focus', 'Streaming']);
 		assert.deepEqual(await page.locator('.theme-picker legend').allTextContents(),
 			['Calm', 'Editor', 'Colorful']);
 		assert.equal(await page.locator('.theme-picker').getByRole('radio').count(), 11);
