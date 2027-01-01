@@ -11,6 +11,8 @@
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 const fs = require('node:fs');
+const https = require('node:https');
+const os = require('node:os');
 const path = require('node:path');
 const {after, before, test} = require('node:test');
 const {closeAll, create, person, pickQuality, sleep, startServer} = require('../web/e2e/helpers.cjs');
@@ -224,6 +226,7 @@ test('the shared screen plays, edge to edge, and the menu opens and closes', asy
 test('Home leaves the room, and coming back goes back in', async () => {
 	press(HOME);
 	await until('left the room', async () => (await people()).length === 0);
+	shot('7-home');
 	start();
 	await until('came back', async () => (await people()).includes('TV'));
 	await until('showed the screen again', async () => (await watch()).shown);
@@ -279,6 +282,7 @@ test('Back twice leaves the room, the keyboard\'s Enter joins, and Back closes t
 		press(BACK);
 		await until('asked', () => inApp(() => document.getElementById('toasts').textContent
 			.includes('Press Back again to leave the room.')));
+		shot('8-back');
 		assert.deepEqual(await people(), ['TV']);
 		press(BACK);
 		await until('left', () => visible('lobby-code'));
@@ -306,6 +310,30 @@ test('a site that cannot be reached is said, with a button to try again', async 
 	adb('reverse', `tcp:${port}`, `tcp:${port}`);
 	press(CENTER);
 	await until('tried again', () => visible('lobby-code'));
+});
+
+test('a site whose certificate this TV does not trust is said, with a button to try again', async () => {
+	// A certificate nobody vouches for, as the site's own looks to a TV whose clock is wrong.
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hywt-tv-'));
+	const key = path.join(folder, 'key.pem'), certificate = path.join(folder, 'certificate.pem');
+	execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+		'-subj', '/CN=localhost', '-keyout', key, '-out', certificate], {stdio: 'ignore'});
+	const unsafe = https.createServer({key: fs.readFileSync(key), cert: fs.readFileSync(certificate)},
+		(request, answer) => answer.end('A page the app must not show.'));
+	await new Promise((resolve) => unsafe.listen(0, '127.0.0.1', resolve));
+	const at = unsafe.address().port;
+	adb('reverse', `tcp:${at}`, `tcp:${at}`);
+	try {
+		shell('am', 'force-stop', APP);
+		start('--es', 'address', `https://localhost:${at}/?tv`);
+		await until('said so', () => /safe connection/.test(screen()) && /Try again/i.test(screen()));
+		shot('9-unsafe');
+		assert.ok(!/must not show/.test(screen()));
+	} finally {
+		adb('reverse', '--remove', `tcp:${at}`);
+		unsafe.close();
+		fs.rmSync(folder, {recursive: true, force: true});
+	}
 });
 
 // An app that is not the debug build: signed with another key, so it can't go over that one.

@@ -129,6 +129,16 @@ jobs:
           HYWT_TV_APK=out/hywt-tv-debug.apk HYWT_TV_SHOTS=shots \
             HYWT_TV_BUNDLED=out/hywt-tv-from-bundle.apk \
             node --test --test-timeout=240000 tests/tv/app.test.cjs
+      - name: Print what the TV showed
+        if: ${{ !cancelled() }}
+        run: |
+          # For looking at the pictures on a computer that can't fetch a run's files.
+          for file in shots/*.png; do
+            [ -e "$file" ] || continue
+            echo "::group::$(basename "$file"), in base64"
+            base64 "$file"
+            echo '::endgroup::'
+          done
       - name: Keep what the TV showed
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
