@@ -25,9 +25,9 @@ const LEAVE_MS = 4000, HINT_MS = 7000;
 const RATE_MS = 1000;
 // How long a TV that is the room's owner waits before it tries again to hand the room on (ms).
 const HAND_MS = 15000;
-// How long a key that went down counts as held without another word of it. A held key comes again
-// after 400 ms at first, then many times a second.
-export const HELD_MS = 700;
+// How long a key that went down counts as held without another word of it (ms). A held key comes
+// again after 400 ms or so at first, which a TV's settings can lengthen, then many times a second.
+export const HELD_MS = 2000;
 const ARROWS = {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down'};
 // A remote's Back: the app calls `__hywtBack` itself, a keyboard has Escape, and TV browsers send
 // a key of their own (LG's 461 and Samsung's 10009).
@@ -105,7 +105,7 @@ export class TvView {
 		});
 		window.addEventListener('keydown', (event) => this.key(event), true);
 		window.addEventListener('keyup', (event) => this.held.delete(event.key), true);
-		window.addEventListener('blur', () => this.held.clear());
+		for (const gone of ['blur', 'pagehide']) window.addEventListener(gone, () => this.held.clear());
 		// In the app a box takes typing from OK on it until the focus leaves it. Otherwise Android
 		// brings its keyboard up for every box the arrows pass through, and that takes the arrows.
 		if (globalThis.HywtTV) {
@@ -270,11 +270,13 @@ export class TvView {
 		return true;
 	}
 
-	key(event, now = performance.now()) {
+	key(event) {
 		const target = event.target, typed = !!target.matches && target.matches(TYPED);
 		// A key held down is one press. Android's WebView sends the same key again without marking
 		// it, so a key that went down and never came up is the one held. A key whose release went
-		// missing, as under the TV's keyboard, counts as held only for a moment.
+		// missing counts as held only for a while. The times are the remote's own, not when a busy
+		// page got to each press: a stick can be half a second late.
+		const now = event.timeStamp;
 		const again = event.repeat || now - (this.held.get(event.key) ?? -Infinity) < HELD_MS;
 		this.held.set(event.key, now);
 		const taken = this.take(event, typed, again);
@@ -307,6 +309,8 @@ export class TvView {
 			if (!event.target.readOnly) return false;
 			event.target.readOnly = false;
 			event.target.focus();
+			// The keyboard takes the key's release, and its own Enter is a press of its own.
+			this.held.delete(event.key);
 			return true;
 		}
 		if (!direction) return false;

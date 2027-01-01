@@ -5,7 +5,8 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
-	closeAll, create, fakeMic, launch, person, pickQuality, pictured, startServer, watches, watching,
+	closeAll, create, fakeMic, launch, person, pickQuality, pictured, sleep, startServer, watches,
+	watching,
 } = require('./helpers.cjs');
 
 let server, browser;
@@ -95,6 +96,8 @@ scene('a TV joins by the code, fills itself with the screen, and leaves, all by 
 	const ok = (type) => remote.send('Input.dispatchKeyEvent', {type, key: 'Enter', code: 'Enter',
 		windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined, autoRepeat: false});
 	await ok('keyDown');
+	// A TV whose settings make a held key wait longer before it comes again.
+	await sleep(900);
 	await ok('keyDown');
 	await ok('keyUp');
 	assert.ok(await page.isVisible('#tv-menu'), 'a held OK that is not marked is one press too');

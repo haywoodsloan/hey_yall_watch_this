@@ -194,7 +194,8 @@ test('the shared screen plays, edge to edge, and the menu opens and closes', asy
 		window.__keys = [];
 		for (const type of ['keydown', 'keypress', 'keyup']) {
 			window.addEventListener(type, (event) => {
-				window.__keys.push(`${type} ${event.key}${event.repeat ? ' again' : ''}`);
+				window.__keys.push(`${type} ${event.key}${event.repeat ? ' again' : ''} at `
+					+ `${Math.round(event.timeStamp)} (heard at ${Math.round(performance.now())})`);
 			}, true);
 		}
 	});
