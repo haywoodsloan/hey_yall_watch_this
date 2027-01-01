@@ -21,7 +21,7 @@ isn't, and pip refuses to mix them.
 
 | Suite | Command | Needs |
 | --- | --- | --- |
-| Server and deploy script | `.venv/bin/python -m pytest` | |
+| Server and deploy script | `.venv/bin/python -m pytest` | For one test, which is skipped without them: Linux, `nft`, `ip`, and root or `sudo` without a password |
 | Python lint | `.venv/bin/ruff check server infra && .venv/bin/ruff format --check server infra` | |
 | JavaScript lint | `npm run lint` | |
 | Page unit tests | `npm run test:unit` | Node.js 22 |
@@ -81,7 +81,9 @@ contracts:
 - `test_privacy.py` fails when anyone's data reaches the logs, or when a log call in the
   source passes anything but a literal sentence.
 
-`infra/tests` covers the deploy scripts and the machine's setup.
+`infra/tests` covers the deploy scripts and the machine's setup. One test loads the machine's
+firewall rules in a network namespace of its own and sends real packets past the
+[relay allowance](security.md#the-relay-allowance), which leaves your own firewall alone.
 
 ### Page unit tests (`tests/web/unit`)
 

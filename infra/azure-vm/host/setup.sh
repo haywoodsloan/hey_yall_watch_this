@@ -12,15 +12,16 @@
 #   hywt     The room server (server/hywt), on 127.0.0.1:8080, as its own user.
 #   coturn   The TURN server on UDP 3478, for pairs of browsers with no direct route: coturn's
 #            own release, built here from its source.
-#   nftables One rule that holds each address to its allowance of TURN data.
+#   nftables The rules that hold each address to its allowance of relayed data.
+#   hywt-spent  Tells the room server who has had that allowance.
 #   hywt-updates  The restarts security updates need, made while no room is open.
 #   hywt-turn-update  A nightly look for a later coturn, which it builds and tries.
 #
 # Other ways to run it print one generated file and change nothing, for the tests and for a
 # TURN server on your own computer:
-#   setup.sh turn-config | caddy-config | quota-rules | unit | turn-unit | turn-version
-#            restart-rules | updates-script | updates-unit | updates-timer
-#            turn-update-script | turn-update-unit | turn-update-timer
+#   setup.sh turn-config | caddy-config | quota-rules | spent-script | spent-unit | unit
+#            turn-unit | turn-version | restart-rules | updates-script | updates-unit
+#            updates-timer | turn-update-script | turn-update-unit | turn-update-timer
 # and three are for the tests, which run the machine's own TURN server:
 #   setup.sh turn-newest               coturn's newest release and its checksum, which
 #                                      HYWT_COTURN gives the other two in place of the pin
@@ -49,12 +50,10 @@ HYWT_BUNDLE_SHA256="${HYWT_BUNDLE_SHA256:-}"
 HYWT_KEEP_ROOMS="${HYWT_KEEP_ROOMS:-}"
 HYWT_MAX_ROOMS="${HYWT_MAX_ROOMS:-64}"
 HYWT_MAX_MEMBERS="${HYWT_MAX_MEMBERS:-16}"
-# The megabytes a day the room server's own relay sends one address, and everyone together.
-HYWT_RELAY_PERSON_MB_PER_DAY="${HYWT_RELAY_PERSON_MB_PER_DAY:-5000}"
+# The megabytes one address is relayed in three days, by the TURN server and the room server's
+# own relay together, and the megabytes a day that relay sends everyone; 0 for no limit.
+HYWT_RELAY_PERSON_MB="${HYWT_RELAY_PERSON_MB:-15000}"
 HYWT_RELAY_SERVER_MB_PER_DAY="${HYWT_RELAY_SERVER_MB_PER_DAY:-0}"
-# The megabytes the TURN server sends one address in a window of so many days; 0 for no limit.
-HYWT_TURN_MB="${HYWT_TURN_MB:-15000}"
-HYWT_TURN_DAYS="${HYWT_TURN_DAYS:-3}"
 # The TURN server's port, and the UDP ports its relays use. No relay port is open to the
 # internet: relays only ever talk to each other, on this machine.
 HYWT_TURN_PORT="${HYWT_TURN_PORT:-3478}"
@@ -106,8 +105,7 @@ HEALTH="http://127.0.0.1:${PORT}/healthz"
 # What only Terraform knows (host_settings in outputs.tf). deploy.py sends it and the machine
 # keeps it, so that release.py, which has no Terraform, does not have to.
 KEPT_SETTINGS=(HYWT_HOST HYWT_PUBLIC_IP HYWT_PRIVATE_IP HYWT_ORIGINS HYWT_MAX_ROOMS
-	HYWT_MAX_MEMBERS HYWT_RELAY_PERSON_MB_PER_DAY HYWT_RELAY_SERVER_MB_PER_DAY HYWT_TURN_MB
-	HYWT_TURN_DAYS)
+	HYWT_MAX_MEMBERS HYWT_RELAY_PERSON_MB HYWT_RELAY_SERVER_MB_PER_DAY)
 KEPT_RELEASES=3
 # What the nightly updates remember from one night to the next.
 STATE=/var/lib/hywt
@@ -228,20 +226,34 @@ ${HYWT_HOST} {
 EOF
 }
 
-# The firewall rule that holds each address to its TURN allowance, as the script that loads
-# it. Every byte coturn sends an address is counted in the kernel, under a keyed hash of the
-# address rather than the address, and past the allowance the packets are dropped until the
-# window that began with that address's first packet ends. The key is made anew each time
-# the rule is loaded and is kept nowhere else. Packets between two relays on this machine
-# are not counted: only what leaves for the internet is billed.
+# The firewall rules that hold each address to its allowance of relayed data, as the script that
+# loads them. Every byte coturn and Caddy send an address is counted in the kernel, as one
+# amount, until the three days that began with that address's first packet end. Past the
+# allowance:
+# - coturn's packets are dropped, but for its answers to STUN. Those find a page its direct
+#   routes, which cost nothing, and go on at a rate that costs next to nothing.
+# - Caddy's are not, since they also carry a room's messages. The room server stops relaying
+#   instead, once hywt-spent names the address.
+#
+# An address is known only by a keyed hash. The key is made once after each start of the
+# machine and kept in memory, where the room server reads it to make the same hash (`mark` in
+# server/hywt/visitors.py). Not counted: packets between two relays on this machine, since only
+# what leaves for the internet is billed, and the answer to a TCP handshake, which anyone can
+# ask for in someone else's name.
 quota_rules() {
 	need HYWT_PRIVATE_IP
+	if [ "$HYWT_RELAY_PERSON_MB" = 0 ]; then
+		printf '%s\n' '#!/bin/sh' '# No allowance is set (relay_gb_per_person = 0).'
+		return 0
+	fi
 	cat <<EOF
 #!/bin/sh
 # Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
 set -eu
-seed="\$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n')"
-user="\$(id -u turnserver)"
+[ -s /run/hywt/seed ] || od -An -N4 -tu4 /dev/urandom | tr -d ' ' > /run/hywt/seed
+seed="\$(cat /run/hywt/seed)"
+turn="\$(id -u turnserver)"
+proxy="\$(id -u caddy)"
 nft -f - <<RULES
 table inet hywt_turn
 delete table inet hywt_turn
@@ -250,18 +262,87 @@ table inet hywt_turn {
 		type mark
 		size 262144
 		flags dynamic,timeout
-		timeout ${HYWT_TURN_DAYS}d
+		timeout 3d
+	}
+	set answered {
+		type mark
+		size 65536
+		flags dynamic,timeout
+		timeout 1m
 	}
 	chain out {
 		type filter hook output priority filter; policy accept;
-		meta skuid != \$user return
 		meta nfproto != ipv4 return
 		ip daddr { 127.0.0.0/8, ${HYWT_PRIVATE_IP} } return
+		tcp flags syn return
+		meta skuid { \$turn, \$proxy } jump count
+	}
+	chain count {
 		meta mark set jhash ip daddr mod 4294967295 seed \$seed
-		add @spent { meta mark quota over ${HYWT_TURN_MB} mbytes } drop
+		add @spent { meta mark quota over $((HYWT_RELAY_PERSON_MB * 1000000)) bytes } goto past
+	}
+	chain past {
+		meta skuid \$proxy return
+		# A STUN answer, by the two bytes it starts with.
+		meta l4proto udp @th,64,16 0x0101 add @answered { meta mark limit rate 10/second burst 100 packets } accept
+		drop
 	}
 }
 RULES
+EOF
+}
+
+# Tells the room server who has had their allowance: every few seconds it lists, in a file only
+# the room server may read, the hashes of the addresses the firewall counted past it. A list
+# that is no longer written soon counts for nothing there (server/hywt/spent.py).
+spent_script() {
+	cat <<'EOF'
+#!/bin/bash
+# Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
+set -uo pipefail
+told=/run/hywt/spent
+while true; do
+	nft list set inet hywt_turn spent | awk -v RS=, '
+		BEGIN { unit["bytes"] = 1; unit["kbytes"] = 1024; unit["mbytes"] = 1048576 }
+		{
+			mark = ""; most = used = 0
+			for (i = 1; i <= NF; i++) {
+				if ($i ~ /^0x/) mark = substr($i, 3)
+				if ($i == "over") most = $(i + 1) * unit[$(i + 2)]
+				if ($i == "used") used = $(i + 1) * unit[$(i + 2)]
+			}
+			if (mark != "" && used >= most) print mark
+		}' > "$told.new" && mv -f "$told.new" "$told"
+	sleep 5
+done
+EOF
+}
+
+spent_unit() {
+	cat <<EOF
+# Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
+[Unit]
+Description=Tell the room server who has had their allowance of relayed data
+Requires=hywt-turn-quota.service
+After=hywt-turn-quota.service
+
+[Service]
+# As root, which reading the firewall takes, with no other right of root's.
+Group=hywt
+UMask=0027
+ExecStart=/usr/local/sbin/hywt-spent
+Restart=always
+RestartSec=5
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/hywt
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target
 EOF
 }
 
@@ -393,7 +474,7 @@ unit() {
 # Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
 [Unit]
 Description=Hey Y'all Watch This room server
-After=network-online.target
+After=network-online.target hywt-turn-quota.service
 Wants=network-online.target
 
 [Service]
@@ -447,8 +528,9 @@ HYWT_TURN_URLS=turn:${HYWT_HOST}:${HYWT_TURN_PORT}?transport=udp
 HYWT_TURN_SECRET_FILE=${ETC}/turn.secret
 HYWT_MAX_ROOMS=${HYWT_MAX_ROOMS}
 HYWT_MAX_MEMBERS=${HYWT_MAX_MEMBERS}
-HYWT_RELAY_PERSON_MB_PER_DAY=${HYWT_RELAY_PERSON_MB_PER_DAY}
+HYWT_RELAY_PERSON_MB=${HYWT_RELAY_PERSON_MB}
 HYWT_RELAY_SERVER_MB_PER_DAY=${HYWT_RELAY_SERVER_MB_PER_DAY}
+HYWT_SPENT_DIR=/run/hywt
 PYTHONUNBUFFERED=1
 PYTHONDONTWRITEBYTECODE=1
 EOF
@@ -1049,14 +1131,20 @@ turn_server() {
 	quota_rules | write /usr/local/sbin/hywt-turn-quota 0755 root:root rules
 	write /etc/systemd/system/hywt-turn-quota.service 0644 root:root rules <<EOF
 [Unit]
-Description=Hold each address to its allowance of TURN data
+Description=Hold each address to its allowance of relayed data
 Before=coturn.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# What the room server shares with it: the seed, and the list hywt-spent writes.
+Group=hywt
+UMask=0027
+RuntimeDirectory=hywt
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
 ExecStart=/usr/local/sbin/hywt-turn-quota
-ExecStop=/usr/sbin/nft delete table inet hywt_turn
+ExecStop=-/usr/sbin/nft delete table inet hywt_turn
 
 [Install]
 WantedBy=multi-user.target
@@ -1075,18 +1163,14 @@ EOF
 	systemctl unmask coturn.service >/dev/null 2>&1 || true
 	systemctl daemon-reload
 	systemctl enable hywt-turn-quota.service coturn.service >/dev/null 2>&1
-	# Loading the rule again forgets what every address has spent, so only when it changed.
-	if [ "$HYWT_TURN_MB" = "0" ]; then
-		systemctl stop hywt-turn-quota.service 2>/dev/null || true
-		write /usr/local/sbin/hywt-turn-quota 0755 root:root <<EOF
-#!/bin/sh
-# No TURN allowance is set (turn_gb_per_person = 0).
-exit 0
-EOF
-		systemctl start hywt-turn-quota.service
-	elif [ -n "$rules" ] || ! nft list table inet hywt_turn >/dev/null 2>&1; then
+	# Loading the rules again forgets what every address has spent, so only when they changed.
+	# It restarts coturn too, which requires them.
+	if [ -n "$rules" ] || { [ "$HYWT_RELAY_PERSON_MB" != 0 ] \
+		&& ! nft list table inet hywt_turn >/dev/null 2>&1; }; then
 		systemctl restart hywt-turn-quota.service
+		TURN_RESTARTED=yes
 	fi
+	tell_spent
 	if [ -n "$changed" ] || ! systemctl is-active --quiet coturn.service; then
 		systemctl restart coturn.service || fail "the TURN server did not start"
 		TURN_RESTARTED=yes
@@ -1094,6 +1178,25 @@ EOF
 	turn_up || fail "the TURN server does not answer"
 	turn_updates
 	exec 9>&-
+}
+
+# Has the room server told who is past the allowance, when there is one.
+tell_spent() {
+	local changed="" tries
+	spent_script | write /usr/local/sbin/hywt-spent 0755 root:root changed
+	spent_unit | write /etc/systemd/system/hywt-spent.service 0644 root:root changed
+	[ -z "$changed" ] || systemctl daemon-reload
+	if [ "$HYWT_RELAY_PERSON_MB" = 0 ]; then
+		systemctl disable --now hywt-spent.service >/dev/null 2>&1
+		return 0
+	fi
+	systemctl enable --now hywt-spent.service >/dev/null 2>&1
+	[ -z "$changed" ] || systemctl restart hywt-spent.service
+	for tries in $(seq 1 10); do
+		[ -z "$(find /run/hywt/spent -newermt '-30 seconds' 2>/dev/null)" ] || return 0
+		sleep 1
+	done
+	fail "the room server is not told who has had their allowance"
 }
 
 # Has later releases of coturn install themselves, or stops that.
@@ -1282,6 +1385,8 @@ case "${1:-install}" in
 	turn-config) turn_config ;;
 	caddy-config) caddy_config ;;
 	quota-rules) quota_rules ;;
+	spent-script) spent_script ;;
+	spent-unit) spent_unit ;;
 	unit) unit ;;
 	turn-unit) turn_unit ;;
 	turn-version) say "$COTURN_VERSION" ;;

@@ -61,10 +61,11 @@ socket with a new ticket, which takes the audience over as a newer socket always
 that does not come in time ends the stream as a close would have.
 
 Relayed bytes are the one cost of hosting that grows with use, so every byte sent to a viewer
-is counted against the relay allowance of the visitor its socket came from (``limits.py``). A
-viewer whose allowance is used up is closed with CLOSE_CAPACITY and gets no ticket until some
-of it is back; the direct route, which costs the server nothing, is untouched. A share is
-never counted: the server pays nothing to receive.
+is counted against the relay allowance of the visitor its socket came from (``limits.py``),
+which what the TURN server sends them draws on too. A viewer whose allowance is used up is
+closed with CLOSE_CAPACITY and gets no ticket until some of it is back; the direct route, which
+costs the server nothing, is untouched. A share is never counted: the server pays nothing to
+receive.
 """
 
 from __future__ import annotations

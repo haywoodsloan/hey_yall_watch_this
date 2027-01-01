@@ -132,6 +132,12 @@ marks a decision that isn't yours to change.
   comes from an address of their own (`person` in `helpers.cjs`), and a file whose server
   refused a page anything fails and says so. Open pages through `person`, or they share
   one visitor's allowances.
+- **Relay allowance.** TURN and the WebSocket relay share one allowance, 15 GB in three days
+  for each address (Sloan, 2027-01-01), and the machine's firewall is the only one that counts
+  it (`quota_rules` in `setup.sh`). Never give either path a limit of its own again. What the
+  firewall hashes an address to must stay what `mark` in `visitors.py` makes, or the relay never
+  stops: `test_turn_and_the_relay_draw_on_one_allowance` holds both to a real kernel. Anything
+  new that relays streams from the machine has to be counted there too, and has to stop.
 - **Kicking someone.** The owner's kick ends a place through `_remove(by=)` in `rooms.py`,
   never `_refuse` or a bare close, which hold the place for a resume. The page stays out
   only because it's told a fatal error first (`KICKED`). A kicked person may join again as

@@ -45,13 +45,13 @@ variable "max_members" {
   default     = 16
 }
 
-variable "relay_gb_per_person_day" {
-  description = "How much stream data, in GB a day, reaches one address through this machine when it cannot connect directly. It sets two allowances of the same size: the TURN server's (three days' worth in any three days, held by the machine's firewall) and the room server's own relay's (three days' worth saved up). Outbound data is billed per GB, so this bounds what one person can cost. 0 means no limit."
+variable "relay_gb_per_person" {
+  description = "How much data, in GB, this machine sends one address in three days, through the TURN server and the room server's own relay together, before it stops relaying streams to it. Outbound data is billed per GB, so this bounds what one person can cost. 0 means no limit."
   type        = number
-  default     = 5
+  default     = 15
 
   validation {
-    condition     = var.relay_gb_per_person_day >= 0
+    condition     = var.relay_gb_per_person >= 0
     error_message = "Use 0 for no limit, or a positive number of GB."
   }
 }

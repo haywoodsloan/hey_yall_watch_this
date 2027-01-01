@@ -444,6 +444,6 @@ const pickQuality = async (page, label) => {
 const room = (page, read) => page.evaluate(read);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-module.exports = {WAIT_MS, asFirefox, closeAll, create, fakeGame, fakeMic, fakeNoisyMic, fakeTabWithSound,
-	firefoxSpeakers, join, launch, loudness, person, pickQuality, pictured, pooled, room, sleep,
+module.exports = {PYTHON, ROOT, WAIT_MS, asFirefox, closeAll, create, fakeGame, fakeMic, fakeNoisyMic,
+	fakeTabWithSound, firefoxSpeakers, join, launch, loudness, person, pickQuality, pictured, pooled, room, sleep,
 	startServer, turnServer, watches, watching};

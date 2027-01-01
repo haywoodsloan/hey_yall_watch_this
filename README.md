@@ -99,8 +99,9 @@ command line.
 | `HYWT_SITE` | `1` | Set to `0` to serve no files, for a page hosted somewhere else. |
 | `HYWT_WEB_ROOT` | `web/` | Where the page's files are. |
 | `HYWT_PROXY_HOPS` | `0` | Number of proxies in front that append to `X-Forwarded-For`. Use `1` behind Caddy, as on the virtual machine. |
-| `HYWT_RELAY_PERSON_MB_PER_DAY` | `5000` | Megabytes a day the relay sends one address. `0` removes the limit. |
+| `HYWT_RELAY_PERSON_MB` | `15000` | Megabytes one address is relayed in three days. `0` removes the limit. |
 | `HYWT_RELAY_SERVER_MB_PER_DAY` | `0` (no limit) | Megabytes a day the relay sends everyone together. |
+| `HYWT_SPENT_DIR` | none | Folder where the virtual machine's firewall, which counts TURN too, says [who has had that much](docs/security.md#the-relay-allowance). Without it, the server counts only what its own relay sends. |
 | `HYWT_LIMITS` | on | Set to `0` to turn off every per-visitor limit. |
 | `HYWT_DEV` | off | Read the page's files on every request. |
 

@@ -56,6 +56,8 @@ jobs:
           .venv/bin/pip install -q -r server/requirements.txt
           .venv/bin/pip install -q -r server/requirements-dev.txt
           npm ci
+          # For the test of the machine's firewall rules.
+          sudo apt-get install -y -q nftables iproute2
       - name: Lint
         run: |
           .venv/bin/ruff check server infra

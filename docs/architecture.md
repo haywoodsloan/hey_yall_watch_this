@@ -100,6 +100,7 @@ Python on the `websockets` library: one process, one port.
 | `static.py` | The page's files, served from memory with a strict Content-Security-Policy. |
 | `turn.py` | Day passes to the TURN server. |
 | `visitors.py`, `limits.py` | Who a connection belongs to (as a keyed hash, never an address) and what one visitor may use. |
+| `spent.py` | Who the machine's firewall says has had their allowance of relayed data. |
 | `logs.py` | The one log handler. |
 | `config.py`, `app.py` | Settings and the entry point. |
 
