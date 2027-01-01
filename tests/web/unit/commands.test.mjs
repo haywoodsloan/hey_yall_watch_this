@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {COMMANDS, matching, messageless, statusCommand} from '../../../web/js/ui/commands.js';
+import {
+	COMMANDS, matching, messageless, pollCommand, statusCommand,
+} from '../../../web/js/ui/commands.js';
 import {ttsCommand} from '../../../web/js/ui/speech.js';
 
 const names = (text, caret = text.length) => matching(text, caret).map(({name}) => name);
@@ -47,8 +49,8 @@ test('a picked command is one the message then starts with', () => {
 });
 
 test('every status command is listed, after the reading ones', () => {
-	assert.deepEqual(COMMANDS.map(({name}) => name), ['/tts', '/code-aloud', '/away', '/bathroom',
-		'/eating', '/busy', '/noisy', '/status', '/here']);
+	assert.deepEqual(COMMANDS.map(({name}) => name), ['/tts', '/code-aloud', '/poll', '/away',
+		'/bathroom', '/eating', '/busy', '/noisy', '/status', '/here']);
 });
 
 test('a command without a message is the whole message, in any case', () => {
@@ -74,5 +76,16 @@ test('/status takes the rest of the box, however it starts', () => {
 	}
 	for (const text of ['/status', ' /status ', '/status\n', '/status\u00A0']) {
 		assert.deepEqual(statusCommand(text), {error: 'Type a message after /status.'});
+	}
+});
+
+test('/poll is listed with its line, runs by one Enter, and takes the rest as the question', () => {
+	assert.deepEqual(names('/po'), ['/poll']);
+	assert.equal(matching('/po', 3)[0].note, 'Ask the room a question');
+	assert.equal(messageless(' /POLL '), true);
+	assert.deepEqual(pollCommand('/poll'), {question: ''});
+	assert.deepEqual(pollCommand('  /Poll What\nnext?  '), {question: 'What next?'});
+	for (const text of ['/tts /poll', '/polls', 'say /poll', 'poll', '/poll-now']) {
+		assert.equal(pollCommand(text), null, text);
 	}
 });

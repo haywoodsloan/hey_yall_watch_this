@@ -27,15 +27,16 @@
 // version, whether a message can be sent, and whether the chat is on screen are as they were,
 // and only appends when all that changed is that messages arrived.
 
-import {MAX_CHAT_LENGTH, chatLength} from '../chat.js';
+import {MAX_CHAT_LENGTH, chatLength, noExtras} from '../chat.js';
 import {ERROR_TEXT} from '../net/protocol.js';
 import {noSignals} from '../pad.js';
 import {settings} from '../settings.js';
 import {EDITOR_DATA, fenced} from './code-paste.js';
-import {COMMANDS, CommandList, statusCommand} from './commands.js';
+import {COMMANDS, CommandList, pollCommand, statusCommand} from './commands.js';
 import {$, el, iconButton, relabel, set} from './dom.js';
 import {linkTitle, openFence, parseMarkdown, plainText} from './markdown.js';
 import {PlainBox} from './plain-box.js';
+import {PollForm} from './poll-form.js';
 import {Speaker, canSpeak, preface, ttsCommand, utterances} from './speech.js';
 
 // Messages from one sender this close together share a name line.
@@ -164,7 +165,12 @@ export class ChatView {
 		this.frame.append(this.thumb);
 		// The slash commands that fit what is typed, over the box.
 		this.commands = new CommandList(this.plain, this.frame,
-			noSignals() ? COMMANDS.filter((each) => !each.status) : COMMANDS);
+			COMMANDS.filter((each) => !(each.status && noSignals())
+				&& !(each.name === '/poll' && noExtras())));
+		this.form = new PollForm({
+			post: (poll) => (this.room ? this.room.chat.postPoll(poll) : ''),
+			done: () => this.room && this.plain.focus(),
+			failed: (words) => this.fail(words)});
 		this.frameWidth = 0;
 		// When a key was last pressed in the box.
 		this.keyAt = -Infinity;
@@ -328,6 +334,8 @@ export class ChatView {
 		const chat = room.chat;
 		chat.onMessage = (message) => this.arrived(message);
 		chat.onRefused = (reason, text) => this.refused(reason, text);
+		chat.onPosted = (id) => this.form.posted(id);
+		chat.onRefusedPoll = (reason, spec, id) => this.form.refused(reason, id);
 	}
 
 	close() {
@@ -337,8 +345,11 @@ export class ChatView {
 			chat.onMessage = () => {};
 			chat.onRefused = () => {};
 			chat.onChange = () => {};
+			chat.onPosted = () => {};
+			chat.onRefusedPoll = () => {};
 		}
 		this.room = null;
+		this.form.reset();
 		this.unread = 0;
 	}
 
@@ -367,6 +378,7 @@ export class ChatView {
 			if (this.stuck) this.toEnd();
 		}
 		this.box(ready);
+		this.form.render(ready);
 		this.seen();
 	}
 
@@ -474,14 +486,18 @@ export class ChatView {
 	submit() {
 		const room = this.room;
 		if (!room) return;
+		const poll = noExtras() ? null : pollCommand(this.plain.value);
 		const command = noSignals() ? null : statusCommand(this.plain.value);
-		if (command) {
+		if (poll) {
+			this.empty();
+			this.form.open(poll.question);
+		} else if (command) {
 			this.run(command);
 		} else if (room.chat.send(this.plain.value) === '') {
 			this.empty();
 			this.stuck = true;
 		}
-		this.plain.focus();
+		if (!poll) this.plain.focus();
 		this.commands.update();
 	}
 
@@ -489,8 +505,7 @@ export class ChatView {
 	// where it is.
 	run({status, error}) {
 		if (error) {
-			set(this.error, 'textContent', error);
-			set(this.error, 'hidden', false);
+			this.fail(error);
 			return;
 		}
 		this.room.setStatus(status, 'command');
@@ -527,7 +542,12 @@ export class ChatView {
 			this.fit();
 			this.measure();
 		}
-		set(this.error, 'textContent', ERROR_TEXT[reason] || ERROR_TEXT.unreachable);
+		this.fail(ERROR_TEXT[reason] || ERROR_TEXT.unreachable);
+	}
+
+	// Why something did not go, under the box.
+	fail(words) {
+		set(this.error, 'textContent', words);
 		set(this.error, 'hidden', false);
 	}
 

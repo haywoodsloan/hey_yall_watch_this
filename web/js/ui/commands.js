@@ -6,7 +6,8 @@
 // The focus stays in the box throughout: the list is a listbox the box names
 // (`aria-activedescendant`). The reading commands are speech.js's `ttsCommand` (one added there
 // needs its line in COMMANDS here), and the status commands are `statusCommand` below. A status
-// command without a message, typed in full, is run by one Enter though the list is open.
+// command without a message, and `/poll`, typed in full, is run by one Enter though the list is
+// open.
 
 import {STATUSES, statusMessage} from '../status.js';
 import {el, set} from './dom.js';
@@ -16,6 +17,7 @@ import {el, set} from './dom.js';
 export const COMMANDS = [
 	{name: '/tts', note: 'Read the message aloud to everyone'},
 	{name: '/code-aloud', after: '/tts', note: 'With /tts, read its code blocks too'},
+	{name: '/poll', note: 'Ask the room a question'},
 	...STATUSES.slice(1).map(({command, label}) => ({name: command,
 		note: `Set your status to ${label}`, status: true})),
 	{name: '/status', note: 'Set a status of your own', status: true},
@@ -25,7 +27,15 @@ export const COMMANDS = [
 const WHOLE = new Map(STATUSES.map(({code, command}) => [command, code]));
 
 // Whether `text` is a command that takes no message, typed in full and alone.
-export const messageless = (text) => WHOLE.has(text.trim().toLowerCase());
+export const messageless = (text) => WHOLE.has(text.trim().toLowerCase())
+	|| text.trim().toLowerCase() === '/poll';
+
+// What `text` does as `/poll`: {question}, what follows it on one line, or null for a message.
+export const pollCommand = (text) => {
+	const command = /^\s*\/poll(?=\s|$)/i.exec(text);
+	return command
+		? {question: text.slice(command[0].length).replace(/\s+/g, ' ').trim()} : null;
+};
 
 // What `text` does as a status command: {status} to set, {error} saying why `/status` is
 // refused, or null for a message to send as it is.
@@ -132,8 +142,8 @@ export class CommandList {
 		if (!this.open || event.isComposing || event.keyCode === 229 || event.shiftKey
 			|| event.ctrlKey || event.altKey || event.metaKey) return false;
 		// A command typed in full that takes no message: one Enter runs it, so it is the box's.
-		if (event.key === 'Enter' && messageless(this.plain.value)
-			&& this.commands.some((each) => each.status)) {
+		if (event.key === 'Enter' && messageless(this.plain.value) && this.commands
+			.some((each) => each.name === this.plain.value.trim().toLowerCase())) {
 			this.away = this.plain.value;
 			this.show([]);
 			return false;

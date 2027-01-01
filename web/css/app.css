@@ -2003,6 +2003,32 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .switch[aria-checked="true"] { border-color: var(--on); background: var(--on-bg); }
 .switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--on); }
 
+/* The new poll's dialog (ui/poll-form.js). */
+.poll-dialog input[type="text"] { width: 100%; }
+.poll-boxes { display: grid; gap: 8px; }
+.poll-boxes:empty { display: none; }
+/* The switch stands at the row's end, its name at the start. */
+.poll-dialog .switch-row { flex-direction: row-reverse; justify-content: space-between; }
+.poll-timer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.poll-timers { display: flex; flex-wrap: wrap; gap: 6px; }
+.poll-time span {
+	display: block;
+	min-height: 32px;
+	padding: 6px 12px;
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius);
+	background: var(--raised);
+	cursor: pointer;
+}
+.poll-time:has(:checked) span {
+	border-color: var(--accent);
+	background: var(--accent);
+	color: var(--accent-ink);
+	font-weight: 600;
+}
+.poll-time:has(:focus-visible) span { outline: var(--ring) solid var(--accent); outline-offset: 2px; }
+.poll-time:has(:disabled) span { opacity: .45; cursor: default; }
+
 /* Forced colors replace every fill with the system's, so what a fill alone said gets an edge or
    a system color of its own. Last in the file, so that no rule of the same weight comes after
    it. */
@@ -2029,6 +2055,7 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	.tile .mark-button { border: 1px solid CanvasText; }
 	.tile .mark-button[aria-pressed="true"] { border: 2px solid Highlight; }
 	.theme-choice:has(:checked) { border: 2px solid Highlight; }
+	.poll-time:has(:checked) span { border: 2px solid Highlight; padding: 5px 11px; }
 	/* Inside the row, so the list stays still while the arrows move the mark. */
 	.chat-command[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 	.theme-choice:has(:checked) { padding: 7px 9px; }

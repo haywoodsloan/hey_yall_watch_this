@@ -129,10 +129,6 @@ const vote = async (room, page, id, choice) => {
 	await room.settle();
 };
 const poll = (page, id) => page.chat.pollOf(id).poll;
-const rejoin = async (room, page, id) => {
-	await room.leave(page.id);
-	return room.join(id, 'Bo', {person: page.person, storage: page.storage});
-};
 
 test('a reload right after a close shows it closed with the others\' counts, each time', async () => {
 	const {room, ann, bo, cy} = await three();
