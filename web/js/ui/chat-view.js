@@ -47,6 +47,7 @@ import {PlainBox} from './plain-box.js';
 import {PollForm} from './poll-form.js';
 import {PollView, footWords} from './poll-view.js';
 import {Speaker, canSpeak, preface, ttsCommand, utterances} from './speech.js';
+import {focusMode} from '../focus.js';
 
 // Messages from one sender this close together share a name line.
 export const GROUP_MS = 5 * 60 * 1000;
@@ -227,6 +228,14 @@ export class ChatView {
 		this.speaker = new Speaker();
 		this.reading = null;
 		this.queue = [];
+		// Reading aloud turned quiet in Focus stops what is being read, pressed or not. Another
+		// switch's change must not, and with nothing read the voice's test is left alone.
+		let quiet = focusMode.value.reading;
+		focusMode.onChange(() => {
+			const was = quiet;
+			quiet = focusMode.value.reading;
+			if (quiet && !was && this.reading) this.hush();
+		});
 		this.buttons = new WeakMap();
 		// A poll's message -> its PollView, kept while the message is.
 		this.views = new WeakMap();
@@ -277,6 +286,8 @@ export class ChatView {
 	announce(message) {
 		if (message.poll || message.picture || !canSpeak() || !settings.get('ttsPlay')
 			|| !ttsCommand(message.text).tts) return;
+		// Focus: only a message that names this person is read by itself.
+		if (focusMode.value.reading && !this.room?.namesMe(message)) return;
 		if (!this.reading) this.read(message);
 		else if (this.queue.push(message) > QUEUE_MOST) this.queue.shift();
 	}

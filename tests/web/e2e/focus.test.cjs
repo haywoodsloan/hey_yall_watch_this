@@ -495,3 +495,155 @@ scene('a room entered with a switch on says so, after a reload too, and not afte
 		await create(page, 'Ana');
 		await toasted(page, OPENING);
 	});
+
+// The browser's speech stood in for (tts.test.cjs): each utterance noted in `__hywtSaid` and
+// ended at once, unless `__hywtHold` keeps it going.
+function speech() {
+	localStorage.setItem('hywt.settings.v1', localStorage.getItem('hywt.settings.v1')
+		|| JSON.stringify({voiceId: 'system'}));
+	window.__hywtSaid = [];
+	window.SpeechSynthesisUtterance = class {
+		constructor(text) { this.text = text; }
+	};
+	Object.defineProperty(window, 'speechSynthesis', {value: {
+		getVoices: () => [],
+		addEventListener: () => {},
+		cancel: () => {},
+		speak(utterance) {
+			window.__hywtSaid.push(utterance.text);
+			if (!window.__hywtHold) setTimeout(() => utterance.onend && utterance.onend(), 0);
+		},
+	}});
+}
+const heard = (page) => page.evaluate(() => window.__hywtSaid);
+const everything = `(${listen})(); (${notices})(); (${speech})();`;
+// Forgets the tones, toasts and words spoken so far.
+const fresh = (page) => page.evaluate(() => {
+	window.__hywtTones.length = 0;
+	window.__hywtToasts.length = 0;
+	window.__hywtSaid.length = 0;
+});
+const got = (page) => page.evaluate(() => ({tones: window.__hywtTones, said: window.__hywtSaid,
+	previews: window.__hywtToasts.filter((each) => each.startsWith('Ben: '))}));
+const NOTHING = {tones: [], said: [], previews: []};
+const speakerOf = (page, index) => page.locator('#chat-list .chat-speak').nth(index);
+
+scene('with reading quiet a /tts message is not read, and its button still reads it', async () => {
+	const {ana, ben} = await two({init: speech});
+	const page = ana.page;
+	await say(ben.page, '/tts before');
+	await page.waitForFunction(() => window.__hywtSaid.includes('before'));
+	await focusOn(page, 'reading');
+	await page.evaluate(() => { window.__hywtSaid.length = 0; });
+	await say(ben.page, '/tts quiet one');
+	await shown(page, 'quiet one');
+	await sleep(500);
+	assert.deepEqual(await heard(page), []);
+	await page.locator('#chat-list .chat-line').nth(1).hover();
+	await speakerOf(page, 1).click();
+	await page.waitForFunction(() => window.__hywtSaid.includes('quiet one'));
+});
+
+scene('turning reading quiet on stops a reading and drops what waits', async () => {
+	const {ana, ben} = await two({init: speech});
+	const page = ana.page;
+	// A pressed reading, with an ordinary one and one naming Ana waiting behind it.
+	for (const pressed of [true, false]) {
+		await focusOn(page);
+		await page.evaluate(() => {
+			window.__hywtHold = true;
+			window.__hywtSaid.length = 0;
+		});
+		if (pressed) {
+			await say(ben.page, 'press me');
+			await shown(page, 'press me');
+			await page.locator('#chat-list .chat-line').last().hover();
+			await page.locator('#chat-list .chat-speak').last().click();
+		} else {
+			await say(ben.page, '/tts Ana, listen');
+		}
+		const waiting = pressed ? 'waits' : 'waits too';
+		await say(ben.page, `/tts ${waiting}`);
+		await shown(page, waiting);
+		await page.waitForFunction(() => document.querySelector('[title="Stop reading"]'));
+		// Another switch stops nothing.
+		await focusOn(page, 'motion');
+		assert.equal(await page.locator('[title="Stop reading"]').count(), 1);
+		await focusOn(page, 'reading');
+		assert.equal(await page.locator('[title="Stop reading"]').count(), 0);
+		await page.evaluate(() => { window.__hywtHold = false; });
+		await sleep(500);
+		assert.ok(!(await heard(page)).includes(waiting));
+	}
+});
+
+scene('a message naming you gets past every switch: it sounds, previews and is read', async () => {
+	const {ana, ben} = await two({init: everything});
+	const page = ana.page;
+	await chatSoundOn(page);
+	await page.click('#room-people-toggle');
+	await focusOn(page, 'chimes', 'notices', 'reading');
+	await sleep(PAST_GAP_MS);
+	await fresh(page);
+	await say(ben.page, '/tts for nobody, Anabel');
+	await page.waitForFunction(() => document.getElementById('room-chat-unread').textContent === '1');
+	await sleep(1000);
+	assert.deepEqual(await got(page), NOTHING);
+	await say(ben.page, '/tts over to you @ana');
+	await page.waitForFunction(() => window.__hywtSaid.includes('over to you @ana'));
+	await toned(page, CHAT.length);
+	assert.deepEqual(await got(page), {tones: CHAT, said: ['Ben says:', 'over to you @ana'],
+		previews: ['Ben: over to you @ana']});
+});
+
+scene('your own message, a status note and history set off nothing, and a resent one does not sound',
+	async () => {
+		const {ana, ben} = await two({init: everything});
+		const page = ana.page;
+		await chatSoundOn(page);
+		await page.click('#room-people-toggle');
+		await focusOn(page, 'chimes', 'notices', 'reading');
+		await sleep(PAST_GAP_MS);
+		await fresh(page);
+		await page.evaluate(() => window.__hywtTest.room().chat.send('/tts I am Ana'));
+		await page.evaluate(() => { window.__hywtTest.room().chat.send('resting'); });
+		await ben.page.evaluate(() => window.__hywtTest.room().chat.send('/tts waiting for Ana', {note: true}));
+		await page.waitForFunction(() => window.__hywtTest.room().chat.messages.length === 3);
+		await sleep(1000);
+		assert.deepEqual(await got(page), NOTHING);
+		// Away while Ben writes, and sent again on the way back.
+		await page.evaluate(() => {
+			const {net} = window.__hywtTest.room();
+			window.__hywtUrl = net.url;
+			net.url = 'ws://127.0.0.1:9/ws';
+			net.socket.close();
+		});
+		await page.waitForFunction(() => window.__hywtTest.room().connection !== 'open');
+		await say(ben.page, '/tts Ana, you there?');
+		await shown(ben.page, 'Ana, you there?');
+		await page.evaluate(() => { window.__hywtTest.room().net.url = window.__hywtUrl; });
+		await page.waitForFunction(() => window.__hywtSaid.includes('Ana, you there?'));
+		await sleep(PAST_GAP_MS);
+		assert.deepEqual(await got(page), {tones: [], said: ['Ben says:', 'Ana, you there?'],
+			previews: ['Ben: Ana, you there?']});
+		await fresh(page);
+		await page.reload();
+		await inRoom(page);
+		await shown(page, 'Ana, you there?');
+		await sleep(1000);
+		assert.deepEqual(await got(page), NOTHING);
+	});
+
+scene('after a rename the new name gets through and the old one does not', async () => {
+	const {ana, ben} = await two({init: speech});
+	const page = ana.page;
+	await focusOn(page, 'reading');
+	await page.evaluate(() => window.__hywtTest.room().rename('Annie'));
+	await ben.page.waitForFunction(() => [...window.__hywtTest.room().members.values()]
+		.some((each) => each.name === 'Annie'));
+	await say(ben.page, '/tts old Ana');
+	await shown(page, 'old Ana');
+	await say(ben.page, '/tts new Annie');
+	await page.waitForFunction(() => window.__hywtSaid.includes('new Annie'));
+	assert.deepEqual(await heard(page), ['Ben says:', 'new Annie']);
+});
