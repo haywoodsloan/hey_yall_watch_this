@@ -597,7 +597,8 @@ add theirs. Cancel keeps what you wrote until you post, leave, or reload.
   differ only in case are one. A poll holds 10 choices and counts 200 people.
 - **Closing.** Only the creator has **Close poll**. A timed poll closes by itself on each
   page, 5 seconds after its time, which the line counts down. The creator can leave: the
-  poll stays open, and they can still close it in the same browser.
+  poll stays open, and they can still close it in the same browser. A close's result is said once
+  no earlier vote still waits for a key.
 - **Coming back.** A page that reloads or reconnects learns what it missed from the others,
   about its newest three polls. See [catching up](protocol.md#catching-up-on-polls).
 - A new poll counts as a message. Votes, added choices, and a close are quiet, and never move

@@ -529,3 +529,40 @@ scene('a poll works by keyboard, keeps the focus, and never gives it to the page
 	const named = await ben.page.getAttribute('.chat-poll-choices', 'aria-labelledby');
 	assert.equal(await ben.page.textContent(`#${named}`), 'What next?');
 });
+
+scene('an added choice typed in another Unicode form closes its box and takes the focus',
+	async () => {
+		const {ana} = await pair();
+		await post(ana.page, ['Loops', 'Functions'], {others: true});
+		await ana.page.click('.chat-poll-add');
+		await ana.page.fill('.chat-poll-box input', 'Cafe\u0301  ');
+		await ana.page.press('.chat-poll-box input', 'Enter');
+		await shows(ana.page, ['Loops, 0 votes', 'Functions, 0 votes', 'Caf\u00e9, 1 vote']);
+		await ana.page.waitForSelector('.chat-poll-box', {state: 'hidden', timeout: 3000});
+		assert.equal(await active(ana.page), 'Caf\u00e9, 1 vote');
+	});
+
+scene('a rejoin that makes the list anew leaves the focus where it was', async () => {
+	const {ana} = await pair();
+	await post(ana.page, ['Loops', 'Functions']);
+	await ana.page.waitForSelector('.chat-choice');
+	// The form, closed, has given the chat box the focus.
+	await ana.page.waitForFunction(() => document.activeElement.id === 'chat-input');
+	await ana.page.focus('.chat-choice >> nth=1');
+	const rejoin = () => ana.page.evaluate(() => {
+		const room = window.__hywtTest.room();
+		window.__old = document.querySelector('.chat-poll');
+		room.chat.begin(room.code, false);
+	});
+	await rejoin();
+	await ana.page.waitForFunction(() => !window.__old.isConnected);
+	assert.equal(await active(ana.page), 'Functions, 0 votes');
+	// Its message gone, the chat box takes it.
+	await ana.page.evaluate(() => {
+		const chat = window.__hywtTest.room().chat;
+		chat.messages = [];
+		chat.changed();
+	});
+	await ana.page.waitForFunction(() => !document.querySelector('.chat-poll'));
+	assert.equal(await active(ana.page), 'chat-input');
+});

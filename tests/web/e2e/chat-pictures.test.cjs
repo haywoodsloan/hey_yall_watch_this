@@ -499,3 +499,41 @@ scene('showing and hiding never scroll the list, with Hide or the cover out of v
 	await ben.page.waitForFunction(() => document.querySelector('.chat-canvas')?.width > 0);
 	assert.equal(await press('.chat-picture-hide'), 0, 'hiding');
 });
+
+scene('an error about a picture goes once a good one is in the tray, and once it is sent',
+	async () => {
+		const {ana, ben} = await pair();
+		await paste(ana.page, {bytes: [1, 2, 3]});
+		await errorSays(ana.page, "That picture can't be read.");
+		await paste(ana.page);
+		await inTray(ana.page);
+		assert.ok(await ana.page.isHidden('#chat-error'), 'in the tray');
+		await ana.page.evaluate(() => {
+			const error = document.getElementById('chat-error');
+			error.textContent = 'stale';
+			error.hidden = false;
+		});
+		await ana.page.press('#chat-input', 'Enter');
+		await got(ben.page);
+		assert.ok(await ana.page.isHidden('#chat-error'), 'sent');
+	});
+
+scene('a picture that will not decode leaves the focus on its place, and is decoded once',
+	async () => {
+		const {ana, ben} = await pair();
+		await send(ana.page);
+		await ben.page.waitForSelector('.chat-cover');
+		await ben.page.click('.chat-cover');
+		await ben.page.waitForFunction(() => document.querySelector('.chat-canvas')?.width > 0);
+		await sleep(300);
+		assert.equal(await ben.page.evaluate(() => window.__decoded.length), 1);
+		// A frame header and nothing to decode.
+		await ana.page.evaluate(() => window.__hywtTest.room().chat.sendPicture({type: 2,
+			width: 40, height: 30, color: [1, 2, 3], file: Uint8Array.of(0xff, 0xd8, 0xff, 0xc0, 0,
+				11, 8, 0, 30, 0, 40, 1, 1, 17, 0, 0xff, 0xd9)}));
+		await ben.page.waitForFunction(() => document.querySelectorAll('.chat-cover').length === 2);
+		await ben.page.click('.chat-cover >> nth=1');
+		await ben.page.waitForSelector('.chat-picture-words');
+		assert.equal(await ben.page.evaluate(() => document.activeElement.className),
+			'chat-picture');
+	});

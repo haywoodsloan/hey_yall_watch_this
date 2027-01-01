@@ -3,7 +3,7 @@
 // place, so the focus, and what someone is typing, stay while the room votes. No name is ever
 // shown beside a vote or a choice.
 
-import {MAX_CHOICES, counts, findChoice, timeUp} from '../polls.js';
+import {MAX_CHOICES, cleanChoice, counts, findChoice, timeUp} from '../polls.js';
 import {el, icon, set} from './dom.js';
 
 const votesWords = (count) => (count === 1 ? '1 vote' : `${count} votes`);
@@ -17,6 +17,8 @@ const clockWords = (ms, still) => {
 // The line under the choices.
 export const footWords = (poll, now, still = false) => {
 	const total = counts(poll).reduce((sum, count) => sum + count, 0);
+	// Closed, with a vote from before perhaps still to open.
+	if (poll.closing) return 'Closing…';
 	if (poll.closed) return `Closed · ${total ? votesWords(total) : 'no votes'}`;
 	if (timeUp(poll, now)) return 'Closing…';
 	const left = poll.mineEnds ? ` · closes in ${clockWords(poll.mineEnds - now, still)}` : '';
@@ -112,7 +114,7 @@ export class PollView {
 		if (result === 'long') this.wrong('A choice holds 60 characters.');
 		else if (result === '') this.adding = text;
 		else if (result === 'same') {
-			const index = findChoice(this.message.poll, text.trim());
+			const index = findChoice(this.message.poll, cleanChoice(text));
 			this.stop(false);
 			if (this.buttons[index]) this.buttons[index].focus();
 		} else if (result === 'full') this.stop(false);
@@ -161,7 +163,7 @@ export class PollView {
 		let added = -1;
 		if (this.adding !== null) {
 			if (!poll.pending && mine && poll.choices[mine[1]]
-				&& findChoice(poll, this.adding.trim()) === mine[1]) added = mine[1];
+				&& findChoice(poll, cleanChoice(this.adding)) === mine[1]) added = mine[1];
 			else if (!poll.pending) this.adding = null;
 		}
 		set(this.question, 'textContent', poll.question);

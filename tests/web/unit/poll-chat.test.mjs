@@ -448,3 +448,67 @@ test('the connection dropped when the socket was last heard, not when that was n
 		await room.settle();
 		assert.equal(poll(bo, 'p1').mineEnds, 151000);
 	});
+
+test('a close is not announced while an earlier box waits, then once with the count', async () => {
+	const {room, ann, cy} = await three();
+	const id = await post(room, ann);
+	const said = [];
+	cy.chat.onPollClosed = (message) => said.push(counts(message.poll));
+	const secret = secretOf();
+	cy.chat.received(2, await boxOf(OTHER_KEY, secret, 2,
+		{id: 'v', vote: {poll: id, n: 1, choice: 'Loops'}}));
+	cy.chat.received(1, await sealed(ann, {id: 'c', close: id}, 1));
+	await room.settle();
+	await room.tick(100);
+	assert.deepEqual([poll(cy, id).closed, poll(cy, id).closing, said], [true, 'say', []]);
+	cy.keys.secrets.set(OTHER_KEY, secret);
+	cy.chat.keysChanged();
+	await room.tick(100);
+	assert.deepEqual([said, poll(cy, id).closing], [[[1, 0]], undefined]);
+
+	// With the key never coming, it is said once the wait is over.
+	const next = await post(room, ann);
+	cy.chat.received(2, await boxOf(OTHER_KEY + 1, secretOf(), 2,
+		{id: 'w', vote: {poll: next, n: 1, choice: 'Loops'}}));
+	cy.chat.received(1, await sealed(ann, {id: 'd', close: next}, 1));
+	await room.tick(WAIT_MS - 100);
+	assert.equal(said.length, 1);
+	await room.tick(200);
+	assert.deepEqual(said, [[1, 0], [0, 0]]);
+});
+
+test('taking back a later vote leaves the earlier one that opened after it', async () => {
+	const {room, ann, cy} = await three();
+	const id = await post(room, ann);
+	const first = secretOf(), second = secretOf();
+	cy.chat.received(2, await boxOf(998, first, 2,
+		{id: 'a', vote: {poll: id, n: 1, choice: 'Loops'}}));
+	cy.chat.received(1, await boxOf(999, second, 1, {id: 'c', close: id}));
+	cy.chat.received(2, await sealed(cy,
+		{id: 'b', vote: {poll: id, n: 2, choice: 'Functions'}}, 2));
+	await room.settle();
+	assert.deepEqual(counts(poll(cy, id)), [0, 1]);
+	cy.keys.secrets.set(998, first);
+	cy.chat.keysChanged();
+	await room.settle();
+	cy.keys.secrets.set(999, second);
+	cy.chat.keysChanged();
+	await room.settle();
+	assert.deepEqual([poll(cy, id).closed, counts(poll(cy, id))], [true, [1, 0]]);
+});
+
+test('a refusal of a vote whose time has since run out is not pinned on a later message',
+	async () => {
+		const {room, ann, bo} = await three();
+		const id = await post(room, ann, {...SPEC, ms: 60000});
+		room.rules.lose = (message) => message.from === 2 && message.type === 'chat';
+		await vote(room, bo, id, 'Loops');
+		await room.tick(61000);
+		assert.equal(poll(bo, id).pending, null);
+		bo.chat.send('hello');
+		await room.settle();
+		bo.chat.refused('chat_too_fast');
+		await room.settle();
+		assert.deepEqual(bo.refused, []);
+		assert.equal(bo.chat.lines.get(id), VOTE_REFUSED);
+	});

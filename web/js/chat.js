@@ -36,7 +36,7 @@ import {answerPad, noSignals, notePad, votePad} from './pad.js';
 import {
 	GRACE_MS, LET_GO_MS, MAX_CHOICE, MAX_CHOICES, MAX_VOTERS, MAX_VOTE_N, answerOf, cleanChoice,
 	closePoll, countVote, dropTags, findChoice, late, letGo, moveVote, newPoll, overdue, readAnswer,
-	readPoll, readVote, textLength, timeUp,
+	readPoll, readVote, sameChoice, textLength, timeUp,
 } from './polls.js';
 
 export const MAX_CHAT_LENGTH = 1000;
@@ -202,6 +202,12 @@ export class Chat {
 	// which knows whether its poll is held.
 	welcomed() {
 		this.down = false;
+		// A vote no longer pending was only kept for a refusal, which cannot come now.
+		this.waiting = this.waiting.filter((item) => {
+			if (item.kind !== 'vote') return true;
+			const message = this.pollOf(item.poll);
+			return !!message && !!message.poll.pending && message.poll.pending.n === item.n;
+		});
 		for (const item of this.waiting) {
 			item.sent = false;
 			if (item.kind === 'vote') item.dropped = true;
@@ -537,8 +543,16 @@ export class Chat {
 		if (poll.closed && !(entry.seq < poll.closeSeq)) return;
 		// Sent again after a resume, it was sent while the timer still ran.
 		if (!entry.again && late(poll, entry.at)) return;
+		// A close waiting for its key, or for its sender's card, may turn out to have come
+		// first: what arrives meanwhile is noted, to count again without it.
+		const log = poll.undo || (this.waitsBefore(entry.seq)
+			|| this.closes.some((close) => close.poll === vote.poll && close.seq < entry.seq)
+			? {votes: [], base: new Map(), added: new Set()} : null);
 		const added = findChoice(poll, vote.choice) < 0;
-		const before = Object.hasOwn(poll.votes, who) ? [...poll.votes[who]] : null;
+		if (log && !log.base.has(who)) {
+			const held = Object.hasOwn(poll.votes, who) ? poll.votes[who] : null;
+			log.base.set(who, held && {n: held[0], choice: poll.choices[held[1]]});
+		}
 		const result = countVote(poll, who, vote);
 		if (who === me) {
 			poll.n = Math.max(poll.n, vote.n);
@@ -546,29 +560,41 @@ export class Chat {
 			if (result === 'full') this.tell(vote.poll, POLL_FULL);
 			else if (result === 'counted') this.lines.delete(vote.poll);
 		}
-		// A close waiting for its key, or for its sender's card, may turn out to have come first.
-		if (result === 'counted' && (this.waitsBefore(entry.seq) || this.closes
-			.some((close) => close.poll === vote.poll && close.seq < entry.seq))) {
-			(poll.undo = poll.undo || []).push({seq: entry.seq, who, before,
-				added: added ? vote.choice : ''});
+		if (log) {
+			poll.undo = log;
+			log.votes.push({seq: entry.seq, who, vote});
+			if (added && findChoice(poll, vote.choice) >= 0) log.added.add(vote.choice);
 		}
 		this.save();
 		this.changed();
 	}
 
-	// Takes back the votes counted that arrived after a close at `seq`.
+	// Takes back the votes that arrived after a close at `seq`: whoever cast one has their vote
+	// counted again from those before it.
 	takeBack(poll, seq) {
-		for (const {seq: at, who, before, added} of (poll.undo || []).slice().reverse()) {
-			if (at < seq) continue;
-			if (before) poll.votes[who] = before;
+		const log = poll.undo;
+		delete poll.undo;
+		if (!log) return;
+		const back = new Set(log.votes.filter((each) => each.seq >= seq).map((each) => each.who));
+		if (!back.size) return;
+		const before = log.votes.filter((each) => each.seq < seq);
+		for (const who of back) {
+			const held = log.base.get(who);
+			const index = held ? findChoice(poll, held.choice) : -1;
+			if (index >= 0) poll.votes[who] = [held.n, index];
 			else delete poll.votes[who];
-			const index = added ? findChoice(poll, added) : -1;
+		}
+		for (const choice of log.added) {
+			const index = findChoice(poll, choice);
 			const votes = Object.values(poll.votes);
-			if (index < 0 || votes.some((vote) => vote[1] === index)) continue;
+			if (index < 0 || votes.some((vote) => vote[1] === index)
+				|| before.some((each) => sameChoice(each.vote.choice, choice))) continue;
 			poll.choices.splice(index, 1);
 			for (const vote of votes) if (vote[1] > index) vote[1]--;
 		}
-		delete poll.undo;
+		for (const {who, vote} of before.sort((a, b) => a.seq - b.seq)) {
+			if (back.has(who)) countVote(poll, who, vote);
+		}
 	}
 
 	acceptClose(entry, payload) {
@@ -593,15 +619,35 @@ export class Chat {
 		this.takeBack(poll, seq);
 		this.finish(message, at, seq);
 		this.save();
-		if (!was && !again) this.onPollClosed(message);
+		if (!was) {
+			// An earlier box may hold a vote: the result is said once it has opened, or never will.
+			if (this.waitsBefore(seq)) poll.closing = again ? 'quiet' : 'say';
+			else if (!again) this.onPollClosed(message);
+		}
 		this.changed();
+	}
+
+	// Says the closes that no earlier box holds up any more, and lets go of what was noted to
+	// count again.
+	settle() {
+		for (const message of this.messages) {
+			const poll = message.poll;
+			if (!poll) continue;
+			if (poll.undo && !this.boxes.length
+				&& !this.closes.some((close) => close.poll === message.id)) delete poll.undo;
+			if (!poll.closing || this.waitsBefore(poll.closeSeq)) continue;
+			const news = poll.closing === 'say';
+			delete poll.closing;
+			if (news) this.onPollClosed(message);
+			this.changed();
+		}
 	}
 
 	// `message`'s poll closed at `at`: boxes that arrived after `seq` count no more.
 	finish(message, at, seq) {
 		const poll = message.poll;
 		const lost = this.waiting.find((item) => item.kind === 'vote' && item.poll === message.id
-			&& item.dropped);
+			&& item.dropped && !item.sent);
 		closePoll(poll, at);
 		poll.closeSeq = seq;
 		this.lines.delete(message.id);
@@ -645,7 +691,10 @@ export class Chat {
 				if (message.who === tag) message.who = person;
 				if (!message.poll) continue;
 				moveVote(message.poll, tag, person);
-				for (const each of message.poll.undo || []) if (each.who === tag) each.who = person;
+				const log = message.poll.undo;
+				if (!log) continue;
+				for (const each of log.votes) if (each.who === tag) each.who = person;
+				if (log.base.has(tag) && !log.base.has(person)) log.base.set(person, log.base.get(tag));
 			}
 			delete this.people[tag];
 			const closes = this.closes.filter((close) => close.tag === tag);
@@ -708,9 +757,11 @@ export class Chat {
 			// Behind what is still being opened.
 			this.queue(() => this.closeOverdue(now));
 		}
+		// Behind what is still being opened, too.
+		if (polls.some(({poll}) => poll.closing || poll.undo)) this.queue(() => this.settle());
 		for (const message of polls) {
 			const poll = message.poll;
-			if (!settled || !poll.closed) continue;
+			if (!settled || !poll.closed || poll.closing) continue;
 			poll.openFor = (poll.openFor || 0) + passed;
 			if (poll.openFor < LET_GO_MS) continue;
 			letGo(poll, this.env.person.id);
@@ -743,8 +794,11 @@ export class Chat {
 				&& each.poll === message.id && each.n === poll.pending.n);
 			if (poll.closed || timeUp(poll, this.clock())) {
 				poll.pending = null;
-				this.waiting = this.waiting.filter((each) => each !== item);
-				if (item && item.dropped) this.tell(message.id, VOTE_LOST);
+				// One sent stays until its echo or refusal, which would else be another's.
+				if (item && !item.sent) {
+					this.waiting = this.waiting.filter((each) => each !== item);
+					if (item.dropped) this.tell(message.id, VOTE_LOST);
+				}
 				this.save();
 				this.changed();
 			} else if (!item) {

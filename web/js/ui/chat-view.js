@@ -56,6 +56,7 @@ export const PREVIEW_LENGTH = 120;
 // past it the oldest is not said.
 const SAID_MOST = 5, UNSAID_MOST = 30;
 const STILL = '(prefers-reduced-motion: reduce)';
+const CONTROLS = 'button, input, a[href]';
 // Past this many characters the box shows its count.
 export const COUNT_FROM = 900;
 // The most lines the box grows to before it scrolls, and the most characters it takes.
@@ -165,7 +166,9 @@ export class ChatView {
 		this.plain = new PlainBox(this.input, {most: BOX_MOST,
 			// Only where the server takes pictures.
 			onPicture: (file) => {
-				if (this.room && this.room.pictures) this.tray.put(file);
+				if (!this.room || !this.room.pictures) return;
+				this.clearError();
+				this.tray.put(file);
 			},
 			// Pasted code goes in with a fence around it (code-paste.js).
 			rework: (text, data, before, after) => fenced(text,
@@ -463,6 +466,11 @@ export class ChatView {
 		const held = this.stuck ? null : this.places();
 		// Taking the list apart takes the focus with it.
 		const focused = this.list.contains(document.activeElement) ? document.activeElement : null;
+		// New objects for the same messages (a rejoin) make new nodes: the control that had the
+		// focus is found again by its message and its place in it.
+		const holder = focused && !kept && this.items.find(({node}) => node.contains(focused));
+		const place = holder && {id: holder.message.id, kind: focused.classList[0],
+			at: [...holder.node.querySelectorAll(CONTROLS)].indexOf(focused)};
 		if (!kept) {
 			this.items = [];
 			this.groups = [];
@@ -483,12 +491,37 @@ export class ChatView {
 		this.updatePolls();
 		if (!kept) this.dropPictures(new Set(messages));
 		for (const view of this.pictures) view.update();
+		if (focused && !focused.isConnected) this.refocusIn(place);
 		set($('chat-empty'), 'hidden', messages.length > 0);
 		if (this.stuck) this.toEnd();
 		else if (held) this.holdPlace(held);
 		if (!this.stuck && kept && messages.slice(messages.length - added)
 			.some((each) => !each.note)) {
 			set(this.newer, 'hidden', false);
+		}
+	}
+
+	// The focus goes to the control at `place` as it is now, else to its poll or picture, else
+	// to the chat box: never to the page.
+	refocusIn(place) {
+		const item = place && this.items.find(({message}) => message.id === place.id);
+		const shows = (node) => !!node && !!node.offsetParent
+			&& window.getComputedStyle(node).visibility === 'visible';
+		if (item) {
+			const control = item.node.querySelectorAll(CONTROLS)[place.at];
+			const node = [control && control.classList[0] === place.kind ? control : null,
+				item.node.querySelector('.chat-cover'), item.node.querySelector('.chat-poll')]
+				.find(shows);
+			if (node) {
+				node.focus({preventScroll: true});
+				return;
+			}
+		}
+		this.plain.focus();
+		// A box switched off takes it once it is on again (`box`).
+		if (document.activeElement !== this.input) {
+			this.refocus = true;
+			this.list.focus({preventScroll: true});
 		}
 	}
 
@@ -649,6 +682,7 @@ export class ChatView {
 		if (!picture || this.room !== room || !chat.ready) return;
 		if (chat.sendPicture(picture, this.tray.source) !== '') return;
 		this.tray.clear();
+		this.clearError();
 		if (chat.send(this.plain.value) === '') this.empty();
 		this.stuck = true;
 	}

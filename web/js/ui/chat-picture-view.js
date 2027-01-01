@@ -228,8 +228,8 @@ export class PictureView {
 		this.canvas.width = 0;
 		this.canvas.height = 0;
 		this.frame.append(this.canvas);
+		// Sizes it, and draws it: out of sight, once it is shown.
 		this.update();
-		this.draw();
 	}
 
 	async draw() {
@@ -255,8 +255,14 @@ export class PictureView {
 	fail() {
 		this.broken = true;
 		this.shown = false;
+		const focused = this.node.contains(document.activeElement);
 		this.gone();
 		this.node.replaceChildren(el('p', {className: 'chat-picture-words', text: NOT_SHOWN}));
 		this.frame = null;
+		// Its Hide is gone: the focus stays on the picture's place.
+		if (focused) {
+			this.node.tabIndex = -1;
+			this.node.focus({preventScroll: true});
+		}
 	}
 }

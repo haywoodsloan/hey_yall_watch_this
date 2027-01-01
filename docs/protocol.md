@@ -171,7 +171,8 @@ A `chat` box is sealed for the room. Its plaintext is one of these. The page tak
   the server was last heard.
 - A page numbers every box as it arrives, before it opens it. Votes, added choices, and
   closes count by that number, whenever they open, since a box under a key the page lacks
-  waits up to 15 seconds while later ones open.
+  waits up to 15 seconds while later ones open. A poll closed while an earlier box waits says
+  "Closing…", and its result once that box has opened or its wait is over.
 - Every vote is one length (`pad.js`).
 - A page walks a picture's bytes without decoding them, and takes only a WebP or JPEG of
   exactly one frame, whose every declared size is the header's, at most 800 pixels a side.
