@@ -37,7 +37,8 @@ import {ERROR_TEXT} from '../net/protocol.js';
 import {noSignals} from '../pad.js';
 import {counts} from '../polls.js';
 import {settings} from '../settings.js';
-import {closedSaid, pollSaid} from './chat-said.js';
+import {PictureTray} from './chat-picture-view.js';
+import {closedSaid, pictureSaid, pollSaid} from './chat-said.js';
 import {EDITOR_DATA, fenced} from './code-paste.js';
 import {COMMANDS, CommandList, pollCommand, statusCommand} from './commands.js';
 import {$, el, iconButton, relabel, set} from './dom.js';
@@ -161,6 +162,10 @@ export class ChatView {
 		this.list = $('chat-list');
 		this.input = $('chat-input');
 		this.plain = new PlainBox(this.input, {most: BOX_MOST,
+			// Only where the server takes pictures.
+			onPicture: (file) => {
+				if (this.room && this.room.pictures) this.tray.put(file);
+			},
 			// Pasted code goes in with a fence around it (code-paste.js).
 			rework: (text, data, before, after) => fenced(text,
 				{editor: data.getData(EDITOR_DATA), before, after})});
@@ -185,6 +190,12 @@ export class ChatView {
 			post: (poll) => (this.room ? this.room.chat.postPoll(poll) : ''),
 			done: () => this.room && this.plain.focus(),
 			failed: (words) => this.fail(words)});
+		this.tray = new PictureTray({
+			present: () => (this.room ? this.room.chat.present() : 1),
+			say: (words) => this.say(words),
+			fail: (words) => this.fail(words),
+			changed: () => this.sendable(),
+			done: () => this.plain.focus()});
 		this.frameWidth = 0;
 		// When a key was last pressed in the box.
 		this.keyAt = -Infinity;
@@ -248,7 +259,7 @@ export class ChatView {
 
 	// A /tts message arrived: it is read now, or after those before it.
 	announce(message) {
-		if (message.poll || !canSpeak() || !settings.get('ttsPlay')
+		if (message.poll || message.picture || !canSpeak() || !settings.get('ttsPlay')
 			|| !ttsCommand(message.text).tts) return;
 		if (!this.reading) this.read(message);
 		else if (this.queue.push(message) > QUEUE_MOST) this.queue.shift();
@@ -359,6 +370,10 @@ export class ChatView {
 		chat.onRefused = (reason, text) => this.refused(reason, text);
 		chat.onPosted = (id) => this.form.posted(id);
 		chat.onRefusedPoll = (reason, spec, id) => this.form.refused(reason, id);
+		chat.onRefusedPicture = (reason, {source, picture}) => {
+			this.tray.restore(source, picture);
+			this.fail(ERROR_TEXT[reason] || ERROR_TEXT.unreachable);
+		};
 		chat.onSay = (words) => this.say(words);
 		chat.onPollClosed = (message) => this.say(closedSaid(message.poll.question,
 			message.poll.choices, counts(message.poll)));
@@ -375,12 +390,14 @@ export class ChatView {
 			chat.onChange = () => {};
 			chat.onPosted = () => {};
 			chat.onRefusedPoll = () => {};
+			chat.onRefusedPicture = () => {};
 			chat.onSay = () => {};
 			chat.onPollClosed = () => {};
 		}
 		this.unsaid = [];
 		this.room = null;
 		this.form.reset();
+		this.tray.clear();
 		this.unread = 0;
 	}
 
@@ -513,7 +530,7 @@ export class ChatView {
 		// what the message's markdown makes.
 		const text = el('div', {className: 'chat-line'}, body);
 		item.node = text;
-		if (canSpeak() && !message.note) text.append(this.speak(message));
+		if (canSpeak() && !message.note && !message.picture) text.append(this.speak(message));
 		if (start) {
 			const name = el('span', {className: 'chat-name'});
 			const time = el('time', {className: 'chat-time', text: timeWords(message.at, now)});
@@ -549,7 +566,7 @@ export class ChatView {
 		if (!ready && document.activeElement === this.input) this.refocus = true;
 		this.ready = ready;
 		if (this.plain.on !== ready) this.plain.on = ready;
-		set(this.send, 'disabled', !ready || this.long);
+		this.sendable();
 		const words = ready ? PLACEHOLDER : CONNECTING;
 		if (this.input.getAttribute('aria-placeholder') !== words) {
 			this.input.setAttribute('aria-placeholder', words);
@@ -559,6 +576,11 @@ export class ChatView {
 			this.refocus = false;
 			this.plain.focus();
 		}
+	}
+
+	// Send is off while chat cannot send, the text is too long, or a picture is being made.
+	sendable() {
+		set(this.send, 'disabled', !this.ready || this.long || this.tray.busy);
 	}
 
 	submit() {
@@ -571,12 +593,26 @@ export class ChatView {
 			this.form.open(poll.question);
 		} else if (command) {
 			this.run(command);
+		} else if (!this.tray.empty) {
+			this.sendPicture();
 		} else if (room.chat.send(this.plain.value) === '') {
 			this.empty();
 			this.stuck = true;
 		}
 		if (!poll) this.plain.focus();
 		this.commands.update();
+	}
+
+	// The tray's picture goes, and the text typed with it as a message of its own after it.
+	async sendPicture() {
+		const room = this.room, chat = room.chat;
+		if (this.tray.busy || !chat.ready || this.long) return;
+		const picture = await this.tray.fit();
+		if (!picture || this.room !== room || !chat.ready) return;
+		if (chat.sendPicture(picture, this.tray.source) !== '') return;
+		this.tray.clear();
+		if (chat.send(this.plain.value) === '') this.empty();
+		this.stuck = true;
 	}
 
 	// A status command: a refused one stays in the box, with why. A list scrolled up stays
@@ -603,10 +639,11 @@ export class ChatView {
 		const chat = this.room && this.room.chat;
 		if (!chat || message.note) return;
 		this.announce(message);
-		// A poll sent again after a resume is not news: it counts as unread, and no more.
-		const silent = !!(message.poll && message.again);
-		const spoken = message.poll && !silent
-			? pollSaid(chat.nameOf(message), message.poll) : '';
+		// A poll or a picture sent again after a resume is not news: it counts as unread, and no
+		// more.
+		const silent = !!((message.poll || message.picture) && message.again);
+		const spoken = silent ? '' : message.poll ? pollSaid(chat.nameOf(message), message.poll)
+			: message.picture ? pictureSaid(chat.nameOf(message)) : '';
 		if (chat.mine(message)) {
 			this.stuck = true;
 			if (spoken) this.say(spoken);
@@ -652,7 +689,7 @@ export class ChatView {
 		if (long) this.input.setAttribute('aria-invalid', 'true');
 		else this.input.removeAttribute('aria-invalid');
 		this.long = long;
-		set(this.send, 'disabled', !this.ready || long);
+		this.sendable();
 	}
 
 	clearError() {

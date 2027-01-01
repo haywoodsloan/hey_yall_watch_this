@@ -2029,6 +2029,13 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .poll-time:has(:focus-visible) span { outline: var(--ring) solid var(--accent); outline-offset: 2px; }
 .poll-time:has(:disabled) span { opacity: .45; cursor: default; }
 
+/* A pasted picture waiting above the chat box (ui/chat-picture-view.js). */
+.chat-tray { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.chat-tray-canvas { max-width: 120px; max-height: 72px; border: 1px solid var(--border); border-radius: var(--radius); }
+.chat-tray-words { color: var(--muted); font-size: 13px; }
+.chat-tray-words:empty { display: none; }
+.chat-tray-remove { min-height: 24px; }
+
 /* A poll in the chat (ui/poll-view.js). */
 .chat-poll { margin-top: 1px; color: var(--text); overflow-wrap: anywhere; }
 .chat-poll-question { white-space: pre-wrap; }

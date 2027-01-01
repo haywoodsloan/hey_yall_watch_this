@@ -420,3 +420,84 @@ test('with signals off, a note is a message like any other', async () => {
 	assert.ok(!ben.chat.messages[1].note);
 	assert.equal(ben.heard, 1);
 });
+
+// A JPEG that says it is `width` by `height`, with nothing to decode.
+const jpeg = (width, height) => Uint8Array.of(0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, height >> 8,
+	height & 255, width >> 8, width & 255, 1, 1, 17, 0, 0xff, 0xda, 0, 2, 0x12, 0xff, 0xd9);
+const picture = (width = 40, height = 30) => ({type: 2, width, height, color: [1, 2, 3],
+	file: jpeg(width, height)});
+
+test('a picture arrives for everyone, one that is not as it says is never kept as bytes',
+	async () => {
+		const room = hub();
+		const ann = await room.join(1, 'Ann');
+		const bo = await room.join(2, 'Bo');
+		assert.equal(ann.chat.sendPicture(picture()), '');
+		await room.settle();
+		for (const page of [ann, bo]) {
+			const [message] = page.chat.messages;
+			assert.deepEqual([message.text, message.picture], ['Picture', picture()]);
+		}
+		assert.deepEqual([ann.heard, bo.heard, ann.chat.waiting], [0, 1, []]);
+		ann.chat.sendPicture({...picture(), width: 41});
+		await room.settle();
+		assert.deepEqual(bo.chat.messages[1].picture, {broken: true});
+		assert.ok(!JSON.stringify(bo.storage.items.get('hywt.chat.v1.HYWT22')).includes('255,216'));
+	});
+
+test('a picture sent again makes no sound, and bytes already had stay over a new membership',
+	async () => {
+		const room = hub();
+		const ann = await room.join(1, 'Ann');
+		const bo = await room.join(2, 'Bo');
+		ann.chat.sendPicture(picture());
+		await room.settle();
+		const [, sent] = [null, room.sent.find((each) => each.type === 'chat')];
+		bo.chat.received(1, sent.box, true);
+		await room.settle();
+		assert.equal(bo.chat.messages.length, 1);
+		bo.chat.begin('HYWT22', false);
+		assert.deepEqual(bo.chat.messages[0].picture, picture());
+		// Loaded from storage in a page that never had them, there are none.
+		const reloaded = await room.join(3, 'Bo', {person: bo.person, storage: bo.storage});
+		assert.equal(reloaded.chat.messages[0].picture, true);
+		const cy = await room.join(4, 'Cy');
+		cy.chat.received(1, sent.box, true);
+		await room.settle();
+		assert.deepEqual([cy.heard, cy.chat.messages[0].again], [0, true]);
+	});
+
+test('a refused picture comes back, and is not sent again by itself', async () => {
+	const room = hub();
+	const ann = await room.join(1, 'Ann');
+	const back = [];
+	ann.chat.onRefusedPicture = (reason, item) => back.push([reason, item.picture, item.source]);
+	room.rules.refuse = (message) => message.type === 'chat';
+	ann.chat.sendPicture(picture(), 'the file');
+	await room.settle();
+	assert.deepEqual(back, [['chat_too_fast', picture(), 'the file']]);
+	await room.tick(1000);
+	await room.away(1);
+	await room.back(1);
+	assert.equal(room.sent.filter((each) => each.type === 'chat').length, 1);
+});
+
+test('a page from before pictures reads nothing of one', async () => {
+	const room = hub();
+	const ann = await room.join(1, 'Ann');
+	const bo = await room.join(2, 'Bo');
+	ann.chat.sendPicture(picture());
+	await room.settle();
+	const {box} = room.sent.find((each) => each.type === 'chat');
+	const cy = await room.join(3, 'Cy');
+	globalThis.__hywtMediaNoExtras = true;
+	try {
+		cy.chat.received(1, box);
+		await room.settle();
+		assert.deepEqual(cy.chat.messages, []);
+		assert.equal(cy.chat.sendPicture(picture()), 'offline');
+	} finally {
+		delete globalThis.__hywtMediaNoExtras;
+	}
+	assert.equal(bo.chat.messages.length, 1);
+});

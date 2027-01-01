@@ -20,9 +20,15 @@
 // count by the order their boxes arrived in, whenever they open. A vote not passed back yet is
 // kept with the poll, so a reload sends it again.
 //
+// A pasted picture is a box of its bytes (chat-picture-file.js), and its message holds
+// `picture`, with the text "Picture". Its bytes are kept in memory only.
+//
 // The server cannot read the text, so cleaning it (`cleanChat`) is the page's alone.
 
-import {LATER, openChat, randomBytes, sealChat, toBase64Url} from './crypto/keys.js';
+import {packPicture, sound, unpackPicture} from './chat-picture-file.js';
+import {
+	LATER, fromBase64Url, openChat, randomBytes, sealChat, sealChatBytes, toBase64Url,
+} from './crypto/keys.js';
 import {serial} from './cards.js';
 import {MAX_MESSAGES, MESSAGE_ID, trimMessages} from './chat-store.js';
 import {MAX_CHAT_BOX_LENGTH, MAX_TEXT_BOX_LENGTH} from './net/protocol.js';
@@ -138,6 +144,8 @@ export class Chat {
 		// This page's poll was passed back (its id), or refused (reason, spec, id).
 		this.onPosted = () => {};
 		this.onRefusedPoll = () => {};
+		// A picture was refused: (reason, what `sendPicture` was given).
+		this.onRefusedPicture = () => {};
 		// A vote for a choice this person typed was refused: (poll id, choice).
 		this.onRefusedVote = () => {};
 		// A poll closed while this page watched: its message.
@@ -158,7 +166,11 @@ export class Chat {
 		this.code = code;
 		if (created) this.store.forget(code);
 		const kept = this.store.load(code);
-		this.messages = kept.messages;
+		// The store holds no picture's bytes: this page still has those it had.
+		const pictures = new Map(this.messages.filter((each) => typeof each.picture === 'object')
+			.map((each) => [each.id, each.picture]));
+		this.messages = kept.messages.map((each) => (each.picture && pictures.has(each.id)
+			? {...each, picture: pictures.get(each.id)} : each));
 		this.people = kept.people;
 		this.ids = new Set(this.messages.filter((entry) => !entry.gap).map((entry) => entry.id));
 		// A vote under a visit tag stays under it for good: its card cannot come now.
@@ -209,6 +221,19 @@ export class Chat {
 		if (!this.ready) return 'offline';
 		this.post({kind: 'text', text: clean, note: note && !noSignals()});
 		return '';
+	}
+
+	// Sends a picture made by chat-picture.js, `source` being what it was made from: '' once
+	// on its way, or 'offline'.
+	sendPicture(picture, source = null) {
+		if (!this.ready || noExtras()) return 'offline';
+		this.post({kind: 'picture', picture, source});
+		return '';
+	}
+
+	// How many are here to receive what is sent, this page too.
+	present() {
+		return this.env.members().filter((member) => !member.away).length || 1;
 	}
 
 	post(item) {
@@ -300,10 +325,12 @@ export class Chat {
 					|| this.held(item.poll)) return;
 			}
 			const id = keys.current;
-			const box = await sealChat(id, keys.secrets.get(id), this.code, this.env.me,
-				this.payload(item));
-			// Not reached by 1000 characters; a box the server would refuse is never sent.
-			if (box.length > MAX_TEXT_BOX_LENGTH) {
+			const picture = item.kind === 'picture';
+			const box = await (picture ? sealChatBytes : sealChat)(id, keys.secrets.get(id),
+				this.code, this.env.me, this.payload(item));
+			// Not reached by 1000 characters, nor by a picture shrunk to fit; a box the server
+			// would refuse is never sent.
+			if (box.length > (picture ? MAX_CHAT_BOX_LENGTH : MAX_TEXT_BOX_LENGTH)) {
 				this.waiting = this.waiting.filter((each) => each !== item);
 				return;
 			}
@@ -312,7 +339,8 @@ export class Chat {
 	}
 
 	// What `item`'s box holds.
-	payload({id, kind, text, note, spec, poll, n, choice}) {
+	payload({id, kind, text, note, spec, poll, n, choice, picture}) {
+		if (kind === 'picture') return packPicture({id: fromBase64Url(id), ...picture});
 		if (kind === 'poll') return {id, text: `Poll: ${spec.question}`, poll: spec};
 		if (kind === 'close') return {id, close: poll};
 		if (kind === 'vote') {
@@ -331,6 +359,7 @@ export class Chat {
 			if (!item) return;
 			this.waiting = this.waiting.filter((each) => each !== item);
 			if (item.kind === 'poll') this.onRefusedPoll(reason, item.spec, item.id);
+			else if (item.kind === 'picture') this.onRefusedPicture(reason, item);
 			else if (item.kind === 'close') this.tell(item.poll, CLOSE_REFUSED);
 			else if (item.kind === 'vote') {
 				const message = this.pollOf(item.poll);
@@ -378,8 +407,9 @@ export class Chat {
 	}
 
 	accept(entry, payload) {
+		if (payload instanceof Uint8Array) return this.acceptPicture(entry, payload);
 		if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string'
-			|| !MESSAGE_ID.test(payload.id)) return;
+			|| !MESSAGE_ID.test(payload.id) || entry.box.length > MAX_TEXT_BOX_LENGTH) return;
 		const me = entry.from === this.env.me;
 		let posted = false;
 		if (me) {
@@ -388,7 +418,7 @@ export class Chat {
 		}
 		if (!noExtras() && payload.vote !== undefined) return this.acceptVote(entry, payload);
 		if (!noExtras() && payload.close !== undefined) return this.acceptClose(entry, payload);
-		if (typeof payload.text !== 'string' || entry.box.length > MAX_TEXT_BOX_LENGTH) return;
+		if (typeof payload.text !== 'string') return;
 		let text = cleanChat(payload.text), poll = null;
 		if (!noExtras() && payload.poll !== undefined) {
 			const spec = readPoll(payload.poll);
@@ -408,6 +438,25 @@ export class Chat {
 		if (entry.again) message.again = true;
 		this.add(message);
 		if (!me && !entry.again && !message.note) this.onHeard();
+		this.changed();
+	}
+
+	// A picture's bytes are walked, never decoded, before it is kept.
+	acceptPicture(entry, bytes) {
+		const picture = !noExtras() && unpackPicture(bytes);
+		if (!picture) return;
+		const id = toBase64Url(picture.id);
+		const me = entry.from === this.env.me;
+		if (me) this.waiting = this.waiting.filter((item) => item.id !== id);
+		if (this.ids.has(id)) return;
+		const {type, width, height, color, file} = picture;
+		const sender = this.env.member(entry.from) || entry.sender;
+		const message = {id, who: this.senderOf(entry), name: sender.name, text: 'Picture',
+			at: entry.at, picture: sound(type, file, width, height)
+				? {type, width, height, color, file} : {broken: true}};
+		if (entry.again) message.again = true;
+		this.add(message);
+		if (!me && !entry.again) this.onHeard();
 		this.changed();
 	}
 

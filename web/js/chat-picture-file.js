@@ -207,3 +207,19 @@ export const sizes = (width, height) => {
 		side = Math.max(SHORTEST, Math.floor(side * 0.8));
 	}
 };
+
+// The most common color of RGBA pixels, [red, green, blue]: the average of the fullest of the
+// 4,096 bins that their top four bits make.
+export const mainColor = (pixels) => {
+	const bins = new Map();
+	let most = null;
+	for (let at = 0; at + 3 < pixels.length; at += 4) {
+		const key = ((pixels[at] >> 4) << 8) | ((pixels[at + 1] >> 4) << 4) | (pixels[at + 2] >> 4);
+		let bin = bins.get(key);
+		if (!bin) bins.set(key, bin = [0, 0, 0, 0]);
+		bin[0]++;
+		for (let i = 0; i < 3; i++) bin[i + 1] += pixels[at + i];
+		if (!most || bin[0] > most[0]) most = bin;
+	}
+	return most ? most.slice(1).map((sum) => Math.round(sum / most[0])) : [128, 128, 128];
+};

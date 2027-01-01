@@ -212,6 +212,12 @@
 					<button type="button" id="chat-new" class="chip attention chat-new" hidden>New messages</button>
 				</div>
 				<form id="chat-form" class="chat-form" novalidate autocomplete="off">
+					<!-- A pasted picture, until it is sent (ui/chat-picture-view.js). -->
+					<div id="chat-tray" class="chat-tray" hidden>
+						<canvas id="chat-tray-canvas" class="chat-tray-canvas" role="img" aria-label="The picture to send" hidden></canvas>
+						<span id="chat-tray-words" class="chat-tray-words"></span>
+						<button type="button" id="chat-tray-remove" class="link chat-tray-remove" aria-label="Remove the picture">Remove</button>
+					</div>
 					<!-- Send sits in the box's bottom corner; chat-view.js wraps the text around it. The
 					     box is an editable element (ui/plain-box.js), switched on once connected. -->
 					<div id="chat-box" class="chat-box blank">
