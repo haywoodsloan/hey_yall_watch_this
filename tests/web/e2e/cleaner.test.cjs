@@ -866,3 +866,25 @@ scene('closing Settings on a test sound, or leaving the room on one, rests the s
 		await page.click('#settings-voice-test');
 		assert.equal((await clock(page)).held, false);
 	});
+
+// Messages to the server go out late, so that a join takes long enough to do something during it.
+const slowJoin = () => {
+	const send = WebSocket.prototype.send;
+	WebSocket.prototype.send = function late(data) {
+		setTimeout(() => this.readyState === WebSocket.OPEN && send.call(this, data), 1500);
+	};
+};
+
+scene('Settings closed while a join is under way leaves the room with its sound clock running',
+	async () => {
+		const ben = await visit({init: slowJoin});
+		const {page} = ben;
+		await page.fill('#lobby-name', 'Ben');
+		await page.click('#lobby-create');
+		await page.click('#lobby-settings');
+		assert.equal(await page.isVisible('#room'), false, 'still joining');
+		await page.keyboard.press('Escape');
+		await page.waitForSelector('#room:not([hidden])');
+		await sleep(500);
+		assert.deepEqual(await clock(page), {state: 'running', held: true});
+	});

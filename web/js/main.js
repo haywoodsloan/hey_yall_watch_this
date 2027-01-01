@@ -58,6 +58,8 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	room = next;
 	// In a room the computer and its screen stay awake, until the room ends (awake.js).
 	stayAwake(true);
+	// Settings closed during the join has rested the clock, with nothing holding it yet.
+	resumeAudio();
 	next.onChange = () => view.render();
 	next.onClosed = async (why) => {
 		room = null;
