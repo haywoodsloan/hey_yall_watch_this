@@ -186,7 +186,9 @@ it: **(choice)**
 - Upper and lower case don't matter, and `@Sam` counts as well as `Sam`.
 - The whole name has to be there. "Sam Lee" isn't named by "Sam".
 - Emoji and punctuation at a name's start or end may be left out, as long as letters or
-  numbers remain: "Sam 🎸" is named by "Sam".
+  numbers remain: "Sam 🎸" is named by "Sam". An emoji's joiners (U+200D), variation
+  selectors (U+FE0F), and skin tones go with it. Digits are never stripped, though `\p{Emoji}`
+  matches 0 to 9.
 - No letter, number, or combining mark may be right before or after it. "Sam" isn't in
   "Samantha". This check is the page's own and never reaches the server, so it isn't one of
   the name rules that the protocol mirrors.
@@ -304,7 +306,7 @@ problem never does).
 14. A unit test of the match: case and `@` are ignored, a name inside a longer word doesn't
     count, part of a two-word name doesn't count, a name with punctuation
     or an emoji matches, and a poll's question and choices count. "Sam 🎸" is matched by
-    "Sam". NFC and NFD forms match, as do runs of spaces, and a following combining mark
+    "Sam", as are "Sam ❤️" and "Sam 👩‍💻". "Sam2" isn't. NFC and NFD forms match, as do runs of spaces, and a following combining mark
     stops a match. `/tts` itself and a picture never match.
 15. Your own message, a status note, and history after a reload set off nothing. A message
     sent again after a resume that names you previews and is read, and makes no sound.
