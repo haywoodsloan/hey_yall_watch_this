@@ -2129,6 +2129,9 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 }
 .chat-poll-close { min-height: 24px; }
 .chat-poll-line { margin-top: 4px; color: var(--muted); font-size: 12px; }
+@media (prefers-contrast: more) {
+	.chat-choice-bar { outline: 1px solid var(--control-border); outline-offset: -1px; }
+}
 
 /* Forced colors replace every fill with the system's, so what a fill alone said gets an edge or
    a system color of its own. Last in the file, so that no rule of the same weight comes after
@@ -2157,6 +2160,11 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	.tile .mark-button[aria-pressed="true"] { border: 2px solid Highlight; }
 	.theme-choice:has(:checked) { border: 2px solid Highlight; }
 	.poll-time:has(:checked) span { border: 2px solid Highlight; padding: 5px 11px; }
+	/* A poll's choices keep an edge, one's own a thicker one, and a bar an outline. */
+	.chat-choice, .chat-poll-add { border-color: CanvasText; }
+	.chat-choice.mine { border: 2px solid Highlight; padding: 4px 9px; }
+	.chat-choice-bar { background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
+	.chat-cover { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
 	/* Inside the row, so the list stays still while the arrows move the mark. */
 	.chat-command[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 	.theme-choice:has(:checked) { padding: 7px 9px; }

@@ -156,6 +156,22 @@ test('every contrast pair passes in all eleven themes', () => {
 	assert.deepEqual(failed, []);
 });
 
+// A picture's cover is `raised` with a fifth of the picture's own color (chat-picture-view.js).
+test('a picture\'s cover keeps its words readable on any picture\'s color in every theme', () => {
+	const colors = {white: [255, 255, 255], black: [0, 0, 0], red: [255, 0, 0], green: [0, 255, 0],
+		blue: [0, 0, 255], yellow: [255, 255, 0]};
+	const failed = [];
+	for (const id of ids) {
+		const raised = colorOf(id, 'raised');
+		for (const [name, color] of Object.entries(colors)) {
+			const cover = raised.map((part, at) => part * .8 + color[at] * .2);
+			const ratio = contrast(colorOf(id, 'text'), cover);
+			if (ratio < 4.5) failed.push(`${id}: ${name} ${ratio.toFixed(2)}`);
+		}
+	}
+	assert.deepEqual(failed, []);
+});
+
 test('over a white picture, what a tile draws can still be read', () => {
 	const shade = (alpha) => [255, 255, 255].map((part) => part * (1 - alpha));
 	const root = rules.find((rule) => !rule.media && declares(rule, '--backing'));
