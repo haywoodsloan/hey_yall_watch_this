@@ -37,8 +37,8 @@ text differ, follow this text.
   server passes it to everyone present, the sender too, so all pages have the same order.
 - A page that resumes gets the room's last messages again: those of the last 40 seconds, at most
   64 of them and 256 KB. Someone who joins fresh gets none.
-- Each browser keeps the messages it received as plain text, for up to seven days
-  (`chat-store.js`).
+- Each browser keeps the messages it received as plain text. A room's messages no longer show
+  seven days after they were last written (`chat-store.js`).
 - Messages count against the `CHAT` allowance by bytes times people present: 1 MB saved up, and
   4 KB a second back.
 - `/` opens a list of commands (`ui/commands.js`).
@@ -56,7 +56,7 @@ room a question".
 - `/poll` and Enter opens the form and empties the box. One Enter is enough with the list open,
   as for `/away`.
 - `/poll What next?` opens the form with the question filled in. **(choice)** Otherwise it would
-  go out as a message.
+  go out as a message. If there's a draft, this replaces only its question.
 - `/tts /poll` is an ordinary message.
 
 The form is one of the page's dialogs (`.dialog`), so it also works in full screen. **(choice)**
@@ -75,7 +75,8 @@ The form is one of the page's dialogs (`.dialog`), so it also works in full scre
 - The first problem shows in the form's error line and takes the focus: "Write a question.", "A
   question holds 200 characters.", "Write at least two choices.", "A choice holds 60
   characters.", "Two choices are the same.", or "Set the timer from 1 to 120 minutes."
-- Two choices are the same when, once cleaned, they differ only in case (`sameChoice`).
+- Two choices are the same when, once cleaned, they differ only in case (`sameChoice`):
+  `toLowerCase()` of both, without a locale, is the same.
 - In a text box, Enter moves to the next one and never posts. **(choice)**
 - Cancel keeps what you wrote, and the next `/poll` shows it again. Posting, leaving the room,
   or a reload clears it. **(choice)**
@@ -83,8 +84,8 @@ The form is one of the page's dialogs (`.dialog`), so it also works in full scre
   form stays, with the reason. While chat can't send, the button is off. **(choice)**
 - Meanwhile the form says "Posting…", its boxes are locked, and **Cancel** reads **Close**,
   because the poll may already be on its way. **Close** only closes the form. The poll still
-  shows in the chat if it's passed on. If it's refused after that, the draft is kept and the
-  chat's error line says why. **(choice)**
+  shows in the chat if it's passed on. If it's refused after that, the chat's error line says
+  why, and the poll comes back as the draft, unless you've started another. **(choice)**
 - If the connection drops meanwhile, the poll goes again after the next welcome under the same
   id, as a message does, so it's never posted twice.
 
@@ -152,12 +153,14 @@ A vote belongs to a person ID, which a browser keeps across reloads, rejoins, re
 
 - A member whose card hasn't arrived yet is counted under the tag `chat.js` gives them. When the
   card comes, the two become one person with one vote. A **Close poll** from such a member waits
-  for the card.
+  for the card. When this page starts a new membership, it drops votes still under a tag, since
+  their card can't come anymore. Their people's answers bring them back under the person ID.
 - Votes by people who leave or are kicked still count. **(choice)**
 - Two tabs of one browser share a vote, and both show it.
 - Before a vote goes out, its `n` and choice are stored with the poll. If you reload before it
   comes back, the page sends it again under the same `n` while the poll is open. So your next
-  vote always has a higher `n`.
+  vote always has a higher `n`. A vote that was refused, came too late, or came back is no
+  longer waiting, so a reload doesn't send it. Its `n` stays used.
 - Another browser, a private window, or a changed page can vote again. Nothing in the page can
   stop that without the server learning who people are.
 
@@ -270,8 +273,8 @@ boxes, sealed for one member, as the topic does. There is no new message type.
 | Picture | The picture's bytes as they are, after a short header with its id, type, size in pixels, and main color. |
 
 - `n` is a whole number from 1 to 2147483647 that rises with each vote a person casts in a poll.
-  The highest counts, and with equal ones the `choice` that sorts first. So a vote sent again or
-  replayed changes nothing.
+  The highest counts, and with equal ones the cleaned `choice` that sorts first by plain code
+  units (`<`), without a locale. So a vote sent again or replayed changes nothing.
 - A vote with an unknown `choice` counts only if the poll lets others add choices and has room.
 - Votes and closes have no `text`, and a picture isn't JSON, so an older page ignores them
   without an error.
@@ -298,8 +301,9 @@ ones open (`Chat.open`). So boxes can open out of order. Polls don't depend on t
 - A poll isn't finished while a box that arrived before its end still waits for a key, for 15
   seconds at most (`WAIT_MS`). Until then it says "Closing…" and keeps its votes.
 - The server and the page can't tell a vote from a message before it opens, so they share one
-  queue. `MAX_WAITING_BOXES` goes from 32 to 128, with at most 262,144 characters in all. The
-  oldest goes first.
+  queue. The chat's queue gets a limit of its own, `MAX_WAITING_CHATS`: 128 boxes, with at most
+  262,144 characters in all. The oldest goes first. `MAX_WAITING_BOXES` stays 32, because marks
+  use it too (`marks.js`).
 
 ### Coming back
 
@@ -353,6 +357,7 @@ up to 40 seconds after the others.
 - The vote of someone who voted and left meanwhile is missing, so the count can be lower.
 - An added choice that nobody votes for now can be missing. If someone votes for it later, it
   comes last. So the list can also take a choice that's an eleventh elsewhere.
+- A vote whose person's card never came is missing after a new membership, unless they answer.
 - Only the newest three polls are asked about.
 - Someone who loads the page again over a minute after a poll's time ran out keeps the count
   that they had.
@@ -415,8 +420,8 @@ pictures. `window.__hywtMediaNoExtras` makes a page one from before both, for th
 | | On screen | In the browsers of people in the room | The server |
 | --- | --- | --- | --- |
 | The question, the choices, and the counts | Everyone | Yes | Can't read them |
-| **Who voted for what** | **Nobody** | **Yes, until about a minute after the poll closes, or up to seven days for someone who left** | Can't read it |
-| That someone voted | Nobody | Yes | Can tell, from a box's length and time |
+| **Who voted for what** | **Nobody** | **Yes, until about a minute after the poll closes, or, for someone who left first, until the clean-up below** | Can't read it |
+| Which member voted, when, and how often | Nobody | Yes, as above | **Can tell**, from each box's sender, time, and length |
 | A picture | Whoever presses the cover | Yes, covered or not | Can't read it, but can tell it's a picture and its rough size |
 
 - **Votes aren't shown, but they aren't anonymous.** Each page counts the votes itself, so it
@@ -425,15 +430,20 @@ pictures. `window.__hywtMediaNoExtras` makes a page one from before both, for th
 - Every vote box is the same length, whatever the choice and whether it was added. A `pad` evens
   it out, as in cards (`pad.js`). An answer to someone who comes back is always one length too.
   The server can tell that they asked, about how many polls, and who answered.
-- The browser keeps polls with the room's messages, for up to seven days: the text, the choices,
-  when it started and ends, your own vote and its `n`, and, while it's open there, who voted for
-  what. That's how a reload keeps the count and one vote each. About a minute after the poll
-  closes, the page [deletes the others' votes](#letting-go-of-votes) and keeps the counts.
+- The browser keeps polls with the room's messages, for as long as it keeps those: the text, the
+  choices, when it started and ends, your own vote and its `n`, and, while it's open there, who
+  voted for what. That's how a reload keeps the count and one vote each. About a minute after
+  the poll closes, the page [deletes the others' votes](#letting-go-of-votes) and keeps the
+  counts.
 - **If you leave before a poll closes, those votes stay in your browser.** Each time the site
   loads, it goes through every stored room, deletes the others' votes of each poll that closed,
-  or whose time ran out, over a minute ago, and deletes rooms older than seven days. A poll with
-  no timer keeps them until the seven days are over, or until you come back and learn that it
-  closed.
+  or whose time ran out, over a minute ago, and deletes rooms that were last written over seven
+  days ago. A poll with no timer that was open when you left keeps its votes until you come back
+  and learn that it closed, or until the first time the site opens seven days after you were
+  last in the room.
+- That clean-up keeps a room's stored `at`. `save` in `chat-store.js` sets it to now, which
+  would start the seven days again. Today an old room is deleted only when another room is
+  written. The guide must say that nothing is deleted while the site stays closed.
 - A poll counts at most 200 people. A vote from someone new past that is ignored, and the 200
   can still move theirs. A poll's whole stored entry, votes included, counts toward the room's
   100,000 characters.
@@ -490,7 +500,8 @@ pictures. `window.__hywtMediaNoExtras` makes a page one from before both, for th
   changes color or blinks. It counts by the second, and every 10 seconds with reduced motion.
 - **Easy to undo.** A vote can be moved until the poll closes. A pasted picture can be removed.
 - **Hard to do by accident.** Enter never posts a half-written poll, and a paste sends nothing.
-- **Nothing lost.** A canceled or refused poll, and a refused picture, are still there.
+- **Nothing lost.** A canceled or refused poll, and a refused picture, are still there, unless
+  you've started another.
 - **Predictable.** Choices never reorder by count. Every picture starts covered.
 - **Not by color alone.** Your vote has a check mark, and every bar has its number.
 - **Low effort.** One command, and the list shows it. Every error says what to do.
@@ -500,6 +511,13 @@ pictures. `window.__hywtMediaNoExtras` makes a page one from before both, for th
 
 | Control | Accessible name |
 | --- | --- |
+| The form | "New poll" |
+| Its question | "Question" |
+| Its choice boxes | "Choice 1", "Choice 2", and so on |
+| Its switch | "Let others add choices" |
+| Its timer | A radio group, "Timer": "Off", "1 min", "5 min", and "Custom" |
+| Custom's box | "Minutes" |
+| The box for an added choice | "Your own choice" |
 | A choice | "Loops, 3 votes", with `aria-pressed` |
 | Add | "Add your own choice" |
 | Close poll | "Close poll: What next?" |
@@ -508,8 +526,10 @@ pictures. `window.__hywtMediaNoExtras` makes a page one from before both, for th
 | Remove | "Remove the picture" |
 | The shown picture | "Picture from Priya" |
 
-- Every control is a real button, and the choices are a group named by the question. The arrow
-  keys don't vote.
+- In the form, and in the box for an added choice, the box with the problem is `aria-invalid`
+  and names the error line with `aria-describedby`. Both go once the text changes.
+- Every control on a poll or a picture is a real button, and the choices are a group named by
+  the question. The arrow keys don't vote.
 - The chat list is a live log. A poll and a picture in it are `aria-live="off"`, so nothing that
   changes inside them is read: counts, the time left, an added choice, and a picture shown or
   hidden.
@@ -517,14 +537,24 @@ pictures. `window.__hywtMediaNoExtras` makes a page one from before both, for th
   after a reload: "Sam's poll: What next? 3 choices: Loops, Functions, Classes", "Priya sent a
   picture", and "Poll closed: What next? Most votes: Loops, 3." A tie names each choice, and a
   poll with no votes says "No votes."
+- The region also says, once and only to the person concerned, what a poll's line tells them
+  ("Your vote wasn't counted. Wait a moment and try again.", "The poll is still open. Wait a
+  moment and try again.", and "This poll is full.") and "Getting the picture ready…". The form
+  has a polite status line of its own for "Posting…", because nothing outside an open dialog is
+  read. Error lines are alerts, as the chat's is today.
 - The focused choice's new name, with its count, can be read by the screen reader as the focus's
   own change. That's wanted after your own vote.
 - After a vote, the focus stays on the choice. After **Add**, it's on the new choice. After
   **Cancel**, it's on **+ Add your own choice**.
 - After showing a picture, the focus is on **Hide**, and after hiding it, on the cover. After
   **Remove**, and after the form closes, it's in the chat box.
-- When a poll closes or changes while one of its controls has the focus, the focus moves to the
-  poll, never to the page's body.
+- Apart from those moves, the focus moves only when a poll's control that has it goes away:
+  **Close poll**, **+ Add your own choice**, or the box for an added choice. Then it moves to
+  the poll, never to the page's body.
+- A closed poll's choices stay in place as buttons that can be focused and read, and are
+  `aria-disabled`. A focused one keeps the focus.
+- If a poll closes while you're writing a choice, the box goes and its text is dropped. The line
+  under the poll already says that it's closed.
 
 ## Docs
 
@@ -563,10 +593,12 @@ code map), and `CLAUDE.md` (a short rule on both).
    concerned, and posts nothing. With **Let others add choices** on, a poll without choices
    posts.
 5. Enter in any text box of the form posts nothing.
-6. Cancel and `/poll` again shows the same draft. After posting, the form is empty.
+6. Cancel and `/poll` again shows the same draft. `/poll Lunch?` then changes only its question.
+   After posting, the form is empty.
 7. With the poll refused (`chat_too_fast`), the form is still open with its text and the reason.
-   Closed before the refusal, it keeps the draft, and the chat's error line says why. With the
-   connection dropped after **Post poll**, the poll is posted exactly once after the resume.
+   Closed before the refusal, the poll comes back as the draft, and the chat's error line says
+   why. A draft started meanwhile stays as it is. With the connection dropped after **Post
+   poll**, the poll is posted exactly once after the resume.
 
 ### Votes
 
@@ -579,7 +611,8 @@ code map), and `CLAUDE.md` (a short rule on both).
 12. Someone who votes, reloads, and votes again has one vote on every page, the new one. The
     same holds after losing their place and rejoining, and for two tabs of one browser. Someone
     who reloads before their vote comes back, and then votes for another choice, has that last
-    vote on every page.
+    vote on every page. A vote that was refused or came too late isn't sent again after a
+    reload, and the next one counts.
 13. A vote from a member whose card comes late, followed by the card, counts once.
 14. An added choice shows for everyone with the adder's vote. With the switch off there is no
     way to add one, and a vote for an unknown choice changes nothing.
@@ -646,7 +679,9 @@ code map), and `CLAUDE.md` (a short rule on both).
 38. While a poll is open, its stored entry holds at most 200 votes, and a 201st person's changes
     nothing. Once it has been closed for a minute, on a page that stayed connected, the entry
     holds no person's vote but your own. After leaving before the end, and loading the front
-    page over a minute past it, the stored entry holds none of the others' votes either.
+    page over a minute past it, the stored entry holds none of the others' votes either. That
+    clean-up leaves the room's `at` as it was, and loading the page seven days after it deletes
+    the room, with an open poll that has no timer in it.
 39. The server refuses a box over 32,768 characters with `invalid_message`. The `CHAT` allowance
     is what it was, and `test_protocol_drift.py` compares the new and changed constants. The
     test in `test_limits.py` holds the rule under [Server](#server).
@@ -660,11 +695,14 @@ code map), and `CLAUDE.md` (a short rule on both).
 42. A new poll and a new picture each add one unread, a toast with the words above, and the chat
     sound. A vote, an added choice, and a close add none and don't move a list scrolled up.
 43. The poll form, a poll, the tray, and a picture all work by keyboard alone, with the names in
-    the table and the focus as described. Focus never lands on the page's body.
+    the table and the focus as described. Focus never lands on the page's body, also when
+    **Close poll** is pressed or the poll closes while someone writes a choice. A focused choice
+    keeps the focus when its poll closes.
 44. A change of counts or of the time left, an added choice, and showing a picture are announced
     by no live region. A new poll, a new picture, and a close are each announced once, and not
-    again after a reload. While chat can't send, a focused choice keeps the focus and is
-    `aria-disabled`.
+    again after a reload. A refused vote, a refused close, a full poll, "Posting…", and "Getting
+    the picture ready…" are each announced once, and only to the person concerned. While chat
+    can't send, a focused choice keeps the focus and is `aria-disabled`.
 45. In all eleven themes, every new text has a contrast of at least 4.5, and the cover's words
     do for a white, black, pure red, green, blue, and yellow picture. `theme-css.test.mjs` finds
     no new literal color.
