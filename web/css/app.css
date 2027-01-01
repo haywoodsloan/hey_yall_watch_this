@@ -2008,6 +2008,7 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .poll-boxes { display: grid; gap: 8px; }
 .poll-boxes:empty { display: none; }
 /* The switch stands at the row's end, its name at the start. */
+.poll-others-label { font-weight: 550; cursor: pointer; }
 .poll-dialog .switch-row { flex-direction: row-reverse; justify-content: space-between; }
 .poll-timer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .poll-timers { display: flex; flex-wrap: wrap; gap: 6px; }

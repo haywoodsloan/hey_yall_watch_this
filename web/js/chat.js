@@ -146,8 +146,6 @@ export class Chat {
 		this.onRefusedPoll = () => {};
 		// A picture was refused: (reason, what `sendPicture` was given).
 		this.onRefusedPicture = () => {};
-		// A vote for a choice this person typed was refused: (poll id, choice).
-		this.onRefusedVote = () => {};
 		// A poll closed while this page watched: its message.
 		this.onPollClosed = () => {};
 		// Words for this person alone, to be spoken.
@@ -290,7 +288,7 @@ export class Chat {
 		poll.pending = {n: poll.n, choice: text};
 		this.lines.delete(id);
 		this.save();
-		this.post({kind: 'vote', poll: id, n: poll.n, choice: text, added: index < 0});
+		this.post({kind: 'vote', poll: id, n: poll.n, choice: text});
 		this.changed();
 		return '';
 	}
@@ -367,7 +365,6 @@ export class Chat {
 					message.poll.pending = null;
 					this.save();
 				}
-				if (item.added) this.onRefusedVote(item.poll, item.choice);
 				this.tell(item.poll, VOTE_REFUSED);
 			} else if (!item.note) {
 				this.onRefused(reason, item.text);
