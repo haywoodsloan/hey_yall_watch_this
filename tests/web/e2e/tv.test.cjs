@@ -90,6 +90,18 @@ scene('a TV joins by the code, fills itself with the screen, and leaves, all by 
 	await press(page, 'Escape');
 	assert.equal(await page.isVisible('#tv-menu'), false);
 	assert.ok(await page.isVisible('#room'));
+	// Android's WebView sends a held key again without marking it as a repeat.
+	const remote = await page.context().newCDPSession(page);
+	const ok = (type) => remote.send('Input.dispatchKeyEvent', {type, key: 'Enter', code: 'Enter',
+		windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined, autoRepeat: false});
+	await ok('keyDown');
+	await ok('keyDown');
+	await ok('keyUp');
+	assert.ok(await page.isVisible('#tv-menu'), 'a held OK that is not marked is one press too');
+	// Once it's let go, the next press counts at once.
+	await ok('keyDown');
+	await ok('keyUp');
+	assert.equal(await page.isVisible('#tv-menu'), false, 'OK on "Keep watching"');
 	assert.ok(await page.evaluate(() => document.getElementById('room').classList.contains('immersive')),
 		'Escape did not bring the toolbar back');
 	// Once from the menu, and once by Back pressed twice.

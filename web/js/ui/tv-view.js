@@ -25,6 +25,9 @@ const LEAVE_MS = 4000, HINT_MS = 7000;
 const RATE_MS = 1000;
 // How long a TV that is the room's owner waits before it tries again to hand the room on (ms).
 const HAND_MS = 15000;
+// How long a key that went down counts as held without another word of it. A held key comes again
+// after 400 ms at first, then many times a second.
+export const HELD_MS = 700;
 const ARROWS = {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down'};
 // A remote's Back: the app calls `__hywtBack` itself, a keyboard has Escape, and TV browsers send
 // a key of their own (LG's 461 and Samsung's 10009).
@@ -69,6 +72,8 @@ export class TvView {
 		this.only = 0;
 		this.told = 0;
 		this.backAt = -Infinity;
+		// Key -> when it last went down, for the keys held now.
+		this.held = new Map();
 		// Whether the app was told to keep the TV awake, and when the room was last handed on.
 		this.awake = false;
 		this.handedAt = -Infinity;
@@ -99,6 +104,8 @@ export class TvView {
 			if (!event.target.closest('button')) this.open();
 		});
 		window.addEventListener('keydown', (event) => this.key(event), true);
+		window.addEventListener('keyup', (event) => this.held.delete(event.key), true);
+		window.addEventListener('blur', () => this.held.clear());
 		// In the app a box takes typing from OK on it until the focus leaves it. Otherwise Android
 		// brings its keyboard up for every box the arrows pass through, and that takes the arrows.
 		if (globalThis.HywtTV) {
@@ -263,28 +270,33 @@ export class TvView {
 		return true;
 	}
 
-	key(event) {
+	key(event, now = performance.now()) {
 		const target = event.target, typed = !!target.matches && target.matches(TYPED);
-		const taken = this.take(event, typed);
+		// A key held down is one press. Android's WebView sends the same key again without marking
+		// it, so a key that went down and never came up is the one held. A key whose release went
+		// missing, as under the TV's keyboard, counts as held only for a moment.
+		const again = event.repeat || now - (this.held.get(event.key) ?? -Infinity) < HELD_MS;
+		this.held.set(event.key, now);
+		const taken = this.take(event, typed, again);
 		if (!taken) return;
 		event.preventDefault();
 		event.stopPropagation();
 	}
 
 	// Whether a key was the page's to act on.
-	take(event, typed) {
+	take(event, typed, again = event.repeat) {
 		// A browser that held the sound back lets it go on any key.
 		if (this.room) resumeAudio();
-		// A key held down is one press: OK held a moment too long would open the menu and press
-		// its first button, and Back would leave at once.
-		if (event.repeat && (event.key === 'Enter' || isBack(event))) return true;
+		// OK held a moment too long would open the menu and press its first button, and Back would
+		// leave at once.
+		if (again && (event.key === 'Enter' || isBack(event))) return true;
 		if (isBack(event)) return this.back();
 		const direction = ARROWS[event.key];
 		if (this.room && this.menu.hidden) {
 			if (direction === 'left' || direction === 'right') {
-				if (!event.repeat) this.turn(direction === 'right' ? 1 : -1);
+				if (!again) this.turn(direction === 'right' ? 1 : -1);
 			} else if (event.key === 'Enter') {
-				if (!event.repeat) this.open();
+				this.open();
 			} else if (direction) this.view.immersive.wake();
 			else return false;
 			return true;

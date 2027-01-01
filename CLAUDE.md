@@ -102,7 +102,9 @@ marks a decision that isn't yours to change.
     members are all TVs.
   - The app keeps the TV awake only while a screen shows (`wake` in `tv-view.js`), and stops
     when its page is gone. Google's rules for a TV app ask for that, so don't make it
-    room-long.
+    room-long, and keep the page from taking a screen lock of its own there (`inTvApp` in
+    `awake.js`).
+  - Never tell a held key by `event.repeat` alone: Android's WebView doesn't set it (`held`).
   - The app is also in store form. A change under `tv/android` needs a new signed app on the
     site and the same version as a bundle for the stores (`tv/android/README.md`).
 

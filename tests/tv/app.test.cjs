@@ -190,7 +190,16 @@ test('the shared screen plays, edge to edge, and the menu opens and closes', asy
 	}
 	await until('showed the screen', async () => (await watch()).shown);
 	// OK held a moment too long is one press: the menu opens, and stays open.
+	await inApp(() => {
+		window.__keys = [];
+		for (const type of ['keydown', 'keypress', 'keyup']) {
+			window.addEventListener(type, (event) => {
+				window.__keys.push(`${type} ${event.key}${event.repeat ? ' again' : ''}`);
+			}, true);
+		}
+	});
 	shell('input', 'keyevent', '--longpress', String(CENTER));
+	console.log(`A held OK reaches the page as: ${await inApp(() => window.__keys.join(', '))}`);
 	await until('opened the menu', () => visible('tv-menu'));
 	await sleep(1000);
 	assert.ok(await visible('tv-menu'), 'the held key did not press the menu\'s first button');
@@ -248,8 +257,16 @@ test('a page whose process dies while the app is away still comes back to its ro
 
 test('with no screen to show, the TV may go to its screen saver', async () => {
 	assert.ok(awake());
+	console.log(`The WebView has a screen lock of its own to give: ${await inApp(() =>
+		!!navigator.wakeLock && typeof navigator.wakeLock.request === 'function')}`);
 	await ana.page.click('#tool-screen');
-	await until('let the TV sleep', () => !awake());
+	await until('let the TV sleep', () => !awake()).catch((error) => {
+		// What still holds the screen, for whoever reads the failure.
+		console.log(shell('dumpsys', 'window', 'windows').split('\n')
+			.filter((line) => /KEEP_SCREEN_ON|Window #|mHoldScreen/.test(line))
+			.map((line) => line.trim().slice(0, 300)).join('\n'));
+		throw error;
+	});
 	assert.deepEqual(await people(), ['TV'], 'still in the room');
 	await ana.page.click('#tool-screen');
 	await until('kept the TV awake again', awake);
