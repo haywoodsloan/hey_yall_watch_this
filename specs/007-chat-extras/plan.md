@@ -3,16 +3,6 @@
 Plan for [spec.md](spec.md). Read it first. "AC n" is its acceptance criterion n, and "P n"
 its n-th check only a person can do.
 
-## Before you start
-
-`chat-extras` is 21 commits behind `origin/main`. A trial merge conflicts in `CLAUDE.md`,
-`docs/`, `web/css/app.css`, `web/js/engine/audio.js`, `web/js/main.js`, and
-`settings.test.cjs`, among others. `main` also restyled the command list (`.menu` classes in
-`commands.js`) and added a TV view (`tv.js`, `ui/tv-view.js`). So merge first (task 1).
-
-A TV page is a member with no chat box: it counts as present, answers catch-ups, and needs no
-work of its own.
-
 ## Files
 
 | File | Change |
@@ -175,8 +165,8 @@ No new message type. The page takes a box over 8,192 characters only if it opens
 - Limits on the page: 10 choices, 200 voters, 3 polls asked, 128 waiting boxes and 262,144
   characters, 240,000 bytes a picture, and 24 KB a picture in memory.
 - A signaling socket fails past 256 unsent messages (`MAX_QUEUED_SIGNALS`). A resume can now
-  queue 128, and a 64-member room then answers with up to 252 more. Task 2 adds a test of a
-  full resume. Task 7 counts the answers. If a slow socket can reach the limit, stop and ask:
+  queue 128, and a 64-member room then answers with up to 252 more. Task 1 adds a test of a
+  full resume. Task 6 counts the answers. If a slow socket can reach the limit, stop and ask:
   the spec doesn't cover raising it.
 - One narrow race stays. If you reload between sending a vote and its echo, and the poll
   closes meanwhile, your own page's count can differ by that one vote.
@@ -186,28 +176,27 @@ No new message type. The page takes a box over 8,192 characters only if it opens
 Each starts with its tests where the code is pure, ends with lint, unit, and server tests
 passing, and is a commit.
 
-1. Merge `origin/main`, resolve, and run every suite for a baseline.
-2. Server and mirror: constants, `again`, `pictures`, and `chat.js` moved to
+1. Server and mirror: constants, `again`, `pictures`, and `chat.js` moved to
    `MAX_TEXT_BOX_LENGTH`. Tests first: `test_rooms.py`, `test_limits.py`, drift.
-3. `chat.js` plumbing: `seq` and `at`, the queue limits, `again`, `noExtras()`.
-4. `polls.js` with `polls.test.mjs`.
-5. Polls through `Chat` and `ChatStore`: send, vote, add, close, timer, tags, pending votes,
+2. `chat.js` plumbing: `seq` and `at`, the queue limits, `again`, `noExtras()`.
+3. `polls.js` with `polls.test.mjs`.
+4. Polls through `Chat` and `ChatStore`: send, vote, add, close, timer, tags, pending votes,
    refusals, and `votePad`. `poll-chat.test.mjs`.
-6. Letting go and `clean()`, called from `main.js`. `chat-store.test.mjs`.
-7. `poll-sync.js`, `cards.js`, `answerPad`, and `room.js`. `poll-sync.test.mjs`, and the cost
+5. Letting go and `clean()`, called from `main.js`. `chat-store.test.mjs`.
+6. `poll-sync.js`, `cards.js`, `answerPad`, and `room.js`. `poll-sync.test.mjs`, and the cost
    cases in `signals-cost.test.mjs`.
-8. `/poll` and the form. `commands.test.mjs`, then `polls.test.cjs`.
-9. The poll in the chat: view, focus, scroll, announcements, toast, and speaker button.
+7. `/poll` and the form. `commands.test.mjs`, then `polls.test.cjs`.
+8. The poll in the chat: view, focus, scroll, announcements, toast, and speaker button.
    `chat-view.test.mjs`, `polls.test.cjs`, `polls-room.test.cjs`.
-10. `chat-picture-file.js` and picture boxes in `keys.js`, with their tests.
-11. Paste, tray, shrinking, and sending. `plain-box.test.mjs`, `chat.test.mjs`,
+9. `chat-picture-file.js` and picture boxes in `keys.js`, with their tests.
+10. Paste, tray, shrinking, and sending. `plain-box.test.mjs`, `chat.test.mjs`,
     `chat-pictures.test.cjs`.
-12. The cover, showing, releasing the canvas, and the reload line. `chat-pictures.test.cjs`.
-13. Themes, forced colors, narrow and full screen, and keyboard. `extras-ui.test.cjs`,
+11. The cover, showing, releasing the canvas, and the reload line. `chat-pictures.test.cjs`.
+12. Themes, forced colors, narrow and full screen, and keyboard. `extras-ui.test.cjs`,
     `theme-css.test.mjs`.
-14. Mixed pages, `evening.test.cjs` (poll, vote, and picture moments with dice of their own,
+13. Mixed pages, `evening.test.cjs` (poll, vote, and picture moments with dice of their own,
     so earlier evenings don't change), and `firefox.test.cjs`.
-15. Docs, then every suite.
+14. Docs, then every suite.
 
 ## Tests
 
@@ -262,3 +251,8 @@ P 1-8 are the spec's person checks. Add them to the run's `for-you.md`.
 | `docs/testing.md` | `__hywtMediaNoExtras`. |
 | `docs/architecture.md` | The new modules. |
 | `CLAUDE.md` | Polls and pictures: no new message type; order is by arrival number; no page timers; catching up lives in `poll-sync.js`; never write a picture's bytes to storage; never decode one before a press; walk the bytes before drawing; every vote and answer is one length. |
+
+## Expected merge conflicts
+
+A note only: this branch doesn't merge `main`. When it's merged later, expect conflicts in
+`CLAUDE.md`, `docs/`, `web/css/app.css`, and `web/js/main.js`, among others.
