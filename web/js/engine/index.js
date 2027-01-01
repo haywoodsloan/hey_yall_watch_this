@@ -21,6 +21,7 @@ import {LABEL as PICTURES_LABEL, picsStats} from './pictures.js';
 import * as peers from './peers.js';
 import {DEFAULT, RUNGS, highOf, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
+import {reach as chip} from './reach.js';
 import {riseOf} from './rise.js';
 import {LABEL as SCREENS_LABEL, attachScreens, screensTick, shared} from './screens.js';
 import {SWITCH_MS} from './seal.js';
@@ -43,7 +44,10 @@ const decoded = (codec) => (supported && typeof VideoDecoder.isConfigSupported =
 	? VideoDecoder.isConfigSupported({codec, codedWidth: 1920, codedHeight: 1080})
 		.then((result) => !!result.supported, () => false)
 	: Promise.resolve(true));
-const strongDecoded = decoded(RUNGS[3].av1), hevcDecoded = decoded(RUNGS[3].hevc);
+// In the TV app the stick's chip has to play it too (reach.js).
+const no = Promise.resolve(false);
+const strongDecoded = chip.av1 ? decoded(RUNGS[3].av1) : no;
+const hevcDecoded = chip.hevc ? decoded(RUNGS[3].hevc) : no;
 strongDecoded.then((able) => { if (!able) cannotDecode('av01'); });
 hevcDecoded.then((able) => { if (!able) cannotDecode('hvc1'); });
 // Whether the graphics card decodes video for this browser at all: H.264, which every card
@@ -362,6 +366,9 @@ export const engine = {
 	decodesOnGpu() {
 		return gpuDecoded;
 	},
+	// Whether 1440p is more than this device plays at all: only ever true in the TV app, whose
+	// stick's chip was asked (reach.js).
+	no1440: chip.no1440,
 	// The room's keys for this link, derived for its stream, as [[id, base64 key], ...]: a
 	// share seals with `current`, which this page has had since `since` (performance.now()), and a
 	// watch opens whatever it holds, a stashed configuration first.

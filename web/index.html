@@ -177,6 +177,22 @@
 		</aside>
 	</div>
 
+	<!-- On a TV, what OK on the remote opens (ui/tv-view.js). -->
+	<div id="tv-menu" class="tv-menu" role="dialog" aria-labelledby="tv-room" hidden>
+		<h2 id="tv-room"></h2>
+		<p id="tv-people" class="dialog-text"></p>
+		<ul id="tv-screens" class="tv-screens"></ul>
+		<p id="tv-turn" class="dialog-text" hidden>Left and right on the remote show one screen at a time.</p>
+		<button type="button" id="tv-stay" class="button primary">Keep watching</button>
+		<button type="button" id="tv-again" class="button" hidden>Try the best quality again</button>
+		<button type="button" id="tv-voices" class="button">
+			<svg class="icon"><use id="tv-voices-icon" href="#i-sound"/></svg><span id="tv-voices-text">Mute voices</span>
+		</button>
+		<button type="button" id="tv-leave" class="button danger">
+			<svg class="icon"><use href="#i-leave"/></svg><span>Leave the room</span>
+		</button>
+	</div>
+
 	<footer id="toolbar" class="toolbar">
 		<div class="tool-group" role="group" aria-label="Your screen">
 			<button type="button" id="tool-screen" class="tool" aria-pressed="false">

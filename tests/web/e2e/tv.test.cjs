@@ -1,0 +1,199 @@
+// The page on a TV, driven with a remote's keys alone: joining by the code, the menu, several
+// screens, the voices, and what a stick's chip plays deciding what the room is sent. The app
+// around it is tested on an emulator (tv/android, .github/workflows/tv.yml).
+
+const assert = require('node:assert/strict');
+const {after, before, test} = require('node:test');
+const {
+	closeAll, create, fakeMic, launch, person, pickQuality, pictured, startServer, watches, watching,
+} = require('./helpers.cjs');
+
+let server, browser;
+const open = [];
+// A TV's app draws the page as 960 pixels across.
+const TV = {viewport: {width: 960, height: 540}};
+const visit = async (where = '', options = {}) => {
+	const visitor = await person(browser, server.url + where, options);
+	open.push(visitor);
+	return visitor;
+};
+const scene = (name, run) => test(name, async () => {
+	try {
+		await run();
+		assert.deepEqual(open.flatMap((visitor) => visitor.errors), [], 'no page threw');
+	} finally {
+		await closeAll(...open.splice(0));
+	}
+});
+before(async () => {
+	server = await startServer();
+	browser = await launch();
+});
+after(() => closeAll(browser, server));
+
+const press = async (page, ...keys) => {
+	for (const key of keys) await page.keyboard.press(key);
+};
+const focused = (page) => page.evaluate(() => document.activeElement.id);
+const inRoom = (page) => page.waitForSelector('#room:not([hidden])');
+// The names on the screens the TV shows now.
+const shown = (page) => page.evaluate(() =>
+	[...document.querySelectorAll('#grid .tile-name > span:first-child')].map((node) => node.textContent));
+const shows = (page, names) => page.waitForFunction((wanted) => JSON.stringify(wanted)
+	=== JSON.stringify([...document.querySelectorAll('#grid .tile-name > span:first-child')]
+		.map((node) => node.textContent)), names);
+
+scene('a TV joins by the code, fills itself with the screen, and leaves, all by remote', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const {page} = await visit('?tv', TV);
+	await page.waitForSelector('#lobby:not([hidden])');
+	assert.equal(await focused(page), 'lobby-code', 'the code is asked for first');
+	assert.equal(await page.inputValue('#lobby-name'), 'TV');
+	for (const id of ['lobby-create', 'lobby-settings', 'lobby-no-screen']) {
+		assert.equal(await page.isVisible(`#${id}`), false, id);
+	}
+	assert.equal(await page.evaluate(() => window.__hywtBack()), false, 'Back is the app\'s here');
+	await page.keyboard.type(code.toLowerCase());
+	await press(page, 'ArrowDown', 'ArrowDown');
+	assert.equal(await focused(page), 'lobby-join');
+	await press(page, 'ArrowUp', 'ArrowDown', 'Enter');
+	await inRoom(page);
+	assert.equal(await page.isVisible('#toolbar'), false);
+	assert.equal(await page.isVisible('#people'), false);
+	assert.equal(await page.textContent('#stage-empty-hint'),
+		'It shows here as soon as someone in the room shares theirs.');
+
+	await ana.page.click('#tool-screen');
+	await watches(page, 'Ana');
+	await page.waitForFunction(() => document.querySelector('.tile-frame').clientWidth
+		=== window.innerWidth);
+	assert.ok(await pictured(page, 'Ana'));
+	const watch = await watching(page, 'Ana');
+	assert.equal(watch.full, true, 'it asks for the large picture, whatever its page is drawn at');
+	assert.equal(await page.evaluate(() => {
+		const room = window.__hywtTest.room();
+		return [...room.streams.watchers.values()][0].options(false, performance.now()).leaf;
+	}), true, 'a TV passes nothing on');
+
+	// OK opens the menu, which says what is playing; Back closes it and does not leave.
+	await press(page, 'Enter');
+	assert.equal(await focused(page), 'tv-stay');
+	assert.equal(await page.textContent('#tv-room'), `Room ${code}`);
+	assert.equal(await page.textContent('#tv-people'), 'With Ana');
+	await page.waitForFunction(() => /^\d+p, \d+ fps, H\.264$/.test(
+		document.querySelector('.tv-playing').textContent));
+	await press(page, 'Escape');
+	assert.equal(await page.isVisible('#tv-menu'), false);
+	assert.ok(await page.isVisible('#room'));
+	assert.ok(await page.evaluate(() => document.getElementById('room').classList.contains('immersive')),
+		'Escape did not bring the toolbar back');
+	// Once from the menu, and once by Back pressed twice.
+	await press(page, 'Enter', 'ArrowDown', 'ArrowDown');
+	assert.equal(await focused(page), 'tv-leave');
+	await press(page, 'Enter');
+	await page.waitForSelector('#lobby:not([hidden])');
+	assert.equal(await focused(page), 'lobby-code');
+	assert.equal(await page.inputValue('#lobby-code'), code.toLowerCase(), 'ready to go back in');
+	await press(page, 'ArrowDown', 'ArrowDown', 'Enter');
+	await inRoom(page);
+	assert.equal(await page.evaluate(() => window.__hywtBack()), true);
+	await page.waitForFunction(() => document.getElementById('toasts').textContent
+		.includes('Press Back again to leave the room.'));
+	assert.ok(await page.isVisible('#room'));
+	assert.equal(await page.evaluate(() => window.__hywtBack()), true);
+	await page.waitForSelector('#lobby:not([hidden])');
+});
+
+scene('left and right show one screen at a time, and the voices can be turned off', async () => {
+	const ana = await visit('', {init: fakeMic}), code = await create(ana.page, 'Ana');
+	const ben = await visit(`#${code}`);
+	await ben.page.fill('#lobby-name', 'Ben');
+	await ben.page.click('#lobby-join');
+	await inRoom(ben.page);
+	const {page} = await visit(`?tv#${code}`, TV);
+	await inRoom(page);
+	for (const {page: theirs} of [ana, ben]) {
+		await pickQuality(theirs, '720p · 30 fps');
+		await theirs.click('#tool-screen');
+	}
+	await ana.page.click('#tool-mic');
+	await Promise.all([watches(page, 'Ana'), watches(page, 'Ben'), watches(page, 'Ana', 'mic')]);
+	await shows(page, ['Ana', 'Ben']);
+	await press(page, 'ArrowRight');
+	await shows(page, ['Ana']);
+	await press(page, 'ArrowRight');
+	await shows(page, ['Ben']);
+	// The one left out gives no picture and no sound, and is back at once.
+	const left = () => page.evaluate(() => [...window.__hywtTest.room().streams.remote('screen')]
+		.sort((a, b) => a.sharer - b.sharer).map((watcher) => {
+			const {level, videoOff} = watcher.options(false, performance.now());
+			return [level, videoOff, watcher.live];
+		}));
+	assert.deepEqual(await left(), [[0, true, true], [1, false, true]]);
+	// The screen that fills the TV ends: the other one shows again.
+	await ben.page.click('#tool-screen');
+	await shows(page, ['Ana']);
+	assert.deepEqual(await left(), [[1, false, true]]);
+	await ben.page.click('#tool-screen');
+	await shows(page, ['Ana', 'Ben']);
+	await press(page, 'ArrowLeft');
+	await shows(page, ['Ben']);
+	await press(page, 'ArrowRight');
+	await shows(page, ['Ana', 'Ben']);
+
+	await press(page, 'Enter', 'ArrowDown', 'Enter');
+	assert.equal(await page.textContent('#tv-voices-text'), 'Turn voices on');
+	await page.waitForFunction(() => [...window.__hywtTest.room().streams.watchers.values()]
+		.every((watcher) => !watcher.voice || !watcher.link));
+	await page.reload();
+	await inRoom(page);
+	await watches(page, 'Ana');
+	assert.equal((await watching(page, 'Ana', 'mic') || {live: false}).live, false, 'kept over a reload');
+	await press(page, 'Enter', 'ArrowDown', 'Enter', 'Escape');
+	await watches(page, 'Ana', 'mic');
+	assert.deepEqual(await shown(page), ['Ana', 'Ben']);
+});
+
+scene('a stick that plays no AV1 and nothing over 1080p gets the most it plays', async () => {
+	const ana = await visit(), code = await create(ana.page, 'Ana');
+	await pickQuality(ana.page, '1440p · 60 fps');
+	await ana.page.click('#tool-screen');
+	const rung = () => ana.page.evaluate(() => window.__hywtTest.room().streams.shares.get('screen').rung);
+	const note = () => ana.page.textContent('.tile.mine .tile-bar .tile-badge');
+	await ana.page.waitForFunction(() => {
+		const share = window.__hywtTest.room().streams.shares.get('screen');
+		return !!share && share.rung === 0;
+	});
+	// The app, on a chip with H.264 and HEVC up to 1080p60.
+	const stick = await visit(`?tv#${code}`, {...TV, init: () => {
+		window.__said = [];
+		window.HywtTV = {
+			plays: (type, width, height) => type !== 'video/av01' && height <= 1080,
+			awake: (on) => { window.__said.push(on); },
+		};
+	}});
+	await inRoom(stick.page);
+	await watches(stick.page, 'Ana');
+	const entry = await ana.page.evaluate(() => window.__hywtTest.room().others()[0]);
+	assert.deepEqual([entry.no_av1, entry.no_1440], [true, true]);
+	assert.equal(await rung(), 2, '1080p60: smaller, and as smooth');
+	await ana.page.waitForFunction(() => document.querySelector('.tile.mine .tile-bar .tile-badge')
+		.textContent.includes('1080p for TV'));
+	assert.match(await note(), /^1 person watching · 1080p for TV/);
+	assert.deepEqual(await stick.page.evaluate(() => window.__said), [true], 'the TV stays awake');
+	await press(stick.page, 'Escape', 'Escape');
+	await stick.page.waitForSelector('#lobby:not([hidden])');
+	assert.deepEqual(await stick.page.evaluate(() => window.__said), [true, false]);
+	// A box takes typing from OK on it, which brings the TV's keyboard up rather than sending the
+	// form, until the arrows leave it.
+	const typing = () => stick.page.evaluate(() => !document.activeElement.readOnly);
+	assert.equal(await typing(), false);
+	await press(stick.page, 'Enter');
+	assert.equal(await typing(), true);
+	assert.equal(await stick.page.isVisible('#lobby-error'), false);
+	await press(stick.page, 'ArrowDown', 'ArrowUp');
+	assert.equal(await typing(), false);
+	await ana.page.waitForFunction(() => window.__hywtTest.room().streams.shares.get('screen').rung === 0);
+	assert.doesNotMatch(await note(), /1080p for/);
+});

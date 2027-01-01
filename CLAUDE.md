@@ -21,6 +21,7 @@ Read the guide for an area before changing it, and update it in the same change.
 | [docs/security.md](docs/security.md) | Encryption, privacy, logs, and per-visitor limits. |
 | [docs/testing.md](docs/testing.md) | The test suites, hooks, and CI. |
 | [infra/azure-vm/README.md](infra/azure-vm/README.md) | Hosting and deploying. |
+| [tv/android/README.md](tv/android/README.md) | The TV app: installing, building, and signing. |
 
 ## Commands
 
@@ -91,6 +92,11 @@ marks a decision that isn't yours to change.
 - **The page is on another origin.** It finds the server through `web/js/config.js`, and
   its headers come from `SECURITY_HEADERS` in `static.py`, which the deploy copies to the
   Static Web App. A new address or header goes through those two.
+
+- **On a TV.** A TV only watches and listens (Sloan, 2027-01-01), with a remote: four arrows,
+  OK, and Back. Whatever a TV shows must be reachable by those or left out (`ui/tv-view.js`,
+  `.tv` in `app.css`). A new thing on the page that a person must click, such as a dialog, needs
+  a look with `?tv`.
 
 ### Protocol, server, and privacy
 
@@ -194,6 +200,11 @@ marks a decision that isn't yours to change.
     that draws 30 a second at a 60 rung uses half its rate.
   - Play a change through `boost.test.mjs`, `boost.test.cjs`, and a narrow upload in the
     router kit (`quality-dec27/` in the project's files).
+- **Streaming sticks.** A stick gets the most its chip plays: the same size and rate in another
+  codec, by a converter or a switch of the whole room, and 30 fps only as the fallback (Sloan,
+  2027-01-01). What it plays is the chip's answer (`engine/reach.js`), never the browser's, which
+  counts its processor. `no_1440` may only ever be said by a stick whose chip answered: it lowers
+  the picture for the whole room.
 - **Sound clock.** A stream is stamped and played on the page's `AudioContext`, and
   Chromium runs a context that has been silent for 30 seconds from a timer, which on
   Windows can be a third slow. While any share or watch exists the page keeps an analyser

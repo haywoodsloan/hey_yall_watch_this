@@ -1,0 +1,48 @@
+// The TV view's own rules (ui/tv-view.js, ui/spatial.js): where the arrows go, which screen comes
+// next, and the words of the menu. tests/web/e2e/tv.test.cjs drives the page itself.
+
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+const {nextIn} = await import('../../../web/js/ui/spatial.js');
+const {listed, playing, turnTo} = await import('../../../web/js/ui/tv-view.js');
+const {stageEmpty} = await import('../../../web/js/ui/stage-empty.js');
+
+const box = (left, top, width, height) => ({left, top, right: left + width, bottom: top + height});
+
+test('the arrows go down a form and back up it', () => {
+	const code = box(0, 0, 400, 50), name = box(0, 80, 400, 50), enter = box(0, 160, 400, 50);
+	assert.equal(nextIn(code, [name, enter], 'down'), 0);
+	assert.equal(nextIn(name, [code, enter], 'down'), 1);
+	assert.equal(nextIn(enter, [code, name], 'up'), 1);
+	assert.equal(nextIn(code, [name, enter], 'up'), -1, 'nothing above the first');
+	assert.equal(nextIn(code, [name, enter], 'left'), -1);
+});
+
+test('the arrows keep to a row where there is one', () => {
+	const from = box(0, 100, 100, 50), beside = box(300, 100, 100, 50), near = box(60, 0, 100, 50);
+	assert.equal(nextIn(from, [near, beside], 'right'), 1, 'straight on, though it is further');
+	assert.equal(nextIn(from, [near, beside], 'up'), 0);
+});
+
+test('left and right go through all the screens, then each alone, around the ends', () => {
+	const choices = [0, 3, 7];
+	assert.deepEqual([turnTo(choices, 0, 1), turnTo(choices, 3, 1), turnTo(choices, 7, 1)], [3, 7, 0]);
+	assert.deepEqual([turnTo(choices, 0, -1), turnTo(choices, 3, -1)], [7, 0]);
+	assert.equal(turnTo(choices, 9, 1), 3, 'one that has ended counts as all of them');
+});
+
+test('the menu says who is there and what plays, in plain words', () => {
+	assert.equal(listed(['Ana']), 'Ana');
+	assert.equal(listed(['Ana', 'Ben']), 'Ana and Ben');
+	assert.equal(listed(['Ana', 'Ben', 'Cy']), 'Ana, Ben, and Cy');
+	assert.equal(playing(null, null), 'Connecting…');
+	assert.equal(playing({height: 0, codec: ''}, null), 'Connecting…');
+	assert.equal(playing({height: 1440, codec: 'av01.0.13M.08'}, 59.6), '1440p, 60 fps, AV1');
+	assert.equal(playing({height: 1080, codec: 'avc1.64002a'}, null), '1080p, H.264');
+});
+
+test('the empty stage on a TV points at nothing a remote cannot do', () => {
+	assert.deepEqual(stageEmpty(false, 0, true), {title: 'Nobody is sharing a screen yet',
+		hint: 'It shows here as soon as someone in the room shares theirs.'});
+});

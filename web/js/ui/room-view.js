@@ -11,6 +11,7 @@ import {RUNGS} from '../engine/ladder.js';
 import {ERROR_TEXT} from '../net/protocol.js';
 import {settings} from '../settings.js';
 import {streamKey} from '../streams.js';
+import {onTv} from '../tv.js';
 import {ChatView, previewText, unreadWords} from './chat-view.js';
 import {$, el, icon, set, swap} from './dom.js';
 import {bestGrid} from './grid.js';
@@ -528,7 +529,7 @@ export class RoomView {
 		let hidden = 0;
 		for (const watcher of room.streams.remote('screen')) {
 			if (watcher.videoOff) hidden++;
-			else wanted.set(streamKey(watcher.sharer, 'screen'), watcher);
+			else if (!watcher.aside) wanted.set(streamKey(watcher.sharer, 'screen'), watcher);
 		}
 		const capture = room.captures.get('screen');
 		const mine = capture && settings.get('selfView') ? capture : null;
@@ -561,7 +562,7 @@ export class RoomView {
 			me.showStatus(room.statusOf(room.me));
 			const stats = share && share.stats;
 			me.update(stats ? stats.viewers : 0, capture.hasSound && settings.get('streamAudio'),
-				room.plainSent, room.plainFor, room.behindFor, room.plainCodec);
+				room.plainSent, room.plainFor, room.behindFor, room.plainCodec, room.heldFor);
 		}
 		// Other people's screens in the order they joined, this person's own last.
 		const keys = [...this.tiles.keys()].sort((a, b) => (a === 'me' ? 1 : b === 'me' ? -1
@@ -573,7 +574,7 @@ export class RoomView {
 		}
 		set($('stage-empty'), 'hidden', keys.length > 0);
 		if (!keys.length) {
-			const words = stageEmpty(!!capture, hidden);
+			const words = stageEmpty(!!capture, hidden, onTv);
 			set($('stage-empty-title'), 'textContent', words.title);
 			set($('stage-empty-hint'), 'textContent', words.hint);
 		}

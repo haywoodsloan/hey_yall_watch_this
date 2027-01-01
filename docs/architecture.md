@@ -122,6 +122,7 @@ or style, which is why workers and audio worklets are separate files.
 | `awake.js`, `version.js`, `chimes.js`, `muted-talk.js`, `report.js` | Small features: staying awake, reloading after a deployment, sounds, the muted-talk warning, and the connection report. |
 | `ui/` | The lobby, the stage and its tiles, the people panel, chat (with slash commands, pasted code, and reading aloud), settings, and full screen. |
 | `ui/robot/` | The robot voice, made in a worker. |
+| `tv.js`, `ui/tv-view.js`, `ui/spatial.js` | The page on a TV, for a remote. The app around it is in `tv/android`. |
 | `engine/` | The streaming engine, below. |
 
 ### Engine (`web/js/engine`)
@@ -135,6 +136,7 @@ or style, which is why workers and audio worklets are separate files.
 | Connections | `peers.js`, `lane.js`, `pictures.js`, `call.js`, `call.worker.js`, `upload-check.js` |
 | The viewer tree | `direct.js`, `joins.js`, `capacity.js`, `seats.js`, `rescue.js`, `screens.js` |
 | Converting | `convert.js`, `cover.js`, `codecs.js`, `gpu.js` |
+| Streaming sticks | `reach.js` |
 | Encryption | `seal.js` |
 | Noise cancelling | `denoise.js`, `denoise.worklet.js`, `deepfilter.js`, `deepfilter.worker.js`, `deepfilter-stages.js`, `deepfilter.worklet.js` |
 

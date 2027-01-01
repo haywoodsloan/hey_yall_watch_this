@@ -11,9 +11,13 @@ import {engine} from '../engine/index.js';
 import {cleanName, cleanRoomCode, validRoomCode} from '../net/protocol.js';
 import {errorText} from '../room.js';
 import {settings} from '../settings.js';
+import {onTv} from '../tv.js';
 import {$, el} from './dom.js';
 import {toast} from './toast.js';
 
+// The name a TV joins as until someone gives it another: typing with a remote is slow.
+const TV_NAME = 'TV';
+const remembered = () => cleanName(settings.get('name')) || (onTv ? TV_NAME : '');
 const NEEDS_PASSWORD = ['password_required', 'wrong_password', 'try_later'];
 
 export class Lobby {
@@ -32,7 +36,7 @@ export class Lobby {
 		this.create = $('lobby-create');
 		this.busy = false;
 		this.invited = '';
-		this.name.value = cleanName(settings.get('name'));
+		this.name.value = remembered();
 		this.form.addEventListener('submit', (event) => {
 			event.preventDefault();
 			this.submit(true);
@@ -49,7 +53,7 @@ export class Lobby {
 		window.addEventListener('hashchange', () => {
 			if (this.root.hidden || this.busy) return;
 			this.invite(cleanRoomCode(location.hash));
-			if (cleanName(this.name.value) === cleanName(settings.get('name'))) this.straight();
+			if (cleanName(this.name.value) === remembered()) this.straight();
 		});
 		// A browser that cannot even watch is turned away; one that can do everything but share
 		// a screen is told so before it joins, and one that cannot decode AV1 what its watching
@@ -116,7 +120,7 @@ export class Lobby {
 	// Joins the invited room under the remembered name, without asking, where the person has
 	// not asked to be asked. Returns whether it started.
 	straight() {
-		const name = cleanName(settings.get('name'));
+		const name = remembered();
 		if (!this.invited || !name || settings.get('askName') || !canWatch || this.busy) return false;
 		this.name.value = name;
 		this.attempt({name, room: this.invited, password: '', asking: false, straight: true});

@@ -7,11 +7,13 @@ import {resumeAudio} from './engine/audio.js';
 import {KICKED} from './net/protocol.js';
 import {Room, errorText} from './room.js';
 import {settings} from './settings.js';
+import {onTv} from './tv.js';
 import {$} from './ui/dom.js';
 import {Lobby} from './ui/lobby.js';
 import {RoomView} from './ui/room-view.js';
 import {SettingsDialog} from './ui/settings-dialog.js';
 import {JOIN_SHOWN_MS, toast} from './ui/toast.js';
+import {TvView} from './ui/tv-view.js';
 import {remember, updated} from './version.js';
 
 // How many 50 ms ticks pass between the page's own redraws.
@@ -19,6 +21,8 @@ const REFRESH_TICKS = 10;
 
 let room = null, ticks = 0;
 const view = new RoomView();
+// On a TV the page is for a remote, and only watches (ui/tv-view.js).
+const tv = onTv ? new TvView(view) : null;
 
 const TITLE = document.title;
 // What the lobby says once the page has reloaded to a new version, kept across the reload.
@@ -58,6 +62,7 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	next.onClosed = async (why) => {
 		room = null;
 		stayAwake(false);
+		if (tv) tv.closed();
 		view.close();
 		document.title = TITLE;
 		// Leaving on purpose, or being kicked, forgets the room; losing it keeps its code to join
@@ -82,6 +87,7 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	document.title = `${next.code} · ${TITLE}`;
 	lobby.hide();
 	view.open(next);
+	if (tv) return tv.opened(next);
 	if (!code) toast('Room created. Copy the invite link to bring people in.', false, JOIN_SHOWN_MS);
 	else if (straight) toast(`Joined as ${name} (can be changed in Settings).`, false, JOIN_SHOWN_MS);
 	// The microphone as it was in this room before a reload, or a note that it is off.
@@ -100,9 +106,13 @@ $('lobby-settings').addEventListener('click', () => settingsDialog.open());
 const upkeep = () => {
 	if (!room) return;
 	const now = performance.now();
+	if (tv) tv.tick();
 	room.tick(now);
 	awakeTick(now);
-	if (++ticks % REFRESH_TICKS === 0 && !document.hidden) view.refresh();
+	if (++ticks % REFRESH_TICKS === 0 && !document.hidden) {
+		view.refresh();
+		if (tv) tv.refresh(now);
+	}
 };
 try {
 	const ticker = new Worker(new URL('./ticker.worker.js', import.meta.url));

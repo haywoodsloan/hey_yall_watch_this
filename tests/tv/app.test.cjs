@@ -1,0 +1,250 @@
+// The Android TV app (tv/android) on a real or emulated TV: the remote's keys through Android, the
+// TV's own keyboard, and a screen shared from Chromium on this computer playing in the app's
+// WebView. Needs `adb` with one device, and a debug build:
+//
+//     tv/android/build.sh debug out/hywt-tv-debug.apk
+//     HYWT_TV_APK=out/hywt-tv-debug.apk node --test --test-concurrency=1 tests/tv/app.test.cjs
+//
+// HYWT_TV_SHOTS names a folder for pictures of the TV's screen. GitHub runs this on an emulator
+// (.github/workflows/tv.yml). What an emulator can't show is how fast a real stick's chip plays.
+
+const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const {after, before, test} = require('node:test');
+const {closeAll, create, person, pickQuality, sleep, startServer} = require('../web/e2e/helpers.cjs');
+const {chromium} = require('playwright');
+
+const APP = 'hywt.tv', {HYWT_TV_APK: APK, HYWT_TV_SHOTS: SHOTS} = process.env;
+const WAIT_MS = 30000, ANSWER_MS = 10000;
+const CENTER = 23, DOWN = 20, BACK = 4, HOME = 3, ENTER = 66;
+
+const adb = (...args) => execFileSync('adb', args, {encoding: 'utf8', timeout: 120000,
+	maxBuffer: 1 << 26}).trim();
+const shell = (...args) => adb('shell', ...args);
+const press = (...keys) => {
+	for (const key of keys) shell('input', 'keyevent', String(key));
+};
+const shot = (name) => {
+	if (!SHOTS) return;
+	fs.mkdirSync(SHOTS, {recursive: true});
+	fs.writeFileSync(path.join(SHOTS, `${name}.png`), execFileSync('adb',
+		['exec-out', 'screencap', '-p'], {maxBuffer: 1 << 26}));
+};
+const until = async (what, ask, most = WAIT_MS) => {
+	const end = Date.now() + most;
+	for (;;) {
+		let found = null, error = null;
+		try {
+			found = await ask();
+		} catch (e) {
+			error = e;
+		}
+		if (found) return found;
+		if (Date.now() > end) {
+			shot(`failed-${what.replace(/\W+/g, '-')}`);
+			const at = await focused().catch((e) => e.message);
+			throw new Error(`Never ${what}${error ? ` (${error.message})` : ''}: the focus is on ${
+				at || 'nothing'}, and the keyboard is ${typing() ? 'up' : 'down'}`);
+		}
+		await sleep(300);
+	}
+};
+const running = () => shell('dumpsys', 'activity', 'activities').split('\n')
+	.some((line) => /ResumedActivity/.test(line) && line.includes(`${APP}/`));
+
+// Evaluates in the app's page, over the WebView's debugging port, which a debug build opens.
+const inApp = async (run, ...args) => {
+	const pid = shell('pidof', APP);
+	const port = adb('forward', 'tcp:0', `localabstract:webview_devtools_remote_${pid}`);
+	try {
+		const pages = await fetch(`http://127.0.0.1:${port}/json`).then((answer) => answer.json());
+		const page = pages.find((each) => each.type === 'page');
+		const socket = new WebSocket(page.webSocketDebuggerUrl);
+		await new Promise((resolve, reject) => {
+			socket.onopen = resolve;
+			socket.onerror = () => reject(new Error('the page did not answer'));
+		});
+		const answer = await new Promise((resolve, reject) => {
+			// A page that is taken away meanwhile never answers.
+			setTimeout(reject, ANSWER_MS, new Error('the page took too long')).unref();
+			socket.onclose = () => reject(new Error('the page went away'));
+			socket.onmessage = (event) => resolve(JSON.parse(event.data));
+			socket.send(JSON.stringify({id: 1, method: 'Runtime.evaluate', params: {
+				expression: `(${run})(${args.map((each) => JSON.stringify(each)).join(',')})`,
+				awaitPromise: true, returnByValue: true}}));
+		});
+		socket.close();
+		const {result, exceptionDetails} = answer.result;
+		if (exceptionDetails) {
+			throw new Error((exceptionDetails.exception || {}).description || exceptionDetails.text);
+		}
+		return result.value;
+	} finally {
+		adb('forward', '--remove', `tcp:${port}`);
+	}
+};
+const visible = (id) => inApp((which) => {
+	const node = document.getElementById(which);
+	return !!node && node.getClientRects().length > 0;
+}, id);
+const focused = () => inApp(() => document.activeElement.id);
+// How the app's watch of the one screen goes.
+const watch = () => inApp(() => {
+	const [video] = [...document.querySelectorAll('#grid canvas')];
+	return {shown: !!video && !video.hidden && video.clientWidth >= window.innerWidth - 2,
+		says: document.querySelector('.tv-playing') && document.querySelector('.tv-playing').textContent};
+});
+
+let server, browser, ana, code, port;
+const start = (...extra) => shell('am', 'start', '-W', '-n', `${APP}/.MainActivity`, ...extra);
+const people = () => ana.page.evaluate(() => window.__hywtTest.room().others()
+	.filter((member) => !member.away).map((member) => member.name));
+// What Android says is on the TV's screen.
+const screen = () => {
+	shell('uiautomator', 'dump', '/sdcard/screen.xml');
+	return shell('cat', '/sdcard/screen.xml');
+};
+const typing = () => /mInputShown=true/.test(shell('dumpsys', 'input_method'));
+
+before(async () => {
+	assert.ok(APK && fs.existsSync(APK), 'HYWT_TV_APK names the app to test');
+	server = await startServer();
+	port = new URL(server.url).port;
+	// The app in the emulator reaches this computer, and never the other way round, so the sharer
+	// gives its address as it is instead of a name only its own network can look up.
+	browser = await chromium.launch({args: ['--use-fake-ui-for-media-stream',
+		'--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required',
+		'--disable-features=WebRtcHideLocalIpsWithMdns']});
+	ana = await person(browser, server.url);
+	code = await create(ana.page, 'Ana');
+	await pickQuality(ana.page, '720p · 30 fps');
+	await ana.page.click('#tool-screen');
+	adb('install', '-r', APK);
+	adb('reverse', `tcp:${port}`, `tcp:${port}`);
+});
+after(async () => {
+	if (SHOTS) {
+		fs.mkdirSync(SHOTS, {recursive: true});
+		fs.writeFileSync(path.join(SHOTS, 'logcat.txt'), adb('logcat', '-d'));
+	}
+	await closeAll(ana, browser, server);
+});
+
+test('the app opens on the lobby, and the chip answers the page', async () => {
+	start('--es', 'address', `http://localhost:${port}/?tv`);
+	await until('showed the lobby', () => visible('lobby-code'));
+	assert.equal(await focused(), 'lobby-code');
+	const found = await inApp(async () => {
+		const plays = (type, ...size) => window.HywtTV.plays(type, ...size);
+		const {reach} = await import('/js/engine/reach.js');
+		const {engine} = await import('/js/engine/index.js');
+		return {browser: navigator.userAgent, drawn: [window.innerWidth, window.innerHeight,
+			window.devicePixelRatio], h264: plays('video/avc', 1920, 1080, 60),
+		hevc: plays('video/hevc', 1920, 1080, 60), av1: plays('video/av01', 1920, 1080, 60), reach,
+		watches: engine.supported, strong: await engine.decodesStrong()};
+	});
+	console.log(JSON.stringify(found));
+	assert.ok(found.watches, 'this WebView has what the page needs');
+	for (const answer of ['h264', 'hevc', 'av1']) assert.equal(typeof found[answer], 'boolean', answer);
+	shot('1-lobby');
+});
+
+test('OK brings the keyboard up, and a code typed on it joins the room', async () => {
+	press(CENTER);
+	await until('showed the keyboard', typing);
+	shell('input', 'text', code);
+	await until('took the code', async () =>
+		await inApp(() => document.getElementById('lobby-code').value) === code);
+	shot('2-typing');
+	press(BACK);
+	await until('put the keyboard away', () => !typing());
+	assert.ok(await visible('lobby-code'), 'Back closed the keyboard alone');
+	press(DOWN);
+	await until('moved down', async () => await focused() === 'lobby-name');
+	press(DOWN);
+	await until('moved down', async () => await focused() === 'lobby-join');
+	press(CENTER);
+	await until('joined', async () => (await people()).includes('TV'));
+});
+
+test('the shared screen plays, edge to edge, and the menu opens and closes', async () => {
+	if (!(await people()).includes('TV')) {
+		// A keyboard that went wrong is the last test's to report.
+		shell('am', 'force-stop', APP);
+		start('--es', 'address', `http://localhost:${port}/?tv#${code}`);
+	}
+	await until('showed the screen', async () => (await watch()).shown);
+	press(CENTER);
+	await until('opened the menu', () => visible('tv-menu'));
+	const says = await until('counted pictures', async () => {
+		const {says: words} = await watch();
+		return /\d+ fps/.test(words || '') && !/, 0 fps/.test(words) && words;
+	});
+	console.log(`The menu says ${says}`);
+	shot('3-menu');
+	assert.match(shell('dumpsys', 'window', 'windows').split(`${APP}/`).slice(1).join(''),
+		/KEEP_SCREEN_ON/, 'the TV stays awake in a room');
+	press(BACK);
+	await until('closed the menu', async () => !(await visible('tv-menu')));
+	assert.deepEqual(await people(), ['TV']);
+	shot('4-watching');
+	console.log(`Ana's page: ${JSON.stringify(await ana.page.evaluate(() => {
+		const {stats} = window.__hywtTest.room().streams.shares.get('screen');
+		return {viewers: stats.viewers, direct: stats.direct, codec: stats.codec, width: stats.width};
+	}))}`);
+});
+
+test('Home leaves the room, and coming back goes back in', async () => {
+	press(HOME);
+	await until('left the room', async () => (await people()).length === 0);
+	start();
+	await until('came back', async () => (await people()).includes('TV'));
+	await until('showed the screen again', async () => (await watch()).shown);
+});
+
+test('Back twice leaves the room, the keyboard\'s Enter joins, and Back closes the app', async () => {
+	const leave = async () => {
+		press(BACK);
+		await until('asked', () => inApp(() => document.getElementById('toasts').textContent
+			.includes('Press Back again to leave the room.')));
+		assert.deepEqual(await people(), ['TV']);
+		press(BACK);
+		await until('left', () => visible('lobby-code'));
+		assert.deepEqual(await people(), []);
+		assert.ok(running());
+	};
+	await leave();
+	// The code is still in its box: the keyboard comes up for it, and its Enter sends the form.
+	press(CENTER);
+	await until('showed the keyboard', typing);
+	press(ENTER);
+	await until('joined', async () => (await people()).includes('TV'));
+	await until('put the keyboard away', () => !typing());
+	await leave();
+	press(BACK);
+	await until('closed', () => !running());
+});
+
+test('a site that cannot be reached is said, with a button to try again', async () => {
+	shell('am', 'force-stop', APP);
+	adb('reverse', '--remove', `tcp:${port}`);
+	start('--es', 'address', `http://localhost:${port}/?tv`);
+	await until('said so', () => /can.{1,6}t reach/.test(screen()) && /Try again/i.test(screen()));
+	shot('5-unreachable');
+	adb('reverse', `tcp:${port}`, `tcp:${port}`);
+	press(CENTER);
+	await until('tried again', () => visible('lobby-code'));
+});
+
+test('the signed app on the site installs and opens', async () => {
+	// Signed with another key, so it can't go over the debug build.
+	adb('uninstall', APP);
+	adb('install', path.join(__dirname, '../../web/tv.apk'));
+	start();
+	// It shows the live site, or that this TV can't reach it.
+	await until('opened', () => running() && /android\.webkit\.WebView|Try again/i.test(screen()));
+	await sleep(3000);
+	assert.ok(running(), 'it stays open');
+});

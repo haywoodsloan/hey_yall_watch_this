@@ -2,6 +2,7 @@
 // own screen while they choose to see it.
 
 import {SMALL_TILE_HEIGHT, SMALL_TILE_WIDTH} from '../engine/ladder.js';
+import {onTv} from '../tv.js';
 import {el, icon, iconButton, set} from './dom.js';
 import {DEFAULT_ASPECT, contain} from './grid.js';
 import {loweredBadge} from './lowered-badge.js';
@@ -9,6 +10,8 @@ import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
 import {statusBadge} from './status-badge.js';
 import {volumeControl} from './volume.js';
+
+const TV_WIDTH = 1920;
 
 // One tile fills the screen, or with anything already full screen (this tile, or the whole
 // stage: ui/immersive.js) leaves it.
@@ -93,9 +96,11 @@ export class ScreenTile extends Tile {
 	}
 
 	// Whether the tile is large enough to ask the sharer for the full-quality picture: one drawn
-	// larger than the largest tile left to the small picture.
+	// larger than the largest tile left to the small picture. A TV's page is often told of fewer
+	// pixels than the TV has, and counts as Full HD at least.
 	sized(width, height) {
-		const drawn = this.drawn(width, height), ratio = window.devicePixelRatio || 1;
+		const drawn = this.drawn(width, height);
+		const ratio = Math.max(window.devicePixelRatio || 1, onTv ? TV_WIDTH / window.innerWidth : 0);
 		this.watcher.full = drawn.width * ratio > SMALL_TILE_WIDTH + 1
 			|| drawn.height * ratio > SMALL_TILE_HEIGHT + 1;
 	}
@@ -143,11 +148,14 @@ export class SelfTile extends Tile {
 
 	// `plain` while the share goes out as H.264; `plainFor` names who cannot play its stronger
 	// codec (`codec`, 'AV1' or 'HEVC'), and `behindFor` whose computers cannot keep up with it.
-	update(viewers, sound, plain, plainFor, behindFor, codec) {
+	// `heldFor` names those whose TV keeps a 1440p share to 1080p.
+	update(viewers, sound, plain, plainFor, behindFor, codec, heldFor) {
 		this.plain.show(!!plain, plainFor, behindFor, codec);
 		this.frame.classList.toggle('plain', !!plain);
 		const watching = viewers === 1 ? '1 person watching' : `${viewers} people watching`;
-		set(this.note, 'textContent', `${watching}${sound ? '' : ' · no sound sent'}`);
+		const held = heldFor.length ? ` · 1080p for ${heldFor.length > 1 ? `${heldFor.length} TVs`
+			: heldFor[0]}` : '';
+		set(this.note, 'textContent', `${watching}${held}${sound ? '' : ' · no sound sent'}`);
 		// The preview stops playing when it is moved between the stage and the parking spot.
 		if (this.capture.el.paused && !this.capture.stopped) this.capture.el.play().catch(() => {});
 	}

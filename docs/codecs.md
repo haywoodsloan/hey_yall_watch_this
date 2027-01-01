@@ -151,6 +151,23 @@ stops.
   seconds, so the sharer's page can name it.
 - A request from a page that's [away](streaming.md#hidden-and-away-pages) doesn't count.
 
+### Streaming sticks
+
+A stick's browser says it decodes AV1 even where only its processor could, which is far too
+slow. So in the [TV app](features.md#on-a-tv) the page asks the stick's chip what it plays
+(`engine/reach.js`), once, as it loads:
+
+- **Size.** 1440p if the chip plays that in H.264 at 30 fps or more, else 1080p.
+- **Codec.** AV1 and HEVC count only where the chip plays them at that size at 60 fps.
+  Otherwise the stick says `no_av1` or `no_hevc` as it joins and starts at form 2, so a
+  [converter](#converters) or the whole room gives it another codec at the same size and
+  rate. 30 fps is form 3, as for anyone.
+
+A converter changes only the codec. So while a stick that plays nothing over 1080p is in the
+room (`no_1440`), a 1440p share goes out at 1080p to everyone, at the same frame rate
+(`Share.top` in `streams.js`), and goes back to 1440p when the stick leaves. The sharer's own
+tile says whom it's for.
+
 ### What people see
 
 - **The viewer** gets an amber badge on the sharer's tile while it gets less than it could:
@@ -287,7 +304,7 @@ because everyone who watches decodes.
   H.264 would be, and it arrives a few milliseconds later.
 - Only a viewer with a suitable GPU converts. A room of laptops without one falls back to
   H.264.
-- Nothing is converted for a slow network, only for a codec.
+- Nothing is converted for a slow network or a small screen, only for a codec.
 - A viewer on the server's relay is never covered. The relay passes on only what the
   sharer sends.
 - The browser tests have no GPU and convert in software (`__hywtMediaConvert`), so a

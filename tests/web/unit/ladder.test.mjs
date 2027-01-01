@@ -3,7 +3,7 @@ import {test} from 'node:test';
 
 import {
 	LAST, RUNGS, STRONG_FAMILIES, STRONG_SHARE, WORLD_CODECS, WORLD_TOP, codecName, familyOf,
-	highOf, ladder, pickBox, repeatsWorld, smallSource, worldBits, worldBox,
+	fullHd, highOf, ladder, pickBox, repeatsWorld, smallSource, worldBits, worldBox,
 } from '../../../web/js/engine/ladder.js';
 
 test('every rung names an AV1 main profile level for stronger compression', () => {
@@ -107,4 +107,12 @@ test('H.264 High at the level of each rung\'s Constrained Baseline, and nothing 
 	for (const codec of ['vp8', 'vp09.00.31.08', 'av01.0.09M.08', 'avc1.64001f', '', undefined]) {
 		assert.equal(highOf(codec), '', String(codec));
 	}
+});
+
+test('a share held to 1080p for a stick keeps its frame rate, and a smaller one is left alone', () => {
+	assert.deepEqual(RUNGS.map((rung, at) => [rung.id, RUNGS[fullHd(at)].id]), [
+		['1440p60', '1080p60'], ['1440p30', '1080p30'], ['1080p60', '1080p60'],
+		['1080p30', '1080p30'], ['720p60', '720p60'], ['720p30', '720p30'],
+		['540p60', '540p60'], ['540p30', '540p30'],
+	]);
 });

@@ -1382,3 +1382,55 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .switch:disabled + .switch-text .switch-label { cursor: default; }
 .switch[aria-checked="true"] { border-color: #2f6b48; background: #16301f; }
 .switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--on); }
+
+/* On a TV (ui/tv-view.js): read from across a room, with a remote. Sizes go by the screen's
+   width (--u is a 960th of it), because a TV's app draws it as 960 pixels and a TV's browser as
+   1,920. The outer 5% stays clear of words, which some TVs cut off. */
+
+.tv { --u: calc(100vw / 960); }
+.tv body { font-size: calc(var(--u) * 16); cursor: none; }
+.tv :is(button, input):focus { outline: calc(var(--u) * 3) solid var(--accent); outline-offset: calc(var(--u) * 3); }
+.tv .icon:not(.big) { width: 1.2em; height: 1.2em; }
+.tv .lobby { justify-content: flex-start; padding: 5vh 5vw; gap: calc(var(--u) * 10); }
+.tv .card { width: calc(var(--u) * 520); padding: calc(var(--u) * 22) calc(var(--u) * 28); }
+.tv .brand { font-size: calc(var(--u) * 28); }
+.tv .tagline { margin: calc(var(--u) * 6) 0 calc(var(--u) * 14); }
+.tv .lobby-form { gap: calc(var(--u) * 12); }
+.tv .lobby input { padding: .5em .7em; font-size: calc(var(--u) * 20); }
+.tv :is(.field-label, .fine, .error, .dialog-text, .notice) { font-size: calc(var(--u) * 14); }
+.tv .fine { max-width: none; }
+.tv .actions .button { padding: .6em 1em; font-size: calc(var(--u) * 18); }
+/* The code first: it's what the person came to type. Their name has one already. */
+.tv .lobby-form > * { order: 2; }
+.tv :is(#lobby-code-field, #lobby-invited, #lobby-password-field) { order: 1; }
+/* What is for sharing, for another browser, or for a mouse. */
+.tv :is(#lobby-settings, #lobby-create, #lobby-or, #lobby-no-screen, #lobby-no-av1,
+	#lobby-get-hevc, #lobby-gpu-off, .toolbar, .people) { display: none; }
+.tv .empty h2 { font-size: calc(var(--u) * 24); }
+.tv .tile-name { left: 3vw; top: auto; bottom: 4vh; font-size: calc(var(--u) * 16); }
+.tv .tile-badges { right: 3vw; top: 4vh; font-size: calc(var(--u) * 14); }
+/* On the right, clear of the menu. */
+.tv .toasts { left: auto; right: 5vw; bottom: 7vh; width: 50vw; transform: none; justify-items: end; }
+.tv .toast { font-size: calc(var(--u) * 16); }
+.tv-menu {
+	position: fixed;
+	left: 5vw;
+	top: 50%;
+	z-index: 8;
+	display: grid;
+	gap: calc(var(--u) * 10);
+	width: calc(var(--u) * 340);
+	max-height: 90vh;
+	padding: calc(var(--u) * 20);
+	overflow: auto;
+	transform: translateY(-50%);
+	border: 1px solid var(--border);
+	border-radius: 16px;
+	background: rgba(22, 25, 32, .94);
+	box-shadow: 0 16px 48px rgba(0, 0, 0, .6);
+}
+.tv-menu h2 { font-size: calc(var(--u) * 20); }
+.tv-menu .button { justify-content: flex-start; padding: .6em .9em; font-size: calc(var(--u) * 16); }
+.tv-screens { display: grid; gap: calc(var(--u) * 8); margin: 0; padding: 0; list-style: none; }
+.tv-screens li { display: grid; overflow-wrap: anywhere; }
+.tv-playing { color: var(--muted); font-size: calc(var(--u) * 14); }

@@ -144,6 +144,14 @@ What Playwright's Chromium can't show:
   started without Playwright's switches (which would keep its timers running). Someone who
   only sits in the room must never be marked away, and a share must keep its pace.
 
+### The TV app (`tests/tv`)
+
+`app.test.cjs` installs the Android TV app on an emulated TV and uses it with key presses
+alone: it types the code on the TV's keyboard, watches a screen shared from Chromium, leaves
+with Home and comes back, and leaves with Back. The rest of the TV view is in the browser
+tests (`tv.test.cjs`). An emulator has no video chip, so how fast a stick plays is only ever
+checked on a real one: its menu says the size, rate, and codec.
+
 ## What every page is held to
 
 A test asserts what its author thought of, and most of what went wrong for real people
@@ -246,6 +254,12 @@ Once a run on `main` passes, `.github/workflows/deploy.yml`
 hand, asks GitHub for the run of its commit too, and stops unless it passed.
 
 After a push to `main`, look at both runs. A red one is yours to fix.
+
+### The TV app's run
+
+`.github/workflows/tv.yml` builds the [TV app](../tv/android/README.md) and runs its tests when
+the app, or the page's side of it, changes. It's apart from the other tests, so a deployment
+never waits for an emulator.
 
 ### Nightly tests
 

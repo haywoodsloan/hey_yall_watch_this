@@ -1,0 +1,116 @@
+# Builds the Android TV app and tries it on an emulated TV, with a screen shared from Chromium on
+# the same machine (tests/tv/app.test.cjs). Runs when the app, or the page's side of it, changes,
+# and apart from tests.yml, so that the emulator never holds up a deployment: the site is live
+# without the app, which hardly ever changes.
+#
+# The run keeps three files for a week: the debug build, the release build, which is not signed
+# (tv/android/README.md says how it is), and pictures of the TV's screen.
+name: TV app
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'tv/**'
+      - 'tests/tv/**'
+      - 'web/js/tv.js'
+      - 'web/js/ui/tv-view.js'
+      - 'web/js/engine/reach.js'
+      - 'web/tv.apk'
+      - '.github/workflows/tv.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tv-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  IMAGE: system-images;android-36;android-tv;x86_64
+
+jobs:
+  app:
+    name: Build, and try on an emulated TV
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Build
+        run: |
+          tv/android/build.sh debug out/hywt-tv-debug.apk
+          tv/android/build.sh release out/hywt-tv-unsigned.apk
+          sha256sum out/*
+          # For signing it on a computer that can't fetch a run's files.
+          echo '::group::hywt-tv-unsigned.apk, in base64'
+          base64 out/hywt-tv-unsigned.apk
+          echo '::endgroup::'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk
+          path: out/*.apk
+          retention-days: 7
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r server/requirements.txt
+          npm ci
+          npx playwright install --with-deps chromium
+          # Lets this user run the emulator on the processor's own virtualization.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null < <(yes)
+          # Both tools look for it here; by themselves they pick different folders on this machine.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$sdk/avdmanager" create avd -n tv -k "$IMAGE" -d tv_1080p
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Start the TV
+        run: |
+          # The emulator lets in only a key that is there as it starts, and this makes it. Without
+          # it the two race, and the TV now and then refuses every command.
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 3 > emulator.log 2>&1 &
+          tv=$!
+          booted() { [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; }
+          until booted; do
+            if [ "$SECONDS" -gt 240 ] || ! kill -0 "$tv" 2> /dev/null; then
+              cat emulator.log
+              exit 1
+            fi
+            sleep 2
+          done
+          tail -25 emulator.log
+          adb devices
+          adb shell settings put global window_animation_scale 0
+          adb shell dumpsys webviewupdate | head -20
+      - name: Try the app
+        run: |
+          HYWT_TV_APK=out/hywt-tv-debug.apk HYWT_TV_SHOTS=shots \
+            node --test --test-timeout=240000 tests/tv/app.test.cjs
+      - name: Keep what the TV showed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: shots
+          path: |
+            shots
+            emulator.log
+          retention-days: 7

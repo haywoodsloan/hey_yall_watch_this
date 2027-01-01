@@ -23,6 +23,7 @@ CONTENT_TYPES: dict[str, str] = {
     ".txt": "text/plain; charset=utf-8",
     ".wasm": "application/wasm",
     ".bin": "application/octet-stream",
+    ".apk": "application/vnd.android.package-archive",  # The TV app (tv/android).
 }
 # The largest file is Advanced noise cancelling's program, 11 MB (web/vendor/deepfilternet).
 MAX_FILE_BYTES: int = 16 << 20

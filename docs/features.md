@@ -362,6 +362,29 @@ A page has no single call for that, so it does two things:
 Leaving releases both at once. Every way out of a room has to go through `onClosed`, or
 the computer never sleeps again.
 
+## On a TV
+
+On a TV the page only watches and listens, and a remote does everything (`ui/tv-view.js`).
+It's a TV when the page runs in the [TV app](../tv/android/README.md), or at the address with
+`?tv` in a TV's own browser (`tv.js`).
+
+- **The front page** asks for the room code and has a name filled in, "TV".
+- **The room** is the shared screens alone, edge to edge, as in [full screen](#full-screen).
+  A chat message shows for a moment, as it does while the chat is out of sight.
+- **OK** opens a menu: who is there, the size, rate, and codec each screen is playing at,
+  **Mute voices** (remembered, for a TV in the same room as your computer), and **Leave the
+  room**. After the stick fell behind, **Try the best quality again** is there too.
+- **Left and right** go through the screens where several are shared: all together, then each
+  alone. A screen left out gives no picture and no sound, but stays connected
+  (`Watcher.aside`).
+- **Back** closes the menu, and pressed twice, leaves the room. On the front page it closes
+  the app.
+
+A TV always has the [bandwidth saver](#bandwidth-saver) on, so it never passes a stream on.
+It asks for the full picture whatever size its browser thinks the screen is, and [what its
+chip plays](codecs.md#streaming-sticks) decides what it's sent. The app leaves the room when
+you leave the app, and goes back in when you return.
+
 ## After a deployment
 
 A page keeps the version it loaded for as long as it's open. So when a room ends, the page
