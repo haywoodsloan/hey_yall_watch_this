@@ -370,7 +370,9 @@ On a TV the page only watches and listens, and a remote does everything (`ui/tv-
 It's a TV when the page runs in the [TV app](../tv/android/README.md), or at the address with
 `?tv` in a TV's own browser (`tv.js`).
 
-- **The front page** asks for the room code and has a name filled in, "TV".
+- **The front page** asks for the room code and has a name filled in, "TV". A room's
+  password takes the tagline's place, so that the whole card stays on the screen, and a join
+  that fails leaves the remote on what to change.
 - **The room** is the shared screens alone, edge to edge, as in [full screen](#full-screen).
   A chat message shows for a moment, as it does while the chat is out of sight.
 - **OK** opens a menu: who is there, the size, rate, and codec each screen is playing at,
