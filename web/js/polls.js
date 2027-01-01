@@ -29,8 +29,8 @@ const oneLine = (text) => (typeof text === 'string'
 	? text.replace(/\r\n|[\t\n\v\f\r\u0085\u2028\u2029]/g, ' ') : '');
 
 // A question and a choice as they are sent and shown: one line of plain text, cleaned as a
-// topic is. A choice is brought to one Unicode form before it is cut.
-export const cleanQuestion = (text) => cleanText(oneLine(text), MAX_QUESTION);
+// topic is, and brought to one Unicode form before it is cut.
+export const cleanQuestion = (text) => cleanText(oneLine(text).normalize('NFC'), MAX_QUESTION);
 export const cleanChoice = (text) => cleanText(oneLine(text).normalize('NFC'), MAX_CHOICE);
 // How many characters a text is once cleaned, uncut: nothing is cut while someone writes.
 export const textLength = (text) => [...cleanText(oneLine(text).normalize('NFC'), Infinity)]

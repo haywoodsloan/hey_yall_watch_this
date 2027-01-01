@@ -148,7 +148,7 @@ export class PollForm {
 	// Whether the room can be sent to now.
 	render(ready) {
 		this.ready = ready;
-		set(this.button, 'disabled', !ready || !!this.posting);
+		this.off(!ready || !!this.posting);
 	}
 
 	post() {
@@ -177,7 +177,12 @@ export class PollForm {
 		for (const control of [this.others, ...this.timers]) control.disabled = on;
 		set(this.status, 'textContent', on ? 'Posting…' : '');
 		set(this.cancel, 'textContent', on ? 'Close' : 'Cancel');
-		set(this.button, 'disabled', on || !this.ready);
+		this.off(on || !this.ready);
+	}
+
+	// Post looks and reads as off, and keeps the focus it has (`post` does nothing then).
+	off(on) {
+		this.button.setAttribute('aria-disabled', String(on));
 	}
 
 	say(words) {

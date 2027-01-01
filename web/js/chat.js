@@ -363,16 +363,21 @@ export class Chat {
 			const item = this.waiting.find((each) => each.sent) || this.waiting[0];
 			if (!item) return;
 			this.waiting = this.waiting.filter((each) => each !== item);
+			// Closed, or its time up: there is nothing to try again.
+			const asked = item.poll && this.pollOf(item.poll);
+			const closed = !!asked && asked.poll.closed;
+			const over = closed || (!!asked && timeUp(asked.poll, this.clock()));
 			if (item.kind === 'poll') this.onRefusedPoll(reason, item.spec, item.id);
 			else if (item.kind === 'picture') this.onRefusedPicture(reason, item);
-			else if (item.kind === 'close') this.tell(item.poll, CLOSE_REFUSED);
-			else if (item.kind === 'vote') {
+			else if (item.kind === 'close') {
+				if (!closed) this.tell(item.poll, CLOSE_REFUSED);
+			} else if (item.kind === 'vote') {
 				const message = this.pollOf(item.poll);
 				if (message && message.poll.pending && message.poll.pending.n === item.n) {
 					message.poll.pending = null;
 					this.save();
 				}
-				this.tell(item.poll, VOTE_REFUSED);
+				this.tell(item.poll, over ? VOTE_LOST : VOTE_REFUSED);
 			} else if (!item.note) {
 				this.onRefused(reason, item.text);
 			}
@@ -577,6 +582,8 @@ export class Chat {
 		if (!log) return;
 		const back = new Set(log.votes.filter((each) => each.seq >= seq).map((each) => each.who));
 		if (!back.size) return;
+		// Every vote from before it counts again, whoever cast it: one since taken back may have
+		// filled the poll. One already counted changes nothing.
 		const before = log.votes.filter((each) => each.seq < seq);
 		for (const who of back) {
 			const held = log.base.get(who);
@@ -593,7 +600,7 @@ export class Chat {
 			for (const vote of votes) if (vote[1] > index) vote[1]--;
 		}
 		for (const {who, vote} of before.sort((a, b) => a.seq - b.seq)) {
-			if (back.has(who)) countVote(poll, who, vote);
+			countVote(poll, who, vote);
 		}
 	}
 
@@ -650,7 +657,8 @@ export class Chat {
 			&& item.dropped && !item.sent);
 		closePoll(poll, at);
 		poll.closeSeq = seq;
-		this.lines.delete(message.id);
+		// A vote already said to be lost still is.
+		if (this.lines.get(message.id) !== VOTE_LOST) this.lines.delete(message.id);
 		if (lost) {
 			this.waiting = this.waiting.filter((item) => item !== lost);
 			this.tell(message.id, VOTE_LOST);

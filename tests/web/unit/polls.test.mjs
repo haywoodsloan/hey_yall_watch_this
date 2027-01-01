@@ -183,3 +183,9 @@ test('a stored poll is read back, and only what is the right shape', () => {
 	for (const bad of [null, 7, {question: 'q'}, {question: '', choices: []},
 		{question: 'q', choices: [1]}]) assert.equal(readStored(bad), null);
 });
+
+test('a question is brought to one form before it is cut, as a choice is', () => {
+	// Two code points a letter as typed, one once composed.
+	const apart = 'e\u0301'.repeat(200);
+	assert.equal(checkDraft(draft({question: apart})).poll.question, '\u00e9'.repeat(200));
+});

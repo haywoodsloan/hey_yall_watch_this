@@ -230,6 +230,8 @@ export class ChatView {
 		this.buttons = new WeakMap();
 		// A poll's message -> its PollView, kept while the message is.
 		this.views = new WeakMap();
+		// message id -> what its old view kept, while the list is drawn again.
+		this.carried = new Map();
 		// Those of pictures, whose canvases are let go as their messages leave the list.
 		this.pictures = new Set();
 		this.sight = new window.IntersectionObserver((entries) => {
@@ -471,7 +473,13 @@ export class ChatView {
 		const holder = focused && !kept && this.items.find(({node}) => node.contains(focused));
 		const place = holder && {id: holder.message.id, kind: focused.classList[0],
 			at: [...holder.node.querySelectorAll(CONTROLS)].indexOf(focused)};
+		// A shown picture and a choice half written stay over a rejoin, by message id.
 		if (!kept) {
+			for (const {message} of this.items) {
+				const view = this.views.get(message);
+				const state = view && view.kept();
+				if (state) this.carried.set(message.id, state);
+			}
 			this.items = [];
 			this.groups = [];
 			this.list.replaceChildren();
@@ -488,6 +496,7 @@ export class ChatView {
 		if (focused && focused.isConnected && document.activeElement !== focused) {
 			focused.focus({preventScroll: true});
 		}
+		this.carried.clear();
 		this.updatePolls();
 		if (!kept) this.dropPictures(new Set(messages));
 		for (const view of this.pictures) view.update();
@@ -612,6 +621,8 @@ export class ChatView {
 			view = new PollView(chat, message);
 		}
 		this.views.set(message, view);
+		const state = this.carried.get(message.id);
+		if (state) view.restore(state);
 		return view;
 	}
 
@@ -645,7 +656,10 @@ export class ChatView {
 		set(this.placeholder, 'textContent', words);
 		if (ready && this.refocus) {
 			this.refocus = false;
-			this.plain.focus();
+			// Not once the person has gone elsewhere.
+			if ([this.list, this.input, document.body].includes(document.activeElement)) {
+				this.plain.focus();
+			}
 		}
 	}
 

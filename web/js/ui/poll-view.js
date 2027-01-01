@@ -63,6 +63,18 @@ export class PollView {
 			el('div', {className: 'chat-poll-foot'}, this.foot, this.close), this.line);
 	}
 
+	// What a rejoin, which makes the poll's nodes anew, keeps: a choice half written.
+	kept() {
+		return this.box.hidden ? null : {text: this.input.value, adding: this.adding};
+	}
+
+	restore({text, adding}) {
+		this.box.hidden = false;
+		this.addButton.hidden = true;
+		this.input.value = text;
+		this.adding = adding;
+	}
+
 	get id() {
 		return this.message.id;
 	}

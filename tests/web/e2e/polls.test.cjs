@@ -231,8 +231,13 @@ scene('a refused poll stays in the form with why, or comes back as the draft', a
 	assert.equal(await ana.page.textContent('#poll-cancel'), 'Close');
 	assert.equal(await ana.page.$eval('#poll-question', (node) => node.readOnly), true);
 	assert.equal(await ana.page.isDisabled('#poll-post'), true);
+	// Off, and not `disabled`, which would take the focus from it.
+	assert.equal(await ana.page.$eval('#poll-post', (node) => node.disabled), false);
 	line.refuse();
 	await ana.page.waitForFunction(() => document.getElementById('poll-error').textContent);
+	// The button pressed keeps the focus through the wait and the refusal.
+	await sleep(300);
+	assert.equal(await active(ana.page), 'poll-post');
 	assert.match(await ana.page.textContent('#poll-error'), /too fast/);
 	assert.equal((await form(ana.page)).question, 'What next?');
 	// Closed before the refusal: the chat says why, and the poll is the draft again.
@@ -565,4 +570,34 @@ scene('a rejoin that makes the list anew leaves the focus where it was', async (
 	});
 	await ana.page.waitForFunction(() => !document.querySelector('.chat-poll'));
 	assert.equal(await active(ana.page), 'chat-input');
+});
+
+scene('a rejoin keeps a half-typed choice, and a focus moved elsewhere stays there', async () => {
+	const {ana} = await pair();
+	await post(ana.page, ['Loops', 'Functions'], {others: true});
+	await ana.page.waitForFunction(() => document.activeElement.id === 'chat-input');
+	await ana.page.click('.chat-poll-add');
+	await ana.page.fill('.chat-poll-box input', 'half');
+	await ana.page.evaluate(() => {
+		const room = window.__hywtTest.room();
+		window.__old = document.querySelector('.chat-poll');
+		room.chat.begin(room.code, false);
+	});
+	await ana.page.waitForFunction(() => !window.__old.isConnected);
+	assert.equal(await ana.page.inputValue('.chat-poll-box input'), 'half');
+	assert.equal(await active(ana.page), 'Your own choice');
+	// The chat box, switched off, waits to take the focus back; not once it has gone elsewhere.
+	await ana.page.focus('#chat-input');
+	const ready = (on) => ana.page.evaluate((value) => {
+		const chat = window.__hywtTest.room().chat;
+		Object.defineProperty(chat, 'ready', {get: () => value, configurable: true});
+		chat.changed();
+	}, on);
+	await ready(false);
+	await ana.page.waitForSelector('#chat-input[aria-disabled]');
+	await ana.page.focus('#room-settings');
+	await ready(true);
+	await ana.page.waitForSelector('#chat-input:not([aria-disabled])');
+	await sleep(200);
+	assert.equal(await active(ana.page), 'room-settings');
 });

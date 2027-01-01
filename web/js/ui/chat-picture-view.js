@@ -180,13 +180,26 @@ export class PictureView {
 		if (this.canvas.width !== wide || this.canvas.height !== tall) this.draw();
 	}
 
-	show() {
-		if (this.shown) return;
+	// What a rejoin, which makes the picture's nodes anew, keeps: that it shows.
+	kept() {
+		return this.shown ? {shown: true} : null;
+	}
+
+	restore() {
+		if (this.frame) this.uncover();
+	}
+
+	uncover() {
 		this.shown = true;
 		this.cover.hidden = true;
 		this.hide.classList.add('on');
 		this.sight.observe(this.node);
 		this.paint();
+	}
+
+	show() {
+		if (this.shown) return;
+		this.uncover();
 		// A press never scrolls the list.
 		this.hide.focus({preventScroll: true});
 	}

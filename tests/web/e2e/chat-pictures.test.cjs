@@ -537,3 +537,20 @@ scene('a picture that will not decode leaves the focus on its place, and is deco
 		assert.equal(await ben.page.evaluate(() => document.activeElement.className),
 			'chat-picture');
 	});
+
+scene('a shown picture stays shown through a rejoin', async () => {
+	const {ana, ben} = await pair();
+	await send(ana.page);
+	await ben.page.waitForSelector('.chat-cover');
+	await ben.page.click('.chat-cover');
+	await ben.page.waitForFunction(() => document.querySelector('.chat-canvas')?.width > 0);
+	await ben.page.evaluate(() => {
+		const room = window.__hywtTest.room();
+		window.__old = document.querySelector('.chat-picture');
+		room.chat.begin(room.code, false);
+	});
+	await ben.page.waitForFunction(() => !window.__old.isConnected);
+	await ben.page.waitForFunction(() => document.querySelector('.chat-canvas')?.width > 0);
+	assert.equal(await ben.page.isVisible('.chat-cover'), false);
+	assert.equal(await ben.page.evaluate(() => document.activeElement.textContent), 'Hide');
+});

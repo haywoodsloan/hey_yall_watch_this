@@ -321,7 +321,7 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 	transition: background-color .12s, border-color .12s, color .12s;
 }
 .button:hover, .tool:hover, .chip:hover { background: var(--hover); }
-.button:disabled, .tool:disabled { opacity: .45; cursor: default; }
+.button:disabled, .tool:disabled, .button[aria-disabled="true"] { opacity: .45; cursor: default; }
 .button.primary {
 	background: var(--accent);
 	border-color: var(--accent);

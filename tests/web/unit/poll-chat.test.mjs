@@ -510,5 +510,64 @@ test('a refusal of a vote whose time has since run out is not pinned on a later 
 		bo.chat.refused('chat_too_fast');
 		await room.settle();
 		assert.deepEqual(bo.refused, []);
-		assert.equal(bo.chat.lines.get(id), VOTE_REFUSED);
+		assert.equal(bo.chat.lines.get(id), VOTE_LOST);
 	});
+
+test('what arrived before a late close is all counted again, whoever cast it', async () => {
+	const {room, ann, bo, cy} = await three();
+	const id = await post(room, ann, {question: 'q', choices: Array.from({length: 9},
+		(_, i) => `c${i}`), others: true});
+	const first = secretOf(), second = secretOf();
+	cy.chat.received(2, await boxOf(998, first, 2,
+		{id: 'a', vote: {poll: id, n: 1, choice: 'before'}}));
+	cy.chat.received(1, await boxOf(999, second, 1, {id: 'c', close: id}));
+	// After the close, and opened first: it takes the last place.
+	cy.chat.received(3, await sealed(cy,
+		{id: 'b', vote: {poll: id, n: 1, choice: 'after'}}, 3));
+	await room.settle();
+	cy.keys.secrets.set(998, first);
+	cy.chat.keysChanged();
+	await room.settle();
+	cy.keys.secrets.set(999, second);
+	cy.chat.keysChanged();
+	await room.settle();
+	assert.equal(poll(cy, id).choices[9], 'before');
+	assert.equal(total(poll(cy, id)), 1);
+	assert.ok(poll(cy, id).votes[bo.person.id]);
+});
+
+test('a refusal that comes after the poll closed says what is still true', async () => {
+	const {room, ann, bo} = await three();
+	const id = await post(room, ann);
+	room.rules.hold = (message) => message.type === 'chat';
+	ann.chat.close(id);
+	await vote(room, bo, id, 'Loops');
+	// Closed meanwhile, as by a catch-up, on both pages.
+	ann.chat.closeHeard(id);
+	bo.chat.closeHeard(id);
+	ann.chat.refused('chat_too_fast');
+	bo.chat.refused('chat_too_fast');
+	await room.settle();
+	assert.equal(ann.chat.lines.get(id), undefined);
+	assert.equal(bo.chat.lines.get(id), VOTE_LOST);
+});
+
+test('the line that a vote was not counted stays when the poll then closes', async () => {
+	const {room, ann, bo} = await three();
+	const id = await post(room, ann, {...SPEC, ms: 60000});
+	bo.held.add(id);
+	room.rules.lose = (message) => message.from === 2 && message.type === 'chat';
+	bo.held.clear();
+	await vote(room, bo, id, 'Loops');
+	await room.away(2);
+	room.rules.lose = () => false;
+	bo.held.add(id);
+	await room.back(2);
+	bo.held.clear();
+	bo.catching = true;
+	await room.tick(61000);
+	assert.equal(bo.chat.lines.get(id), VOTE_LOST);
+	bo.catching = false;
+	await room.tick(5000);
+	assert.deepEqual([poll(bo, id).closed, bo.chat.lines.get(id)], [true, VOTE_LOST]);
+});
