@@ -10,6 +10,8 @@
 // starts late.
 
 const assert = require('node:assert/strict');
+// Named for the functions that run in the page.
+/* global ClipboardEvent, DataTransfer, File */
 const {after, before, test} = require('node:test');
 const {firefox} = require('playwright');
 const { pickLevel,closeAll, create, fakeMic, fakeTabWithSound, join, launch, loudness, person, pictured, sleep,
@@ -71,6 +73,50 @@ test('a friend on Firefox sees, hears, talks, and chats', async () => {
 	await reads(fay.page, 'hello from Chrome');
 	await say(fay.page, 'hello from Firefox');
 	await reads(ana.page, 'hello from Firefox');
+	assert.deepEqual([...ana.errors, ...fay.errors], [], 'no page threw');
+	await Promise.all([ana.close(), fay.close()]);
+});
+
+test('a friend on Firefox pastes a picture, shows one, and votes', async () => {
+	const ana = await person(chrome, server.url);
+	const code = await create(ana.page, 'Ana');
+	const fay = await person(fox, `${server.url}#${code}`);
+	await join(fay.page, 'Fay');
+	const paste = (page) => page.evaluate(async () => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 640;
+		canvas.height = 400;
+		const pen = canvas.getContext('2d');
+		pen.fillStyle = 'rgb(40 90 160)';
+		pen.fillRect(0, 0, 640, 400);
+		const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+		const data = new DataTransfer();
+		data.items.add(new File([blob], 'shot', {type: 'image/png'}));
+		// Firefox's constructor takes no clipboardData.
+		const event = new ClipboardEvent('paste', {bubbles: true, cancelable: true});
+		Object.defineProperty(event, 'clipboardData', {value: data});
+		const input = document.getElementById('chat-input');
+		input.focus();
+		input.dispatchEvent(event);
+	});
+	const shows = async (page) => {
+		await page.waitForSelector('.chat-cover');
+		await page.locator('.chat-cover').last().click();
+		await page.waitForFunction(() => [...document.querySelectorAll('.chat-canvas')]
+			.some((canvas) => canvas.width > 0));
+	};
+	for (const [from, to] of [[fay, ana], [ana, fay]]) {
+		await from.page.waitForSelector('#chat-input:not([aria-disabled])');
+		await paste(from.page);
+		await from.page.waitForSelector('#chat-tray-canvas:not([hidden])');
+		await from.page.press('#chat-input', 'Enter');
+		await shows(to.page);
+	}
+	await ana.page.evaluate(() => window.__hywtTest.room().chat.postPoll(
+		{question: 'What next?', choices: ['Loops', 'Functions'], others: false}));
+	await fay.page.locator('.chat-choice', {hasText: 'Loops'}).click();
+	await ana.page.waitForFunction(() =>
+		document.querySelector('.chat-poll-count')?.textContent === '1 vote');
 	assert.deepEqual([...ana.errors, ...fay.errors], [], 'no page threw');
 	await Promise.all([ana.close(), fay.close()]);
 });

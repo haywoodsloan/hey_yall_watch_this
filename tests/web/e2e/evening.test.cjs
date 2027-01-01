@@ -13,6 +13,8 @@
 // that many new ones, as the nightly run does. A failure says the number and what had happened.
 
 const assert = require('node:assert/strict');
+// Named for the functions that run in the page.
+/* global ClipboardEvent, DataTransfer, File */
 const {after, before, test} = require('node:test');
 const {
 	WAIT_MS, create, fakeMic, fakeTabWithSound, join, launch, person, pickQuality, sleep, startServer,
@@ -56,6 +58,23 @@ const lag = (late) => {
 	};
 };
 const init = `(${fakeTabWithSound})();(${fakeMic})();`;
+
+// Pastes a picture drawn in the page, of the hue `hue`, into the chat's box. Runs in the page.
+const paste = async (hue) => {
+	const canvas = document.createElement('canvas');
+	canvas.width = 320;
+	canvas.height = 200;
+	const pen = canvas.getContext('2d');
+	pen.fillStyle = `hsl(${hue} 60% 45%)`;
+	pen.fillRect(0, 0, 320, 200);
+	const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+	const data = new DataTransfer();
+	data.items.add(new File([blob], 'shot', {type: 'image/png'}));
+	const input = document.getElementById('chat-input');
+	input.focus();
+	input.dispatchEvent(new ClipboardEvent('paste',
+		{clipboardData: data, bubbles: true, cancelable: true}));
+};
 
 // What one page still lacks of the room as it should be ('' for nothing): `wanted` is everyone in
 // it, as {name, screen, mic}, and `lines` what was said while this page was there. A stream counts
@@ -245,6 +264,32 @@ const evening = async (number) => {
 			await one.page.click('#settings-done');
 		})];
 	};
+	// Polls, votes, and pictures, with dice of their own too, so that earlier evenings stay as
+	// they were. A page that cannot send yet does not, as a person would not.
+	const extra = dice(number + 3);
+	let polls = 0;
+	const extras = {
+		poll: (one) => [`${one.name} posts a poll`, () => byHand(one, async () => {
+			await one.page.waitForSelector('#chat-input:not([aria-disabled])');
+			await one.page.fill('#chat-input', `/poll Question ${++polls}?`);
+			await one.page.press('#chat-input', 'Enter');
+			await one.page.fill('#poll-choices input >> nth=0', 'Loops');
+			await one.page.fill('#poll-choices input >> nth=1', 'Functions');
+			await one.page.click('#poll-post');
+			// Refused or held back, its form is put away.
+			await one.page.waitForSelector('#poll-dialog[open]', {state: 'hidden', timeout: 5000})
+				.catch(() => one.page.click('#poll-cancel'));
+		})],
+		vote: (one) => [`${one.name} votes`, () => press(one,
+			`#chat-list .chat-choice >> nth=${Math.floor(extra() * 2)}`)],
+		picture: (one) => [`${one.name} pastes a picture`, () => byHand(one, async () => {
+			await one.page.waitForSelector('#chat-input:not([aria-disabled])');
+			await one.page.evaluate(paste, Math.floor(extra() * 360));
+			await one.page.waitForSelector('#chat-tray-canvas:not([hidden])');
+			await one.page.press('#chat-input', 'Enter');
+		})],
+		show: (one) => [`${one.name} shows a picture`, () => press(one, '#chat-list .chat-cover')],
+	};
 	const whole = async () => {
 		const wanted = everyone.map(({name, screen, mic}) => ({name, screen, mic}));
 		const until = Date.now() + WAIT_MS;
@@ -281,6 +326,12 @@ const evening = async (number) => {
 				const kinds = Object.values(looks);
 				const [words, act] = kinds[Math.floor(look() * kinds.length)](one);
 				things.push({words, act, wait: Math.round(look() * 300)});
+			}
+			if (everyone.length && extra() < 0.5) {
+				const one = everyone[Math.floor(extra() * everyone.length)];
+				const kinds = Object.values(extras);
+				const [words, act] = kinds[Math.floor(extra() * kinds.length)](one);
+				things.push({words, act, wait: Math.round(extra() * 300)});
 			}
 			if (everyone.length && mix() < 0.4) {
 				const [words, act] = mixer(everyone[Math.floor(mix() * everyone.length)]);

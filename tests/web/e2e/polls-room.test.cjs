@@ -275,6 +275,10 @@ scene('a page from before polls shows it as a message, and the others count with
 		await shows(ana.page, id, ['1', '0']);
 		await ana.page.click('.chat-poll-close');
 		await closed(ben.page);
+		// A picture is nothing to it either.
+		await ana.page.evaluate(() => window.__hywtTest.room().chat.sendPicture({type: 2,
+			width: 4, height: 4, color: [1, 2, 3], file: Uint8Array.of(0xff, 0xd8, 0xff, 0xd9)}));
+		await ben.page.waitForSelector('.chat-picture-words');
 		await sleep(500);
 		assert.equal(await old.page.locator('.chat-text').count(), 1);
 		assert.equal(await old.page.locator('.chat-poll').count(), 0);
