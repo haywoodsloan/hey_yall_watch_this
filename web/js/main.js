@@ -4,6 +4,7 @@
 import {awakeTick, stayAwake} from './awake.js';
 // For its side effect: the loudness ceiling chosen before holds from the first sound.
 import './ceiling.js';
+import {ChatStore} from './chat-store.js';
 import {chime} from './chimes.js';
 // For its side effect: the sound comfort chosen before shapes the first sound.
 import './comfort.js';
@@ -147,6 +148,8 @@ window.addEventListener('pagehide', () => {
 });
 
 remember();
+// Who voted in polls long over is let go of, in every room this browser keeps.
+new ChatStore().clean();
 // A page opened on an invite link may join it at once; one reloaded with a message from a room
 // it lost or left shows the lobby with that message instead, so a failing room cannot loop.
 const notice = takeNotice();

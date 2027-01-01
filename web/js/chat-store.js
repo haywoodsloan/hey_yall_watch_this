@@ -9,11 +9,15 @@
 // its newest MAX_MESSAGES and MAX_CHARACTERS of text, a poll's entry counted with it; the browser keeps MAX_ROOMS rooms, the
 // one written longest ago going first, each for MAX_AGE_MS after it was last written.
 //
+// `clean`, once as the site loads, lets go of who voted in the polls long over and deletes the
+// rooms past their age. Nothing is deleted while the site stays closed.
+//
 // A browser that refuses storage, or is still full once the other rooms are gone, keeps a
 // room's messages in memory for this page load only. Anything stored that is not the right
 // shape is skipped, entry by entry.
 
-import {readStored, storedPoll} from './polls.js';
+import {knownPersonId} from './crypto/person.js';
+import {LET_GO_MS, closePoll, letGo, readStored, storedPoll} from './polls.js';
 
 const PREFIX = 'hywt.chat.v1.';
 export const MAX_MESSAGES = 200, MAX_CHARACTERS = 100000, MAX_ROOMS = 6;
@@ -137,6 +141,36 @@ export class ChatStore {
 			}
 		}
 		this.memory.set(code, {messages: kept, people: names});
+	}
+
+	// Every stored room, once: one past its age goes, and each poll that closed, or whose time
+	// ran out, over LET_GO_MS ago keeps its counts and only this person's own vote. A room
+	// written back keeps the time it was last written.
+	async clean() {
+		const me = await knownPersonId(this.storage);
+		for (const {code, at} of this.rooms()) {
+			const now = this.clock();
+			if (now - at > MAX_AGE_MS) {
+				this.remove(code);
+				continue;
+			}
+			const stored = this.read(code);
+			if (!stored) continue;
+			let changed = false;
+			for (const {poll} of stored.messages) {
+				if (!poll || poll.final) continue;
+				const over = poll.closed ? poll.closedAt : poll.ends;
+				if (!over || now - over <= LET_GO_MS) continue;
+				closePoll(poll, over);
+				letGo(poll, me);
+				changed = true;
+			}
+			if (!changed) continue;
+			try {
+				this.storage.setItem(PREFIX + code, JSON.stringify({v: 1, at: stored.at,
+					people: stored.people, messages: stored.messages.map(written)}));
+			} catch (e) { /* kept as it was */ }
+		}
 	}
 
 	// Forgets room `code`: the room is gone, or new.
