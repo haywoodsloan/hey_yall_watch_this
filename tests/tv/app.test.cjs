@@ -21,7 +21,7 @@ const {chromium} = require('playwright');
 const APP = 'hywt.tv';
 const {HYWT_TV_APK: APK, HYWT_TV_SHOTS: SHOTS, HYWT_TV_BUNDLED: BUNDLED} = process.env;
 const WAIT_MS = 30000, ANSWER_MS = 10000, GONE_MS = 2000;
-const CENTER = 23, DOWN = 20, BACK = 4, HOME = 3, ENTER = 66;
+const CENTER = 23, UP = 19, DOWN = 20, RIGHT = 22, BACK = 4, HOME = 3, ENTER = 66;
 
 const adb = (...args) => execFileSync('adb', args, {encoding: 'utf8', timeout: 120000,
 	maxBuffer: 1 << 26}).trim();
@@ -227,6 +227,10 @@ test('Home leaves the room, and coming back goes back in', async () => {
 	press(HOME);
 	await until('left the room', async () => (await people()).length === 0);
 	shot('7-home');
+	// The TV's list of its apps, where the app's banner is.
+	press(UP, RIGHT);
+	await sleep(1500);
+	shot('7-apps');
 	start();
 	await until('came back', async () => (await people()).includes('TV'));
 	await until('showed the screen again', async () => (await watch()).shown);
