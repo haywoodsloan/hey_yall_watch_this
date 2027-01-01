@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-	AV1, H264, HEVC, STRONG_CODECS, codecBit, convertRung, familyOfBit, naturalRung, pastWorld,
+	ANY_FORM, AV1, H264, HEVC, STRONG_CODECS, codecBit, convertRung, familyOfBit, formFamily, formOf,
+	formsOf, isLarge, largeRung, naturalRung, pastWorld,
 	pickTarget, targetBits,
 } from '../../../web/js/engine/codecs.js';
 import {RUNGS, STRONG_SHARE} from '../../../web/js/engine/ladder.js';
@@ -99,6 +100,54 @@ test('a converter makes nothing of a stream its GPU cannot decode or re-encode',
 	// Nothing worth it of a picture the world layer carries.
 	assert.equal(pickTarget({dec: AV1, enc: {[H264]: EVERY}}, AV1, at('720p30'), 0, false, false),
 		null);
+});
+
+test('a form is a codec and whether the picture is over 1080p', () => {
+	assert.deepEqual(['1440p60', '1440p30', '1080p60', '540p30'].map((id) => largeRung(at(id))),
+		[true, true, false, false]);
+	assert.equal(largeRung(-1), false);
+	for (const family of [AV1, HEVC, H264]) {
+		const small = formOf(family, at('1080p60')), large = formOf(family, at('1440p30'));
+		assert.equal(small, family);
+		assert.notEqual(large, family);
+		assert.deepEqual([isLarge(small), isLarge(large)], [false, true]);
+		assert.deepEqual([formFamily(small), formFamily(large)], [family, family]);
+		assert.ok(ANY_FORM & small && ANY_FORM & large);
+	}
+	// A viewer takes H.264, and the strong codecs it says, at any size; a stick up to 1080p.
+	const all = formsOf(HEVC, false), stick = formsOf(HEVC, true);
+	const takes = (forms, family, rung) => !!(forms & formOf(family, at(rung)));
+	assert.deepEqual([takes(all, HEVC, '1440p60'), takes(all, H264, '1440p60'),
+		takes(all, AV1, '1440p60'), takes(all, AV1, '1080p60')], [true, true, false, false]);
+	assert.deepEqual([takes(stick, HEVC, '1440p30'), takes(stick, H264, '1440p30'),
+		takes(stick, HEVC, '1080p60'), takes(stick, H264, '1080p60')], [false, false, true, true]);
+});
+
+test('for a viewer that plays nothing over 1080p a converter makes a 1440p picture smaller', () => {
+	const big = at('1440p60'), full = at('1080p60');
+	const all = {dec: AV1 | HEVC | H264, shrinks: true,
+		enc: {[H264]: EVERY, [HEVC]: EVERY, [AV1]: EVERY}};
+	const pick = (caps, family, families, more = {}) => pickTarget(caps, formOf(family, big), big,
+		formsOf(families, true), !!more.text, !!more.stepped);
+	assert.deepEqual(pick(all, AV1, AV1 | HEVC), {codec: AV1, rung: full}, 'the stream\'s own codec');
+	assert.deepEqual(pick(all, AV1, HEVC), {codec: HEVC, rung: full});
+	assert.deepEqual(pick(all, AV1, 0), {codec: H264, rung: full});
+	assert.deepEqual(pick(all, AV1, AV1, {stepped: true}), {codec: H264, rung: full});
+	assert.deepEqual(pick(all, HEVC, HEVC, {text: true}), {codec: H264, rung: full});
+	assert.deepEqual(pick(all, H264, AV1), {codec: AV1, rung: full}, 'from H.264 too');
+	assert.deepEqual(pick(all, H264, 0), {codec: H264, rung: full});
+	// 30 frames a second where that is all the GPU encodes at 1080p.
+	const slow = {...all, enc: {[H264]: mask('1440p60', '1080p30'), [AV1]: mask('1440p60')}};
+	assert.deepEqual(pick(slow, AV1, AV1), {codec: H264, rung: at('1080p30')});
+	// A page from before sizes makes none smaller, nor does a GPU that does not decode H.264.
+	assert.equal(pick({...all, shrinks: false}, AV1, AV1), null);
+	assert.equal(pick({...all, dec: AV1 | HEVC}, H264, AV1), null);
+	// For viewers that play 1440p, as ever: another codec at that size, and nothing of H.264.
+	assert.deepEqual(pickTarget(all, formOf(AV1, big), big, formsOf(HEVC, false), false, false),
+		{codec: HEVC, rung: big});
+	assert.equal(pickTarget(all, formOf(H264, big), big, formsOf(HEVC, false), false, false), null);
+	// At 1080p a stick is like anyone.
+	assert.equal(pickTarget(all, H264, full, formsOf(AV1, true), false, false), null);
 });
 
 test('a converted layer has its rung\'s bits in H.264 and half of them in a strong codec', () => {

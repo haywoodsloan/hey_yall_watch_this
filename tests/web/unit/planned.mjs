@@ -13,7 +13,8 @@ const {pack} = await import('../../../web/js/engine/gpu.js');
 const {AV1, H264, HEVC} = await import('../../../web/js/engine/codecs.js');
 
 const {
-	BUSY, DIRECT_MOVE, FAN_OUT, MOVABLE, OWN_FULL, PENDING_MS, SAID, STEPPED, TAKES, WEAK,
+	BUSY, DIRECT_MOVE, FAN_OUT, MOVABLE, OWN_FULL, PENDING_MS, PLAIN_IN, SAID, SHRINKS, STEPPED,
+	TAKES, WEAK,
 } = direct;
 
 export const MBIT = 1000000;
@@ -28,7 +29,8 @@ const LONG = 3600000;
 // (while it has room); `without`, flags its report does not set (MOVABLE, say, on an older page);
 // `weak`; `slow`, the sharer's own channel to it fell behind; `upload`, what it measured, in bits
 // a second (none); `more`, more bits of a wide report (GUESS, say); `plays`, the strong codecs its
-// browser takes (both); `gpu`, what its GPU converts, and `work`, what that does besides;
+// browser takes (both); `stick`, it plays nothing over 1080p; `gpu`, what its GPU converts, and
+// `work`, what that does besides;
 // `busy`, it converts now; `open` (true), a direct viewer's channel has opened; `reports` (true),
 // one has reported; `named`, the names of viewers just sent to it, who are not there yet; `turn`,
 // how long ago in the order of namings it was named (0, never); and, in ms ago, `since`, when it
@@ -57,8 +59,9 @@ export const planned = (tree, {upload = 0, barred = [], strong = false, ...optio
 		const {plays = AV1 | HEVC, gpu = null} = spec, enc = gpu ? gpu.enc : {};
 		return [[ids[name], parent, below.length, flags & ~(spec.without || 0),
 			SAID | (spec.busy ? BUSY : 0) | (spec.stepped ? STEPPED : 0) | (spec.more || 0),
-			plays | (gpu ? gpu.dec << 2 : 0) | pack(spec.work || 0) << 4,
-			enc[H264] || 0, enc[HEVC] || 0, enc[AV1] || 0, capacity.fine(spec.upload || 0)],
+			plays | (gpu ? (gpu.dec & (AV1 | HEVC)) << 2 : 0) | pack(spec.work || 0) << 4,
+			enc[H264] || 0, enc[HEVC] || 0, enc[AV1] || 0, capacity.fine(spec.upload || 0),
+			gpu ? (gpu.shrinks ? SHRINKS : 0) | (gpu.dec & H264 ? PLAIN_IN : 0) : 0],
 		...below.flatMap((entry) => entries(entry, ids[name]))];
 	};
 	for (const [name, spec] of Object.entries(tree)) {
@@ -70,6 +73,7 @@ export const planned = (tree, {upload = 0, barred = [], strong = false, ...optio
 	}
 	const seen = new Map(), moved = new Map();
 	for (const [name, spec] of specs) {
+		if (spec.stick) link.no1440.add(ids[name]);
 		seen.set(ids[name], {own: spec.full === false ? 0 : 1, at: now - (spec.chose ?? LONG),
 			since: now - (spec.since ?? LONG)});
 		if (spec.moved !== undefined) moved.set(ids[name], now - spec.moved);

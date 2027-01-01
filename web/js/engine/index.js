@@ -32,7 +32,7 @@ import {
 	LABEL as UPLOAD_LABEL, answerCheck, checkDue, checkTick, checkUplink, resetChecks,
 } from './upload-check.js';
 import {
-	ask, away, cannotDecode, decoders, opened, pictureOff, present, reclock, restore, watch,
+	ask, away, cannotDecode, decoders, opened, pictureOff, present, reclock, restore, setNoLarge, watch,
 } from './watch.js';
 
 const rtc = peers.rtc;
@@ -50,6 +50,7 @@ const strongDecoded = chip.av1 ? decoded(RUNGS[3].av1) : no;
 const hevcDecoded = chip.hevc ? decoded(RUNGS[3].hevc) : no;
 strongDecoded.then((able) => { if (!able) cannotDecode('av01'); });
 hevcDecoded.then((able) => { if (!able) cannotDecode('hvc1'); });
+if (chip.no1440) setNoLarge(true);
 // Whether the graphics card decodes video for this browser at all: H.264, which every card
 // that decodes anything does (`prefer-hardware`, only ever asked). False with the browser's
 // graphics acceleration switched off; true where it cannot be asked.
@@ -242,7 +243,9 @@ export const engine = {
 	// the rung a share sends, and `choice` the rung its sharer picked, which its capture is held
 	// to (`quality` itself when not given); `strong` whether a share's full layer uses stronger
 	// compression; `plain` and `noHevc` the ids of the members whose browsers cannot decode AV1
-	// and HEVC, as the room knows them, `here` those of every member present, and `sharers` those of
+	// and HEVC, as the room knows them, `no1440` those who play nothing over 1080p (a watch may make
+	// its picture smaller for one: convert.js), `wish` the rung a share would go out at but for them
+	// (size.js), `here` those of every member present, and `sharers` those of
 	// the other members sharing a screen, for a screen's share to plan with (screens.js); `spared`
 	// whether a watch had a converter's stream within SPARE_MS (cover.js), which on the relay
 	// keeps its request for a plain codec to itself (watch.js's `ask`).
@@ -250,7 +253,7 @@ export const engine = {
 		const link = links.get(id);
 		if (!link) return null;
 		const {level = 1, full = false, videoOff = false, tree = false, leaf = false,
-			quality, plain, noHevc} = options || {};
+			quality, plain, noHevc, no1440, wish} = options || {};
 		const choice = options && Number.isInteger(options.choice) ? options.choice : quality;
 		const sharing = link.role === 'share';
 		link.level = level;
@@ -272,6 +275,8 @@ export const engine = {
 					takenBelow(link));
 			}
 		}
+		if (Array.isArray(no1440)) link.no1440 = new Set(no1440);
+		if (sharing && Number.isInteger(wish)) link.wish = wish;
 		// The strong codecs each member's browser cannot decode, by id, for placing them
 		// (cover.js): a viewer says what it takes itself once it reports.
 		if (sharing && (Array.isArray(plain) || Array.isArray(noHevc))) {

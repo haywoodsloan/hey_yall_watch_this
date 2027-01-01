@@ -230,6 +230,7 @@ export class Watcher {
 		return {level: probe || this.muted || this.aside ? 0 : this.level,
 			full: this.full && !this.voice, videoOff: this.videoOff || this.aside,
 			tree: !this.voice, leaf: !!probe || !!this.env.bandwidthSaver,
+			no1440: !this.voice && this.env.no1440 ? this.env.no1440() : undefined,
 			spared: now - this.coveredAt < SPARE_MS};
 	}
 
@@ -750,12 +751,24 @@ export class Share {
 		this.auto.reset();
 	}
 
-	// The most this share goes out at: the choice, or 1080p while someone in the room watches on
-	// a stick that plays nothing larger (`no_1440`). Sloan, 2027-01-01: a stick gets "the max res
-	// and fps possible", by a converter or a switch of the whole room. A converter changes a
-	// share's codec and never makes one smaller for a viewer, so the size is the room's.
+	// The members here, by id, on a stick that plays nothing larger than 1080p (`no_1440`).
+	get sticks() {
+		const here = this.env.here ? this.env.here() : null;
+		return (this.env.no1440 ? this.env.no1440() : []).filter((id) => !here || here.includes(id));
+	}
+
+	// The most this share goes out at: the choice, or 1080p while nobody in the room makes the
+	// picture smaller for a stick that is here (engine/size.js's `tight`). Until that is known, it
+	// is a guess: whether anyone else here has a browser that could.
 	get top() {
-		return this.env.no1440 && this.env.no1440().length ? fullHd(this.choice) : this.choice;
+		const {sticks} = this;
+		if (!sticks.length) return this.choice;
+		const tight = this.stats && this.stats.quality ? this.stats.quality.tight : null;
+		const list = (ids) => (ids ? ids() : []);
+		const noAv1 = list(this.env.noAv1), noHevc = list(this.env.noHevc);
+		const held = typeof tight === 'boolean' ? tight : !list(this.env.here).some((id) =>
+			!sticks.includes(id) && !(noAv1.includes(id) && noHevc.includes(id)));
+		return held ? fullHd(this.choice) : this.choice;
 	}
 
 	// The rung sent now: the most it goes out at, or below it while the share steps down.
@@ -774,6 +787,9 @@ export class Share {
 			if (!this.voice) options.strong = this.strong;
 			if (!this.voice && this.env.noAv1) options.plain = this.env.noAv1();
 			if (!this.voice && this.env.noHevc) options.noHevc = this.env.noHevc();
+			if (!this.voice && this.env.no1440) {
+				Object.assign(options, {no1440: this.env.no1440(), wish: this.choice});
+			}
 			if (!this.voice && this.env.here) options.here = this.env.here();
 			if (!this.voice && this.env.screens) options.sharers = this.env.screens();
 			this.stats = engine.tick(this.link, options);

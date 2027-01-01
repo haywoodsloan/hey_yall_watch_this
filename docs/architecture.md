@@ -136,7 +136,7 @@ or style, which is why workers and audio worklets are separate files.
 | Connections | `peers.js`, `lane.js`, `pictures.js`, `call.js`, `call.worker.js`, `upload-check.js` |
 | The viewer tree | `direct.js`, `joins.js`, `capacity.js`, `seats.js`, `rescue.js`, `screens.js` |
 | Converting | `convert.js`, `cover.js`, `codecs.js`, `gpu.js` |
-| Streaming sticks | `reach.js` |
+| Streaming sticks | `reach.js`, `size.js` |
 | Encryption | `seal.js` |
 | Noise cancelling | `denoise.js`, `denoise.worklet.js`, `deepfilter.js`, `deepfilter.worker.js`, `deepfilter-stages.js`, `deepfilter.worklet.js` |
 

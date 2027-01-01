@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
 
-import {GPU, sim} from './room-sim.mjs';
+import {GPU, GPU_SIZES, sim} from './room-sim.mjs';
 import {MBIT, mirrored, planned} from './planned.mjs';
 
 const direct = await import('../../../web/js/engine/direct.js');
@@ -490,6 +490,32 @@ test('a viewer that needs another codec waits for a converter where it can be wa
 	const over = {A: none, B: none, C: none};
 	assert.equal(at(over, {change: had, upload: (3 * 3.16 + 2.06) * MBIT / 0.8 + 10}), 'direct');
 	assert.equal(at(over, {change: had, upload: (3 * 3.16 + 2.06) * MBIT / 0.8 - 10}), 'relay');
+});
+
+test('a stick goes where the large picture is made smaller, and waits to hear how large it is', () => {
+	const big = {width: 2560, height: 1440, rung: 0}, none = {takes: false};
+	const stick = ({link}) => {
+		link.no1440.add(STRANGER);
+		link.wish = 0;
+	};
+	const at = (tree, extra = {}) => routed(tree, {...big, ...extra,
+		change: (room) => { stick(room); if (extra.change) extra.change(room); }});
+	for (const strong of [true, false]) {
+		assert.deepEqual(at({G: {gpu: GPU_SIZES}}, {strong}), ['G']);
+		assert.equal(routed({G: {gpu: GPU_SIZES}}, {...big, strong}), 'direct', 'anyone else: a seat');
+		assert.equal(at({G: {gpu: {...GPU_SIZES, shrinks: false}}}, {strong}), 'direct');
+		assert.equal(at({G: {gpu: GPU_SIZES}}, {strong, width: 1920, height: 1080, rung: 2}),
+			'direct', 'a share of 1080p');
+		assert.equal(at({A: {...none, reports: false}}, {strong}), 'wait', 'one that may convert');
+	}
+	// Until the share has said what it makes: by the quality its person picked.
+	const early = (wish, extra = {}) => at({}, {upload: 50 * MBIT, ...extra, change: ({link}) => {
+		link.plan = null;
+		link.wish = wish;
+	}});
+	assert.deepEqual([early(0), early(1), early(2), early(undefined)],
+		['wait', 'wait', 'direct', 'direct']);
+	assert.equal(early(0, {waited: WAIT_MS}), 'direct');
 });
 
 test('of those that lose a converter together, one takes a seat and the next goes under it before the last one', () => {
