@@ -4,17 +4,21 @@
 
 import {ttsCommand} from './ui/speech.js';
 
-// What may be left out at a name's start and end: punctuation, emoji, what holds an emoji
-// together, and spaces. Not `\p{Emoji}`, which takes digits.
-const EDGE = '(?:\\p{P}|\\p{Extended_Pictographic}|\\p{Regional_Indicator}|\\p{Emoji_Modifier}'
-	+ '|\\u200D|\\uFE0F|\\u20E3|[\\u{E0020}-\\u{E007F}]|\\s)+';
+// What may be left out at a name's start and end: punctuation, symbols, emoji, what holds an
+// emoji together, and spaces. Not `\p{Emoji}`, which takes digits. `\p{S}` covers flag letters
+// and skin tones.
+const EDGE = '(?:\\p{P}|\\p{S}|\\p{Extended_Pictographic}|\\u200D|\\u20E3'
+	+ '|[\\u{E0020}-\\u{E007F}]|\\s)+';
 const EDGES = new RegExp(`^${EDGE}|${EDGE}$`, 'gu');
-// No letter, number, or combining mark may touch the name. The two marks that only end an emoji
-// may be right before it ("❤️Sam").
-const BEFORE = '(?<!(?!\\uFE0F|\\u20E3)[\\p{L}\\p{N}\\p{M}])';
+// No letter, number, or combining mark may touch the name. The mark that only ends a keycap
+// emoji may be right before it ("#️⃣Sam").
+const BEFORE = '(?<!(?!\\u20E3)[\\p{L}\\p{N}\\p{M}])';
 const AFTER = '(?![\\p{L}\\p{N}\\p{M}])';
 
-const fold = (text) => text.normalize('NFC').replace(/\s+/g, ' ').toLowerCase();
+// The variation selectors U+FE0E and U+FE0F only say how an emoji is drawn, so neither side keeps
+// them.
+const fold = (text) =>
+	text.replace(/[\uFE0E\uFE0F]/g, '').normalize('NFC').replace(/\s+/g, ' ').toLowerCase();
 
 // What the sender wrote: never the page's own words around it, and nothing for a picture.
 const written = (message) => {

@@ -230,8 +230,8 @@ aren't told, and nothing is sent.
 
 - **Your name gets through.** A chat message or poll from someone else that has your name in it
   makes the chat sound, shows its preview, and is read, if your other settings would have done
-  each. Case and `@` don't matter, emoji and punctuation at the ends of your name may be left
-  out, and no letter or number may touch it (`name-match.js`).
+  each. Case and `@` don't matter, emoji, symbols, and punctuation at the ends of your
+  name may be left out, and no letter or number may touch it (`name-match.js`).
 - **Problems get through.** Only joins, leaves, renames, kicks and owner changes between other
   people, raised hands, and chat previews are quieted. Every other toast shows.
 - **Your own settings stay.** **Join and stream sounds**, **Chat message sound**, and **Play
@@ -605,8 +605,8 @@ text alone, so shell commands and YAML mostly stay as they are.
 
 Every message has a speaker button. Press it to hear the message, and press it again to
 stop. A message that starts with `/tts` is read on every page as it arrives, unless **Play
-/tts messages** is off or [Focus](#focus) quiets reading. Messages are read one at a time, and each starts with who sent it,
-as in "Bill says" (`ui/speech.js`).
+/tts messages** is off or [Focus](#focus) quiets reading. Messages are read one at a time, and
+each starts with who sent it, as in "Bill says" (`ui/speech.js`).
 
 - **Markdown shapes the voice.** Bold is louder, italic is higher, headings are louder and
   slower, and quotes are lower and slower. Struck text is skipped, and a link is read by its

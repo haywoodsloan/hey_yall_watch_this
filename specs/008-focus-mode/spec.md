@@ -182,12 +182,13 @@ sound** off, a message naming you makes no sound.
 A message names you when your name, as the room has it when the message arrives, appears in
 it: **(choice)**
 
-- Both are compared in Unicode NFC, with each run of whitespace as one space.
+- Both are compared in Unicode NFC, with each run of whitespace as one space, and without the
+  variation selectors U+FE0E and U+FE0F.
 - Upper and lower case don't matter, and `@Sam` counts as well as `Sam`.
 - The whole name has to be there. "Sam Lee" isn't named by "Sam".
-- Emoji and punctuation at a name's start or end may be left out, as long as letters or
-  numbers remain: "Sam 🎸" is named by "Sam". An emoji's joiners (U+200D), variation
-  selectors (U+FE0F), and skin tones go with it. Digits are never stripped, though `\p{Emoji}`
+- Emoji, symbols, and punctuation at a name's start or end may be left out, as long as letters
+  or numbers remain: "Sam 🎸", "~Sam~", and "Sam ★" are each named by "Sam". An emoji's
+  joiners (U+200D) and skin tones go with it. Digits are never stripped, though `\p{Emoji}`
   matches 0 to 9.
 - No letter, number, or combining mark may be right before or after it. "Sam" isn't in
   "Samantha". This check is the page's own and never reaches the server, so it isn't one of
@@ -304,8 +305,8 @@ problem never does).
     doesn't name you does none of these.
 13. With **Chat message sound** off, a message naming you makes no sound.
 14. A unit test of the match: case and `@` are ignored, a name inside a longer word doesn't
-    count, part of a two-word name doesn't count, a name with punctuation
-    or an emoji matches, and a poll's question and choices count. "Sam 🎸" is matched by
+    count, part of a two-word name doesn't count, a name with punctuation,
+    a symbol, or an emoji matches, and a poll's question and choices count. "Sam 🎸" is matched by
     "Sam", as are "Sam ❤️" and "Sam 👩‍💻". "Sam2" isn't. NFC and NFD forms match, as do runs of spaces, and a following combining mark
     stops a match. `/tts` itself and a picture never match.
 15. Your own message, a status note, and history after a reload set off nothing. A message

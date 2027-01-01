@@ -53,15 +53,15 @@ nothing without a document, and `focus.test.mjs` imports the real export.
 - What the sender wrote: a poll's question and each choice (never `message.text`, which
   starts with the page's own "Poll: "), nothing for a picture, else `ttsCommand(text).body`.
   Each string is matched on its own.
-- Both sides: NFC, each run of `\s` as one space, then `toLowerCase`.
-- Two needles: the whole name, and the name with its ends stripped of `\p{P}`,
-  `\p{Extended_Pictographic}`, `\p{Regional_Indicator}`, `\p{Emoji_Modifier}`, U+200D,
-  U+FE0F, U+20E3, the tag characters, and spaces. The second counts only if a `\p{L}` or
-  `\p{N}` remains. `\p{Emoji}` is not used, as it takes digits.
+- Both sides: U+FE0E and U+FE0F dropped, NFC, each run of `\s` as one space, then
+  `toLowerCase`.
+- Two needles: the whole name, and the name with its ends stripped of `\p{P}`, `\p{S}`,
+  `\p{Extended_Pictographic}`, U+200D, U+20E3, the tag characters, and spaces. The second
+  counts only if a `\p{L}` or `\p{N}` remains. `\p{Emoji}` is not used, as it takes digits.
 - A needle matches with no `[\p{L}\p{N}\p{M}]` right before or after it (a `u` regex with
-  lookarounds, the needle escaped). `@` needs no rule of its own. U+FE0F and U+20E3 are marks,
-  but are left out of the "right before" check, so "❤️Sam" names Sam. A real combining mark
-  after the name still blocks a match. `name-match.test.mjs` covers both.
+  lookarounds, the needle escaped). `@` needs no rule of its own. U+20E3 is a mark, but is left
+  out of the "right before" check, so a keycap right before a name doesn't hide it. A real
+  combining mark after the name still blocks a match. `name-match.test.mjs` covers both.
 
 These Unicode classes are fine here: the check never reaches the server (spec "Your name in
 chat").

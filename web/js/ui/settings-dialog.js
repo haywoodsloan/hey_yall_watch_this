@@ -120,8 +120,9 @@ let currentRoom = () => null;
 // (a string, or a function that returns one) for a dimmer line under it. `warning`, the same
 // way, is a line under that with a warning sign, shown only while it has words. While
 // `quieted()` is true, a line says Focus is quieting it. `describes` are the IDs that lead its
-// `aria-describedby`. `get()` says whether it is on; `set(on, room)` turns it on or off, `room` being the one this page is in or
-// null. Returns {row, button, refresh}; `refresh()` redraws it from `get`.
+// `aria-describedby`. `get()` says whether it is on; `set(on, room)` turns it on or off, `room`
+// being the one this page is in or null. Returns {row, button, refresh}; `refresh()` redraws it
+// from `get`.
 export const addSwitch = (section,
 	{id, label, note, warning, get, set, describes = [], quieted}) => {
 	const button = el('button', {type: 'button', id, className: 'switch'});

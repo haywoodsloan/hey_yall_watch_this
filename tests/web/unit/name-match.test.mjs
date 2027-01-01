@@ -37,6 +37,31 @@ test('punctuation and emoji at a name\'s ends may be left out', () => {
 	}
 });
 
+test('symbols at a name\'s ends may be left out', () => {
+	for (const name of ['~Sam~', 'Sam ★', '★ Sam', 'Sam $', '<Sam>', '^Sam^', '|Sam|', 'Sam ™']) {
+		named(name, 'Sam', 'hi @sam');
+		named(name, `hi ${name}`);
+		not(name, 'Samantha');
+	}
+	not('Sam ★ Lee', 'Sam Lee');
+});
+
+test('a name of nothing but symbols matches only as it is', () => {
+	named('★', 'a ★ is born');
+	not('★', 'a star is born', '');
+	named('~$~', 'pay ~$~');
+	not('~$~', 'pay $');
+});
+
+test('whether an emoji is written with a variation selector makes no difference', () => {
+	for (const [name, text] of [['❤', '❤\uFE0F'], ['❤\uFE0F', '❤'], ['❤\uFE0F', '❤\uFE0E'],
+		['Sam ❤ Lee', 'Sam ❤\uFE0F Lee'], ['Sam ❤\uFE0F Lee', 'Sam ❤ Lee'],
+		['Sam ❤\uFE0E Lee', 'Sam ❤\uFE0F Lee'], ['Sam #\uFE0F\u20E3', 'Sam #\u20E3']]) {
+		named(name, text);
+	}
+	not('\uFE0F', 'a \uFE0F b', 'Sam');
+});
+
 test('digits are never left out', () => {
 	named('Sam 2', 'sam 2 go');
 	not('Sam 2', 'Sam');
