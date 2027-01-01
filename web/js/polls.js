@@ -194,6 +194,10 @@ export const dropTags = (poll) => {
 	return dropped;
 };
 
+// A poll as it goes to storage: without what this page holds of it for its own run, the order
+// boxes arrived in and the time since it closed.
+export const storedPoll = ({closeSeq, openFor, undo, ...kept}) => kept;
+
 const time = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0
 	? value : 0);
 

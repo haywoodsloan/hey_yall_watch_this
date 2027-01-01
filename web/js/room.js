@@ -474,6 +474,7 @@ export class Room {
 			return;
 		}
 		this.connection = state;
+		if (state !== 'open' && this.chat) this.chat.dropped();
 		this.onChange();
 	}
 

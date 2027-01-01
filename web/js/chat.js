@@ -15,13 +15,23 @@
 // until a card arrives, a tag for this visit, `~<4 characters>.<member id>`, which the card
 // replaces. Its name line is always the sender's name now (`nameOf`).
 //
+// Polls go the same way (polls.js has their rules). A poll is a message with a `poll`; a vote
+// and a close are boxes of their own with no `text`, and change that message. Votes and closes
+// count by the order their boxes arrived in, whenever they open. A vote not passed back yet is
+// kept with the poll, so a reload sends it again.
+//
 // The server cannot read the text, so cleaning it (`cleanChat`) is the page's alone.
 
 import {LATER, openChat, randomBytes, sealChat, toBase64Url} from './crypto/keys.js';
 import {serial} from './cards.js';
 import {MAX_MESSAGES, MESSAGE_ID, trimMessages} from './chat-store.js';
 import {MAX_CHAT_BOX_LENGTH, MAX_TEXT_BOX_LENGTH} from './net/protocol.js';
-import {noSignals, notePad} from './pad.js';
+import {noSignals, notePad, votePad} from './pad.js';
+import {
+	GRACE_MS, LET_GO_MS, MAX_CHOICE, MAX_CHOICES, MAX_VOTERS, MAX_VOTE_N, cleanChoice, closePoll,
+	countVote, dropTags, findChoice, late, letGo, moveVote, newPoll, overdue, readPoll, readVote,
+	textLength, timeUp,
+} from './polls.js';
 
 export const MAX_CHAT_LENGTH = 1000;
 // How long, and how many, boxes wait for a secret this page does not hold yet.
@@ -31,6 +41,11 @@ export const WAIT_MS = 15000, MAX_WAITING_BOXES = 32;
 export const MAX_WAITING_CHATS = 128, MAX_WAITING_CHARACTERS = 262144;
 // How many members who left are remembered, for a message of theirs still on its way.
 const MAX_GONE = 64;
+// What a poll's line tells the person concerned.
+export const VOTE_REFUSED = "Your vote wasn't counted. Wait a moment and try again.";
+export const CLOSE_REFUSED = 'The poll is still open. Wait a moment and try again.';
+export const VOTE_LOST = "Your vote wasn't counted.";
+export const POLL_FULL = 'This poll is full.';
 
 // Control characters other than the tab and the line break, and the marks that override or
 // isolate the text's direction.
@@ -75,7 +90,8 @@ const newTag = (member) => `~${tagLetters()}.${member}`;
 
 export class Chat {
 	// `env` is the room (room.js): {me, person, keys, connected, send, member(id), members(),
-	// personOf(id), store, catchingUp?, queue?, clock?}. `keys` is the room's RoomKeys, `member` a roster
+	// personOf(id), store, catchingUp?, held?(poll id), queue?, clock?}. `catchingUp` is true
+	// for the first seconds after a welcome, and `held` names a poll not to vote on meanwhile. `keys` is the room's RoomKeys, `member` a roster
 	// entry or undefined, `members` the whole roster (this page's own entry too), `store` a
 	// ChatStore, `queue` the queue shared with the cards, and `clock` Date.now unless a test
 	// gives another.
@@ -85,14 +101,23 @@ export class Chat {
 		this.queue = env.queue || serial();
 		this.clock = env.clock || Date.now;
 		this.code = '';
-		// Oldest first: {id, who, name, text, at, note?} or {gap: true, at}.
+		// Oldest first: {id, who, name, text, at, note?, poll?} or {gap: true, at}.
 		this.messages = [];
 		this.ids = new Set();
 		// A sender -> the last name this page knew them by.
 		this.people = {};
 		this.version = 0;
-		// Sent and not passed back yet, oldest first: {id, text, sent, note}.
+		// Sent and not passed back yet, oldest first: {id, kind, sent}, with `text` and `note`,
+		// a poll's `spec`, a vote's `poll`, `n` and `choice`, or a close's `poll`.
 		this.waiting = [];
+		// Closes from a member whose card has not come yet: {tag, poll, seq, again, at}.
+		this.closes = [];
+		// A poll's message id -> what its line tells this person.
+		this.lines = new Map();
+		// When the connection last dropped, and whether it is still down.
+		this.droppedAt = 0;
+		this.down = false;
+		this.tickedAt = 0;
 		// Boxes waiting for a secret: {from, box, at, seq, sender, again}.
 		this.boxes = [];
 		// How many boxes have arrived, which numbers them in the server's order.
@@ -109,6 +134,15 @@ export class Chat {
 		this.onHeard = () => {};
 		this.onChange = () => {};
 		this.onRefused = () => {};
+		// This page's poll was passed back (its id), or refused (reason, spec, id).
+		this.onPosted = () => {};
+		this.onRefusedPoll = () => {};
+		// A vote for a choice this person typed was refused: (poll id, choice).
+		this.onRefusedVote = () => {};
+		// A poll closed while this page watched: its message.
+		this.onPollClosed = () => {};
+		// Words for this person alone, to be spoken.
+		this.onSay = () => {};
 	}
 
 	// Whether a message can be sent now: the socket is connected and the room's keys are here.
@@ -126,7 +160,11 @@ export class Chat {
 		this.messages = kept.messages;
 		this.people = kept.people;
 		this.ids = new Set(this.messages.filter((entry) => !entry.gap).map((entry) => entry.id));
+		// A vote under a visit tag stays under it for good: its card cannot come now.
+		for (const message of this.messages) if (message.poll) dropTags(message.poll);
 		this.boxes = [];
+		this.closes = [];
+		this.lines.clear();
 		this.tags.clear();
 		this.gone.clear();
 		const last = this.messages[this.messages.length - 1];
@@ -137,11 +175,21 @@ export class Chat {
 		this.changed();
 	}
 
-	// Any welcome: what still waits goes again, under the same id.
+	// The connection went down, at the time a poll sent again after it counts from.
+	dropped() {
+		if (this.down) return;
+		this.down = true;
+		this.droppedAt = this.clock();
+	}
+
+	// Any welcome: what still waits goes again, under the same id. A vote waits for `tick`,
+	// which knows whether its poll is held.
 	welcomed() {
+		this.down = false;
 		for (const item of this.waiting) {
 			item.sent = false;
-			this.seal(item);
+			if (item.kind === 'vote') item.dropped = true;
+			else this.seal(item);
 		}
 		this.namesChanged();
 	}
@@ -154,20 +202,101 @@ export class Chat {
 		if (!clean) return 'empty';
 		if (chatLength(text) > MAX_CHAT_LENGTH) return 'long';
 		if (!this.ready) return 'offline';
-		const item = {id: newMessageId(), text: clean, sent: false, note: note && !noSignals()};
-		this.waiting.push(item);
-		this.seal(item);
+		this.post({kind: 'text', text: clean, note: note && !noSignals()});
 		return '';
 	}
 
+	post(item) {
+		const posted = {id: newMessageId(), sent: false, ...item};
+		this.waiting.push(posted);
+		this.seal(posted);
+		return posted.id;
+	}
+
+	// Posts a poll (polls.js's `checkDraft` gives its `spec`): its id, or '' while it cannot be
+	// sent.
+	postPoll(spec) {
+		return this.ready && !noExtras() ? this.post({kind: 'poll', spec}) : '';
+	}
+
+	// The message carrying poll `id`, or undefined.
+	pollOf(id) {
+		return this.messages.find((message) => message.id === id && !!message.poll);
+	}
+
+	held(id) {
+		return !!(this.env.held && this.env.held(id));
+	}
+
+	// Whether this person can vote on `message`'s poll now.
+	canVote(message) {
+		const poll = message.poll;
+		return this.ready && !noExtras() && !poll.closed && !poll.pending
+			&& !timeUp(poll, this.clock()) && !this.held(message.id);
+	}
+
+	// Votes for `choice` on poll `id`, adding it where the poll takes added ones. '' once it is
+	// on its way, 'no' where this person cannot vote, 'same' for the choice they have, 'empty',
+	// 'long' for an added choice past its length, or 'full'.
+	vote(id, choice) {
+		const message = this.pollOf(id);
+		if (!message || !this.canVote(message)) return 'no';
+		const poll = message.poll;
+		let text = cleanChoice(choice);
+		if (!text) return 'empty';
+		const index = findChoice(poll, text);
+		if (index >= 0) text = poll.choices[index];
+		else if (!poll.others) return 'no';
+		else if (textLength(choice) > MAX_CHOICE) return 'long';
+		const mine = poll.votes[this.env.person.id];
+		if (mine && mine[1] === index) return 'same';
+		if ((index < 0 && poll.choices.length >= MAX_CHOICES)
+			|| (!mine && Object.keys(poll.votes).length >= MAX_VOTERS)) {
+			this.tell(id, POLL_FULL);
+			return 'full';
+		}
+		poll.n = Math.min(MAX_VOTE_N, Math.max(poll.n, mine ? mine[0] : 0) + 1);
+		// Kept before it goes, so a reload sends it again.
+		poll.pending = {n: poll.n, choice: text};
+		this.lines.delete(id);
+		this.save();
+		this.post({kind: 'vote', poll: id, n: poll.n, choice: text, added: index < 0});
+		this.changed();
+		return '';
+	}
+
+	// Closes poll `id`, which only its creator can.
+	close(id) {
+		const message = this.pollOf(id);
+		if (!message || !this.mine(message) || message.poll.closed || !this.ready || noExtras()
+			|| this.waiting.some((item) => item.kind === 'close' && item.poll === id)) return false;
+		this.lines.delete(id);
+		this.post({kind: 'close', poll: id});
+		this.changed();
+		return true;
+	}
+
+	tell(id, words) {
+		this.lines.set(id, words);
+		this.onSay(words);
+		this.changed();
+	}
+
 	seal(item) {
+		item.sealing = true;
 		this.queue(async () => {
+			item.sealing = false;
 			const keys = this.env.keys;
 			if (!this.waiting.includes(item) || !keys.ready || !this.env.connected) return;
+			if (item.kind === 'vote') {
+				const message = this.pollOf(item.poll);
+				// `sendVotes` clears one that can no longer go.
+				if (!message || message.poll.closed || timeUp(message.poll, this.clock())
+					|| this.held(item.poll)) return;
+			}
 			const id = keys.current;
-			const payload = {id: item.id, text: item.text};
-			if (item.note) Object.assign(payload, {note: true, pad: notePad(item.text)});
-			const box = await sealChat(id, keys.secrets.get(id), this.code, this.env.me, payload);
+			const box = await sealChat(id, keys.secrets.get(id), this.code, this.env.me,
+				this.payload(item));
 			// Not reached by 1000 characters; a box the server would refuse is never sent.
 			if (box.length > MAX_TEXT_BOX_LENGTH) {
 				this.waiting = this.waiting.filter((each) => each !== item);
@@ -175,6 +304,17 @@ export class Chat {
 			}
 			item.sent = !!this.env.send({type: 'chat', box});
 		});
+	}
+
+	// What `item`'s box holds.
+	payload({id, kind, text, note, spec, poll, n, choice}) {
+		if (kind === 'poll') return {id, text: `Poll: ${spec.question}`, poll: spec};
+		if (kind === 'close') return {id, close: poll};
+		if (kind === 'vote') {
+			const vote = {poll, n, choice};
+			return {id, vote, pad: votePad(vote)};
+		}
+		return note ? {id, text, note: true, pad: notePad(text)} : {id, text};
 	}
 
 	// The server did not take a message: the oldest still waiting comes back to its writer, or,
@@ -185,7 +325,19 @@ export class Chat {
 			const item = this.waiting.find((each) => each.sent) || this.waiting[0];
 			if (!item) return;
 			this.waiting = this.waiting.filter((each) => each !== item);
-			if (!item.note) this.onRefused(reason, item.text);
+			if (item.kind === 'poll') this.onRefusedPoll(reason, item.spec, item.id);
+			else if (item.kind === 'close') this.tell(item.poll, CLOSE_REFUSED);
+			else if (item.kind === 'vote') {
+				const message = this.pollOf(item.poll);
+				if (message && message.poll.pending && message.poll.pending.n === item.n) {
+					message.poll.pending = null;
+					this.save();
+				}
+				if (item.added) this.onRefusedVote(item.poll, item.choice);
+				this.tell(item.poll, VOTE_REFUSED);
+			} else if (!item.note) {
+				this.onRefused(reason, item.text);
+			}
 		});
 	}
 
@@ -222,21 +374,41 @@ export class Chat {
 
 	accept(entry, payload) {
 		if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string'
-			|| !MESSAGE_ID.test(payload.id) || typeof payload.text !== 'string'
-			|| entry.box.length > MAX_TEXT_BOX_LENGTH) return;
+			|| !MESSAGE_ID.test(payload.id)) return;
 		const me = entry.from === this.env.me;
-		if (me) this.waiting = this.waiting.filter((item) => item.id !== payload.id);
-		const text = cleanChat(payload.text);
-		if (!text || this.ids.has(payload.id)) return;
+		let posted = false;
+		if (me) {
+			posted = this.waiting.some((item) => item.id === payload.id && item.kind === 'poll');
+			this.waiting = this.waiting.filter((item) => item.id !== payload.id);
+		}
+		if (!noExtras() && payload.vote !== undefined) return this.acceptVote(entry, payload);
+		if (!noExtras() && payload.close !== undefined) return this.acceptClose(entry, payload);
+		if (typeof payload.text !== 'string' || entry.box.length > MAX_TEXT_BOX_LENGTH) return;
+		let text = cleanChat(payload.text), poll = null;
+		if (!noExtras() && payload.poll !== undefined) {
+			const spec = readPoll(payload.poll);
+			if (!spec) return;
+			text = `Poll: ${spec.question}`;
+			poll = newPoll(spec, entry.at, entry.again ? this.droppedAt : 0);
+		}
+		if (!text) return;
+		if (posted) this.onPosted(payload.id);
+		if (this.ids.has(payload.id)) return;
+		const who = this.senderOf(entry);
 		// The roster's entry now, or as it was when the member left.
 		const sender = this.env.member(entry.from) || entry.sender;
-		const left = this.gone.get(entry.from);
-		const who = me ? this.env.person.id
-			: this.env.personOf(entry.from) || (left && left.who) || this.tag(entry.from);
 		const message = {id: payload.id, who, name: sender.name, text, at: entry.at};
 		if (payload.note === true && !noSignals()) message.note = true;
+		if (poll) message.poll = poll;
+		if (entry.again) message.again = true;
+		this.add(message);
+		if (!me && !entry.again && !message.note) this.onHeard();
+		this.changed();
+	}
+
+	add(message) {
 		this.ids.add(message.id);
-		this.people[who] = sender.name;
+		this.people[message.who] = message.name;
 		this.messages.push(message);
 		this.messages = trimMessages(this.messages);
 		// The ids of messages long gone from the list are let go with them.
@@ -245,8 +417,108 @@ export class Chat {
 		}
 		this.save();
 		this.onMessage(message);
-		if (!me && !entry.again && !message.note) this.onHeard();
+	}
+
+	// Who sent a box: this person, the sender's person ID, or their tag for this visit.
+	senderOf(entry) {
+		if (entry.from === this.env.me) return this.env.person.id;
+		const left = this.gone.get(entry.from);
+		return this.env.personOf(entry.from) || (left && left.who) || this.tag(entry.from);
+	}
+
+	// Whether a box that arrived before this one still waits for a key.
+	waitsBefore(seq) {
+		return this.boxes.some((each) => each.seq < seq);
+	}
+
+	// The poll a vote or a close is for; one not here yet may be in a box that arrived before
+	// it, so the box waits for that.
+	target(entry, id) {
+		const message = typeof id === 'string' ? this.pollOf(id) : undefined;
+		if (!message && this.waitsBefore(entry.seq)) this.hold(entry);
+		return message;
+	}
+
+	acceptVote(entry, payload) {
+		const vote = readVote(payload.vote);
+		const message = vote && this.target(entry, vote.poll);
+		if (!message) return;
+		const poll = message.poll, me = this.env.person.id, who = this.senderOf(entry);
+		// After a close, by the order of arrival; one loaded closed takes no live votes.
+		if (poll.closed && !(entry.seq < poll.closeSeq)) return;
+		// Sent again after a resume, it was sent while the timer still ran.
+		if (!entry.again && late(poll, entry.at)) return;
+		const added = findChoice(poll, vote.choice) < 0;
+		const before = Object.hasOwn(poll.votes, who) ? [...poll.votes[who]] : null;
+		const result = countVote(poll, who, vote);
+		if (who === me) {
+			poll.n = Math.max(poll.n, vote.n);
+			if (poll.pending && vote.n >= poll.pending.n) poll.pending = null;
+			if (result === 'full') this.tell(vote.poll, POLL_FULL);
+			else if (result === 'counted') this.lines.delete(vote.poll);
+		}
+		// A close waiting for its key may turn out to have come first.
+		if (result === 'counted' && this.waitsBefore(entry.seq)) {
+			(poll.undo = poll.undo || []).push({seq: entry.seq, who, before,
+				added: added ? vote.choice : ''});
+		}
+		this.save();
 		this.changed();
+	}
+
+	// Takes back the votes counted that arrived after a close at `seq`.
+	takeBack(poll, seq) {
+		for (const {seq: at, who, before, added} of (poll.undo || []).slice().reverse()) {
+			if (at < seq) continue;
+			if (before) poll.votes[who] = before;
+			else delete poll.votes[who];
+			const index = added ? findChoice(poll, added) : -1;
+			const votes = Object.values(poll.votes);
+			if (index < 0 || votes.some((vote) => vote[1] === index)) continue;
+			poll.choices.splice(index, 1);
+			for (const vote of votes) if (vote[1] > index) vote[1]--;
+		}
+		delete poll.undo;
+	}
+
+	acceptClose(entry, payload) {
+		const message = this.target(entry, payload.close);
+		if (!message) return;
+		const who = this.senderOf(entry);
+		if (who === message.who) {
+			this.closeBy(message, entry);
+		} else if (who.startsWith('~')) {
+			// It waits for the card that says whether this is the creator.
+			this.closes.push({tag: who, poll: message.id, seq: entry.seq, at: entry.at,
+				again: entry.again});
+			if (this.closes.length > MAX_WAITING_BOXES) this.closes.shift();
+		}
+	}
+
+	// The creator's close, which arrived as `entry` did.
+	closeBy(message, {seq, at, again}) {
+		const poll = message.poll;
+		if (poll.closed && !(seq < poll.closeSeq)) return;
+		const was = poll.closed;
+		this.takeBack(poll, seq);
+		this.finish(message, at, seq);
+		this.save();
+		if (!was && !again) this.onPollClosed(message);
+		this.changed();
+	}
+
+	// `message`'s poll closed at `at`: boxes that arrived after `seq` count no more.
+	finish(message, at, seq) {
+		const poll = message.poll;
+		const lost = this.waiting.find((item) => item.kind === 'vote' && item.poll === message.id
+			&& item.dropped);
+		closePoll(poll, at);
+		poll.closeSeq = seq;
+		this.lines.delete(message.id);
+		if (lost) {
+			this.waiting = this.waiting.filter((item) => item !== lost);
+			this.tell(message.id, VOTE_LOST);
+		}
 	}
 
 	tag(member) {
@@ -266,12 +538,12 @@ export class Chat {
 	// The room's keys changed: boxes that waited for a secret are tried again, and a message
 	// that could not be sealed yet is sent.
 	keysChanged() {
-		const boxes = this.boxes, now = this.clock(), membership = this.membership;
+		const boxes = this.boxes.sort((a, b) => a.seq - b.seq), now = this.clock(), membership = this.membership;
 		this.boxes = [];
 		for (const entry of boxes) {
 			if (now - entry.at <= WAIT_MS) this.queue(() => this.open(entry, membership));
 		}
-		for (const item of this.waiting) if (!item.sent) this.seal(item);
+		for (const item of this.waiting) if (!item.sent && !item.sealing) this.seal(item);
 	}
 
 	// Member `id`'s card arrived: its messages under a visit tag become the person's.
@@ -279,8 +551,19 @@ export class Chat {
 		const tag = this.tags.get(id);
 		if (tag) {
 			this.tags.delete(id);
-			for (const message of this.messages) if (message.who === tag) message.who = person;
+			for (const message of this.messages) {
+				if (message.who === tag) message.who = person;
+				if (!message.poll) continue;
+				moveVote(message.poll, tag, person);
+				for (const each of message.poll.undo || []) if (each.who === tag) each.who = person;
+			}
 			delete this.people[tag];
+			const closes = this.closes.filter((close) => close.tag === tag);
+			this.closes = this.closes.filter((close) => close.tag !== tag);
+			for (const close of closes) {
+				const message = this.pollOf(close.poll);
+				if (message && message.who === person) this.closeBy(message, close);
+			}
 		}
 		this.namesChanged();
 		if (tag) this.save();
@@ -321,9 +604,65 @@ export class Chat {
 		return !!message && !message.gap && message.who === this.env.person.id;
 	}
 
-	// Each tick: boxes that waited too long for a secret are dropped.
+	// Each tick: boxes that waited too long for a secret are dropped, polls whose time is up
+	// close, votes still waiting go, and who voted in a closed poll is let go of.
 	tick(now = this.clock()) {
 		if (this.boxes.length) this.boxes = this.boxes.filter((entry) => now - entry.at <= WAIT_MS);
+		// Time counts towards letting go a second a tick at most: not time asleep or offline.
+		const passed = Math.min(1000, Math.max(0, now - this.tickedAt));
+		this.tickedAt = now;
+		const polls = this.messages.filter((message) => message.poll && !message.poll.final);
+		if (!polls.length) return;
+		const settled = this.env.connected && !this.env.catchingUp;
+		if (settled && polls.some(({poll}) => !poll.closed && overdue(poll, now))) {
+			// Behind what is still being opened.
+			this.queue(() => this.closeOverdue(now));
+		}
+		for (const message of polls) {
+			const poll = message.poll;
+			if (!settled || !poll.closed) continue;
+			poll.openFor = (poll.openFor || 0) + passed;
+			if (poll.openFor < LET_GO_MS) continue;
+			letGo(poll, this.env.person.id);
+			delete poll.undo;
+			this.save();
+		}
+		if (polls.some(({poll}) => poll.pending)) this.queue(() => this.sendVotes());
+	}
+
+	closeOverdue(now) {
+		for (const message of this.messages) {
+			const poll = message.poll;
+			if (!poll || poll.closed || !overdue(poll, now)
+				|| this.boxes.some((each) => each.at <= poll.ends + GRACE_MS)) continue;
+			this.finish(message, now, this.seq + 1);
+			this.save();
+			this.onPollClosed(message);
+			this.changed();
+		}
+	}
+
+	// A vote not passed back yet goes, once its poll is not held; one that can no longer count
+	// is cleared, its number still used.
+	sendVotes() {
+		if (!this.ready) return;
+		for (const message of this.messages) {
+			const poll = message.poll;
+			if (!poll || !poll.pending || this.held(message.id)) continue;
+			const item = this.waiting.find((each) => each.kind === 'vote'
+				&& each.poll === message.id && each.n === poll.pending.n);
+			if (poll.closed || timeUp(poll, this.clock())) {
+				poll.pending = null;
+				this.waiting = this.waiting.filter((each) => each !== item);
+				if (item && item.dropped) this.tell(message.id, VOTE_LOST);
+				this.save();
+				this.changed();
+			} else if (!item) {
+				this.post({kind: 'vote', poll: message.id, ...poll.pending});
+			} else if (!item.sent && !item.sealing) {
+				this.seal(item);
+			}
+		}
 	}
 
 	save() {
