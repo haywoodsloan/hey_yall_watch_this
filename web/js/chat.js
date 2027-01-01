@@ -26,11 +26,11 @@ import {LATER, openChat, randomBytes, sealChat, toBase64Url} from './crypto/keys
 import {serial} from './cards.js';
 import {MAX_MESSAGES, MESSAGE_ID, trimMessages} from './chat-store.js';
 import {MAX_CHAT_BOX_LENGTH, MAX_TEXT_BOX_LENGTH} from './net/protocol.js';
-import {noSignals, notePad, votePad} from './pad.js';
+import {answerPad, noSignals, notePad, votePad} from './pad.js';
 import {
-	GRACE_MS, LET_GO_MS, MAX_CHOICE, MAX_CHOICES, MAX_VOTERS, MAX_VOTE_N, cleanChoice, closePoll,
-	countVote, dropTags, findChoice, late, letGo, moveVote, newPoll, overdue, readPoll, readVote,
-	textLength, timeUp,
+	GRACE_MS, LET_GO_MS, MAX_CHOICE, MAX_CHOICES, MAX_VOTERS, MAX_VOTE_N, answerOf, cleanChoice,
+	closePoll, countVote, dropTags, findChoice, late, letGo, moveVote, newPoll, overdue, readAnswer,
+	readPoll, readVote, textLength, timeUp,
 } from './polls.js';
 
 export const MAX_CHAT_LENGTH = 1000;
@@ -101,7 +101,8 @@ export class Chat {
 		this.queue = env.queue || serial();
 		this.clock = env.clock || Date.now;
 		this.code = '';
-		// Oldest first: {id, who, name, text, at, note?, poll?} or {gap: true, at}.
+		// Oldest first: {id, who, name, text, at, note?, poll?} or {gap: true, at}. A poll whose
+		// time was up when it was loaded is `over`: its close is not news.
 		this.messages = [];
 		this.ids = new Set();
 		// A sender -> the last name this page knew them by.
@@ -161,7 +162,11 @@ export class Chat {
 		this.people = kept.people;
 		this.ids = new Set(this.messages.filter((entry) => !entry.gap).map((entry) => entry.id));
 		// A vote under a visit tag stays under it for good: its card cannot come now.
-		for (const message of this.messages) if (message.poll) dropTags(message.poll);
+		for (const message of this.messages) {
+			if (!message.poll) continue;
+			dropTags(message.poll);
+			if (timeUp(message.poll, this.clock())) message.over = true;
+		}
 		this.boxes = [];
 		this.closes = [];
 		this.lines.clear();
@@ -439,6 +444,43 @@ export class Chat {
 		return message;
 	}
 
+	// The newest `most` polls whose votes are not let go of, newest first: what this page asks
+	// about after a welcome.
+	askable(most) {
+		return this.messages.filter((message) => message.poll && !message.poll.final)
+			.slice(-most).reverse().map((message) => message.id);
+	}
+
+	// The box that answers a member asking about poll `id`, or null where it is not here.
+	answerBox(id) {
+		const message = this.pollOf(id);
+		if (!message || noExtras()) return null;
+		const poll = answerOf(id, message.poll, this.env.person.id);
+		return {poll, pad: answerPad(poll)};
+	}
+
+	// Member `from`'s catch-up answer, `value` its box's `poll`, once `taken` says it counts.
+	answered(from, value, taken) {
+		const answer = readAnswer(value);
+		if (!answer || noExtras() || !taken(answer.id, answer.closed)) return;
+		const message = this.pollOf(answer.id), sender = this.env.member(from);
+		if (!message || !sender || !answer.n) return;
+		const poll = message.poll, who = this.senderOf({from, sender});
+		if (countVote(poll, who, answer, answer.at) !== 'counted') return;
+		if (who === this.env.person.id) poll.n = Math.max(poll.n, answer.n);
+		this.save();
+		this.changed();
+	}
+
+	// Others say poll `id` closed while this page was away.
+	closeHeard(id) {
+		const message = this.pollOf(id);
+		if (!message || message.poll.closed) return;
+		this.finish(message, this.clock(), this.seq + 1);
+		this.save();
+		this.changed();
+	}
+
 	acceptVote(entry, payload) {
 		const vote = readVote(payload.vote);
 		const message = vote && this.target(entry, vote.poll);
@@ -637,7 +679,7 @@ export class Chat {
 				|| this.boxes.some((each) => each.at <= poll.ends + GRACE_MS)) continue;
 			this.finish(message, now, this.seq + 1);
 			this.save();
-			this.onPollClosed(message);
+			if (!message.over) this.onPollClosed(message);
 			this.changed();
 		}
 	}

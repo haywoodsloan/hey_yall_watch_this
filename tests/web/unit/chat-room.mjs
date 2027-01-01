@@ -5,13 +5,15 @@ import {Cards, serial} from '../../../web/js/cards.js';
 import {Chat} from '../../../web/js/chat.js';
 import {ChatStore} from '../../../web/js/chat-store.js';
 import {newIdentity} from '../../../web/js/crypto/keys.js';
+import {ASKED, PollSync} from '../../../web/js/poll-sync.js';
 import {loadPerson} from '../../../web/js/crypto/person.js';
 import {RoomKeys} from '../../../web/js/room-keys.js';
 import {FakeStorage} from './fake-storage.mjs';
 
 export const ROOM = 'HYWT22';
 
-export const hub = () => {
+// With `sync`, pages catch up on polls as room.js has them do.
+export const hub = ({sync = false} = {}) => {
 	const pages = new Map();
 	// The roster as the server holds it: id -> {id, name, pub, away}.
 	const roster = new Map();
@@ -22,6 +24,14 @@ export const hub = () => {
 	const present = () => [...pages.values()].filter((page) => !page.gone);
 	const owner = () => Math.min(...present().map((page) => page.id));
 	const others = (page) => [...roster.values()].filter((member) => member.id !== page.id);
+	// A page's welcome, as room.js tells the catching up.
+	const asks = (page) => {
+		if (!sync) return;
+		const members = others(page);
+		page.sync.welcomed(clock.now, {polls: page.chat.askable(ASKED),
+			present: members.filter((member) => !member.away).map((member) => member.id),
+			away: members.filter((member) => member.away).map((member) => member.id)});
+	};
 	const settle = async () => {
 		for (let round = 0; round < 10; round++) {
 			await Promise.all(present().flatMap((page) => [page.keys.chain, page.queue.idle()]));
@@ -75,12 +85,28 @@ export const hub = () => {
 				store: new ChatStore(page.storage, () => clock.now), clock: () => clock.now,
 				get me() { return id; },
 				get connected() { return !page.away; },
-				get catchingUp() { return page.catching; },
-				held: (poll) => page.held.has(poll),
+				get catchingUp() {
+					return page.catching || (sync && page.sync.catchingUp(clock.now));
+				},
+				held: (poll) => page.held.has(poll) || (sync && page.sync.held(poll, clock.now)),
 				member: (member) => roster.get(member),
 				members: () => [...roster.values()],
 				personOf: (member) => page.cards.personOf(member)});
 			page.keys.onChange = () => page.chat.keysChanged();
+			if (sync) {
+				const pollOf = (poll) => page.chat.pollOf(poll);
+				page.sync = new PollSync({
+					isCreator: (member, poll) => !!pollOf(poll)
+						&& page.chat.whoOf(member) === pollOf(poll).who,
+					has: (poll) => !!pollOf(poll),
+					mine: (poll) => page.chat.mine(pollOf(poll)),
+					closed: (poll) => pollOf(poll).poll.closed});
+				page.cards.askPolls = (member) => page.sync.ask(member, clock.now);
+				page.cards.pollAnswer = (poll) => page.chat.answerBox(poll);
+				page.cards.onAskPolls = (member, polls) => page.sync.asked(member, polls, clock.now);
+				page.cards.onPollAnswer = (member, value) => page.chat.answered(member, value,
+					(poll, closed) => page.sync.answer(member, poll, closed, clock.now));
+			}
 			page.cards.onChange = (member, who) => page.chat.known(member, who);
 			page.chat.onMessage = (message) => page.messages.push(message);
 			page.chat.onHeard = () => { page.heard++; };
@@ -91,11 +117,13 @@ export const hub = () => {
 			page.cards.begin(ROOM, id);
 			page.chat.begin(ROOM, false);
 			page.keys.roster(owner(), others(page), others(page), false);
+			asks(page);
 			page.cards.welcomed(others(page));
 			page.chat.welcomed();
 			for (const each of present()) {
 				if (each === page) continue;
 				each.keys.roster(owner(), others(each), [roster.get(id)], false);
+				if (sync) each.sync.forget(id);
 				each.cards.joined(roster.get(id));
 			}
 			await settle();
@@ -109,6 +137,7 @@ export const hub = () => {
 				each.keys.roster(owner(), others(each), [], true);
 				each.chat.left(entry);
 				each.cards.left(id);
+				if (sync) each.sync.forget(id);
 			}
 			await settle();
 		},
@@ -128,10 +157,15 @@ export const hub = () => {
 			const page = pages.get(id);
 			page.away = false;
 			roster.get(id).away = false;
-			page.cards.welcomed(others(page));
+			asks(page);
+			page.cards.welcomed(others(page), true);
 			page.chat.welcomed();
 			for (const [from, box] of replay) page.chat.received(from, box, true);
-			for (const each of present()) if (each !== page) each.cards.away(id, false);
+			for (const each of present()) {
+				if (each === page) continue;
+				if (sync) each.sync.back(id, clock.now);
+				each.cards.away(id, false);
+			}
 			await settle();
 		},
 		async tick(ms) {
@@ -139,6 +173,11 @@ export const hub = () => {
 			for (const page of present()) {
 				if (page.away) continue;
 				page.cards.tick(clock.now);
+				if (sync) {
+					const {answers, closes} = page.sync.tick(clock.now);
+					for (const {to, poll} of answers) page.cards.post(to, 'poll', {poll});
+					for (const poll of closes) page.chat.closeHeard(poll);
+				}
 				page.chat.tick();
 			}
 			await settle();

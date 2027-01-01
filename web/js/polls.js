@@ -106,6 +106,25 @@ export const readVote = (value) => {
 	return choice ? {poll: value.poll, n: value.n, choice} : null;
 };
 
+// A catch-up answer's `poll` as {id, n, choice, at, closed}, or null. One who has not voted
+// says `n` 0 and no choice.
+export const readAnswer = (value) => {
+	if (!value || typeof value !== 'object' || typeof value.id !== 'string' || !ID.test(value.id)
+		|| typeof value.closed !== 'boolean') return null;
+	const {id, closed} = value;
+	if (value.n === 0) return {id, n: 0, choice: '', at: 0, closed};
+	const choice = cleanChoice(value.choice);
+	return whole(value.n, 1, MAX_VOTE_N) && choice && whole(value.at, 0, MAX_CHOICES - 1)
+		? {id, n: value.n, choice, at: value.at, closed} : null;
+};
+
+// What `me` answers about the poll of message `id`.
+export const answerOf = (id, poll, me) => {
+	const vote = Object.hasOwn(poll.votes, me) ? poll.votes[me] : null;
+	return vote ? {id, n: vote[0], choice: poll.choices[vote[1]], at: vote[1], closed: poll.closed}
+		: {id, n: 0, closed: poll.closed};
+};
+
 // A poll that arrived at `at`. `dropped` is when the connection dropped, for one sent again
 // after a resume.
 export const newPoll = ({question, choices, others, ms = 0}, at, dropped = 0) => {

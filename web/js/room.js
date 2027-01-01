@@ -30,6 +30,7 @@ import {HandToasts} from './hand.js';
 import {RUNGS, codecName} from './engine/ladder.js';
 import {micWasOn, rememberMic} from './mic-memory.js';
 import {noSignals} from './pad.js';
+import {ASKED, PollSync} from './poll-sync.js';
 import {HERE, cleanStatus, noteText, recallStatus, rememberStatus} from './status.js';
 import {StatusNote} from './status-note.js';
 import {MutedTalk} from './muted-talk.js';
@@ -75,6 +76,8 @@ export class Room {
 		this.person = null;
 		this.cards = null;
 		this.chat = null;
+		// Catching up on the polls in it.
+		this.sync = null;
 		this.marks = null;
 		this.store = new ChatStore();
 		this.prefs = new PersonPrefs();
@@ -251,7 +254,22 @@ export class Room {
 			member: (id) => this.members.get(id),
 			members: () => [...this.members.values()],
 			personOf: (id) => this.cards.personOf(id),
-			get pictures() { return self.pictures; }});
+			get pictures() { return self.pictures; },
+			get catchingUp() { return self.sync.catchingUp(Date.now()); },
+			held: (poll) => this.sync.held(poll, Date.now())});
+		this.sync = new PollSync({
+			isCreator: (member, poll) => {
+				const message = this.chat.pollOf(poll);
+				return !!message && this.chat.whoOf(member) === message.who;
+			},
+			has: (poll) => !!this.chat.pollOf(poll),
+			mine: (poll) => this.chat.mine(this.chat.pollOf(poll)),
+			closed: (poll) => this.chat.pollOf(poll).poll.closed});
+		this.cards.askPolls = (member) => this.sync.ask(member, Date.now());
+		this.cards.pollAnswer = (poll) => this.chat.answerBox(poll);
+		this.cards.onAskPolls = (member, polls) => this.sync.asked(member, polls, Date.now());
+		this.cards.onPollAnswer = (member, value) => this.chat.answered(member, value,
+			(poll, closed) => this.sync.answer(member, poll, closed, Date.now()));
 		this.marks = new Marks({keys: this.keys,
 			get me() { return self.me; },
 			get code() { return self.code; },
@@ -506,6 +524,7 @@ export class Room {
 			this.cleanup.clear();
 			this.talking.reset();
 			this.streams.stop();
+			this.sync.reset();
 			this.keys.begin(this.code, this.me, this.owner, kex || (before.size ? this.keys.kex : null));
 			this.cards.begin(this.code, this.me);
 			// A reload into this room keeps what this person said they were doing.
@@ -541,8 +560,12 @@ export class Room {
 			this.rosterAt = performance.now() + HANDOVER_MS;
 		}
 		// Cards go to everyone here, who may have missed this page's, and messages still
-		// waiting for their echo go again.
-		this.cards.welcomed(this.others(), resumed);
+		// waiting for their echo go again. The cards ask about the newest polls here.
+		const others = this.others();
+		this.sync.welcomed(Date.now(), {polls: noExtras() ? [] : this.chat.askable(ASKED),
+			present: others.filter((member) => !member.away).map((member) => member.id),
+			away: others.filter((member) => member.away).map((member) => member.id)});
+		this.cards.welcomed(others, resumed);
 		this.nameTopic();
 		this.chat.welcomed();
 		this.applyPrefs();
@@ -586,6 +609,7 @@ export class Room {
 		} else if (type === 'member_joined' && message.member) {
 			this.members.set(message.member.id, {...message.member});
 			this.syncKeys([message.member], false);
+			this.sync.forget(message.member.id);
 			this.cards.joined(message.member);
 			this.marks.joined(message.member);
 			this.onNotice(`${message.member.name} joined.`);
@@ -599,6 +623,7 @@ export class Room {
 			// While the card is still held: a message of theirs on its way is still theirs.
 			this.chat.left(member);
 			this.cards.left(message.id);
+			this.sync.forget(message.id);
 			this.marks.left(message.id);
 			this.places.drop(message.id);
 			this.cleanup.drop(message.id);
@@ -646,6 +671,8 @@ export class Room {
 		} else if (type === 'member_away') {
 			const member = this.members.get(message.id);
 			if (member) member.away = !!message.away;
+			// Before the card, which asks about polls.
+			if (!message.away) this.sync.back(message.id, Date.now());
 			this.cards.away(message.id, !!message.away);
 			this.marks.away(message.id, !!message.away);
 			this.onChange();
@@ -1076,6 +1103,16 @@ export class Room {
 			drops: this.drops, upload: engine.uplink().upload}, shares, watches);
 	}
 
+	// What is owed to members asking about polls goes, and what others said of polls that
+	// closed while this page was away is taken.
+	catchUp() {
+		const {answers, closes, ended} = this.sync.tick(Date.now());
+		for (const {to, poll} of answers) this.cards.post(to, 'poll', {poll});
+		for (const poll of closes) this.chat.closeHeard(poll);
+		// The polls held meanwhile can be voted on.
+		if (ended) this.chat.changed();
+	}
+
 	// Each tick: the signaling socket's keep-alive, the keys ask for what is missing, every link
 	// runs its upkeep, and a share in trouble says so once.
 	tick(now) {
@@ -1094,6 +1131,7 @@ export class Room {
 			this.keys.tick(now);
 			this.cards.tick(now);
 		}
+		this.catchUp();
 		this.chat.tick();
 		this.marks.tick();
 		const note = this.statusNote.tick(now, this.chat.ready);

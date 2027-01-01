@@ -33,6 +33,8 @@ export const topicPad = ({status}) => (status && own(status) ? undefined
 // A vote box's `pad`: every vote is one length, whatever the choice and whether it was added.
 export const VOTE_WIDTH = 400;
 export const votePad = (vote) => zeros({vote}, VOTE_WIDTH);
+// A catch-up answer's, one length too.
+export const answerPad = (poll) => zeros({poll}, VOTE_WIDTH);
 
 // A chat note's `pad`, so every preset note is as long as the longest; undefined for the note of
 // a status of one's own.

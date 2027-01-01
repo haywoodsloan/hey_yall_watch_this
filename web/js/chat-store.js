@@ -57,7 +57,7 @@ const message = (entry) => {
 };
 
 // A message as it is written.
-const written = ({again, ...entry}) => {
+const written = ({again, over, ...entry}) => {
 	if (entry.poll) entry.poll = storedPoll(entry.poll);
 	if (entry.picture) entry.picture = true;
 	return entry;

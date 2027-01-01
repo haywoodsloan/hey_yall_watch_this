@@ -28,6 +28,10 @@
 // most one box of each kind waits for each member, sealed when it goes, so it says the newest
 // state. All of it runs from `tick`, never a timer.
 //
+// Catching up on polls goes the same way (poll-sync.js): a card lists the polls its sender asks
+// about in `askPolls`, and each answer is a box of its own with only `poll` and `pad`, which
+// says nothing else of its sender.
+//
 // Sealing, sending, and opening all go through one queue, shared with the chat (chat.js): a card
 // leaves before a message typed after it, unless pacing holds it, and one that arrives is read
 // before the messages behind it.
@@ -36,6 +40,7 @@ import {MAX_CARD_BOX_LENGTH} from './net/protocol.js';
 import {openCard, sealCard} from './crypto/keys.js';
 import {makeCard, readCard} from './crypto/person.js';
 import {MAX_HAND, nextRaise, orderQueue, readHand, readLower} from './hand.js';
+import {noExtras} from './chat.js';
 import {cardPad, noSignals, topicPad} from './pad.js';
 import {HERE, cleanStatus} from './status.js';
 import {TopicHold, cleanTopic, newer, readMark, readTopic} from './topic.js';
@@ -82,8 +87,9 @@ export class Cards {
 		// id -> {id, pub, away, person, status, since, tries, answeredAt, owed, topicAnsweredAt,
 		// topicOwed, stale, held (a card of theirs was read), hand: {n, at} or null, mark}
 		this.members = new Map();
-		// `${kind}:${id}` -> {id, kind: 'card' or 'topic', queued, want, wantTopic, lower}: the
-		// boxes not sent yet, and when those of the last second went.
+		// `${kind}:${id}` -> {id, kind: 'card' or 'topic', queued, want, wantTopic, lower}, and
+		// `poll:${id}:${poll}` -> {id, kind: 'poll', queued, poll}: the boxes not sent yet, and
+		// when those of the last second went.
 		this.pending = new Map();
 		this.sends = [];
 		// A member's person ID became known, or changed: (id, person).
@@ -98,6 +104,12 @@ export class Cards {
 		this.onLowered = () => {};
 		// The topic held changed.
 		this.onTopic = () => {};
+		// Catching up on polls: what a card to member (id) asks about, the box that answers
+		// about a poll (or null), a member's questions (id, polls), and its answers (id, poll).
+		this.askPolls = () => [];
+		this.pollAnswer = () => null;
+		this.onAskPolls = () => {};
+		this.onPollAnswer = () => {};
 	}
 
 	// A new membership: nothing known about anyone yet, and nothing left to send.
@@ -280,7 +292,7 @@ export class Cards {
 	}
 
 	post(id, kind, flags = {}) {
-		const key = `${kind}:${id}`;
+		const key = flags.poll ? `${kind}:${id}:${flags.poll}` : `${kind}:${id}`;
 		const entry = this.pending.get(key) || {id, kind, queued: false};
 		for (const [flag, value] of Object.entries(flags)) if (value) entry[flag] = value;
 		this.pending.set(key, entry);
@@ -312,7 +324,9 @@ export class Cards {
 			if (this.sends.length >= MOST_A_SECOND) return;
 			this.sends.push(now);
 			this.pending.delete(key);
-			const payload = entry.kind === 'topic' ? this.topicBox() : await this.card(entry);
+			const payload = entry.kind === 'topic' ? this.topicBox()
+				: entry.kind === 'poll' ? this.pollAnswer(entry.poll) : await this.card(entry);
+			if (!payload) return;
 			const box = await sealCard(this.env.identity, member.pub, room, me, entry.id,
 				this.env.kex, payload);
 			if (box.length <= MAX_CARD_BOX_LENGTH) {
@@ -321,10 +335,12 @@ export class Cards {
 		});
 	}
 
-	async card({want, wantTopic, lower}) {
+	async card({id, want, wantTopic, lower}) {
 		const card = await makeCard(this.env.person, this.room, this.me, this.env.identity.pub,
 			!!want);
 		if (wantTopic) card.wantTopic = true;
+		const polls = noExtras() ? [] : this.askPolls(id);
+		if (polls.length) card.askPolls = polls;
 		if (this.status !== HERE) card.status = this.status;
 		if (noSignals()) return card;
 		if (this.hand) {
@@ -362,6 +378,11 @@ export class Cards {
 				this.stale(member);
 				return;
 			}
+			// An answer about a poll says nothing of who sent it: no status, hand, or topic.
+			if (card.poll !== undefined) {
+				if (!noExtras()) this.onPollAnswer(member.id, card.poll);
+				return;
+			}
 			const person = await readCard(card, room, sender.id, sender.pub);
 			if (this.members.get(sender.id) !== member) return;
 			if (person && person !== member.person) {
@@ -375,6 +396,10 @@ export class Cards {
 			}
 			const now = this.clock();
 			if (!noSignals()) this.signals(member, card, now);
+			if (Array.isArray(card.askPolls) && !noExtras()) {
+				this.onAskPolls(member.id,
+					card.askPolls.filter((poll) => typeof poll === 'string'));
+			}
 			if (card.want === true) this.answer(member, now);
 			if (card.wantTopic === true && !noSignals()) this.answerTopic(member, now);
 		});

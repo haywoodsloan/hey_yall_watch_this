@@ -6,15 +6,17 @@ import {test} from 'node:test';
 
 import {ASK_MS, MOST_A_SECOND} from '../../../web/js/cards.js';
 import {openCard} from '../../../web/js/crypto/keys.js';
+import {CATCH_UP_MS} from '../../../web/js/poll-sync.js';
+import {hub as chatHub} from './chat-room.mjs';
 import {ROOM, hub} from './hub.mjs';
 
 // What the server passes on for each box sent: what a page sends and what it receives.
 const bytes = (messages) => messages.reduce((total, {from, to, box}) => total
 	+ JSON.stringify({type: 'card', to, box}).length
 	+ JSON.stringify({type: 'card', from, box}).length, 0);
-const read = (room, message) => {
+const read = (room, message, kex = (page) => page.kex) => {
 	const from = room.pages.get(message.from), to = room.pages.get(message.to);
-	return openCard(to.identity, from.identity.pub, ROOM, message.from, message.to, to.kex,
+	return openCard(to.identity, from.identity.pub, ROOM, message.from, message.to, kex(to),
 		message.box);
 };
 // Ticks until nothing waits to be sent.
@@ -123,4 +125,83 @@ test('64 pages: never more than 32 boxes a second, one topic box for a newcomer,
 				`page ${page.id} at ${at}`);
 		}
 	}
+});
+
+// A room of `count` with `polls` open polls, everyone voted in each, and a topic.
+const polled = async (count, polls) => {
+	const room = chatHub({sync: true});
+	for (let id = 1; id <= count; id++) await room.join(id, `m${id}`);
+	const ids = [];
+	const creator = room.pages.get(1);
+	for (let i = 0; i < polls; i++) {
+		ids.push(creator.chat.postPoll({question: `Question ${i}?`,
+			choices: ['Loops', 'Functions'], others: false}));
+		await room.settle();
+	}
+	for (const id of ids) {
+		for (const page of room.pages.values()) page.chat.vote(id, 'Loops');
+		await room.settle();
+	}
+	creator.cards.saveTopic('Chapter 4 practice questions, 1 to 10', 'Ana');
+	for (let i = 0; i < 12; i++) await room.tick(1000);
+	return {room, ids};
+};
+const passed = async (room, act) => {
+	const before = room.sent.length;
+	await act();
+	for (let i = 0; i < CATCH_UP_MS / 1000 + 2; i++) await room.tick(1000);
+	return room.sent.slice(before);
+};
+const answers = async (room, sent) => {
+	const found = [];
+	for (const message of sent.filter((each) => each.type === 'card')) {
+		const card = await read(room, message, (page) => page.keys.kex);
+		if (card && card.poll) found.push(message);
+	}
+	return found;
+};
+const cost = (sent) => bytes(sent.filter((each) => each.type === 'card'));
+const chats = (sent) => sent.filter((each) => each.type === 'chat').length;
+const resume = (room, id) => async () => {
+	await room.away(id);
+	await room.back(id);
+};
+
+test('16 pages: one return costs at most 45 answers and 65,000 bytes, and no chat', async () => {
+	const bare = await polled(16, 0);
+	const without = await passed(bare.room, resume(bare.room, 5));
+	const {room} = await polled(16, 3);
+	const sent = await passed(room, resume(room, 5));
+	const found = await answers(room, sent);
+	assert.ok(found.length > 0 && found.length <= 45, `${found.length} answers`);
+	assert.ok(found.every((each) => each.to === 5));
+	const more = cost(sent) - cost(without);
+	assert.ok(more <= 65000, `${more} bytes`);
+	assert.equal(chats(sent), 0);
+});
+
+test('16 pages: a fresh join with a topic, and a resume nobody noticed, stay within 45 answers',
+	async () => {
+		const {room} = await polled(16, 3);
+		// Someone new holds no polls, and asks about none.
+		const joined = await passed(room, () => room.join(17, 'New'));
+		assert.deepEqual(await answers(room, joined), []);
+		const sent = await passed(room, async () => {
+			const page = room.pages.get(6);
+			page.away = true;
+			page.chat.dropped();
+			await room.back(6);
+		});
+		const found = await answers(room, sent);
+		assert.ok(found.length > 0 && found.length <= 45, `${found.length} answers`);
+	});
+
+test('64 pages: every answer to one return arrives within its ten seconds', async () => {
+	const {room, ids} = await polled(64, 3);
+	await room.away(5);
+	const before = room.sent.length;
+	await room.back(5);
+	for (let i = 0; i < CATCH_UP_MS / 1000 - 1; i++) await room.tick(1000);
+	const found = await answers(room, room.sent.slice(before));
+	assert.equal(found.filter((each) => each.to === 5).length, 63 * ids.length);
 });
