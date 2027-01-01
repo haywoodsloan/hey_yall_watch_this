@@ -119,6 +119,8 @@ style, which is why it, workers, and audio worklets are separate files.
 | `capture.js`, `devices.js` | The screen picker, the microphone, and the device lists. |
 | `chat.js`, `chat-store.js`, `cards.js`, `person-prefs.js`, `status.js` | Chat, its local history, who is who, what this person set for others, and statuses. |
 | `marks.js`, `marks-board.js`, `marks-send.js`, `marks-sync.js` | Points and lines on shared screens: sealing and opening them, what's on each screen, what gets sent, and catching up. |
+| `polls.js`, `poll-sync.js` | A poll's rules, and catching up on the polls a page may have missed. |
+| `chat-picture-file.js`, `chat-picture.js` | A pasted picture's bytes and the walk through a received one, and the copy that is sent. |
 | `status-note.js`, `hand.js`, `topic.js`, `pad.js` | When a status posts a chat note, the raised hand, the topic line, and the padding of sealed boxes. |
 | `auto-quality.js`, `return.js` | Stepping a share's quality down and back, and returning from the relay. |
 | `settings.js` | What's remembered in `localStorage`, except what has a key of its own (the theme, chat, and others' volumes). |
@@ -131,7 +133,7 @@ style, which is why it, workers, and audio worklets are separate files.
 | `voice-places.js` | Where each friend's voice sits between left and right. |
 | `awake.js`, `version.js`, `chimes.js`, `muted-talk.js`, `report.js` | Small features: staying awake, reloading after a deployment, sounds, the muted-talk warning, and the connection report. |
 | `popout.html` | The empty page a popped-out screen's tile moves into. It has no script of its own. |
-| `ui/` | The lobby, the stage and its tiles (with zoom, marks, pop-outs, the rest timer, and the chips' rules), the people panel, the speaker queue (`hand-queue.js`), the topic line (`topic-bar.js`), chat (with slash commands, pasted code, and reading aloud), settings and the theme picker (`theme-picker.js`), and full screen. |
+| `ui/` | The lobby, the stage and its tiles (with zoom, marks, pop-outs, the rest timer, and the chips' rules), the people panel, the speaker queue (`hand-queue.js`), the topic line (`topic-bar.js`), chat (with slash commands, pasted code, reading aloud, polls, and pictures), settings and the theme picker (`theme-picker.js`), and full screen. |
 | `ui/robot/` | The robot voice, made in a worker. |
 | `engine/` | The streaming engine, below. |
 

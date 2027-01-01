@@ -66,6 +66,38 @@ A member who was away while the room's keys changed asks the owner for the curre
 resumes, or when boxes don't open. The owner only answers with the keys it has; asking never
 makes it change them.
 
+### Polls and pictures
+
+Polls, votes, closes, and pictures travel in [chat boxes](protocol.md#chat-boxes), and the
+[catch-up answers](protocol.md#catching-up-on-polls) in card boxes.
+
+| | On screen | In the browsers of people in the room | The server |
+| --- | --- | --- | --- |
+| The question, the choices, and the counts | Everyone | Yes | Can't read them |
+| **Who voted for what** | **Nobody** | **Yes, until about a minute after the poll closes, or, for someone who left first, until the clean-up below** | Can't read it |
+| Which member voted, when, and how often | Nobody | Yes, as above | **Can tell**, from each box's sender, time, and length |
+| A picture | Whoever presses the cover | Yes, covered or not | Can't read it, but can tell it's a picture and its rough size |
+
+- **Votes aren't shown, but they aren't anonymous.** Each page counts the votes itself, so it
+  has to know whose they are. Someone who opens the browser's developer tools, or changes their
+  page, can read them. In a small room, the counts alone may tell.
+- Every vote is one length, whatever the choice, and so is every catch-up answer. The server
+  can tell that someone asked, about how many polls, and who answered.
+- The browser keeps polls with the room's messages: the text, the choices, when it started and
+  ends, your own vote, and, while it's open there, who voted for what. About a minute after the
+  poll closes, the page deletes the others' votes and keeps the counts.
+- **If you leave before a poll closes, those votes stay in your browser.** Each time the site
+  loads, it goes through every stored room, deletes the others' votes of each poll that closed,
+  or whose time ran out, over a minute ago, and deletes rooms last written over seven days ago.
+  A poll with no timer that was open when you left keeps its votes until you come back and
+  learn that it closed, or until the first time the site opens seven days after you were last
+  in the room. **Nothing is deleted while the site stays closed.**
+- A covered picture has reached your computer already. The cover hides it from your eyes only.
+  Anyone who got a picture can save it, and **Hide** and a reload don't take it back.
+- A member with a changed page can vote more than once, or tell someone who returns that a
+  poll is over when its creator isn't there to answer. It can't close a poll for anyone who
+  stayed. Members are trusted.
+
 ### What the encryption promises
 
 - **With a password,** the server can't read the keys, even if it tampered with the public
@@ -171,7 +203,7 @@ The page stores these in the browser and sends them to nobody:
 | `hywt.comfort` (`localStorage`) | [Sound comfort](features.md#sound-comfort)'s switches, steps, and which sounds they act on. | One. |
 | `hywt.marks` (`localStorage`) | Whether marks are on for screens you share. | One. |
 | `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
-| `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, status notes included, as plain text. | 200 messages a room, six rooms, seven days. |
+| `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, status notes included, as plain text, and [polls](#polls-and-pictures) with your vote. No picture, only that there was one. | 200 messages and 100,000 characters a room, polls included, six rooms, seven days, cleaned as the site loads. |
 | `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people, and the [place](features.md#left-and-right-voices) you chose for a voice, a number from -100 to 100 in tens, and a voice's own [cleanup switches](features.md#settings-for-one-friend). | 200 people. |
 | `hywt.mic` (`sessionStorage`) | The room this tab's microphone is on in. | One. |
 | `hywt.seat` (`sessionStorage`) | The place this tab held, for a reload. | One, for a minute. |

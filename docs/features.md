@@ -507,6 +507,8 @@ The side panel has People on top and Chat under it (`ui/chat-view.js`, `chat.js`
   limit, the count turns red and Send does nothing.
 - **Unread.** Messages that arrive while the chat is out of view are counted on the People
   button and in the tab's title. With the panel closed, each shows briefly as a toast.
+- **Polls and pictures** are messages too. [Polls](#polls) start with `/poll`, and
+  [pictures](#pasted-pictures) are pasted.
 
 ### The box
 
@@ -533,7 +535,8 @@ The safety rules:
   new tab with `rel="noopener noreferrer"`.
 - **A link can't dress up as another site.** If its text names a site that the destination
   isn't, it's shown as plain text with each address linked to where it says.
-- **Images are only ever links.** Loading one would tell its host who is in the room.
+- **Images are only ever links.** Loading one would tell its host who is in the room. Only a
+  [pasted picture](#pasted-pictures), which travels in the room, shows as one.
 - **Bounded.** The parser never throws, and input past 4,000 characters is shown as plain
   text with only its bare addresses linked.
 
@@ -542,12 +545,13 @@ The safety rules:
 Typing `/` at the start of a message lists the commands, and each letter narrows the list
 (`ui/commands.js`). Up and Down move, Tab, Enter, or a click writes the marked command, and
 Escape hides the list. Enter never sends while the list is open, unless the whole box is a
-command that takes no message, such as `/away`. A new command needs its line in `COMMANDS`.
+command that takes no message, such as `/away`, or `/poll`. A new command needs its line in `COMMANDS`.
 
 | Command | Does |
 | --- | --- |
 | `/tts` | Reads the message aloud to everyone. |
 | `/code-aloud` | After `/tts`, reads its code blocks too. |
+| `/poll` | Opens the form for a [poll](#polls). `/poll What next?` fills in the question. |
 | `/away`, `/bathroom`, `/eating`, `/busy`, `/noisy` | Sets that [status](#status). |
 | `/status <text>` | Sets a status of your own, up to 32 characters. |
 | `/here` | Sets your status back to Here. |
@@ -577,6 +581,44 @@ as in "Bill says" (`ui/speech.js`).
   speakers chosen in Settings.
 - **Your computer's voices** can be chosen instead. They play on the computer's default
   output, because the browser can't move them.
+- A poll's speaker button reads its question and choices, never the counts. A poll is never
+  read by itself, and a picture has no button.
+
+### Polls
+
+`/poll` is the only way in. The form takes a question (1 to 200 characters), up to 10
+choices (1 to 60 each), **Let others add choices** (off), and a timer: **Off**, **1 min**,
+**5 min**, or **Custom** (1 to 120 minutes). A poll needs two choices, or none where others
+add theirs. Cancel keeps what you wrote until you post, leave, or reload.
+
+- **Voting.** Each choice is a button with its count and a bar. Each browser has one vote,
+  which can be moved but not taken back. Your choice has a check mark. No name is shown.
+- **Adding a choice.** **+ Add your own choice** adds one and votes for it. Choices that
+  differ only in case are one. A poll holds 10 choices and counts 200 people.
+- **Closing.** Only the creator has **Close poll**. A timed poll closes by itself on each
+  page, 5 seconds after its time, which the line counts down. The creator can leave: the
+  poll stays open, and they can still close it in the same browser.
+- **Coming back.** A page that reloads or reconnects learns what it missed from the others,
+  about its newest three polls. See [catching up](protocol.md#catching-up-on-polls).
+- A new poll counts as a message. Votes, added choices, and a close are quiet, and never move
+  a list you've scrolled up.
+- A screen reader hears a new poll, a close, and what the line under a poll tells you, once
+  each. Counts and the time left aren't read.
+
+### Pasted pictures
+
+Paste a picture in the chat box and it waits in a tray above it, with **Remove**. Send or
+Enter sends it, with any text after it as a message of its own. If the clipboard holds text
+too, only the text goes in.
+
+- The picture is drawn again and encoded before it goes, upright and on white, at most 800
+  pixels on its longest side. Nothing else in the file, such as where a photo was taken, is
+  sent. It takes PNG, JPEG, WebP, GIF (its first frame), and BMP, up to 50 MB.
+- What fits follows from the [chat allowance](security.md#per-visitor-limits): about 24 KB
+  for up to 7 people, about 11 KB for 16, and under 3 KB for 64.
+- **Every picture arrives covered**, your own too. Press the cover to see it, and **Hide** to
+  cover it again. It isn't decoded until you press.
+- **Pictures aren't kept after a reload.**
 
 ## Status
 

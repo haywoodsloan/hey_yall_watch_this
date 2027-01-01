@@ -48,9 +48,9 @@ one the server accepts. `tests/names.json` holds names both sides are tested aga
   The page reconnects with its resume token and carries on with the same member id and
   streams. Meanwhile the others see the member as away.
 - The server sends nothing to a member that's away. So that a resuming member doesn't miss
-  chat, a room keeps its last messages, still encrypted, for 40 seconds: at most 64
-  messages and 256 KB. A member that resumes gets them after its welcome and drops any it
-  already has. A member that joins fresh gets none.
+  chat, a room keeps its last messages, still encrypted, for 40 seconds: at most 128
+  messages and 256 KB. A member that resumes gets them after its welcome, each marked
+  `again`, and drops any it already has. A member that joins fresh gets none.
 
 ### The owner
 
@@ -106,7 +106,7 @@ Messages are JSON objects with a `type`. The protocol version is `VERSION` in
 | `set_owner {to}` | Owner only: make another present member the owner. |
 | `kick {to}` | Owner only: kick another present member. |
 | `key {to, box}`, `key_request` | An encrypted key box for one member, and a member asking the owner for one. |
-| `chat {box}` | An encrypted message for the room: base64url, at most 8192 characters. |
+| `chat {box}` | An encrypted [chat box](#chat-boxes) for the room: base64url, at most 32,768 characters. |
 | `card {to, box}` | An encrypted [card or topic box](#cards-and-the-topic) for one member: base64url, at most 1024 characters. |
 | `mark {box, to?}` | An encrypted [mark box](#marks) for everyone else present, or for one member: base64url, at most 2048 characters. |
 | `media_ticket {sharer, kind, role}` | Ask for a one-use relay ticket to share or watch a stream. |
@@ -128,11 +128,11 @@ The media signals:
 
 | Message | Meaning |
 | --- | --- |
-| `welcome` | The roster, the streams being shared, STUN servers, a TURN pass where there is one, a resume token, and flags for what this server supports (`replaces`, `set_owner`, `kick`, `marks`). |
+| `welcome` | The roster, the streams being shared, STUN servers, a TURN pass where there is one, a resume token, and flags for what this server supports (`replaces`, `set_owner`, `kick`, `marks`, `pictures`). |
 | `member_joined`, `member_left`, `member_away`, `member_renamed` | Roster changes. `member_joined` carries `back: true` for a reload. `member_left` carries `kicked: true` and `by` for a kick. `member_renamed` goes to the sender too. |
 | `room` | The owner and whether the room is locked, with `given: true` when the owner handed the room on. |
 | `stream` | Someone started or stopped sharing. |
-| `chat` | A message, sent to everyone present including the sender, so every page shows the same order. |
+| `chat` | A message, sent to everyone present including the sender, so every page shows the same order. One sent again after a resume has `again: true`. |
 | `key`, `key_request`, `card` | Passed to one member, with who sent it. |
 | `mark` | A box for marks, with who sent it. Never sent back to its sender, and never held for a resume. A `to` that names nobody present is dropped. |
 | `error` | A refusal, with a code. |
@@ -150,6 +150,51 @@ Refusals leave everything as it was:
 
 A new refusal for a join or a rename needs its words in `ERROR_TEXT` on the page.
 
+## Chat boxes
+
+A `chat` box is sealed for the room. Its plaintext is one of these. The page takes a box over
+8,192 characters (`MAX_TEXT_BOX_LENGTH`) only if it opens to a picture.
+
+| Box | Holds |
+| --- | --- |
+| Message | `{id, text, note?, pad?}` |
+| Poll | `{id, text, poll: {question, choices, others, ms?}}`. `text` is "Poll: " and the question, for a page from before polls. |
+| Vote | `{id, vote: {poll, n, choice}, pad}` |
+| Close | `{id, close: <poll id>}` |
+| Picture | `[1][id, 12 bytes][type: 1 WebP, 2 JPEG][width u16 LE][height u16 LE][red][green][blue][file]` |
+
+- A JSON box starts with `{`, so the first byte `1` can't be mistaken. An older page ignores
+  a picture, and votes and closes, which have no `text`.
+- `n` is 1 to 2147483647 and rises with each vote a person casts in a poll. The highest
+  counts, and with equal ones the `choice` that sorts first. A vote sent again changes nothing.
+- A page numbers every box as it arrives, before it opens it. Votes, added choices, and
+  closes count by that number, whenever they open, since a box under a key the page lacks
+  waits up to 15 seconds while later ones open.
+- Every vote is one length (`pad.js`).
+- A page walks a picture's bytes without decoding them, and takes only a WebP or JPEG of
+  exactly one frame, whose every declared size is the header's, at most 800 pixels a side.
+- `CHAT_BURST` and `CHAT_PER_SECOND` size pictures: the page keeps one picture's copies under
+  240,000 bytes.
+- The server takes the longer boxes where its welcome says `pictures`. With an older one, a
+  pasted picture does nothing, and a replay is told by its time (`REPLAY_MS`).
+
+## Catching up on polls
+
+After a welcome, a page may have missed a vote or a close (`poll-sync.js`). It asks about its
+newest three polls in `askPolls`, a list of ids, in the [cards](#cards-and-the-topic) it sends
+everyone, and, for 10 seconds, in the cards it sends a member that hasn't answered, at most
+every 3 seconds. A member that was away at the welcome is asked once when back.
+
+An answer is a card box of its own, one for each poll: `{poll: {id, n, choice?, at?, closed},
+pad}`, all one length. It holds the answerer's own vote, with that choice's place, and whether
+the poll closed. A page answers a member every 2 seconds, and after three, once a minute.
+
+- A page takes an answer only from a member it asked, about a poll it asked about, inside the
+  10 seconds. The creator's word on `closed` counts alone; without it, anyone's does.
+- Until the creator says a poll is open or the 10 seconds end, its votes aren't sent.
+- In a room much larger than the default 16, a resume on a slow connection can pass the 256
+  messages the server queues for one socket (`MAX_QUEUED_SIGNALS`), which then drops.
+
 ## Cards and the topic
 
 What a page says about itself travels in [card boxes](security.md#identity-across-rooms)
@@ -157,7 +202,7 @@ between two members (`cards.js`). The server can't read them. A box is one of tw
 
 | Box | Holds |
 | --- | --- |
-| Card | `{pub, sig, want?, wantTopic?, status?, hand?, mark?, lower?, pad}` |
+| Card | `{pub, sig, want?, wantTopic?, askPolls?, status?, hand?, mark?, lower?, pad}` |
 | Topic | `{status?, topic: {rev, by, name, text}, pad?}` |
 
 A card with `pub` is its sender's whole state: a field that's absent is off.

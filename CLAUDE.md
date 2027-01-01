@@ -167,6 +167,13 @@ marks a decision that isn't yours to change.
   never repaired. Marks code starts no timers: waits, holds, and fades are times checked by a
   window's frames and the upkeep tick. `.tile-marks` is left out wherever `.tile-view` is left
   out of the overlay and rest rules.
+- **Polls and pictures.** Both go in `chat` boxes (answers in card boxes): never add a
+  message type. Votes and closes count by the order their boxes arrived (`seq`), not by when
+  they open. No page timers: `Chat.tick` and `PollSync.tick`, by `Date.now`. Catching up lives
+  in `poll-sync.js`. Every vote and every answer is one length (`pad.js`). A page walks a
+  received picture's bytes before drawing (`sound` in `chat-picture-file.js`), never decodes
+  one before a press, and never writes its bytes to storage. A new thing a dialog could hide
+  goes through `say`, which waits for it to close.
 - **One server.** Rooms are in memory. Don't add a second machine or scaling rules.
 
 ### Sharing and codecs
