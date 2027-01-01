@@ -148,9 +148,17 @@ all three browsers met the pass rule. Firefox met it unmodified.
   minimized or not. Without the readback, the same run did not crash. The page never reads a
   watch's canvas back, but the browser tests do (`pictured` in `helpers.cjs`).
 
-Gate, moved on 2026-12-28 so the build could start while the PC was locked: repeat Chrome
-and Edge with the PC unlocked and no flag before the branch is called done. If either fails,
-stop and ask.
+#### Result, 2027-01-01: Chrome and Edge pass
+
+The gate set on 2026-12-28 is met: both ran again with the PC unlocked and no flag.
+
+| Browser | Conditions | Pictures a second, before, then minimized for over 3 minutes | Longest gap while minimized |
+| --- | --- | --- | --- |
+| Chrome 159.0.8154.113 | Unmodified | 29.5, then 29.7 | 104 ms |
+| Edge 159.0.4402.78 | Unmodified | 29.8, then 29.6 to 29.7 | 97 ms |
+
+A window that another window covers counts as hidden too, so the first try, under another
+browser's window, never opened the pop-out and showed nothing either way.
 
 ### Build
 
