@@ -22,9 +22,12 @@ const chats = (room, from) => room.sent.filter((message) => message.type === 'ch
 test('a message from someone else is heard once; one\'s own and a replay are not', async () => {
 	const room = hub();
 	const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+	const got = [];
+	ben.chat.onHeard = (message) => { ben.heard++; got.push(message); };
 	ana.chat.send('hi');
 	await room.settle();
 	assert.deepEqual([ana.heard, ben.heard], [0, 1]);
+	assert.deepEqual(got, [ben.chat.messages.at(-1)], 'the message is handed over');
 	// A message kept by the page and sent again after a resume is not news.
 	await room.away(2);
 	ana.chat.send('while you were out');

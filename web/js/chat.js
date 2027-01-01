@@ -137,7 +137,7 @@ export class Chat {
 		this.membership = 0;
 		this.onMessage = () => {};
 		// A live message from someone else was shown (not one this page sent, nor one the server
-		// sent again after a resume): the room's chat sound.
+		// sent again after a resume), with that message: the room's chat sound.
 		this.onHeard = () => {};
 		this.onChange = () => {};
 		this.onRefused = () => {};
@@ -446,7 +446,7 @@ export class Chat {
 		if (poll) message.poll = poll;
 		if (entry.again) message.again = true;
 		this.add(message);
-		if (!me && !entry.again && !message.note) this.onHeard();
+		if (!me && !entry.again && !message.note) this.onHeard(message);
 		this.changed();
 	}
 
@@ -465,7 +465,7 @@ export class Chat {
 				? {type, width, height, color, file} : {broken: true}};
 		if (entry.again) message.again = true;
 		this.add(message);
-		if (!me && !entry.again) this.onHeard();
+		if (!me && !entry.again) this.onHeard(message);
 		this.changed();
 	}
 

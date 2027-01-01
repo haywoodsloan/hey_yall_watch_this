@@ -26,9 +26,11 @@ import {ADVANCED_SAY, loadAdvanced} from './engine/deepfilter.js';
 import {canDenoise} from './engine/denoise.js';
 import {GATE_FAILED} from './engine/mic-chain.js';
 import {engine} from './engine/index.js';
+import {focusMode} from './focus.js';
 import {HandToasts} from './hand.js';
 import {RUNGS, codecName} from './engine/ladder.js';
 import {micWasOn, rememberMic} from './mic-memory.js';
+import {namesYou} from './name-match.js';
 import {noSignals} from './pad.js';
 import {ASKED, PollSync} from './poll-sync.js';
 import {HERE, cleanStatus, noteText, recallStatus, rememberStatus} from './status.js';
@@ -288,8 +290,10 @@ export class Room {
 			this.kexSeen = kex;
 			this.cards.kexChanged();
 		};
-		this.chat.onHeard = () => {
-			if (settings.get('chatSound')) this.chimeFor('chat', '', true);
+		this.chat.onHeard = (message) => {
+			if (settings.get('chatSound')) {
+				this.chimeFor('chat', '', true, this.namesMe(message));
+			}
 		};
 		this.net.onMessage = (message) => this.receive(message);
 		this.net.onState = (state, why) => this.netState(state, why);
@@ -720,11 +724,22 @@ export class Room {
 	// Someone else joined, or started sharing a screen (`on`), or left, or stopped (not `on`):
 	// a sound for the first two, unless it is a return (chimes.js). Only what the server says as
 	// it happens counts: whoever and whatever is here when this page joins makes no sound, nor
-	// does a microphone, nor this person's own join or screen.
-	chimeFor(sound, key, on) {
+	// does a microphone, nor this person's own join or screen. Focus quiets them all, except for
+	// a message that names this person (`named`).
+	chimeFor(sound, key, on, named = false) {
 		const now = performance.now();
 		if (!on) this.chimes.ended(sound, key, now);
-		else if (this.chimes.due(sound, key, now)) this.onChime(sound);
+		else if (this.chimes.due(sound, key, now, focusMode.value.chimes && !named)) {
+			this.onChime(sound);
+		}
+	}
+
+	// Whether `message` is another person's and names this one, by the name the room has now
+	// (name-match.js). Such a message gets past Focus.
+	namesMe(message) {
+		const me = this.members.get(this.me);
+		return !!me && !message.note && !message.gap && !this.chat.mine(message)
+			&& namesYou(me.name, message);
 	}
 
 	// One of the engine's signals about a stream, as the server takes it.

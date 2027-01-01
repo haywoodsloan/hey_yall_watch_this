@@ -3,7 +3,9 @@
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
-const {closeAll, create, launch, person, startServer} = require('./helpers.cjs');
+const {
+	closeAll, create, join, launch, person, sleep, startServer, watches,
+} = require('./helpers.cjs');
 
 const KEY = 'hywt.focus';
 const NAMES = ['chimes', 'notices', 'ripples', 'drawings', 'reading', 'motion'];
@@ -237,3 +239,111 @@ scene('at 360 pixels wide nothing in the section is clipped', async () => {
 	});
 	assert.deepEqual(outside, []);
 });
+
+// Notes in `__hywtTones` the frequency of every tone the page starts (sounds.test.cjs).
+function listen() {
+	window.__hywtTones = [];
+	const tone = window.OscillatorNode.prototype, start = tone.start;
+	tone.start = function startTone(...args) {
+		window.__hywtTones.push(Math.round(this.frequency.value));
+		return start.apply(this, args);
+	};
+}
+// The notes of each sound, as whole hertz (chimes.js's SOUNDS).
+const JOIN = [587, 880], SCREEN = [392, 494, 587], CHAT = [784];
+// Longer than chimes.js's GAP_MS, so a sound not made is not just the wait between two.
+const PAST_GAP_MS = 2500;
+const tones = (page) => page.evaluate(() => window.__hywtTones.splice(0));
+const toned = (page, count) => page.waitForFunction((least) => window.__hywtTones.length >= least,
+	count);
+
+// Sets Focus's switches named on, and the others off, as another tab would.
+const focusOn = (page, ...names) => page.evaluate(async (on) => {
+	const {NAMES: all, focusMode} = await import('/js/focus.js');
+	for (const name of all) focusMode.set(name, on.includes(name));
+}, names);
+const say = async (page, text) => {
+	await page.fill('#chat-input', text);
+	await page.press('#chat-input', 'Enter');
+};
+const shown = (page, text) => page.waitForFunction((words) =>
+	[...document.querySelectorAll('#chat-list .chat-text')].some((node) =>
+		node.textContent === words), text);
+const chatSoundOn = async (page) => {
+	await page.click('#room-settings');
+	await page.click('#settings-chat-sound');
+	await page.click('#settings-done');
+};
+// Ana and Ben in one room, Ana first.
+const two = async (options = {init: listen}) => {
+	const ana = await visit(options);
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({...options, hash: code});
+	assert.equal(await join(ben.page, 'Ben'), '');
+	await ana.page.waitForFunction(() => window.__hywtTest.room().members.size === 2);
+	return {ana, ben, code};
+};
+
+scene('with chimes quiet a join, a screen and a message make no sound, and do again after',
+	async () => {
+		const {ana, ben, code} = await two();
+		await chatSoundOn(ana.page);
+		await toned(ana.page, JOIN.length);
+		await focusOn(ana.page, 'chimes');
+		await sleep(PAST_GAP_MS);
+		await tones(ana.page);
+		const cat = await visit({hash: code, init: listen});
+		await join(cat.page, 'Cat');
+		await ben.page.click('#tool-screen');
+		await watches(ana.page, 'Ben');
+		await say(ben.page, 'hello');
+		await shown(ana.page, 'hello');
+		await sleep(PAST_GAP_MS);
+		assert.deepEqual(await tones(ana.page), []);
+		await focusOn(ana.page);
+		await ben.page.click('#tool-screen');
+		await ben.page.waitForSelector('#tool-screen[aria-pressed="false"]');
+		const dee = await visit({hash: code, init: listen});
+		await join(dee.page, 'Dee');
+		await toned(ana.page, JOIN.length);
+		assert.deepEqual(await tones(ana.page), JOIN);
+		await cat.page.click('#tool-screen');
+		await toned(ana.page, SCREEN.length);
+		assert.deepEqual(await tones(ana.page), SCREEN);
+		await say(ben.page, 'hello again');
+		await toned(ana.page, CHAT.length);
+		assert.deepEqual(await tones(ana.page), CHAT);
+	});
+
+scene('turning chimes back on leaves joins silent where your own switch is off', async () => {
+	const ana = await visit({init: listen});
+	const code = await create(ana.page, 'Ana');
+	await ana.page.click('#room-settings');
+	await ana.page.click('#settings-sounds');
+	await ana.page.click(toggle('chimes'));
+	await ana.page.click(toggle('chimes'));
+	await ana.page.click('#settings-done');
+	const ben = await visit({hash: code});
+	await join(ben.page, 'Ben');
+	await ana.page.waitForFunction(() => window.__hywtTest.room().members.size === 2);
+	await sleep(PAST_GAP_MS);
+	assert.deepEqual(await tones(ana.page), []);
+});
+
+scene('a message naming you sounds just after a quieted one, and not with your chat sound off',
+	async () => {
+		const {ana, ben} = await two();
+		await toned(ana.page, JOIN.length);
+		await focusOn(ana.page, 'chimes');
+		await tones(ana.page);
+		await say(ben.page, 'Ana, no sound yet');
+		await shown(ana.page, 'Ana, no sound yet');
+		await sleep(PAST_GAP_MS);
+		assert.deepEqual(await tones(ana.page), [], 'the chat sound is off of your own choice');
+		await chatSoundOn(ana.page);
+		await say(ben.page, 'not for you');
+		await say(ben.page, 'hey @ana');
+		await shown(ana.page, 'hey @ana');
+		await toned(ana.page, CHAT.length);
+		assert.deepEqual(await tones(ana.page), CHAT, 'the quieted one started no wait');
+	});

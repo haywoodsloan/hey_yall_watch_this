@@ -70,10 +70,12 @@ export class Chimes {
 	}
 
 	// Whether `sound` plays now, for `key` (the name that joined, the stream that started).
-	due(sound, key, now) {
+	// `quiet` (Focus) says no before the wait starts, so a quieted sound holds none back.
+	due(sound, key, now, quiet = false) {
 		const gone = this.gone.get(sound), left = gone && gone.get(key);
 		if (gone) gone.delete(key);
 		if (left !== undefined && now - left < BACK_MS) return false;
+		if (quiet) return false;
 		const last = this.played.get(sound);
 		if (last !== undefined && now - last < GAP_MS) return false;
 		this.played.set(sound, now);
