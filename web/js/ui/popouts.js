@@ -8,6 +8,7 @@
 // which goes on while the page is hidden: nothing here waits on a timer of a hidden page.
 
 import {windowLock} from '../awake.js';
+import {focusMode} from '../focus.js';
 import {
 	dropView, holdFocus, newView, pageFocused, releaseFocus, settleFocus, viewWatched,
 } from '../engine/watch.js';
@@ -27,6 +28,9 @@ export const windowSize = (width, height, screen) => {
 	const tall = Math.min(wide / aspect, screen.availHeight * TALLEST);
 	return {width: Math.round(Math.min(wide, tall * aspect)), height: Math.round(tall)};
 };
+
+// Sets Focus's Motion on a window's document, as focus.js does on the page's own.
+const keepStill = (doc) => doc.documentElement.toggleAttribute('data-still', focusMode.value.motion);
 
 // Whether the window holds popout.html yet: 'ready', 'wait', or 'failed'. A window whose page
 // could not be loaded shows the browser's own error page, which this page may not read.
@@ -58,6 +62,12 @@ export class Popouts {
 			}
 		});
 		window.addEventListener('pagehide', () => this.closeAll());
+		// A window is a document of its own, so Focus's Motion is set on each.
+		focusMode.onChange(() => {
+			for (const {win, doc, ready} of this.pops.values()) {
+				if (ready && !win.closed) keepStill(doc);
+			}
+		});
 	}
 
 	// Whether `key`'s screen is in its window, or on its way there.
@@ -128,6 +138,7 @@ export class Popouts {
 		doc.body.prepend(doc.importNode(document.querySelector('svg.sprite'), true));
 		// A browser that refuses storage could not tell the window which theme was chosen.
 		if (win.hywtTheme) win.hywtTheme.set(window.hywtTheme.get());
+		keepStill(doc);
 		pop.view = newView(!doc.hidden, now, () => !win.closed && doc.hasFocus());
 		pop.rest = new Rest(doc.body, {win});
 		pop.lock = windowLock(win);

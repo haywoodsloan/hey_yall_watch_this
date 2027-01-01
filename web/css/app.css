@@ -1844,8 +1844,14 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	.room-code { margin: 0 2px; }
 	.topic { padding: 6px 8px; }
 }
+/* Keeping still: where the computer asks for it, and where Focus's Motion does (focus.js sets
+   `data-still` on the page, ui/popouts.js on its windows). A pseudo-element is not under `*`. */
 @media (prefers-reduced-motion: reduce) {
-	* { transition: none !important; animation: none !important; }
+	*, *::before, *::after { transition: none !important; animation: none !important; }
+}
+:root[data-still] *, :root[data-still] *::before, :root[data-still] *::after {
+	transition: none !important;
+	animation: none !important;
 }
 
 /* Settings (ui/settings-dialog.js), and the way to it from the lobby's card */

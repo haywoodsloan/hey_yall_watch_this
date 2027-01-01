@@ -47,7 +47,7 @@ import {PlainBox} from './plain-box.js';
 import {PollForm} from './poll-form.js';
 import {PollView, footWords} from './poll-view.js';
 import {Speaker, canSpeak, preface, ttsCommand, utterances} from './speech.js';
-import {focusMode} from '../focus.js';
+import {focusMode, still} from '../focus.js';
 
 // Messages from one sender this close together share a name line.
 export const GROUP_MS = 5 * 60 * 1000;
@@ -56,7 +56,6 @@ export const PREVIEW_LENGTH = 120;
 // The most lines the hidden live region keeps, and the most that wait for a dialog to close:
 // past it the oldest is not said.
 const SAID_MOST = 5, UNSAID_MOST = 30;
-const STILL = '(prefers-reduced-motion: reduce)';
 const CONTROLS = 'button, input, a[href]';
 // Past this many characters the box shows its count.
 export const COUNT_FROM = 900;
@@ -444,9 +443,9 @@ export class ChatView {
 		if (this.unsaid.length && !document.querySelector('dialog[open]')) {
 			for (const words of this.unsaid.splice(0, SAID_MOST)) this.utter(words);
 		}
-		const now = Date.now(), still = window.matchMedia(STILL).matches;
+		const now = Date.now(), calm = still(window);
 		const polls = this.items.filter(({message}) => message.poll).map(({message}) =>
-			`${footWords(message.poll, now, still)}${chat.canVote(message)}`);
+			`${footWords(message.poll, now, calm)}${chat.canVote(message)}`);
 		const drawn = `${chat.version}|${ready}|${onScreen}|${document.visibilityState}|${polls}`;
 		if (drawn === this.drawn) return;
 		this.drawn = drawn;
@@ -555,9 +554,9 @@ export class ChatView {
 	}
 
 	updatePolls() {
-		const now = Date.now(), still = window.matchMedia(STILL).matches;
+		const now = Date.now(), calm = still(window);
 		for (const {message} of this.items) {
-			if (message.poll) this.views.get(message).update(now, still);
+			if (message.poll) this.views.get(message).update(now, calm);
 		}
 	}
 

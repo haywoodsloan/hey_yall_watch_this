@@ -188,3 +188,144 @@ scene('the note leaves out what is quieted, and does not show with both', async 
 	await focusOn(ana, 'notices');
 	await noteSays(ana, 'Ben and Cy are drawing on your screen');
 });
+
+// Whether `selector`, or its `pseudo`, has a transition or an animation.
+const moving = (page, selector, pseudo = null) => page.evaluate(([what, which]) => {
+	const style = getComputedStyle(document.querySelector(what), which);
+	return style.animationName !== 'none'
+		|| style.transitionDuration.split(', ').some((each) => parseFloat(each) > 0);
+}, [selector, pseudo]);
+// The same of a toast made for the look, which goes at once.
+const toastMoves = (page) => page.evaluate(() => {
+	const node = document.createElement('div');
+	node.className = 'toast';
+	document.getElementById('toasts').append(node);
+	const moves = getComputedStyle(node).animationName !== 'none';
+	node.remove();
+	return moves;
+});
+const ringMoves = async (page, tile, from) => {
+	await click(from, THEIRS, .3, .4);
+	await has(page, tile, null, 1);
+	const moves = await moving(page, `${tile} .marks-ring`);
+	await has(page, tile, null, 0);
+	return moves;
+};
+// A line that is not kept, in the middle of its fading: its group's opacity as set.
+const fading = async (page, tile, from) => {
+	await from.click(`${THEIRS} .tile-bar .mark-draw[aria-pressed="false"]`);
+	const at = await spot(from, THEIRS, .2, .7);
+	await from.mouse.move(at.x, at.y);
+	await from.mouse.down();
+	await from.mouse.move(at.x + 60, at.y, {steps: 3});
+	await sleep(70);
+	await from.mouse.up();
+	await from.click(`${THEIRS} .tile-bar .mark-draw[aria-pressed="true"]`);
+	await has(page, tile, 1, null);
+	// STAY_MS and then FADE_MS (marks-board.js): every value seen until it is gone.
+	const seen = await page.evaluate((selector) => new Promise((resolve) => {
+		const values = new Set();
+		const look = () => {
+			const group = document.querySelector(selector).querySelector('.tile-marks g');
+			if (!group) return resolve([...values]);
+			values.add(group.style.opacity);
+			requestAnimationFrame(look);
+		};
+		look();
+	}), tile);
+	return seen.some((value) => value !== '');
+};
+const timedPoll = async (page) => {
+	await page.fill('#chat-input', '/poll Snacks?');
+	await page.press('#chat-input', 'Enter');
+	await page.waitForSelector('#poll-dialog[open]');
+	await page.locator('#poll-choices input').nth(0).fill('Yes');
+	await page.locator('#poll-choices input').nth(1).fill('No');
+	await page.click('.poll-time:has([value="5"]) span');
+	await page.click('#poll-post');
+	await page.waitForSelector('.chat-poll-count');
+};
+// The seconds the poll's countdown shows, several times over a few seconds.
+const countdown = async (page) => {
+	const seen = [];
+	for (let turn = 0; turn < 4; turn++) {
+		await sleep(700);
+		const words = await page.textContent('.chat-poll-count');
+		seen.push(Number(/closes in \d+:(\d\d)/.exec(words)[1]));
+	}
+	return seen;
+};
+const tens = (seen) => seen.every((second) => second % 10 === 0);
+
+// Everything that moves, on Ben's page and the window Ana's screen is popped out into.
+const looks = async (ben, win, cy, still) => {
+	const words = still ? 'still' : 'moving';
+	assert.equal(await toastMoves(ben), !still, `a toast: ${words}`);
+	await ben.click('#room-settings');
+	assert.equal(await moving(ben, '#settings-focus-chimes'), !still, `a switch: ${words}`);
+	assert.equal(await moving(ben, '#settings-focus-chimes', '::after'), !still, `its knob: ${words}`);
+	await ben.click('#settings-done');
+	await ben.click('#tool-full');
+	await ben.waitForSelector('.room.immersive');
+	for (const panel of ['.toolbar', '.people']) {
+		assert.equal(await moving(ben, `.room.immersive ${panel}`), !still, `${panel}: ${words}`);
+	}
+	await ben.evaluate(() => document.getElementById('tool-full').click());
+	await ben.waitForSelector('.room:not(.immersive)');
+	assert.equal(await ringMoves(win, '.tile', cy), !still, `a ring in the window: ${words}`);
+	assert.equal(await fading(win, '.tile', cy), !still, `a line in the window: ${words}`);
+};
+
+const popOut = async (page) => {
+	const [win] = await Promise.all([page.context().waitForEvent('page'),
+		page.click('[aria-label="Pop out Ana\'s screen"]', {force: true})]);
+	await win.waitForSelector('.tile canvas:not([hidden])');
+	return win;
+};
+const attribute = (page) => page.evaluate(() => document.documentElement.hasAttribute('data-still'));
+
+scene('with Motion on the room and its pop-out keep still, and move again with it off', async () => {
+	const {ben, cy} = await room();
+	await timedPoll(cy);
+	await ben.waitForSelector('.chat-poll-count');
+	const win = await popOut(ben);
+	assert.ok(!tens(await countdown(ben)), 'by the second at first');
+	await looks(ben, win, cy, false);
+	await focusOn(ben, 'motion');
+	assert.equal(await attribute(ben), true);
+	assert.equal(await attribute(win), true, 'the window follows at once');
+	await sleep(100);
+	assert.ok(tens(await countdown(ben)), 'in steps of 10');
+	await looks(ben, win, cy, true);
+	// On the stage too.
+	await win.close();
+	await ben.waitForSelector(`#grid ${THEIRS} canvas:not([hidden])`);
+	assert.equal(await ringMoves(ben, THEIRS, cy), false);
+	assert.equal(await fading(ben, THEIRS, cy), false);
+	// A window opened while it is on starts still.
+	const again = await popOut(ben);
+	assert.equal(await attribute(again), true);
+	await focusOn(ben);
+	assert.equal(await attribute(again), false);
+	await again.close();
+	await ben.waitForSelector(`#grid ${THEIRS} canvas:not([hidden])`);
+	assert.equal(await fading(ben, THEIRS, cy), true);
+	assert.ok(!tens(await countdown(ben)));
+});
+
+scene('with the computer asking for less motion the page keeps still with the switch off',
+	async () => {
+		const {ben, cy} = await room();
+		await timedPoll(cy);
+		await ben.waitForSelector('.chat-poll-count');
+		const win = await popOut(ben);
+		await ben.emulateMedia({reducedMotion: 'reduce'});
+		await win.emulateMedia({reducedMotion: 'reduce'});
+		assert.equal(await attribute(ben), false);
+		await sleep(100);
+		assert.ok(tens(await countdown(ben)));
+		await looks(ben, win, cy, true);
+		await ben.click('#room-settings');
+		assert.equal(await ben.textContent('#settings-focus-motion-note'),
+			'Your computer already asks for this.');
+	});

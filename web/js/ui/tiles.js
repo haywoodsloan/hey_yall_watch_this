@@ -3,7 +3,7 @@
 // for them.
 
 import {SMALL_TILE_HEIGHT, SMALL_TILE_WIDTH} from '../engine/ladder.js';
-import {focusMode} from '../focus.js';
+import {focusMode, still} from '../focus.js';
 import {$, clearTimer, el, icon, iconButton, relabel, set} from './dom.js';
 import {DEFAULT_ASPECT, contain} from './grid.js';
 import {loweredBadge} from './lowered-badge.js';
@@ -227,7 +227,7 @@ class Tile {
 		this.layer.draw({marks: shownMarks(seen, this.room.me, focusMode.value), box: this.box(),
 			frame: this.frameSize(), cross,
 			words: (from) => (from === this.room.me ? 'You' : this.room.nameOf(from)),
-			still: doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches});
+			still: still(doc.defaultView)});
 	}
 
 	// The sharer's status beside their name (status.js); nothing while it is Here.

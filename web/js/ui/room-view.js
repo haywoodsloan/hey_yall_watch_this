@@ -140,6 +140,8 @@ export class RoomView {
 			return toast(previewText(this.room.chat.nameOf(message), message.text, plain), false,
 				undefined, plain);
 		}});
+		// A switch of Focus's changes what is drawn here, a poll's countdown with it.
+		focusMode.onChange(() => this.render());
 		// The page's title, which carries the unread count while the tab is hidden.
 		this.title = document.title;
 		this.hinted = false;
