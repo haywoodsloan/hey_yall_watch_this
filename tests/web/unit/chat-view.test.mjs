@@ -10,6 +10,7 @@ import {
 } from '../../../web/js/ui/chat-view.js';
 import {closedSaid, pictureSaid, pollSaid} from '../../../web/js/ui/chat-said.js';
 import {closePoll, countVote, newPoll} from '../../../web/js/polls.js';
+import {shownSize} from '../../../web/js/ui/chat-picture-view.js';
 import {footWords} from '../../../web/js/ui/poll-view.js';
 
 test('one sender\'s messages within five minutes of each other share a name line', () => {
@@ -96,4 +97,16 @@ test('the words the live region says for a poll and a picture', () => {
 
 test('a poll\'s preview keeps its text as it is', () => {
 	assert.equal(previewText('Sam', 'Poll: *what* next?', true), 'Sam: Poll: *what* next?');
+});
+
+test('a picture is as wide as the chat allows, 320 pixels tall at most, its cover 180 by 64', () => {
+	assert.deepEqual(shownSize(800, 600, 268), {frameWidth: 268, frameHeight: 201, width: 268,
+		height: 201});
+	assert.deepEqual(shownSize(600, 800, 300), {frameWidth: 240, frameHeight: 320, width: 240,
+		height: 320});
+	assert.deepEqual(shownSize(1, 1, 268), {frameWidth: 180, frameHeight: 64, width: 1, height: 1});
+	assert.deepEqual(shownSize(4, 800, 268), {frameWidth: 180, frameHeight: 320, width: 1.6,
+		height: 320});
+	assert.deepEqual(shownSize(800, 4, 100), {frameWidth: 100, frameHeight: 64, width: 100,
+		height: 0.5});
 });

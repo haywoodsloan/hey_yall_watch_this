@@ -37,7 +37,7 @@ import {ERROR_TEXT} from '../net/protocol.js';
 import {noSignals} from '../pad.js';
 import {counts} from '../polls.js';
 import {settings} from '../settings.js';
-import {PictureTray} from './chat-picture-view.js';
+import {PictureTray, PictureView} from './chat-picture-view.js';
 import {closedSaid, pictureSaid, pollSaid} from './chat-said.js';
 import {EDITOR_DATA, fenced} from './code-paste.js';
 import {COMMANDS, CommandList, pollCommand, statusCommand} from './commands.js';
@@ -226,6 +226,15 @@ export class ChatView {
 		this.buttons = new WeakMap();
 		// A poll's message -> its PollView, kept while the message is.
 		this.views = new WeakMap();
+		// Those of pictures, whose canvases are let go as their messages leave the list.
+		this.pictures = new Set();
+		this.sight = new window.IntersectionObserver((entries) => {
+			for (const entry of entries) {
+				for (const view of this.pictures) {
+					if (view.node === entry.target) view.seen(entry.isIntersecting);
+				}
+			}
+		}, {root: this.list});
 		this.said = $('chat-said');
 		// Words that wait for a dialog to close.
 		this.unsaid = [];
@@ -355,6 +364,7 @@ export class ChatView {
 		this.items = [];
 		this.groups = [];
 		this.list.replaceChildren();
+		this.dropPictures(new Set());
 		this.version = -1;
 		this.drawn = '';
 		this.stuck = true;
@@ -398,6 +408,7 @@ export class ChatView {
 		this.room = null;
 		this.form.reset();
 		this.tray.clear();
+		this.dropPictures(new Set());
 		this.unread = 0;
 	}
 
@@ -468,12 +479,23 @@ export class ChatView {
 			focused.focus({preventScroll: true});
 		}
 		this.updatePolls();
+		if (!kept) this.dropPictures(new Set(messages));
+		for (const view of this.pictures) view.update();
 		set($('chat-empty'), 'hidden', messages.length > 0);
 		if (this.stuck) this.toEnd();
 		else if (held) this.holdPlace(held);
 		if (!this.stuck && kept && messages.slice(messages.length - added)
 			.some((each) => !each.note)) {
 			set(this.newer, 'hidden', false);
+		}
+	}
+
+	// Lets go of the pictures of messages that are not in `kept`.
+	dropPictures(kept) {
+		for (const view of this.pictures) {
+			if (kept.has(view.message)) continue;
+			view.gone();
+			this.pictures.delete(view);
 		}
 	}
 
@@ -522,7 +544,7 @@ export class ChatView {
 			return;
 		}
 		// A note is plain text, whatever it holds. A poll's nodes are kept from draw to draw.
-		const body = message.poll ? this.view(message).node
+		const body = message.poll || message.picture ? this.view(message).node
 			: message.note ? el('div', {className: 'chat-text chat-note', text: message.text})
 				: el('div', {className: 'chat-text'},
 					...messageNodes(ttsCommand(message.text).body));
@@ -546,7 +568,15 @@ export class ChatView {
 
 	view(message) {
 		let view = this.views.get(message);
-		if (!view) this.views.set(message, view = new PollView(this.room.chat, message));
+		if (view) return view;
+		const chat = this.room.chat;
+		if (message.picture) {
+			view = new PictureView(message, () => chat.nameOf(message), this.sight);
+			this.pictures.add(view);
+		} else {
+			view = new PollView(chat, message);
+		}
+		this.views.set(message, view);
 		return view;
 	}
 

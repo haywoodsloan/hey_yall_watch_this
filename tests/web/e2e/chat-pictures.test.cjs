@@ -3,6 +3,8 @@
 // synthetic `ClipboardEvent` holding a `DataTransfer`, and a picture is drawn in the page.
 
 const assert = require('node:assert/strict');
+// Named for the functions that run in the page.
+/* global CanvasRenderingContext2D, ClipboardEvent, DataTransfer, File */
 const {after, before, test} = require('node:test');
 const {create, join, launch, person, sleep, startServer} = require('./helpers.cjs');
 
@@ -257,7 +259,7 @@ scene('a picture that cannot be read or is too large says so, and sends nothing'
 		0x49, 0x48, 0x44, 0x52, 0, 0, width >> 8, width & 255, 0, 0, height >> 8, height & 255, 8,
 		6, 0, 0, 0];
 	const cases = [
-		[{bytes: [...Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')],
+		[{bytes: [...'<svg xmlns="http://www.w3.org/2000/svg"/>'].map((char) => char.charCodeAt(0)),
 			kind: 'image/svg+xml'}, "That picture can't be read."],
 		[{bytes: png(30, 30)}, "That picture can't be read."],
 		[{size: 50 * 1024 * 1024 + 1}, 'That picture is too large.'],
@@ -326,4 +328,150 @@ scene('a refused picture is back in the tray, and the page does not send it agai
 	await ready(ana.page);
 	await sleep(1000);
 	assert.equal(line.chats().length, before);
+});
+
+const send = async (page, spec) => {
+	await paste(page, spec);
+	await inTray(page);
+	await page.press('#chat-input', 'Enter');
+};
+const canvases = (page) => page.locator('.chat-canvas').count();
+// Where every message stands in the list.
+const places = (page) => page.$$eval('#chat-list .chat-line', (lines) => lines.map((line) => {
+	const box = line.getBoundingClientRect();
+	return [Math.round(box.top * 100), Math.round(box.height * 100)];
+}));
+const say = async (page, text) => {
+	await page.fill('#chat-input', text);
+	await page.press('#chat-input', 'Enter');
+};
+
+scene('a picture arrives covered, the sender too, and is decoded only when shown', async () => {
+	const {ana, ben} = await pair();
+	await send(ana.page);
+	await ben.page.waitForSelector('.chat-cover');
+	await ana.page.waitForSelector('.chat-cover');
+	await say(ana.page, 'below');
+	await ben.page.waitForFunction(() => document.querySelectorAll('.chat-line').length === 2);
+	assert.equal(await ben.page.evaluate(() => window.__decoded.length), 0);
+	assert.equal(await canvases(ben.page), 0);
+	assert.equal(await ben.page.getAttribute('.chat-cover', 'aria-label'),
+		'Picture · click to show, from Ana');
+	assert.equal(await ben.page.textContent('.chat-cover'), 'Picture · click to show');
+	assert.equal(await ben.page.locator('.chat-speak').count(), 1, 'none for the picture');
+	const before = await places(ben.page);
+	await ben.page.focus('.chat-cover');
+	await ben.page.keyboard.press('Enter');
+	await ben.page.waitForFunction(() => document.querySelector('.chat-canvas')?.width > 0);
+	assert.equal(await ben.page.evaluate(() => document.activeElement.textContent), 'Hide');
+	assert.equal(await ben.page.getAttribute('.chat-canvas', 'aria-label'), 'Picture from Ana');
+	assert.equal(await ben.page.getAttribute('.chat-picture-hide', 'aria-label'),
+		'Hide Ana\'s picture');
+	assert.deepEqual(await places(ben.page), before);
+	assert.equal(await canvases(ana.page), 0, 'only here');
+	await ben.page.keyboard.press('Enter');
+	assert.equal(await canvases(ben.page), 0);
+	assert.equal(await ben.page.evaluate(() => document.activeElement.className), 'chat-cover');
+	assert.deepEqual(await places(ben.page), before);
+});
+
+scene('a canvas goes when its picture is out of sight, and is drawn again as it comes back',
+	async () => {
+		const {ana, ben} = await pair();
+		await send(ana.page);
+		await ben.page.waitForSelector('.chat-cover');
+		await ben.page.click('.chat-cover');
+		await ben.page.waitForFunction(() => document.querySelector('.chat-canvas')?.width > 0);
+		const height = await ben.page.$eval('.chat-picture', (node) => node.offsetHeight);
+		for (let i = 0; i < 30; i++) {
+			await ana.page.evaluate((n) => window.__hywtTest.room().chat.send(`line ${n}`), i);
+			await sleep(60);
+		}
+		await ben.page.waitForFunction(() => !document.querySelector('.chat-canvas'));
+		assert.equal(await ben.page.$eval('.chat-picture', (node) => node.offsetHeight), height);
+		await ben.page.$eval('#chat-list', (list) => { list.scrollTop = 0; });
+		await ben.page.waitForFunction(() => document.querySelector('.chat-canvas')?.width > 0);
+		// The message leaving the list lets it go too.
+		await ben.page.evaluate(() => {
+			const chat = window.__hywtTest.room().chat;
+			chat.messages = chat.messages.slice(1);
+			chat.changed();
+		});
+		await ben.page.waitForFunction(() => !document.querySelector('.chat-picture'));
+		assert.equal(await canvases(ben.page), 0);
+	});
+
+scene('the smallest and thinnest pictures have a whole cover, and show and hide', async () => {
+	const {ana, ben} = await pair();
+	await send(ana.page, {width: 1, height: 1});
+	await send(ana.page, {width: 4, height: 800});
+	await ben.page.waitForFunction(() => document.querySelectorAll('.chat-cover').length === 2);
+	for (const cover of await ben.page.$$('.chat-cover')) {
+		const size = await cover.evaluate((node) => [node.offsetWidth, node.offsetHeight,
+			node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight]);
+		assert.ok(size[0] >= 180 && size[1] >= 64 && size[2], String(size));
+	}
+	await ben.page.click('.chat-cover >> nth=0');
+	await ben.page.waitForFunction(() => document.querySelector('.chat-canvas')?.width > 0);
+	await ben.page.click('.chat-picture-hide.on');
+	assert.equal(await canvases(ben.page), 0);
+});
+
+scene('after a reload a picture is not kept, and none is in storage', async () => {
+	const {ana, ben, code} = await pair();
+	await send(ana.page);
+	await ben.page.waitForSelector('.chat-cover');
+	const storage = await ben.context.storageState();
+	const kept = await ben.page.evaluate(() => JSON.stringify([{...localStorage},
+		{...sessionStorage}]));
+	assert.ok(!/255,216|82,73,70,70|RIFF/.test(kept));
+	await ben.page.click('#room-leave');
+	const again = await visit({hash: code, storage});
+	await again.page.waitForSelector('.chat-picture-words');
+	assert.equal(await again.page.textContent('.chat-picture-words'),
+		'Picture, not kept after a reload.');
+});
+
+scene('bytes that are not as they say are never decoded', async () => {
+	const {ana, ben} = await pair();
+	await ana.page.evaluate(() => {
+		const chat = window.__hywtTest.room().chat;
+		chat.sendPicture({type: 2, width: 900, height: 900, color: [1, 2, 3],
+			file: Uint8Array.of(0xff, 0xd8, 0xff, 0xd9)});
+	});
+	await ben.page.waitForSelector('.chat-picture-words');
+	assert.equal(await ben.page.textContent('.chat-picture-words'),
+		"This picture can't be shown.");
+	assert.equal(await ben.page.evaluate(() => window.__decoded.length), 0);
+});
+
+scene('a picture sent again after a resume makes no sound and is not announced', async () => {
+	const line = wire();
+	const {ana, ben} = await pair({ben: {prepare: line.prepare}});
+	await ben.page.evaluate(() => {
+		window.__heard = 0;
+		window.__hywtTest.room().chat.onHeard = () => { window.__heard++; };
+	});
+	await line.drop();
+	await send(ana.page);
+	await ready(ben.page);
+	await ben.page.waitForSelector('.chat-cover');
+	await sleep(300);
+	assert.equal(await ben.page.evaluate(() => window.__heard), 0);
+	assert.deepEqual(await ben.page.$$eval('#chat-said p', (nodes) => nodes.map((node) =>
+		node.textContent)), []);
+	await say(ana.page, 'after');
+	await ben.page.waitForFunction(() => document.getElementById('chat-list').textContent
+		.includes('after'));
+	assert.equal(await ben.page.evaluate(() => window.__heard), 1);
+});
+
+scene('a new picture is one unread, a toast, and said once', async () => {
+	const {ana, ben} = await pair();
+	await ben.page.click('#room-people-toggle');
+	await send(ana.page);
+	await ben.page.waitForSelector('#toasts .toast:has-text("Ana: Picture")');
+	assert.equal(await ben.page.textContent('#room-chat-unread'), '1');
+	assert.deepEqual(await ben.page.$$eval('#chat-said p', (nodes) => nodes.map((node) =>
+		node.textContent)), ['Ana sent a picture']);
 });
