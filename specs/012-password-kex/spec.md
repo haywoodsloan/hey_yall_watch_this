@@ -11,7 +11,7 @@ Choices made here are marked **(choice)**. What was the owner's to decide is und
 | Mockup | Shows |
 | --- | --- |
 | [Type it](images/pk-1-type-it.png) | What someone already in the room sees after the password changes, here after a wrong try. |
-| [Owner](images/pk-2-owner.png) | The dialog's new words, and who hasn't typed it yet. |
+| [Owner](images/pk-2-owner.png) | The dialog where there's already a password, and who hasn't typed it yet. |
 
 The mockups are drawn from the page's own markup and styles. Where one differs from this
 text, follow this text.
@@ -69,8 +69,9 @@ it. Joining before or after makes no difference.
 Without a password nothing changes: an active server can still put itself in the middle.
 
 **What a server can still do** is hold back news. Someone who never hears of a change stays
-at the last state they did hear of: the old room, or a room whose password was removed. The
-owner sees that they [haven't typed the password](#what-the-owner-sees).
+at the last state they did hear of: the old room, or a room whose password was removed. It
+can also tell two people that each of them owns the room, and then each side follows its own
+owner's changes. The owner sees that they [haven't typed the password](#what-the-owner-sees).
 
 ## Required behavior
 
@@ -83,55 +84,103 @@ owner sees that they [haven't typed the password](#what-the-owner-sees).
    always get a join box by sending a `key_request`. An older page opens join boxes already.
 3. **A rekey box from an older owner is never opened.** The page sends `key_request`
    instead, and the answer is a join box.
-4. **A password set or changed starts a new list of secrets.** From the moment the owner's
+4. **Every stretch between two password changes has an `era`,** a random id of 16 bytes.
+   Setting, changing, or removing a password starts a new one. So does making a room's first
+   secret while alone in it. Every key box says its era, inside what is sealed.
+   - A page that takes a box of another era, or starts one, has **left** the one it was in,
+     and never takes a box of an era it left. Starting to wait isn't leaving.
+   - Someone who has to start the room over with others there, and was never told the era,
+     sends none. Whoever takes that box keeps the era they have. So do takers of an older
+     page's box.
+5. **A password set or changed starts a new list of secrets.** From the moment the owner's
    page sends `set_password`, it forgets every earlier secret and seals nothing more under
-   one. Streams change key at once, without the 1.5-second wait, since nobody else can hold
-   the new key yet.
-5. **After a set or a change, what is sealed under an earlier secret no longer opens** on a
+   one. Anyone who takes a join box of a new era does the same. Streams change key at once,
+   without the 1.5-second wait, since nobody else can hold the new key yet.
+6. **After a set or a change, what is sealed under an earlier secret no longer opens** on a
    page that has moved on, without the 30-second linger. **(choice)** Otherwise a server
    that held it could pass off its own sound or messages as a friend's.
-6. **Saving the password the room already has changes nothing:** no new `kex`, no new
+7. **Saving the password the room already has changes nothing:** no new `kex`, era, or
    secret, and nobody types anything.
-7. **A page refuses old boxes.** For each sender's public key it remembers the highest epoch
-   it has taken, and refuses a lower one. It remembers for as long as it has its own key
-   pair, through every welcome, because a server can send a made-up one that starts a new
-   membership. `begin()` no longer sets the page's own epoch back to 0, and that epoch never
-   goes down, even when the page takes secrets from an owner who started over. An epoch that
-   isn't a safe integer above 0 is refused.
+8. **A page refuses old boxes.** For each sender's public key it remembers the highest epoch
+   it has taken, and refuses a lower one. A page's own epoch never goes down, even when it
+   takes secrets from an owner who started over. An epoch that isn't a safe integer above 0
+   is refused. An owner still takes a box from someone else only at a newer epoch, or if it
+   opens and is of an era the owner was never in. Otherwise a stand-in's removal could be
+   missed by an owner whose last new secret never went out, and the room would split.
+9. **Of all welcomes, only the page's first sets its `kex`.** No later one changes the `kex`, the
+   era, the eras left, the epochs, or whether the page is waiting, whatever id, room code,
+   roster, or `resumed` it carries. They last as long as the page's key pair. Today a welcome
+   that isn't a resume sets the epoch back to 0, and one that follows an empty roster turns
+   the page's `kex` into an open room's.
+
+### A box that doesn't open
+
+When a join box doesn't open with a page's `kex`, the page also tries every `kex` it held
+earlier in this visit, and no password at all. This is only to tell why. It **takes nothing**
+from a box that opens that way.
+
+- **It opens, and its era is one the page left:** the sender missed a change. The page
+  ignores the box. If the sender owns the room, the page sends them its own boxes, at most
+  once every 5 seconds, so that an owner who is behind learns of it and waits.
+- **Anything else,** also a box that says no era: the room has changed in a way this page
+  can't follow, and it starts [waiting](#someone-who-hasnt-typed-it).
+
+A box that does open with the page's `kex` but is of an era it left is treated as the first
+case. This is the same for everyone. Whose boxes count doesn't change: the owner's, and for
+an owner those of someone who stood in.
+
+So an owner who comes back after a change that never left their computer isn't asked for a
+password by a stand-in who is behind.
 
 ### Removing a password
 
 Only the owner's authentic word takes a password off. A page never drops its `kex` because
 the server says `locked: false`, or because a box with no password arrives.
 
-1. The owner makes a new secret and keeps the removed `kex`. So does every page that takes
-   the removal, in case it owns the room later. It's forgotten at the next set.
-2. From then on, every time the owner hands out the secrets (at the removal, to someone who
-   joins, for a `key_request`, or to a returning owner), it raises its epoch and sends two
-   boxes, in this order:
-   - A **removal box**: `open: true` and the secrets, under the removed `kex`. It has a kind
-     of its own, and the key it's sealed with is bound to that kind.
+1. The owner's page makes a new secret and a new era, and raises its epoch once. It keeps
+   the removed `kex`, the era that ended, and the public keys of everyone in the room at that
+   moment, away or not. It forgets them at its next set, or when it takes another era.
+2. To each of those people it then sends two boxes, in this order, both with its present
+   epoch. It does so again whenever it hands them the secrets: for a `key_request`, or to a
+   returning owner.
+   - A **removal box** under the removed `kex`: `open: true`, the era that ended, and the
+     new era and secrets. It has a kind of its own, and the key it's sealed with is bound to
+     that kind.
    - A join box with no password.
-3. A page that opens a removal box drops its `kex` and takes the secrets. One that can't
-   open it ignores it and never starts waiting because of it. So someone who was away, had
-   just typed the password to join, or is an owner coming back still learns of the removal,
-   and someone who joins with the link alone isn't asked for anything.
-4. Both waits stay as they are: streams move to the new secret after 1.5 seconds, and what
+3. **Only the page that removed the password sends removal boxes, and only to those people.**
+   Nobody passes a removal on. Everyone else gets the join box alone.
+4. A page takes a removal box only if the era that ended is the one it's in, and it isn't
+   waiting. It then drops its `kex`. Otherwise it ignores the box, and never starts waiting
+   because of it.
+5. Both waits stay as they are: streams move to the new secret after 1.5 seconds, and what
    was sealed just before still opens for 30. To allow that, every page keeps the secrets
    from before the removal apart for 30 seconds, for its own sealing and opening. They go in
    no box, or whoever joins next, and a server in the middle of them, could read what was
-   said under the password.
+   said under the password. A set within those 30 seconds drops them too.
+
+**Why so strict:** the same password may be set again after a removal, perhaps by someone
+who has reloaded and can't know it was used before. A member who missed that, named owner by
+the server, would otherwise tell people who typed it that it was removed, and their pages
+would open up. Here that member sends no removal box, and a recorded one names an era that
+people have left or never were in. So a password can be used again safely, and the page
+needn't refuse one. **(choice)**
+
+**The cost:** someone who was away for the removal and comes back after the person who
+removed it has left isn't told. They wait, leave, and join again. So does someone who joins
+with the password just after it was removed, and everyone, where the one who removes it was
+never told the era.
 
 ### Someone who hasn't typed it
 
 A page is **waiting** once a join box from the room's owner doesn't open with the `kex` it
-has. This comes from the box itself, never only from the server's `locked`.
+has. This comes from the box itself and not from the server's `locked`, with [one
+exception](#when-the-owners-connection-drops) for an owner who comes back.
 
-**Only a typed password that opens a box ends the wait.** A page that starts waiting drops
-its `kex`, also where that was an open room's. Otherwise a server could end the wait with a
-box of its own that needs no password. No box, welcome, or word from the server ends it, and
-a page that joins again after losing its place is still waiting. If the password is removed
-meanwhile, the person leaves and joins again.
+**Only a typed password that opens a join box ends the wait.** A page that starts waiting
+drops its `kex`, also where that was an open room's. Otherwise a server could end the wait
+with a box of its own that needs no password. No box, welcome, or word from the server ends
+it, and a page that joins again after losing its place is still waiting. If the password is
+removed meanwhile, the person leaves and joins again.
 
 While a page waits:
 
@@ -142,44 +191,64 @@ While a page waits:
   hidden screens are kept for when they return.
 - **Mic** and **Share screen** can be turned off but not on, and their tooltips say "Type the
   room password first".
-- It keeps the newest box that didn't open, with its sender's id and public key, to test a
-  typed password against.
+- It keeps the newest join box that didn't open, never a removal box, with its sender's id
+  and public key, to test a typed password against.
+- A password typed here or in the lobby that hasn't opened any box yet is tried on each newer
+  join box too. Someone who typed the right one while the stand-in was behind gets in when
+  the owner is back, without typing it again.
 - It doesn't start the room over, even if the server names it the owner.
 
 When the person types a password:
 
 1. The page derives `kex` and `auth` as the lobby does, and tries the box it kept.
 2. **It opens:** the page takes the secrets, keeps `auth` for a rejoin, and sends everyone
-   its card, asking for theirs. What was shared starts again. Every message the server
+   its card, asking for theirs. If it owns the room, it also sends `set_password`, so the
+   server asks for the same one. What was shared starts again. Every message the server
    hasn't passed back in a form the page could open goes again under the same id, also one
    already sent.
 3. **It doesn't:** the page tries once more without the spaces at either end, if there are
-   any. Then it says so, forgets that `kex`, and goes on waiting. The tries cost the server
-   nothing and aren't counted.
+   any. Then it says so and goes on waiting. The tries cost the server nothing and aren't
+   counted.
 
 If a server really is in the middle, the right password doesn't open the room either. That's
 the intended result: nobody is let in through it.
 
 **If the server names a waiting person the owner,** the question offers two ways on. They
 type the password, which their kept box proves, and take the room on, with a new secret if
-anyone left meanwhile. Or they set a new password, which starts the room over.
+anyone left meanwhile. Or they set a new password, which starts the room over. With no kept
+box there's nothing to test a password against, so only the second is offered.
 
-### A `set_password` that got lost
+### When the owner's connection drops
 
-An owner whose socket drops as they save could hold a password the server never heard of,
-and the server would let people in without asking. So the page remembers a set, change, or
-removal until the server answers it with `room`. After a resume, once any stand-in has handed
-the secrets back, an owner with one unanswered sends it again. If a newer box changed the
-secrets meanwhile, or the page is waiting or no longer the owner, it's dropped instead.
+What an owner sent just before their connection dropped may never have arrived. So after
+every resume, once the secrets had time to be handed back (`HANDOVER_MS`), a page that is
+still the owner and isn't waiting:
+
+1. **Sends `set_password` again** if it has a password. If it has none, it does so only for a
+   removal the server hasn't answered.
+2. **Sends everyone their boxes again,** with the secrets, era, and epoch it has.
+
+It does this at most once every 5 seconds, however many welcomes come.
+
+If the server says the room is locked, and this page has no password and no unanswered
+removal, someone set one meanwhile. The page then sends neither and starts waiting. That's
+the one time it waits on the server's word, and it can only make the page say less.
+
+An answer is a `room` message whose `locked` fits what was sent. One that doesn't fit, while
+the page is still the owner and isn't waiting, means sending again, at most once every 5
+seconds. A page that starts waiting or stops being the owner forgets what was unanswered.
 
 ### What the owner sees
 
-- While the room has a password, a person whose card hasn't opened under the present `kex`
-  has the line "Hasn't typed the password yet" in their row. **(choice)** It shows only once
-  the card is `ASK_MS` (3 seconds) late, so nobody who just joined is named for it. The card
-  is the proof, so this needs no new message, and a server can hide someone's proof but not
-  fake it.
-- Until the card opens, the star that makes them the owner is hidden, and a TV doesn't hand
+- While the room has a password, a person without proof has the line "Hasn't typed the
+  password yet" in their row. **(choice)** The proof is a card that opens under the present
+  `kex`, passes its signature check, and names the present era, which cards now carry. Every
+  set or change clears it, and a page sends its card again whenever its era changes. This
+  needs no new message, and a server can hide someone's proof but not fake it. An older
+  page's card names no era and counts without one.
+- The line shows only once the card is `ASK_MS` (3 seconds) late, so nobody who just joined
+  is named for it.
+- Until there's proof, the star that makes them the owner is hidden, and a TV doesn't hand
   them the room.
 - A stream that doesn't open from someone without that proof never makes the owner start the
   room over (`repair`). Otherwise one person waiting would change everyone's keys every 6
@@ -209,17 +278,20 @@ secrets meanwhile, or the page is waiting or no longer the owner, it's dropped i
 | --- | --- |
 | **Password added** | Everyone else waits until they type it. |
 | **Password changed** | The same, also for those who typed the last one. |
-| **Same password saved again** | Nothing changes. Set again after a removal, it's typed again. |
+| **Same password saved again** | Nothing changes. |
+| **Same password set after a removal** | It's a new era, and people type it again. Someone who never heard of the removal still has that password, so the new box opens by itself. |
 | **Password removed** | Those who had typed it carry on without a gap. Anyone still waiting leaves and joins again. |
 | **Link copied before a password was set** | It has no dash, so a server could hide the password from whoever opens it. The owner sends a new one. |
 | **Link copied before a removal** | It still asks for a password. The lobby says to ask for a new link. |
 | **The server hides a change from someone** | Their page sees no question and stays in the old room, which the server can read. Nobody with the new password hears them, and the owner sees that they haven't typed it. They open a new invite link. |
-| **Away during a change or removal** | The server sends an away member nothing, and a resume doesn't check the password. So every resumed page that isn't the owner sends `key_request` at once. After a change it waits. After a removal the removal box tells it. |
-| **Joining with the password as it's removed** | The same removal box tells them. |
+| **Away during a change or removal** | The server sends an away member nothing, and a resume doesn't check the password. So every resumed page that isn't the owner sends `key_request` at once. After a change it waits. After a removal the removal box tells it, if whoever removed the password still owns the room. If not, it waits, and the person leaves and joins again. |
+| **Joining with the password as it's removed** | Someone already in the room when the owner presses Remove is told like the others. Someone who joins just after is let in by the server, but their page waits: the box needs no password, and they typed one. They leave and join with a new link. |
 | **Lost place, joined again** | The page joins with the last `auth` that worked. If the password changed since, the lobby asks, as today. |
 | **Reload** | A new page with no password. It asks, as today. |
 | **Owner returns after a stand-in changed the password** | For as long as it waits for the secrets on return, and for 5 seconds after, a join box it can't open from a member makes it wait like anyone else. Later ones are ignored, so a member can't silence the owner. |
-| **Owner returns after a stand-in removed the password** | The stand-in's removal box tells it. |
+| **Owner returns after a stand-in removed the password** | The stand-in's removal box tells it, while the stand-in is there. |
+| **Owner returns, and the stand-in missed the last change** | The owner ignores the stand-in's boxes and sends theirs, and the password, to everyone again. The stand-in then waits like anyone who hasn't typed it. |
+| **Someone joins while a stand-in is behind** | They typed the new password, but the stand-in's box is under the last one, so they wait. When the owner is back, their box opens by itself. |
 | **Owner leaves while others wait** | If the server names someone who is waiting, [they type it or set a new one](#someone-who-hasnt-typed-it). Those who have the keys carry on with them until then. |
 | **Room handed on** | The secrets and `kex` stay as they are. Nobody types anything. |
 | **Two changes close together** | Only the newest box counts. |
@@ -241,7 +313,7 @@ Escape.
 | Field and button | "Room password", "Ask the room owner", "Continue" |
 | While checking | The button says "Checking…" |
 | A waiting person who is now the owner | "You're the room owner now", "Type the room password to carry on, or set a new one.", and a second button, "Set a new password", which opens the owner's dialog |
-| Under the field | "Password removed? Leave and join again with a new invite link." |
+| Under the field, below any error | "Password removed? Leave and join again with a new invite link." |
 | Wrong | "That password didn't open the room. Check it with the room owner, outside this room." |
 | Wrong again | The same, and "If it's right, leave the room. Its connection may not be safe." |
 | Chat box | "Type the room password to write" |
@@ -317,53 +389,76 @@ Write the first test before any fix, and see it fail on today's code.
    a box of its own with no password, then replays Ana's box from before the change, then a
    new welcome that isn't a resume followed by both again. He waits through all of it, holds
    no secret, and sends nothing.
-8. **Replay of a removal.** A password is set, removed, and set again the same, and Ben types
-   it each time. The server replays the recorded removal box, by itself and after a made-up
-   welcome that isn't a resume. His `kex` stays. So it does for `locked: false` and for a box
-   with no password.
-9. An older epoch from the same public key is refused, and `begin()` doesn't lower the page's
-   own. So are 0, -1, 1.5, 2^53, and a string. An owner who started over is still followed,
-   and so is an earlier owner who gets the room back from them.
+8. **The same password again.** P is set, removed, and set again, the last time by an owner
+   who has reloaded. In each of these, everyone who has P keeps its `kex` or starts waiting.
+   Nobody seals anything under a secret that went out in a box with no password:
+   - Cy took the removal and never heard of the second set. The server names Cy the owner,
+     and Cy hands out the secrets, to someone there all along and to someone who just joined
+     with P. Neither gets a removal box.
+   - The first removal's recorded boxes are replayed, by themselves and after a made-up
+     welcome. One of the people they go to never got theirs the first time.
+   - Dee never heard of the removal. She's named the owner, hands out the first era, and then
+     gets the recorded removal. Those in the second era ignore her boxes.
+   - `locked: false`, and a box with no password.
+9. An older epoch from the same public key is refused. So are 0, -1, 1.5, 2^53, and a string.
+   An owner who started over is still followed, and so is an earlier owner who gets the room
+   back from them.
 10. A rekey box from an older owner leads to one `key_request` and no change of keys.
 11. A removal reaches each of these without anyone typing: a member who was away, one who
-    joined with the password just as it was removed, and an owner who returns after a
-    stand-in removed it. Someone who then joins with the link alone is never made to wait.
-12. Saving the same password again sends no new secret, and nobody waits.
-13. Each other row of [Edge cases](#edge-cases) about resuming, the owner's return, an owner
-    who is waiting, and handing the room on.
-14. With someone waiting and an older page still sending, the owner's secrets don't change in
+    joined just before it, and an owner who returns after a stand-in removed it. One who
+    joins with the password just after it waits, and so does one who was away and returns
+    once the remover has left. Someone who joins with the link alone is never made to wait.
+12. **One epoch for a removal.** Ana removes the password, and three people then join and ask
+    for the keys again. Her epoch is as it was right after the removal. She drops, someone
+    leaves, and Ben stands in and changes the secret. When she's back she takes his. Also:
+    her last new secret before she dropped reached nobody, and Ben removes the password at
+    the epoch she already has. She takes the removal.
+13. Saving the same password again sends no new secret, and nobody waits.
+14. Each other row of [Edge cases](#edge-cases) about resuming, the owner's return, a
+    stand-in who is behind, an owner who is waiting, and handing the room on.
+15. With someone waiting and an older page still sending, the owner's secrets don't change in
     30 seconds.
-15. After a set or change, `keyTurn` seals with the new key at once and `sealKit` opens
+16. After a set or change, `keyTurn` seals with the new key at once and `sealKit` opens
     nothing under the old one. After a removal, and after someone leaves, both waits are as
     today.
-16. A chat message sent, and passed back only after the sender's page began to wait, goes
+17. A chat message sent, and passed back only after the sender's page began to wait, goes
     again under the same id once the password is typed. Everyone shows it once.
-17. A `set_password` lost with the socket is sent again after the resume. It isn't if a
-    stand-in changed the password meanwhile.
-18. `cleanRoomCode('#-HYWT22')` is `HYWT22`, and the page knows that link has a password.
+18. **Lost with the socket,** each with Ben as the stand-in: Ana's set, her change, her
+    removal, and her key boxes alone with the `set_password` having arrived. When she's back
+    she isn't asked for anything, the server has her password or none as she left it, and Ben
+    gets her boxes. If Ben changed the password meanwhile, she waits and sends nothing. If
+    he changed it and left, and only Cy has typed it, Cy's box makes her wait too, and typing
+    it brings all of them back together.
+19. **Welcomes, through `Room`.** A page with a password, and one that is waiting, each get a
+    second welcome that isn't a resume: with the same roster, with an empty one and then
+    another, with another id, and with another room code. Each keeps its `kex` or goes on
+    waiting, and takes no box with no password.
+20. The proof in the owner's row: a card that opens but fails its signature check doesn't
+    count, nor does one replayed from an earlier era of the same password.
+21. `cleanRoomCode('#-HYWT22')` is `HYWT22`, and the page knows that link has a password.
 
 ### Browser tests
 
-19. Three people, one sharing a screen and one talking. The owner sets a password: the
+22. Three people, one sharing a screen and one talking. The owner sets a password: the
     others see the question, nothing of theirs is sent, and the owner sees the line on both
     rows. Each types it, and picture, sound, and chat come back without a reload.
-20. The owner removes the password while one person shares a screen and another talks.
+23. The owner removes the password while one person shares a screen and another talks.
     Nobody is asked anything, and the recorder finds no freeze and no piece that couldn't be
     opened.
-21. A wrong password says so and keeps the text. The right one then works, also with a space
+24. A wrong password says so and keeps the text. The right one then works, also with a space
     after it, here and in the lobby.
-22. Someone away while the password changes is asked as soon as they're back.
-23. A link with the dash, opened or pasted into the lobby, asks before any socket opens, also
+25. Someone away while the password changes is asked as soon as they're back.
+26. A link with the dash, opened or pasted into the lobby, asks before any socket opens, also
     when the server would answer as an open room.
-24. A message half typed when the password changes is still there, still focused, and can be
+27. A message half typed when the password changes is still there, still focused, and can be
     sent afterwards.
-25. While waiting, **Mic** and **Share screen** can't be turned on, and a microphone that is
+28. While waiting, **Mic** and **Share screen** can't be turned on, and a microphone that is
     on can be turned off and then stays off.
-26. Someone who joins a room with a password never shows "Hasn't typed the password yet", and
+29. Someone who joins a room with a password never shows "Hasn't typed the password yet", and
     nobody does in a room without one.
-27. The question works by keyboard alone and with a TV's remote, and its markup has the
+30. The question works by keyboard alone and with a TV's remote, and its markup has the
     label, the error's tie to the field, and the polite announcement.
-28. `evening.test.cjs` gets moments in which the owner changes and removes the password. The
+31. `evening.test.cjs` gets moments in which the owner changes and removes the password. The
     recorder's rules hold, apart from the pause a change causes on purpose.
 
 The existing suites pass. Where `room-keys.test.mjs` expects Ben to get a new password by
@@ -375,9 +470,9 @@ Update these in the same change as the code, not before.
 
 | File | Change |
 | --- | --- |
-| `docs/security.md` | **What the encryption promises:** what a strong password protects, from when, and for whom; that the page itself and the way the password was sent are trusted; that a weak one can be guessed; and that an invite link copied before the password can't warn anyone, so send a new one. **Room keys:** `kex` never travels, a set or change starts a new list of secrets without the two waits, and a removal keeps them. |
-| `docs/protocol.md` | **Passwords** (what people present do, and the removal box), **Staying connected** (a resumed page asks for the keys, and an owner repeats an unanswered `set_password`), the older rekey box, and the link's dash. |
+| `docs/security.md` | **What the encryption promises:** what a strong password protects, from when, and for whom; that the page itself and the way the password was sent are trusted; that a weak one can be guessed; and that an invite link copied before the password can't warn anyone, so send a new one. **Room keys:** `kex` never travels, what an era is, a set or change starts a new list of secrets without the two waits, and a removal keeps them. |
+| `docs/protocol.md` | **Passwords** (what people present do, and the removal box), **Staying connected** (a resumed page asks for the keys, and a returning owner sends the password and everyone's boxes again), the older rekey box, and the link's dash. |
 | `docs/features.md` | **Joining a room** and **Owner controls:** the question, the owner's line, and the link. |
-| `CLAUDE.md` | **Room keys:** a password set or changed is the one exception to `keyTurn` and the linger, and a removal isn't one. Add: never put `kex` in a message, never drop it on the server's word, and never end a wait without a typed password. |
+| `CLAUDE.md` | **Room keys:** a password set or changed is the one exception to `keyTurn` and the linger, and a removal isn't one. Add: never put `kex` in a message, never drop it on the server's word, never end a wait without a typed password, never pass on someone else's removal, and never let a welcome touch any of it. |
 | `web/js/room-keys.js`, `web/js/crypto/keys.js` | The comments at the top, which describe today's boxes. |
 | `web/index.html` | The lobby's "The server passes them along without being able to watch." It's true of an honest server only. **(choice)** Make it "Streams are encrypted in your browser. With a strong password, the server can't watch them." |
