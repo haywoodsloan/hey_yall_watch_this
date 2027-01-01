@@ -155,13 +155,14 @@ export const chatKey = (secret, room, sender) => senderKey(secret, chatInfo(room
 // (yet): one object, so a payload that happens to look the same is never taken for it.
 export const LATER = Object.freeze({later: true});
 
-// Seals `payload` (a JSON value) under room secret `id` for `info`:
+// Seals `payload` (a JSON value, or bytes as they are) under room secret `id` for `info`:
 // [secret id u32 LE][12-byte IV][ciphertext and tag], base64url.
 const sealAs = async (id, secret, info, payload) => {
 	const iv = randomBytes(12);
 	const sealed = new Uint8Array(await crypto.subtle.encrypt(
 		{name: 'AES-GCM', iv, additionalData: encoder.encode(info)},
-		await senderKey(secret, info), encoder.encode(JSON.stringify(payload))));
+		await senderKey(secret, info),
+		payload instanceof Uint8Array ? payload : encoder.encode(JSON.stringify(payload))));
 	const box = new Uint8Array(16 + sealed.length);
 	new DataView(box.buffer).setUint32(0, id, true);
 	box.set(iv, 4);
@@ -169,8 +170,8 @@ const sealAs = async (id, secret, info, payload) => {
 	return toBase64Url(box);
 };
 // Opens such a box: its payload; LATER when it names a secret not in `secrets` (id -> bytes);
-// null for anything else.
-const openAs = async (secrets, info, text) => {
+// null for anything else. `bytes(first)` says whether a plaintext starting so is given as it is.
+const openAs = async (secrets, info, text, bytes = () => false) => {
 	let box;
 	try {
 		box = fromBase64Url(String(text));
@@ -183,7 +184,8 @@ const openAs = async (secrets, info, text) => {
 	try {
 		const plain = await crypto.subtle.decrypt({name: 'AES-GCM', iv: box.subarray(4, 16),
 			additionalData: encoder.encode(info)}, await senderKey(secret, info), box.subarray(16));
-		return JSON.parse(new TextDecoder().decode(plain));
+		const first = new Uint8Array(plain, 0, Math.min(1, plain.byteLength))[0];
+		return bytes(first) ? new Uint8Array(plain) : JSON.parse(new TextDecoder().decode(plain));
 	} catch (e) {
 		return null;
 	}
@@ -192,8 +194,11 @@ const openAs = async (secrets, info, text) => {
 // A chat message and a mark from member `sender`.
 export const sealChat = (id, secret, room, sender, payload) =>
 	sealAs(id, secret, chatInfo(room, sender), payload);
+// A pasted picture goes in a chat box as its bytes (chat-picture-file.js), whose first is 1.
+export const sealChatBytes = (id, secret, room, sender, bytes) =>
+	sealAs(id, secret, chatInfo(room, sender), bytes);
 export const openChat = (secrets, room, sender, text) =>
-	openAs(secrets, chatInfo(room, sender), text);
+	openAs(secrets, chatInfo(room, sender), text, (first) => first === 1);
 export const sealMark = (id, secret, room, sender, payload) =>
 	sealAs(id, secret, markInfo(room, sender), payload);
 export const openMark = (secrets, room, sender, text) =>
