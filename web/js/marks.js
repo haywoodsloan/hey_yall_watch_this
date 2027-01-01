@@ -260,7 +260,7 @@ export class Marks {
 		return this.offered ? this.board.view(sharer, this.clock()) : null;
 	}
 
-	// Who marked this page's own screen within `ms`: [{id, line}].
+	// Who marked this page's own screen within `ms`: [{id, line, point}].
 	writers(ms) {
 		return this.offered ? this.board.writers(this.me, this.clock(), ms)
 			.filter((writer) => writer.id !== this.me) : [];

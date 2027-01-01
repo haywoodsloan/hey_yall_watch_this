@@ -5,7 +5,7 @@ import {test} from 'node:test';
 
 import {UNIT} from '../../../web/js/marks.js';
 import {
-	labelPlace, middle, stepCross, toFrame, toShare,
+	labelPlace, middle, shownMarks, stepCross, toFrame, toShare,
 } from '../../../web/js/ui/marks-place.js';
 
 const frame = {width: 400, height: 300};
@@ -24,6 +24,19 @@ test('a place is the same picture point at any size, and holds to the picture\'s
 	near(zoomed.y, 0);
 	assert.deepEqual(toShare(-50, 10, box), {u: 0, v: 0, inside: false});
 	assert.deepEqual(toShare(500, 500, box), {u: UNIT, v: UNIT, inside: false});
+});
+
+test('Focus hides other people\'s points or lines, and never this person\'s own', () => {
+	const marks = {points: [{from: 1}, {from: 2}], lines: [{from: 1}, {from: 2}], other: 7};
+	const shown = (ripples, drawings) => shownMarks(marks, 1, {ripples, drawings});
+	assert.deepEqual(shown(false, false), marks);
+	assert.deepEqual(shown(true, false),
+		{points: [{from: 1}], lines: [{from: 1}, {from: 2}], other: 7});
+	assert.deepEqual(shown(false, true),
+		{points: [{from: 1}, {from: 2}], lines: [{from: 1}], other: 7});
+	assert.deepEqual(shown(true, true), {points: [{from: 1}], lines: [{from: 1}], other: 7});
+	assert.equal(marks.points.length, 2, 'what is held is not touched');
+	assert.equal(shownMarks(null, 1, {ripples: true}), null);
 });
 
 test('the crosshair starts mid-view and steps by parts of what is in view', () => {

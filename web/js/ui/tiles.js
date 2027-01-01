@@ -3,12 +3,14 @@
 // for them.
 
 import {SMALL_TILE_HEIGHT, SMALL_TILE_WIDTH} from '../engine/ladder.js';
+import {focusMode} from '../focus.js';
 import {$, clearTimer, el, icon, iconButton, relabel, set} from './dom.js';
 import {DEFAULT_ASPECT, contain} from './grid.js';
 import {loweredBadge} from './lowered-badge.js';
 import {markButtons} from './marks-controls.js';
 import {marksInput} from './marks-input.js';
 import {MarksLayer} from './marks-layer.js';
+import {shownMarks} from './marks-place.js';
 import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
 import {statusBadge} from './status-badge.js';
@@ -221,7 +223,8 @@ class Tile {
 		this.input.check();
 		const cross = drawing && doc.activeElement === this.view
 			&& this.view.matches(':focus-visible') ? this.crosshair() : null;
-		this.layer.draw({marks: this.ready() ? marks.view(sharer) : null, box: this.box(),
+		const seen = this.ready() ? marks.view(sharer) : null;
+		this.layer.draw({marks: shownMarks(seen, this.room.me, focusMode.value), box: this.box(),
 			frame: this.frameSize(), cross,
 			words: (from) => (from === this.room.me ? 'You' : this.room.nameOf(from)),
 			still: doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches});

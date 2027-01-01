@@ -438,7 +438,8 @@ export class RoomView {
 		}
 		const unseen = room.captures.has('screen') && !settings.get('selfView');
 		this.sharerNote.update(unseen ? noteWords(room.marks.writers(NOTE_MS)
-			.map(({id, line}) => ({name: room.nameOf(id), line}))) : '', !unseen);
+			.map(({id, line, point}) => ({name: room.nameOf(id), line, point})), focusMode.value) : '',
+		!unseen);
 	}
 
 	// The note's "Show it": your own screen comes into view, and the focus goes to its Draw.

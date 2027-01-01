@@ -90,8 +90,12 @@ export const NOTE_MS = 10000;
 // A screen reader hears the note at most this often.
 const SAID_MS = 30000;
 
-// The words for `writers` ([{name, line}]), or '' for no one.
-export const noteWords = (writers) => {
+// The words for `writers` ([{name, line, point}]), or '' for no one. A kind Focus quiets
+// (`ripples`, `drawings`) is not counted.
+export const noteWords = (marked, {ripples, drawings} = {}) => {
+	const writers = marked.map(({name, line, point}) =>
+		({name, line: line && !drawings, point: point && !ripples}))
+		.filter((writer) => writer.line || writer.point);
 	if (!writers.length) return '';
 	const does = writers.some((writer) => writer.line) ? 'drawing on' : 'pointing at';
 	const [first, second] = writers;

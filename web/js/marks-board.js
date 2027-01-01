@@ -262,14 +262,15 @@ export class MarksBoard {
 			.sort((a, b) => a.m - b.m);
 	}
 
-	// Those whose last mark on a screen came within `ms`: [{id, line}], `line` when they drew
-	// one in that time.
+	// Those whose last mark on a screen came within `ms`: [{id, line, point}], `line` when they
+	// drew one in that time, and `point` when they pointed.
 	writers(sharer, now, ms) {
 		const screen = this.screens.get(sharer);
 		if (!screen) return [];
 		return [...screen.people].filter(([, person]) =>
 			now - Math.max(person.lastPoint, person.lastLine) < ms)
-			.map(([id, person]) => ({id, line: now - person.lastLine < ms}));
+			.map(([id, person]) => ({id, line: now - person.lastLine < ms,
+				point: now - person.lastPoint < ms}));
 	}
 
 	// The color member `me` draws in: the one it holds, or at first the one at its id, or the

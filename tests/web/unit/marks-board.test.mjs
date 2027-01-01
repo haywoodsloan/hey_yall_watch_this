@@ -176,9 +176,13 @@ test('the note counts those whose last mark is recent, and whether any drew', ()
 	const marks = board();
 	marks.point(1, 2, point(1), 0);
 	marks.line(1, 3, line(1, {keep: true}), 1000);
-	assert.deepEqual(marks.writers(1, 5000, 10000), [{id: 2, line: false}, {id: 3, line: true}]);
-	assert.deepEqual(marks.writers(1, 10500, 10000), [{id: 3, line: true}]);
+	assert.deepEqual(marks.writers(1, 5000, 10000),
+		[{id: 2, line: false, point: true}, {id: 3, line: true, point: false}]);
+	assert.deepEqual(marks.writers(1, 10500, 10000), [{id: 3, line: true, point: false}]);
 	assert.deepEqual(marks.writers(1, 11000, 10000), []);
+	// Each kind counts by itself: a line long ago is not said to be drawn for a point now.
+	marks.point(1, 3, point(2), 12000);
+	assert.deepEqual(marks.writers(1, 12000, 10000), [{id: 3, line: false, point: true}]);
 });
 
 test('each of the 16 colors is distinct and has a contrast of at least 8:1 with the edge', () => {

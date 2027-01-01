@@ -10,6 +10,16 @@ export const STEP = .02, BIG_STEP = .1;
 // Between a mark and its label.
 export const LABEL_GAP = 8;
 
+// What of `view` (marks.js's, or null) shows while Focus quiets other people's points
+// (`ripples`) or lines (`drawings`). This person's own always show, and a mark's name goes with
+// it. What is held is not touched.
+export const shownMarks = (view, me, {ripples, drawings}) => {
+	const mine = (mark) => mark.from === me;
+	return view && {...view,
+		points: ripples ? view.points.filter(mine) : view.points,
+		lines: drawings ? view.lines.filter(mine) : view.lines};
+};
+
 export const toFrame = (u, v, box) =>
 	({x: box.left + u / UNIT * box.width, y: box.top + v / UNIT * box.height});
 
