@@ -13,7 +13,7 @@ its n-th check only a person can do.
 | `web/js/net/protocol.js` | `MAX_CHAT_BOX_LENGTH`, `MAX_TEXT_BOX_LENGTH`, `CHAT_BURST`, `CHAT_PER_SECOND`. |
 | `web/js/crypto/keys.js` | `sealChatBytes`, and `openChat` gives a `Uint8Array` for a picture. Marks and cards don't change. |
 | `web/js/polls.js` | New, pure: cleaning, `sameChoice`, checking, counting votes, adding choices, closing, the timer, letting go, and the stored form. |
-| `web/js/poll-sync.js` | New, pure: what to ask, whom to answer and how often, which answers count, and the decision after 10 seconds. |
+| `web/js/poll-sync.js` | New, pure: what to ask, whom to answer and how often, which answers count, which polls are held, and the decision. |
 | `web/js/chat-picture-file.js` | New, pure: sizes from a file's first bytes, the header, the walk through a received WebP or JPEG, and the byte budget. |
 | `web/js/chat-picture.js` | New: the canvas check, turning, shrinking, encoding, and the main color. |
 | `web/js/chat.js` | Arrival numbers, the waiting queue's limits, polls, votes, closes, pictures, refusals by kind, `again`, and `noExtras()`. |
@@ -82,6 +82,8 @@ No new message type. The page takes a box over 8,192 characters only if it opens
   live votes, only catch-up answers.
 - A live vote counts until 5 seconds past `ends`. A vote marked `again` counts whatever the
   timer says.
+- A page is catching up for the 10 seconds after its own welcome. A later window for one
+  member doesn't count.
 - A poll finishes when its time plus 5 seconds has passed, the page is connected and not
   catching up, and no box that arrived before then still waits (`WAIT_MS` at most). `Chat.tick`
   does it, from `room.tick`. No page timers. Times are `Date.now`, which runs on through sleep.
@@ -92,9 +94,13 @@ No new message type. The page takes a box over 8,192 characters only if it opens
 - `Chat.known` moves votes and a waiting close from a tag to the person, keeping the higher `n`.
   `Chat.begin` drops votes under a tag.
 - `waiting` items get a `kind`. One refusal still takes the oldest sent item, and hands it to
-  that kind's words. A waiting vote is dropped at a welcome after its time.
-- `pending` is stored before a vote goes. After a reload it's sent again at once, under the
-  same `n`, if the stored poll is open.
+  that kind's words.
+- A poll asked about at a welcome is held until the creator answers that it's open, or the 10
+  seconds end. With nobody to ask, nothing is held. Held, its choices and **Add** are `aria-disabled`, and a waiting or `pending` vote
+  isn't sent. So a vote can't land on a poll that closed unseen. Then it goes, under the same
+  `n`, if the poll isn't closed and `ends` hasn't passed. Otherwise it's cleared, its `n`
+  stays used, and a vote waiting since a dropped connection says "Your vote wasn't counted."
+- `pending` is stored before a vote goes. A reload sends it the same way.
 - Letting go: `Chat.tick` adds up connected, caught-up time since the close, at most a second a
   tick. At 60 seconds, `final` takes the counts and `votes` keeps only your own.
 - `ChatStore.clean()` does the same for every stored room whose poll ended over a minute ago,
@@ -107,9 +113,10 @@ away then. Nobody else ever gets a later window, so a page that never left asks 
 
 | In | Out |
 | --- | --- |
-| A welcome | The newest three polls with votes, and a 10-second window for each member present. Cards to them carry `askPolls`. |
+| A welcome | The newest three polls not let go of, with or without votes, and a 10-second window for each member present. |
+| A card to a member in a window | `askPolls`: the polls that member hasn't answered in this window, and none within 3 seconds of the last ask to them. |
 | A member back from away | Their answer count starts over. Only if they were away at this page's last welcome, a window of their own, once. |
-| A card with `askPolls` | One answer for each held poll, now or at the next turn: 2 seconds apart, and a minute apart after three. |
+| A card with `askPolls` | One answer for each held poll, now or at the next turn: 2 seconds apart, and a minute apart after three. A creator still catching up on that poll answers once its own window ends, if that's within 9 seconds of the ask, and otherwise not at all. |
 | An answer | Taken only from a member asked, about a poll asked about, inside its window. Votes apply at once. |
 | The window ends | The creator's word on `closed` if they answered, else any one member's. |
 
@@ -174,8 +181,9 @@ away then. Nobody else ever gets a later window, so a page that never left asks 
   doesn't change). At the default 16 members, a resume queues at most 128 held messages, 45
   answers, and 15 cards, so it can't be reached. In a much larger room, a slow connection
   could reach it.
-- One narrow race stays. If you reload between sending a vote and its echo, and the poll
-  closes meanwhile, your own page's count can differ by that one vote.
+- One narrow race stays. If you reload between sending a vote and its echo, and the poll has
+  closed or run out once you've caught up, the page doesn't send it again. If the first copy
+  arrived, your count is one lower than everyone else's.
 
 ## Tasks
 
@@ -188,14 +196,20 @@ passing, and is a commit.
    `test_a_resume_is_sent_what_was_passed_on_after_its_welcome_in_order` and
    `test_a_resume_on_a_socket_not_yet_noticed_dead_is_sent_the_recent_ones`. Update them, and
    assert that the live copy has no `again`.
-2. `chat.js` plumbing: `seq` and `at`, the queue limits, `again`, `noExtras()`.
+2. `chat.js` plumbing: `seq` and `at`, the queue limits, `again`, `noExtras()`, and in
+   `room.js` the welcome's `pictures` and each message's `again`. `Chat` gets
+   `env.catchingUp`, which is false until task 6.
 3. `polls.js` with `polls.test.mjs`.
 4. Polls through `Chat` and `ChatStore`: send, vote, add, close, timer, tags, pending votes,
    refusals, and `votePad`. `poll-chat.test.mjs`.
 5. Letting go and `clean()`, called from `main.js`. `chat-store.test.mjs`.
-6. `poll-sync.js`, `cards.js`, `answerPad`, and `room.js`. `poll-sync.test.mjs`, and the cost
-   cases in `signals-cost.test.mjs`. Include a page that stayed: a member goes away and comes
+6. `poll-sync.js`, `cards.js`, `answerPad`, and `room.js`, with the held polls.
+   `poll-sync.test.mjs`, and the cost cases in `signals-cost.test.mjs`. Include a page that stayed: a member goes away and comes
    back with an unasked `closed`. The page sends no `askPolls` and changes nothing (AC 53).
+   Also: a vote pressed, and a `pending` one resent, inside the window on a closed poll count
+   nowhere; a poll with no votes is asked about; a fresh join to a room with a topic, and a
+   resume the others didn't notice, stay within 45 answers; a creator catching up doesn't
+   answer "open"; and a later window doesn't delay closing.
 7. `/poll` and the form. `commands.test.mjs`, then `polls.test.cjs`.
 8. The poll in the chat: view, focus, scroll, announcements, toast, and speaker button.
    `chat-view.test.mjs`, `polls.test.cjs`, `polls-room.test.cjs`.
@@ -238,14 +252,14 @@ Playwright's clock: it fakes `performance.now` and drops signaling. In an init s
 | `polls.test.mjs` | 4, 14-17, 21, 37, 38, 41 |
 | `poll-chat.test.mjs` | 7, 12, 13, 18, 19, 38, 41, 54 |
 | `chat-store.test.mjs` | 34, 38 |
-| `poll-sync.test.mjs` | 23, 53, 57 |
-| `signals-cost.test.mjs` | 24 |
+| `poll-sync.test.mjs` | 19, 20, 23, 53, 57 |
+| `signals-cost.test.mjs` | 24, also a fresh join with a topic and an unnoticed resume |
 | `commands.test.mjs` | 1, 2 |
 | `chat-picture-file.test.mjs` | 30 (64 members), 31, 32, 33 |
 | `chat.test.mjs`, `plain-box.test.mjs` | 26, 30, 35, 41, 58, and picture bytes kept over a new membership |
 | `theme-css.test.mjs` | 45 |
 | `polls.test.cjs` | 1-11, 14, 16, 17, 42, 43 |
-| `polls-room.test.cjs` | 7, 12, 18-23, 36, 49, 57 |
+| `polls-room.test.cjs` | 7, 12, 18-23, 36, 49, 57, and a press and a resent vote inside the window on a closed poll |
 | `chat-pictures.test.cjs` | 25-36, 42, 49, 50, 55, 56, 58, 59 |
 | `extras-ui.test.cjs` | 43-48 (44 also with a dialog open), and 51 (no CSP error) |
 | `evening.test.cjs`, `firefox.test.cjs` | 51 |

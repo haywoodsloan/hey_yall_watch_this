@@ -107,7 +107,8 @@ also brought to one Unicode form (NFC) before it's cut (`cleanChoice`).
 - No name is ever shown beside a vote or an added choice, in a tooltip or to a screen reader
   either.
 - The line under the choices says "5 votes · closes in 4:12", or only "5 votes" with no timer.
-- While chat can't send, the choices can't be pressed.
+- While chat can't send, the choices can't be pressed. Nor can they on a poll the page is
+  [catching up](#coming-back) on.
 - A choice that can't be pressed is `aria-disabled`, never `disabled`, so it keeps the focus and
   can still be read.
 
@@ -158,9 +159,9 @@ A vote belongs to a person ID, which a browser keeps across reloads, rejoins, re
 - Votes by people who leave or are kicked still count. **(choice)**
 - Two tabs of one browser share a vote, and both show it.
 - Before a vote goes out, its `n` and choice are stored with the poll. If you reload before it
-  comes back, the page sends it again under the same `n` while the poll is open. So your next
-  vote always has a higher `n`. A vote that was refused, came too late, or came back is no
-  longer waiting, so a reload doesn't send it. Its `n` stays used.
+  comes back, the page sends it again under the same `n`, once it has caught up, if the poll is
+  still open and its time isn't up. So your next vote always has a higher `n`. A vote that was
+  refused, came too late, or came back is no longer waiting, so a reload doesn't send it. Its `n` stays used.
 - Another browser, a private window, or a changed page can vote again. Nothing in the page can
   stop that without the server learning who people are.
 
@@ -309,9 +310,13 @@ ones open (`Chat.open`). So boxes can open out of order. Polls don't depend on t
 
 After a welcome, a page may have missed something. It asks about the newest three polls it holds
 whose votes it hasn't [let go of](#letting-go-of-votes). **(choice)** It asks with `askPolls`, a
-list of their ids, in the cards it already sends everyone after a welcome. Every card it sends
-in the next 10 seconds carries it, so a lost one is made good by the cards' own asking again
-(`Cards.tick`).
+list of their ids, in the cards it already sends everyone after a welcome. A card it sends a
+member in the next 10 seconds lists the polls that member hasn't answered yet, at most once
+every 3 seconds, so a lost one is made good by the cards' own asking again (`Cards.tick`).
+
+Until the creator answers that a poll is open, or the 10 seconds end, the asker can't vote on it, and
+a vote still waiting isn't sent. A creator who is catching up on that poll answers once they
+have, if that's within the asker's 10 seconds, and otherwise not at all.
 
 A page that holds such a poll, open or closed, answers the asker alone, with one box for each
 poll:
@@ -342,7 +347,7 @@ What the asker does with them:
 - Votes in the answers count even if the poll's time is over, by the same `n` rule.
 - It puts added choices at the places the answers give.
 - Someone who was away at the welcome is asked when they come back, with 10 seconds of their
-  own.
+  own. Those don't hold up voting or closing.
 
 The answers don't touch the chat allowance or what the room holds for a resume. With 16 people
 and three polls, one return costs about 61 KB of signaling in all, spread over those who answer.
@@ -475,11 +480,11 @@ pictures. `window.__hywtMediaNoExtras` makes a page one from before both, for th
 
 | Case | What happens |
 | --- | --- |
-| The connection drops after a vote is pressed | It goes again after the resume, if the poll's time isn't up. If it is, your vote stays where it was, and the line under the poll says "Your vote wasn't counted." |
+| The connection drops after a vote is pressed | It goes again once the page has caught up, if the poll is still open and its time isn't up. Otherwise your vote stays where it was, and the line under the poll says "Your vote wasn't counted." |
 | A vote and the creator's close cross | The server's order decides, the same on every page. |
 | The timer ends while the page is hidden | It closes on time. The upkeep tick does it, never a page timer. |
 | The computer sleeps past the end, or is offline then | The poll says "Closing…" until the page is back and has caught up, and then closes. |
-| You reload right after pressing a choice | The vote is sent again if the poll is still open. |
+| You reload right after pressing a choice | Once the page has caught up, the vote is sent again if the poll is still open. |
 | The creator reloads | They can still close the poll. Their vote stays. |
 | You come back after the poll closed | It closes on your page about 10 seconds after you're back, if someone there knows. With nobody who does, a timed poll closes on time and another stays open. |
 | A poll's message falls off the newest 200 | The poll goes from that page, and votes for it are ignored. |
