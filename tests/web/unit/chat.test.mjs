@@ -6,10 +6,11 @@ import {test} from 'node:test';
 
 import {ASK_MS, Cards, serial} from '../../../web/js/cards.js';
 import {
-	MAX_CHAT_LENGTH, WAIT_MS, Chat, chatLength, cleanChat, tagLetters,
+	MAX_CHAT_LENGTH, MAX_WAITING_CHARACTERS, MAX_WAITING_CHATS, WAIT_MS, Chat, chatLength,
+	cleanChat, tagLetters,
 } from '../../../web/js/chat.js';
 import {MAX_MESSAGES, ChatStore} from '../../../web/js/chat-store.js';
-import {newIdentity} from '../../../web/js/crypto/keys.js';
+import {newIdentity, sealChat} from '../../../web/js/crypto/keys.js';
 import {loadPerson} from '../../../web/js/crypto/person.js';
 import {STATUSES} from '../../../web/js/status.js';
 import {RoomKeys} from '../../../web/js/room-keys.js';
@@ -284,6 +285,40 @@ test('a message waits for a key not here yet, and not for ever', async () => {
 	dee.chat.received(42, 'AAAA');
 	await room.settle();
 	assert.deepEqual(texts(dee), []);
+});
+
+test('the boxes waiting for a key have a limit of their own, in count and in characters',
+	async () => {
+		const room = hub();
+		const ann = await room.join(1, 'Ann');
+		await room.join(2, 'Bo');
+		// Every one names key 0, which no room has.
+		const box = (number, length) => `${'A'.repeat(length - 8)}${String(number).padStart(8, '0')}`;
+		const numbers = () => ann.chat.boxes.map((each) => Number(each.box.slice(-8)));
+		for (let i = 0; i < MAX_WAITING_CHATS + 2; i++) ann.chat.received(2, box(i, 100));
+		await room.settle();
+		assert.equal(MAX_WAITING_CHATS, 128);
+		assert.deepEqual([ann.chat.boxes.length, numbers()[0]], [128, 2]);
+		assert.deepEqual(ann.chat.boxes.map((each) => each.seq).slice(0, 2), [3, 4]);
+
+		ann.chat.boxes = [];
+		for (let i = 0; i < 40; i++) ann.chat.received(2, box(i, 8192));
+		await room.settle();
+		assert.equal(MAX_WAITING_CHARACTERS, 262144);
+		assert.deepEqual([ann.chat.boxes.length, numbers()[0]], [32, 8]);
+	});
+
+test('a box over the text limit is not a message', async () => {
+	const room = hub();
+	const ann = await room.join(1, 'Ann');
+	const bo = await room.join(2, 'Bo');
+	const id = bo.keys.current;
+	const box = await sealChat(id, bo.keys.secrets.get(id), ROOM, 2,
+		{id: 'long', text: 'x', more: 'y'.repeat(7000)});
+	assert.ok(box.length > 8192);
+	ann.chat.received(2, box);
+	await room.settle();
+	assert.deepEqual(ann.messages, []);
 });
 
 test('a message the server refused comes back to its writer', async () => {

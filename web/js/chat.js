@@ -8,7 +8,8 @@
 // it where everyone else does, in the server's order; after any welcome whatever still waits is
 // sealed and sent again under the same id, and an id already shown is never shown twice. A
 // message sealed under a secret this page does not hold yet waits up to WAIT_MS for the keys
-// to change.
+// to change. So boxes can open out of the server's order: each is numbered and timed as it
+// arrives (`seq`, `at`), before it waits.
 //
 // Each message records `who` sent it: the sender's person ID from its card (cards.js), or,
 // until a card arrives, a tag for this visit, `~<4 characters>.<member id>`, which the card
@@ -19,12 +20,15 @@
 import {LATER, openChat, randomBytes, sealChat, toBase64Url} from './crypto/keys.js';
 import {serial} from './cards.js';
 import {MAX_MESSAGES, MESSAGE_ID, trimMessages} from './chat-store.js';
-import {MAX_TEXT_BOX_LENGTH} from './net/protocol.js';
+import {MAX_CHAT_BOX_LENGTH, MAX_TEXT_BOX_LENGTH} from './net/protocol.js';
 import {noSignals, notePad} from './pad.js';
 
 export const MAX_CHAT_LENGTH = 1000;
 // How long, and how many, boxes wait for a secret this page does not hold yet.
 export const WAIT_MS = 15000, MAX_WAITING_BOXES = 32;
+// The chat's own queue of them is longer: a vote waits in it too, and the server cannot tell a
+// vote from a message. At most so many characters in all, the oldest going first.
+export const MAX_WAITING_CHATS = 128, MAX_WAITING_CHARACTERS = 262144;
 // How many members who left are remembered, for a message of theirs still on its way.
 const MAX_GONE = 64;
 
@@ -50,6 +54,9 @@ export const cleanChat = (text) => [...tidy(text)].slice(0, MAX_CHAT_LENGTH).joi
 // How many characters `text` is once tidied, uncut: what the box's count shows.
 export const chatLength = (text) => [...tidy(text)].length;
 
+// A page that sends and reads no polls or pictures, as one from before them: for the tests.
+export const noExtras = () => !!globalThis.__hywtMediaNoExtras;
+
 export const newMessageId = () => toBase64Url(randomBytes(12));
 // A tag's four characters, each as likely as any other: a random byte's low six bits pick one
 // of the 62, and the two values past them are drawn again (a byte taken modulo 62 would favour
@@ -68,7 +75,7 @@ const newTag = (member) => `~${tagLetters()}.${member}`;
 
 export class Chat {
 	// `env` is the room (room.js): {me, person, keys, connected, send, member(id), members(),
-	// personOf(id), store, queue?, clock?}. `keys` is the room's RoomKeys, `member` a roster
+	// personOf(id), store, catchingUp?, queue?, clock?}. `keys` is the room's RoomKeys, `member` a roster
 	// entry or undefined, `members` the whole roster (this page's own entry too), `store` a
 	// ChatStore, `queue` the queue shared with the cards, and `clock` Date.now unless a test
 	// gives another.
@@ -86,8 +93,10 @@ export class Chat {
 		this.version = 0;
 		// Sent and not passed back yet, oldest first: {id, text, sent, note}.
 		this.waiting = [];
-		// Boxes waiting for a secret: {from, box, at}.
+		// Boxes waiting for a secret: {from, box, at, seq, sender, again}.
 		this.boxes = [];
+		// How many boxes have arrived, which numbers them in the server's order.
+		this.seq = 0;
 		// member id -> its visit tag, while it has no card.
 		this.tags = new Map();
 		// member id -> {id, name, who} for members who left during this membership: the server
@@ -180,11 +189,13 @@ export class Chat {
 		});
 	}
 
-	// A sealed message the server passed on from member `from`, this page's own too.
-	received(from, box, replayed = false) {
+	// A sealed message the server passed on from member `from`, this page's own too. `again`
+	// marks one it sent again after a resume.
+	received(from, box, again = false) {
 		const sender = this.env.member(from) || this.gone.get(from);
-		if (!sender || typeof box !== 'string' || box.length > MAX_TEXT_BOX_LENGTH) return;
-		const entry = {from, box, at: this.clock(), sender, replayed};
+		const most = noExtras() ? MAX_TEXT_BOX_LENGTH : MAX_CHAT_BOX_LENGTH;
+		if (!sender || typeof box !== 'string' || box.length > most) return;
+		const entry = {from, box, at: this.clock(), seq: ++this.seq, sender, again};
 		const membership = this.membership;
 		this.queue(() => this.open(entry, membership));
 	}
@@ -194,16 +205,25 @@ export class Chat {
 		const payload = await openChat(this.env.keys.secrets, this.code, entry.from, entry.box);
 		if (membership !== this.membership) return;
 		if (payload === LATER) {
-			this.boxes.push(entry);
-			if (this.boxes.length > MAX_WAITING_BOXES) this.boxes.shift();
+			this.hold(entry);
 			return;
 		}
 		this.accept(entry, payload);
 	}
 
+	// Keeps a box for the secret it names.
+	hold(entry) {
+		this.boxes.push(entry);
+		let characters = this.boxes.reduce((sum, each) => sum + each.box.length, 0);
+		while (this.boxes.length > MAX_WAITING_CHATS || characters > MAX_WAITING_CHARACTERS) {
+			characters -= this.boxes.shift().box.length;
+		}
+	}
+
 	accept(entry, payload) {
 		if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string'
-			|| !MESSAGE_ID.test(payload.id) || typeof payload.text !== 'string') return;
+			|| !MESSAGE_ID.test(payload.id) || typeof payload.text !== 'string'
+			|| entry.box.length > MAX_TEXT_BOX_LENGTH) return;
 		const me = entry.from === this.env.me;
 		if (me) this.waiting = this.waiting.filter((item) => item.id !== payload.id);
 		const text = cleanChat(payload.text);
@@ -225,7 +245,7 @@ export class Chat {
 		}
 		this.save();
 		this.onMessage(message);
-		if (!me && !entry.replayed && !message.note) this.onHeard();
+		if (!me && !entry.again && !message.note) this.onHeard();
 		this.changed();
 	}
 

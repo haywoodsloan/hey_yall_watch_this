@@ -10,7 +10,7 @@
 
 import {captureMic, captureScreen} from './capture.js';
 import {Cards, serial} from './cards.js';
-import {Chat} from './chat.js';
+import {Chat, noExtras} from './chat.js';
 import {ChatStore} from './chat-store.js';
 import {Chimes} from './chimes.js';
 import {comfort, tryAgain} from './comfort.js';
@@ -50,8 +50,8 @@ import {Streams, streamKey} from './streams.js';
 
 // A returning owner waits this long for whoever stood in to hand the secrets back.
 const HANDOVER_MS = 1000;
-// After a resume's welcome, messages that come this soon are the server's replay of the room's
-// last ones, which make no sound.
+// With a server from before `again`: after a resume's welcome, messages that come this soon
+// are its replay of the room's last ones, which make no sound.
 const REPLAY_MS = 1000;
 // How many ticks pass between looks at what this person changed on a watch (twice a second).
 const PREFS_TICKS = 10;
@@ -92,6 +92,8 @@ export class Room {
 		this.handing = false;
 		// Whether this server lets the owner kick someone (`kick`).
 		this.kicks = false;
+		// Whether this server takes pasted pictures, and marks the messages it sends again.
+		this.pictures = false;
 		this.locked = false;
 		this.ice = [];
 		this.mediaUrl = MEDIA_URL;
@@ -248,7 +250,8 @@ export class Room {
 			send: (message) => this.net.send(message),
 			member: (id) => this.members.get(id),
 			members: () => [...this.members.values()],
-			personOf: (id) => this.cards.personOf(id)});
+			personOf: (id) => this.cards.personOf(id),
+			get pictures() { return self.pictures; }});
 		this.marks = new Marks({keys: this.keys,
 			get me() { return self.me; },
 			get code() { return self.code; },
@@ -484,6 +487,7 @@ export class Room {
 		this.owner = welcome.owner;
 		this.handsOver = welcome.set_owner === true;
 		this.kicks = welcome.kick === true;
+		this.pictures = welcome.pictures === true && !noExtras();
 		this.handing = false;
 		this.locked = !!welcome.locked;
 		this.ice = Array.isArray(welcome.ice) ? welcome.ice : [];
@@ -665,7 +669,8 @@ export class Room {
 		} else if (type === 'key') {
 			this.keys.received(this.members.get(message.from), message.box, this.others());
 		} else if (type === 'chat') {
-			this.chat.received(message.from, message.box, performance.now() < this.replayUntil);
+			this.chat.received(message.from, message.box, message.again === true
+				|| (!this.pictures && performance.now() < this.replayUntil));
 		} else if (type === 'card') {
 			this.cards.received(this.members.get(message.from), message.box);
 		} else if (type === 'key_request') {
