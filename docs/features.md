@@ -388,9 +388,9 @@ A TV always has the [bandwidth saver](#bandwidth-saver) on, so it never passes a
 It asks for the full picture whatever size its browser thinks the screen is, and [what its
 chip plays](codecs.md#streaming-sticks) decides what it's sent.
 
-A TV can't set a password, kick anyone, or hand the room on. So its hello says `tv`, and a
-TV that is left as the owner hands the room to the first person there who isn't a TV
-(`heir`), who is told "TV made you the room owner."
+A TV's view has nothing to set a password with, kick anyone, or pick a new owner. So its
+hello says `tv`, and a TV that is left as the owner hands the room by itself to the first
+person there who isn't a TV (`heir`), who is told "TV made you the room owner."
 
 The app differs from a TV's browser in three ways:
 
