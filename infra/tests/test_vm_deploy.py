@@ -15,12 +15,16 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
 import pytest
 from hywt.config import DEFAULTS, from_environment
+from hywt.limits import Policy, relay_policy
+from hywt.spent import Spent
 from hywt.static import SECURITY_HEADERS
+from hywt.visitors import mark
 
 FOLDER = Path(__file__).resolve().parents[1] / "azure-vm"
 SETUP = FOLDER / "host" / "setup.sh"
@@ -433,8 +437,7 @@ MACHINE = {
     "HYWT_PRIVATE_IP": "10.70.0.4",
     "HYWT_ORIGINS": "https://watch.example.org",
     "HYWT_TURN_SECRET": "ab" * 32,
-    "HYWT_TURN_MB": "15000",
-    "HYWT_TURN_DAYS": "3",
+    "HYWT_RELAY_PERSON_MB": "15000",
 }
 
 
@@ -653,7 +656,7 @@ def test_the_turn_server_is_coturns_own_release_pinned_by_version_and_checksum()
     assert "/usr/bin/turnserver" not in unit
     assert "User=" not in unit and "Type=" not in unit
     assert "Requires=hywt-turn-quota.service" in unit
-    assert "meta skuid != $user return" in generated("quota-rules")
+    assert 'turn="$(id -u turnserver)"' in generated("quota-rules")
     script = SETUP.read_text(encoding="utf-8")
     assert "coturn.git" in re.search(r"^COTURN_SOURCE=(\S+)$", script, re.M).group(1)
     # Ubuntu's package is still installed, for that unit and user.
@@ -1086,15 +1089,176 @@ def test_the_proxy_writes_down_nothing_a_visitor_does() -> None:
 
 
 @needs_bash
-def test_the_firewall_counts_turn_data_by_a_keyed_hash_and_never_by_address() -> None:
+def test_the_firewall_counts_by_a_keyed_hash_and_never_by_address() -> None:
     rules = generated("quota-rules")
-    assert "quota over 15000 mbytes" in rules and "timeout 3d" in rules
+    # Once, for everything: one amount, in one set.
+    assert re.findall(r"quota over (.+?) }", rules) == ["15000000000 bytes"]
+    assert "timeout 3d" in rules
     assert "type mark" in rules and "ipv4_addr" not in rules
     assert "jhash ip daddr mod 4294967295 seed $seed" in rules
     assert "/dev/urandom" in rules
     # What passes between two relays on the machine never leaves it, so it is not counted.
     assert "ip daddr { 127.0.0.0/8, 10.70.0.4 } return" in rules
-    assert "quota over 6000 mbytes" in generated("quota-rules", HYWT_TURN_MB="6000")
+    smaller = generated("quota-rules", HYWT_RELAY_PERSON_MB="6000")
+    assert "quota over 6000000000 bytes" in smaller
+    # The server's own count, for a machine with no such firewall, is of the same allowance.
+    assert Policy().relay == relay_policy(15_000, 0).relay
+    assert DEFAULTS["HYWT_RELAY_PERSON_MB"] == "15000"
+
+
+# Run as root in a network of its own, where this machine's firewall is out of reach: what one
+# visitor is sent by the TURN server and by the proxy, under the machine's own rules.
+ALLOWANCE = r"""
+import json, os, socket, subprocess, sys
+
+folder, ann, bo, here = sys.argv[1], "203.0.113.9", "203.0.113.10", "203.0.113.20"
+TURN, PROXY = 901, 902
+
+
+def run(*words):
+    path = f"{folder}/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    subprocess.run(words, check=True, env={**os.environ, "PATH": path})
+
+
+def as_user(user, work):
+    reads, writes = os.pipe()
+    if os.fork() == 0:
+        os.setuid(user)
+        os.write(writes, str(work()).encode())
+        os._exit(0)
+    os.wait()
+    return int(os.read(reads, 20))
+
+
+def turn(to, count, start=b"\x40\x00"):
+    # How many of `count` packets of 1,000 bytes leave.
+    def work():
+        sent = 0
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as out:
+            for _ in range(count):
+                try:
+                    sent += out.sendto(start + bytes(970), (to, 9)) > 0
+                except PermissionError:
+                    pass
+        return sent
+    return as_user(TURN, work)
+
+
+def proxy(to, size):
+    # How much of `size` a visitor that connected to the proxy gets.
+    with socket.socket() as listening:
+        listening.bind((here, 0))
+        listening.listen()
+        visitor = socket.socket()
+        visitor.bind((to, 0))
+        visitor.settimeout(5)
+        visitor.connect(listening.getsockname())
+        if os.fork() == 0:
+            visitor.close()
+            os.setuid(PROXY)
+            taken = listening.accept()[0]
+            taken.sendall(bytes(size))
+            taken.shutdown(socket.SHUT_WR)
+            taken.recv(1)
+            os._exit(0)
+        got = 0
+        while heard := visitor.recv(65536):
+            got += len(heard)
+        visitor.close()
+        os.wait()
+        return got
+
+
+def spent():
+    run(f"{folder}/hywt-spent")
+    with open(f"{folder}/run/spent", encoding="ascii") as told:
+        return told.read().split()
+
+
+run("ip", "link", "set", "lo", "up")
+for address in (ann, bo, here):
+    run("ip", "addr", "add", f"{address}/32", "dev", "lo")
+run(f"{folder}/hywt-turn-quota")
+saw = {"turn": turn(ann, 300), "half": spent()}
+saw |= {"relay": proxy(ann, 900_000), "all": spent()}
+saw |= {"turn after": turn(ann, 20), "relay after": proxy(ann, 5000)}
+saw |= {"stun after": turn(ann, 20, b"\x01\x01"), "flood after": turn(ann, 500, b"\x01\x01")}
+saw |= {"someone else": turn(bo, 300)}
+# Loaded again, the rules forget what was spent and keep the seed the room server knows.
+run(f"{folder}/hywt-turn-quota")
+saw |= {"again": spent(), "turn again": turn(ann, 20), "relay alone": proxy(bo, 1_100_000)}
+saw |= {"relay over": spent()}
+print(json.dumps(saw))
+"""
+
+
+def rootly() -> list[str] | None:
+    """What a command that needs root starts with here; None where there is no root."""
+    if not all(shutil.which(tool) for tool in ("nft", "ip", "unshare")):
+        return None
+    if os.geteuid() == 0:
+        return []
+    asked = ["sudo", "-n"]
+    may = shutil.which("sudo") and subprocess.run([*asked, "true"], capture_output=True)
+    return asked if may and may.returncode == 0 else None
+
+
+@needs_bash
+def test_turn_and_the_relay_draw_on_one_allowance(tmp_path) -> None:
+    root = rootly() if os.name != "nt" else None
+    if root is None:
+        pytest.skip("needs Linux, root, nft, and ip")
+    for name in ("bin", "run"):
+        (tmp_path / name).mkdir()
+    small = {"HYWT_RELAY_PERSON_MB": "1"}
+    once = generated("spent-script").replace("sleep 5", "exit 0")
+    assert once != generated("spent-script")
+    for name, script in (
+        ("hywt-turn-quota", generated("quota-rules", **small)),
+        ("hywt-spent", once),
+        ("bin/id", '#!/bin/sh\n[ "$2" = turnserver ] && echo 901 || echo 902\n'),
+    ):
+        (tmp_path / name).write_text(script.replace("/run/hywt", f"{tmp_path}/run"), "utf-8")
+        (tmp_path / name).chmod(0o755)
+    done = subprocess.run(
+        [*root, "unshare", "-n", sys.executable, "-c", ALLOWANCE, str(tmp_path)],
+        text=True, capture_output=True, timeout=60,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    saw = json.loads(done.stdout)
+    seed = Spent(tmp_path / "run", lambda: 0).seed
+    assert seed is not None
+    ann, bo = (mark(bytes([203, 0, 113, last]), seed).hex() for last in (9, 10))
+    flood = saw.pop("flood after")
+    assert saw == {
+        "turn": 300, "half": [],
+        # Neither alone has sent a megabyte, and together they have.
+        "relay": 900_000, "all": [ann],
+        # TURN stops there. The proxy's packets carry the room's messages too, so they go on,
+        # and the room server, which reads the list, stops relaying.
+        "turn after": 0, "relay after": 5000,
+        # Finding a direct route costs next to nothing and goes on.
+        "stun after": 20,
+        "someone else": 300,
+        "again": [], "turn again": 20,
+        "relay alone": 1_100_000, "relay over": [bo],
+    }  # fmt: skip
+    assert flood < 200
+
+
+@needs_bash
+def test_the_room_server_is_told_who_has_had_their_allowance() -> None:
+    unit, script = generated("spent-unit"), SETUP.read_text("utf-8")
+    subprocess.run([BASH, "-n", "-c", generated("spent-script")], check=True)
+    # It reads the firewall and can do nothing else as root.
+    assert "CapabilityBoundingSet=CAP_NET_ADMIN\n" in unit
+    assert "Group=hywt\n" in unit and "UMask=0027\n" in unit
+    environment = script.split("room_environment() {", 1)[1].split("\n}\n", 1)[0]
+    assert "HYWT_SPENT_DIR=/run/hywt\n" in environment
+    assert "HYWT_RELAY_PERSON_MB=${HYWT_RELAY_PERSON_MB}\n" in environment
+    # The seed is there when the room server starts.
+    after = re.search(r"^After=(.+)$", generated("unit"), re.M)[1].split()
+    assert "hywt-turn-quota.service" in after
 
 
 @needs_bash

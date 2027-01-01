@@ -128,7 +128,8 @@ only what changed.
 | `hywt.service` | The room server from `server/hywt`, in a Python virtual environment, as its own user. It listens on `127.0.0.1:8080` with `HYWT_SITE=0`, so it serves no files. |
 | Caddy | Gets and renews a Let's Encrypt certificate and passes `https://` and `wss://` to the room server. It appends the visitor's address to `X-Forwarded-For`, so the server runs with `HYWT_PROXY_HOPS=1`. |
 | coturn | The TURN and STUN server, on UDP 3478. |
-| `hywt-turn-quota.service` | A firewall rule that holds each address to its TURN allowance. |
+| `hywt-turn-quota.service` | The firewall rules that hold each address to its [allowance of relayed data](../../docs/security.md#the-relay-allowance). |
+| `hywt-spent.service` | Tells the room server every 5 seconds who is past that allowance. |
 | unattended-upgrades, `hywt-updates.timer` | Nightly security updates, with the restarts they need held until no room is open. |
 | `hywt-turn-update.timer` | A nightly look for a [later coturn](#updating-coturn), which it builds and tries. |
 
@@ -145,11 +146,11 @@ lost packet. The WebSocket relay remains the last resort for networks that block
 - **Only to itself.** coturn relays only to its own address, so it carries a stream only
   between two people who both hold a pass. It can't be used to reach anything else on the
   internet or inside Azure.
-- **An allowance per address.** A firewall rule counts what coturn sends each address and
-  drops the rest past three days' worth of `relay_gb_per_person_day` (15 GB by default)
-  within three days. The page then falls back to the WebSocket relay, which has
-  [its own allowance](../../docs/security.md#per-visitor-limits). The rule keeps a keyed
-  hash of each address, never the address, and forgets it after three days.
+- **An allowance per address.** The firewall counts what TURN and the WebSocket relay send
+  each address together, and past `relay_gb_per_person` in three days (15 GB by default)
+  [neither relays to it](../../docs/security.md#the-relay-allowance). The rules keep a keyed
+  hash of each address, never the address, and forget it after three days. A deployment that
+  changes the rules starts everyone's count again.
 - **UDP only.** There's no TURN over TCP or TLS.
 
 ### Updating coturn
@@ -203,7 +204,7 @@ A deployment that changes the release restarts coturn right away and nothing els
 relay for a few seconds and comes back.
 
 Ubuntu's package stays installed, but only for its systemd unit and its `turnserver` user,
-which the allowance counts by. Its own program never runs. OpenSSL and libevent are Ubuntu's
+which the allowance counts by, as it does by Caddy's. Its own program never runs. OpenSSL and libevent are Ubuntu's
 and get Ubuntu's security updates.
 
 ## Security updates
@@ -237,13 +238,13 @@ page is free. The site at rest uses a few percent of the machine.
 browsers never touch the machine. A stream through TURN or the WebSocket relay leaves it
 once per relayed viewer, at about 2.8 GB an hour for 1080p60.
 
-One address spending every allowance around the clock for a month would draw about 390 GB,
-or some $34. The budget only warns. Azure stops nothing when it's passed.
+One address spending every allowance around the clock for a month would draw about 175 GB,
+or some $15. The budget only warns. Azure stops nothing when it's passed.
 
 | Setting ([variables.tf](variables.tf)) | Default | Meaning |
 | --- | --- | --- |
 | `vm_size` | `Standard_B2als_v2` | The machine. Changing it restarts the machine. |
-| `relay_gb_per_person_day` | `5` | Stream data one address gets a day through the WebSocket relay and, times three, through TURN in three days. `0` removes both limits. |
+| `relay_gb_per_person` | `15` | Data one address gets in three days through TURN and the WebSocket relay together. `0` removes the limit. |
 | `relay_gb_per_day` | `0` (off) | A ceiling on the WebSocket relay for everyone together. |
 | `budget`, `budget_emails` | `50`, none | The monthly amount to warn about, and who else to email. |
 | `custom_domain` | none | [A name of your own](#a-custom-domain) for the page. |

@@ -273,10 +273,8 @@ KEPT = {
     "HYWT_ORIGINS": "https://a.example,https://b.example/$(id)' x",
     "HYWT_MAX_ROOMS": "9",
     "HYWT_MAX_MEMBERS": "8",
-    "HYWT_RELAY_PERSON_MB_PER_DAY": "7",
+    "HYWT_RELAY_PERSON_MB": "7",
     "HYWT_RELAY_SERVER_MB_PER_DAY": "6",
-    "HYWT_TURN_MB": "0",
-    "HYWT_TURN_DAYS": "3",
 }
 
 

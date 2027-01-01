@@ -16,6 +16,7 @@ from hywt import media_relay, protocol, rooms
 from hywt.app import Service
 from hywt.config import from_environment
 from hywt.limits import UNLIMITED, Allowance, Policy
+from hywt.visitors import mark
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
@@ -431,7 +432,7 @@ class ConfigTest(unittest.TestCase):
             ),
             ({"HYWT_WEB_ROOT": "/nonexistent"}, "HYWT_WEB_ROOT"),
             ({"HYWT_PROXY_HOPS": "9"}, "HYWT_PROXY_HOPS"),
-            ({"HYWT_RELAY_PERSON_MB_PER_DAY": "lots"}, "HYWT_RELAY_PERSON_MB_PER_DAY"),
+            ({"HYWT_RELAY_PERSON_MB": "lots"}, "HYWT_RELAY_PERSON_MB"),
             ({"HYWT_RELAY_SERVER_MB_PER_DAY": "-1"}, "HYWT_RELAY_SERVER_MB_PER_DAY"),
         ):
             self.assertIn(word, from_environment(values).error)
@@ -471,7 +472,7 @@ class ConfigTest(unittest.TestCase):
     def test_limits_are_on_with_a_relay_allowance_for_each_person_only(self) -> None:
         config = from_environment({})
         self.assertEqual((config.limits, config.proxy_hops), (True, 0))
-        self.assertEqual((config.relay_person_mb, config.relay_server_mb), (5000, 0))
+        self.assertEqual((config.relay_person_mb, config.relay_server_mb), (15_000, 0))
         policy = Service(config).limits.policy
         self.assertEqual(policy, Policy())
         assert policy.relay is not None
@@ -482,7 +483,7 @@ class ConfigTest(unittest.TestCase):
         config = from_environment(
             {
                 "HYWT_PROXY_HOPS": "1",
-                "HYWT_RELAY_PERSON_MB_PER_DAY": "0",
+                "HYWT_RELAY_PERSON_MB": "0",
                 "HYWT_RELAY_SERVER_MB_PER_DAY": "8000",
             }
         )
@@ -491,6 +492,15 @@ class ConfigTest(unittest.TestCase):
         self.assertIsNone(service.limits.policy.relay)
         assert service.limits.policy.relay_all is not None
         self.assertEqual(service.limits.policy.relay_all.burst, 48e9)
+
+    def test_the_machine_says_who_has_had_their_relay_allowance(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "seed").write_text("12345\n", "ascii")
+            service = Service(from_environment({"HYWT_SPENT_DIR": folder}))
+            ann, bo = (service.transport.visitors.of((f"203.0.113.{n}", 1)) for n in (9, 10))
+            (Path(folder) / "spent").write_text(f"{mark(bytes([203, 0, 113, 9]), 12345).hex()}\n")
+            self.assertFalse(service.limits.relay_open(ann))
+            self.assertTrue(service.limits.relay_open(bo))
 
     def test_limits_can_be_turned_off(self) -> None:
         for value in ("0", "off", "false", "OFF"):

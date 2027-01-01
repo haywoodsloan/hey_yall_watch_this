@@ -137,11 +137,11 @@ class RelayAllowanceTest(unittest.TestCase):
     def setUp(self) -> None:
         self.clock = Clock(1000)
 
-    def test_a_days_allowance_is_saved_for_three_days(self) -> None:
-        policy = relay_policy(5000, 0)
+    def test_a_persons_allowance_comes_back_over_three_days(self) -> None:
+        policy = relay_policy(15_000, 0)
         assert policy.relay is not None
         self.assertEqual(policy.relay.burst, 15e9)
-        self.assertAlmostEqual(policy.relay.per_second * 86_400, 5e9)
+        self.assertAlmostEqual(policy.relay.per_second, 5e9 / 86_400)
         self.assertIsNone(policy.relay_all)
         self.assertEqual(policy.requests, Policy().requests)
         self.assertEqual(Policy().relay, policy.relay)
@@ -164,6 +164,36 @@ class RelayAllowanceTest(unittest.TestCase):
         self.assertTrue(relay.relay_open(ANN))
         self.assertEqual(relay.stats()["refused_relay"], 3)
 
+    def test_where_the_machine_counts_its_word_decides_and_not_the_servers_own_count(self) -> None:
+        said: dict[bytes, bool | None] = {ANN: False, BO: False}
+        relay = Limits(
+            self.clock, replace(UNLIMITED, relay=Allowance(1000, 10)), lambda who: said[who]
+        )
+        # The server's own count runs out, but the one allowance is the machine's to count.
+        self.assertTrue(relay.relay_sent(ANN, 5000))
+        self.assertTrue(relay.relay_open(ANN))
+        # TURN used up Bo's, of which the server itself sent nothing.
+        said[BO] = True
+        self.assertFalse(relay.relay_open(BO))
+        self.assertFalse(relay.relay_sent(BO, 1))
+        self.assertEqual(relay.stats()["refused_relay"], 2)
+        # With no word from the machine, the server goes by what it sent: it counted all along.
+        said.update({ANN: None, BO: None})
+        self.assertFalse(relay.relay_open(ANN))
+        self.assertTrue(relay.relay_open(BO))
+
+    def test_the_machine_is_not_asked_about_an_allowance_that_is_off(self) -> None:
+        relay = Limits(self.clock, UNLIMITED, lambda who: True)
+        self.assertTrue(relay.relay_open(ANN))
+        self.assertTrue(relay.relay_sent(ANN, 10**12))
+
+    def test_the_machines_word_leaves_the_server_wide_allowance_in_force(self) -> None:
+        policy = replace(UNLIMITED, relay=Allowance(1000, 1), relay_all=Allowance(1500, 1))
+        relay = Limits(self.clock, policy, lambda who: False)
+        self.assertTrue(relay.relay_sent(ANN, 1400))
+        self.assertFalse(relay.relay_sent(BO, 100))
+        self.assertFalse(relay.relay_open(ANN))
+
     def test_a_server_wide_allowance_stops_everyone_once_it_is_spent(self) -> None:
         relay = Limits(
             self.clock,
@@ -179,7 +209,7 @@ class RelayAllowanceTest(unittest.TestCase):
 
     def test_no_server_wide_allowance_is_reported_when_there_is_none(self) -> None:
         self.assertNotIn("relay_left_mb", Limits(self.clock, Policy()).stats())
-        everyone = Limits(self.clock, relay_policy(5000, 8000))
+        everyone = Limits(self.clock, relay_policy(15_000, 8000))
         self.assertEqual(everyone.stats()["relay_left_mb"], 48_000)
 
 

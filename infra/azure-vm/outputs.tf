@@ -54,10 +54,8 @@ output "host_settings" {
     HYWT_ORIGINS                 = local.origins
     HYWT_MAX_ROOMS               = tostring(var.max_rooms)
     HYWT_MAX_MEMBERS             = tostring(var.max_members)
-    HYWT_RELAY_PERSON_MB_PER_DAY = tostring(floor(var.relay_gb_per_person_day * 1000))
+    HYWT_RELAY_PERSON_MB         = tostring(floor(var.relay_gb_per_person * 1000))
     HYWT_RELAY_SERVER_MB_PER_DAY = tostring(floor(var.relay_gb_per_day * 1000))
-    HYWT_TURN_MB                 = tostring(floor(var.relay_gb_per_person_day * 3000))
-    HYWT_TURN_DAYS               = "3"
   }
 }
 
