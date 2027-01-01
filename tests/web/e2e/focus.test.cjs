@@ -647,3 +647,67 @@ scene('after a rename the new name gets through and the old one does not', async
 	await page.waitForFunction(() => window.__hywtSaid.includes('new Annie'));
 	assert.deepEqual(await heard(page), ['Ben says:', 'new Annie']);
 });
+
+// Notes what the page sends, and what its security policy turned away.
+function wire() {
+	window.__hywtSent = [];
+	window.__hywtViolations = [];
+	document.addEventListener('securitypolicyviolation',
+		(event) => window.__hywtViolations.push(event.violatedDirective));
+	for (const kind of [window.WebSocket, window.RTCDataChannel]) {
+		const send = kind.prototype.send;
+		kind.prototype.send = function (data) {
+			if (typeof data === 'string') window.__hywtSent.push(data);
+			else if (kind === window.WebSocket) window.__hywtSent.push('binary');
+			return send.call(this, data);
+		};
+	}
+}
+const violations = (page) => page.evaluate(() => window.__hywtViolations);
+
+scene('switching Focus sends nothing but keep-alives, and breaks no security policy', async () => {
+	const {ana, ben} = await two({init: wire});
+	const page = ana.page;
+	// What joining sends is over before the count starts.
+	await sleep(3000);
+	await page.click('#room-settings');
+	await page.evaluate(() => { window.__hywtSent.length = 0; });
+	await allOn(page);
+	await page.click('#settings-focus-off');
+	await allOn(page);
+	await sleep(6000);
+	const sent = await page.evaluate(() => window.__hywtSent);
+	assert.ok(sent.length > 0, 'a keep-alive at least');
+	assert.deepEqual([...new Set(sent.map((each) => JSON.parse(each).type))], ['ping']);
+	assert.ok(!sent.some((each) => /focus/i.test(each)));
+	for (const each of [ana, ben]) assert.deepEqual(await violations(each.page), []);
+});
+
+scene('beside a page with every switch on, one with none behaves as it always did', async () => {
+	const ana = await visit({init: everything});
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({init: everything, hash: code});
+	assert.equal(await join(ben.page, 'Ben'), '');
+	const page = ben.page;
+	await focusOn(ana.page, ...NAMES);
+	await chatSoundOn(page);
+	await page.click('#room-people-toggle');
+	assert.equal(await page.evaluate((key) => localStorage.getItem(key), KEY), null);
+	assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-still')), false);
+	await sleep(PAST_GAP_MS);
+	await fresh(page);
+	await fresh(ana.page);
+	const cy = await visit({hash: code});
+	await join(cy.page, 'Cy');
+	await toasted(page, 'Cy joined.');
+	await toned(page, JOIN.length);
+	assert.deepEqual(await tones(page), JOIN);
+	await say(cy.page, '/tts hello both');
+	await toasted(page, 'Cy: hello both');
+	await page.waitForFunction(() => window.__hywtSaid.includes('hello both'));
+	await toned(page, CHAT.length);
+	await shown(ana.page, 'hello both');
+	await sleep(1000);
+	assert.deepEqual(await got(ana.page), NOTHING);
+	assert.deepEqual(await said(ana.page), []);
+});
