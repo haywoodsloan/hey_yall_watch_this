@@ -213,8 +213,15 @@ marks a decision that isn't yours to change.
 - **Streaming sticks.** A stick gets the most its chip plays: the same size and rate in another
   codec, by a converter or a switch of the whole room, and 30 fps only as the fallback (Sloan,
   2027-01-01). What it plays is the chip's answer (`engine/reach.js`), never the browser's, which
-  counts its processor. `no_1440` may only ever be said by a stick whose chip answered: it lowers
-  the picture for the whole room.
+  counts its processor. `no_1440` may only ever be said by a stick whose chip answered: with no
+  converter it lowers the picture for the whole room.
+  - A converter makes a 1440p picture smaller for the stick alone (Sloan, 2027-01-01). The
+    planner counts that as a codec: compare forms (`formOf`, `formsOf` in `codecs.js`) where a
+    size matters, and families (`formFamily`) where only the codec does.
+  - With no stick in the room, every choice must stay exactly as it was. Play a change through
+    `size.test.mjs`, and random rooms without sticks, new against old.
+  - The room's picture only grows once every stick has sat under a converter for `SETTLE_MS`
+    (`planSize` in `size.js`). Grown first, the stick loses its picture until it's moved.
 - **Sound clock.** A stream is stamped and played on the page's `AudioContext`, and
   Chromium runs a context that has been silent for 30 seconds from a timer, which on
   Windows can be a third slow. While any share or watch exists the page keeps an analyser

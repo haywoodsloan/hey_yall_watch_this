@@ -11,8 +11,8 @@ import {RUNGS} from './ladder.js';
 
 // The chip's codecs by the names Android knows them by.
 const TYPES = {avc1: 'video/avc', hvc1: 'video/hevc', av01: 'video/av01'};
-// The largest picture every stick is expected to play. One that plays nothing larger holds the
-// shares it is sent to this height (streams.js's `Share.top`).
+// The largest picture every stick is expected to play. One that plays nothing larger is sent this
+// height at most: by a converter, or by a share that goes out at it (size.js).
 const FULL_HD = 1080;
 
 const rungAt = (height, framerate) =>

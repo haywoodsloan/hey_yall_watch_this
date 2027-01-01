@@ -171,6 +171,15 @@ scene('left and right show one screen at a time, and the voices can be turned of
 	assert.deepEqual(await shown(page), ['Ana', 'Ben']);
 });
 
+// The app, on a chip with H.264 and HEVC up to 1080p60.
+const onStick = () => {
+	window.__said = [];
+	window.HywtTV = {
+		plays: (type, width, height) => type !== 'video/av01' && height <= 1080,
+		awake: (on) => { window.__said.push(on); },
+	};
+};
+
 scene('a stick that plays no AV1 and nothing over 1080p gets the most it plays', async () => {
 	const ana = await visit(), code = await create(ana.page, 'Ana');
 	await pickQuality(ana.page, '1440p · 60 fps');
@@ -181,14 +190,7 @@ scene('a stick that plays no AV1 and nothing over 1080p gets the most it plays',
 		const share = window.__hywtTest.room().streams.shares.get('screen');
 		return !!share && share.rung === 0;
 	});
-	// The app, on a chip with H.264 and HEVC up to 1080p60.
-	const stick = await visit(`?tv#${code}`, {...TV, init: () => {
-		window.__said = [];
-		window.HywtTV = {
-			plays: (type, width, height) => type !== 'video/av01' && height <= 1080,
-			awake: (on) => { window.__said.push(on); },
-		};
-	}});
+	const stick = await visit(`?tv#${code}`, {...TV, init: onStick});
 	await inRoom(stick.page);
 	await watches(stick.page, 'Ana');
 	const entry = await ana.page.evaluate(() => window.__hywtTest.room().others()[0]);
@@ -219,6 +221,87 @@ scene('a stick that plays no AV1 and nothing over 1080p gets the most it plays',
 	assert.equal(await typing(), false);
 	await ana.page.waitForFunction(() => window.__hywtTest.room().streams.shares.get('screen').rung === 0);
 	assert.doesNotMatch(await note(), /1080p for/);
+});
+
+// A screen of 2560x1440 that changes three times a second, which this machine encodes, converts,
+// and decodes in software.
+const slowScreen = () => {
+	navigator.mediaDevices.getDisplayMedia = async () => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 2560;
+		canvas.height = 1440;
+		const pen = canvas.getContext('2d');
+		let step = 0;
+		setInterval(() => {
+			pen.fillStyle = `hsl(${step++ * 20 % 360} 60% 40%)`;
+			pen.fillRect(0, 0, 2560, 1440);
+			pen.fillStyle = '#fff';
+			pen.fillRect(step * 60 % 2400, 600, 160, 240);
+		}, 333);
+		return new MediaStream([canvas.captureStream(5).getVideoTracks()[0]]);
+	};
+};
+// What a viewer's page shows of the one screen, and what the sharer's sends.
+const sees = (page) => page.evaluate(() => {
+	const [watcher] = window.__hywtTest.room().streams.watchers.values();
+	const canvas = document.querySelector('#grid .tile canvas');
+	return {height: canvas && canvas.height, frames: watcher.stats.frames, path: watcher.path,
+		peer: watcher.peer, converted: watcher.stats.quality.converted};
+});
+const tall = (page, height, timeout = 30000) => page.waitForFunction((wanted) => {
+	const canvas = document.querySelector('#grid .tile canvas');
+	return !!canvas && canvas.height === wanted;
+}, height, {timeout});
+
+scene('a viewer makes a 1440p screen smaller for the stick alone, and without one the whole room\'s '
+	+ 'is', async () => {
+	const ana = await visit('', {init: `(${slowScreen})();`}), code = await create(ana.page, 'Ana');
+	await pickQuality(ana.page, '1440p · 30 fps');
+	await ana.page.click('#tool-screen');
+	const friend = async (name, init) => {
+		const {page, ...rest} = await visit(`#${code}`, {init, viewport: {width: 2560, height: 1440}});
+		await page.fill('#lobby-name', name);
+		await page.click('#lobby-join');
+		await inRoom(page);
+		await watches(page, 'Ana');
+		await tall(page, 1440);
+		return {page, ...rest};
+	};
+	const ben = await friend('Ben', 'window.__hywtMediaConvert = true;');
+	const cat = await friend('Cat');
+	const rungs = await ana.page.evaluateHandle(() => {
+		const seen = [], share = window.__hywtTest.room().streams.shares.get('screen');
+		setInterval(() => { if (seen.at(-1) !== share.rung) seen.push(share.rung); }, 50);
+		return seen;
+	});
+	const {page} = await visit(`?tv#${code}`, {...TV, init: onStick});
+	await inRoom(page);
+	await watches(page, 'Ana');
+	await tall(page, 1080);
+	const first = await sees(page);
+	assert.deepEqual([first.path, first.converted], ['forwarded', true]);
+	assert.equal(first.peer, await ben.page.evaluate(() => window.__hywtTest.room().me));
+	await page.waitForFunction((then) => [...window.__hywtTest.room().streams.watchers.values()][0]
+		.stats.frames > then + 5, first.frames);
+	// Nobody else notices: the share stays as it is, and nothing is said of a TV.
+	assert.deepEqual([(await sees(ben.page)).height, (await sees(cat.page)).height], [1440, 1440]);
+	assert.deepEqual(await rungs.jsonValue(), [1]);
+	assert.doesNotMatch(await ana.page.textContent('.tile.mine .tile-bar .tile-badge'), /1080p for/);
+	await press(page, 'Enter');
+	await page.waitForFunction(() => /^1080p, \d+ fps, H\.264$/.test(
+		document.querySelector('.tv-playing').textContent));
+	await press(page, 'Escape');
+	// The one that converts leaves: the room's picture is 1080p while the stick is there.
+	await ben.close();
+	open.splice(open.findIndex((one) => one.page === ben.page), 1);
+	await tall(cat.page, 1080);
+	await ana.page.waitForFunction(() => document.querySelector('.tile.mine .tile-bar .tile-badge')
+		.textContent.includes('1080p for TV'));
+	const before = (await sees(page)).frames;
+	await page.waitForFunction((then) => [...window.__hywtTest.room().streams.watchers.values()][0]
+		.stats.frames > then + 5, before);
+	const last = await sees(page);
+	assert.deepEqual([last.height, last.converted], [1080, false]);
 });
 
 scene('a TV that is left with the room hands it to someone who can run it', async () => {

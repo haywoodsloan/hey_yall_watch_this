@@ -36,16 +36,19 @@ export const due = () => {
 
 const direct = await import('../../../web/js/engine/direct.js');
 const {route} = await import('../../../web/js/engine/joins.js');
-const {ladder} = await import('../../../web/js/engine/ladder.js');
+const {fullHd, ladder} = await import('../../../web/js/engine/ladder.js');
 const {links} = await import('../../../web/js/engine/state.js');
 const codecs = await import('../../../web/js/engine/codecs.js');
 const peers = await import('../../../web/js/engine/peers.js');
 
 const {
 	BALANCE, BUSY, DIRECT_MOVE, ELSE, FAN_OUT, MOVABLE, MOVES, OWN_FULL, SAID, STEPPED, TAKES, TOLD,
-	GUESS, TURNED, WEAK,
+	GUESS, PLAIN_IN, SHRINKS, TURNED, WEAK,
 } = direct;
-const {AV1, H264, HEVC, STRONG_CODECS, codecBit, naturalRung, pickTarget} = codecs;
+const {
+	ANY_1080, ANY_FORM, AV1, H264, HEVC, STRONG_CODECS, codecBit, formOf, formsOf, largeRung,
+	naturalRung, pickTarget,
+} = codecs;
 const {SPARE_MS} = await import('../../../web/js/engine/cover.js');
 const convert = await import('../../../web/js/engine/convert.js');
 export const gpu = await import('../../../web/js/engine/gpu.js');
@@ -58,6 +61,9 @@ const CONVERTS = 32, FORM_HOLD_MS = 10000;
 export const GPU = {dec: AV1 | HEVC, enc: {[H264]: 0xfc}};
 export const GPU_HEVC = {dec: AV1 | HEVC, enc: {[H264]: 0xfc, [HEVC]: 0xfc}};
 export const GPU_ALL = {dec: AV1 | HEVC, enc: {[H264]: 0xfc, [HEVC]: 0xfc, [AV1]: 0xfc}};
+// One that makes a 1440p picture smaller for a stick too, from any codec, and encodes 1440p itself.
+export const GPU_SIZES = {dec: AV1 | HEVC | H264, shrinks: true,
+	enc: {[H264]: 0xff, [HEVC]: 0xff, [AV1]: 0xff}};
 const NAMES = {[AV1]: 'av1', [HEVC]: 'hevc', [H264]: 'h264'};
 // Whether a watch the stream reaches late by its own measure (timing.js's `lagging`) still offers
 // to convert, as convert.js's `offers` answers it: [for one that converts nothing, for one that
@@ -88,7 +94,9 @@ export const channel = () => ({bufferedAmount: 0, readyState: 'open', sent: [],
 // in AV1 says so in its plan's hint, one in HEVC plans H.264 while it is text, and `room.rung` the
 // rung its sharer sends at. A test sets
 // `room.sharerTurn` before anyone joins for a sharer whose network lets nothing through but the
-// TURN server; what the sharer's page saw of its routes (peers.js) starts over with the room.
+// TURN server; what the sharer's page saw of its routes (peers.js) starts over with the room. A
+// picture over 1080p goes out at that while the planner says so (`share.tight`, as streams.js's
+// `Share.top` has it), and `shrinks` counts how often the whole room's size changed.
 // With `beside`, the room keeps what another screen shared in it set up (screens-sim.mjs).
 export const makeRoom = ({strong = true, codec = 'av01', width = 1920, height = 1080,
 	rung = 2, beside = false} = {}) => {
@@ -100,20 +108,25 @@ export const makeRoom = ({strong = true, codec = 'av01', width = 1920, height = 
 	const share = {id: ids++, role: 'share', state: 'live', peers: new Map(), refused: new Map(),
 		layers: [direct.layerState(), direct.layerState()], upstream: 0, directBytes: 0, bytes: 0,
 		outbox: [], tree: true, told: [0, 0, 0, 0], ladder: {rungs}, plan: null, strong,
-		absorb: strong,
+		absorb: strong, tight: null, wish: rung, no1440: new Set(),
 		caps: BALANCE | MOVES, cannot: new Map(),
 		worker: {postMessage: (message) => told.push(message)}};
 	links.set(share.id, share);
 	const room = {share, viewers: new Map(), relayed: new Set(), waiting: new Map(),
-		back: new Set(), most: 0, over: 0, overMost: 0, told, asks: 0, until: 0, flips: 0,
+		back: new Set(), most: 0, over: 0, overMost: 0, told, asks: 0, until: 0, flips: 0, sizes: 0,
 		moves: [], text: false, codec: codecBit(codec), rung,
 		natural: naturalRung(width, height, rungs[rung].framerate)};
 	room.replan = () => {
-		const {rung} = room;
+		const rung = share.tight ? fullHd(room.rung) : room.rung, box = rungs[rung];
+		const scale = Math.min(1, box.width / width, box.height / height);
+		const size = {width: Math.round(width * scale), height: Math.round(height * scale)};
+		share.wish = room.rung;
+		room.natural = naturalRung(size.width, size.height, box.framerate);
+		if (share.plan && largeRung(share.plan.rung) !== largeRung(rung)) room.sizes++;
 		const would = strong && !(room.text && codec === 'hvc1');
 		const held = would && (room.asks > 0 || sim.clock < room.until);
 		if (share.plan && !!share.plan.strong !== (would && !held)) room.flips++;
-		share.plan = {rung, width, height, framerate: rungs[rung].framerate, alias: false,
+		share.plan = {rung, ...size, framerate: box.framerate, alias: false,
 			bitrate: would && !held ? rungs[rung].strong.bitrate : rungs[rung].bitrate,
 			codec: would && !held ? codec : 'avc1', strong: would && !held, plain: held,
 			instead: held ? codec : '', hint: would && !held && codec === 'av01'
@@ -143,12 +156,21 @@ const relayAsks = (room) => [...room.viewers.values()].filter((viewer) => room.r
 const offers = (room, viewer) => !!viewer.caps && !viewer.leaf && !viewer.stepped
 	&& !probing(viewer) && !!(viewer.takes & room.codec)
 	&& (!late(viewer) || !viewer.lateOwn || LATE_OFFERS[viewer.encodes ? 1 : 0]);
-// What a converter makes for the viewers under it that need it (convert.js's `targetFor`).
-const target = (room, viewer) => {
-	const asking = kids(room, viewer.id).filter((kid) => wantsPlain(kid)
-		&& !(kid.says & room.codec));
-	const accept = asking.reduce((set, kid) => set & kid.says, STRONG_CODECS);
-	return pickTarget(viewer.caps, room.codec, room.natural, accept, room.text,
+// Whether what `viewer` is sent has to be small enough for a stick: it is one, or passes the stream
+// on to one with nobody between whose GPU makes it smaller (convert.js's `needsSmall`).
+const small = (room, viewer, family) => viewer.stick || (largeRung(room.natural)
+	&& !(offers(room, viewer) && pickTarget(viewer.caps, formOf(family, room.natural), room.natural,
+		ANY_1080, room.text, false)) && kids(room, viewer.id).some((kid) => small(room, kid, family)));
+// The viewers under `viewer` that need the layer in `family` converted, for its codec (`lacks`) or
+// its size, and what it makes for them (convert.js's `targetFor`).
+const lacks = (room, kid, family) => family !== H264 && wantsPlain(kid) && !(kid.says & room.codec);
+const needy = (room, kid, family) => lacks(room, kid, family)
+	|| (largeRung(room.natural) && small(room, kid, family));
+const target = (room, viewer, family = room.codec) => {
+	const asking = kids(room, viewer.id).filter((kid) => needy(room, kid, family));
+	const accept = asking.reduce((set, kid) => set & formsOf(kid.says, small(room, kid, family)),
+		ANY_FORM);
+	return pickTarget(viewer.caps, formOf(family, room.natural), room.natural, accept, room.text,
 		asking.some((kid) => Math.max(kid.asked, kid.named) === 3));
 };
 // Whether it answers requests for another codec itself (convert.js's `absorbs`), by what it
@@ -192,9 +214,11 @@ const feed = (room) => {
 		viewer.got = got;
 		if (got.layer !== 'sent') viewer.encodes = null;
 		if (got.layer === 'conv') viewer.coveredAt = sim.clock;
-		const to = got.layer === 'sent' && absorbs(room, viewer) ? target(room, viewer) : null;
-		const needs = (kid) => wantsPlain(kid) && !(kid.says & room.codec);
-		const below = kids(room, viewer.id);
+		const family = got.layer === 'sent' ? room.codec : H264, below = kids(room, viewer.id);
+		const needs = (kid) => ['sent', 'plain', 'held'].includes(got.layer)
+			&& needy(room, kid, family);
+		const to = (got.layer === 'sent' ? absorbs(room, viewer) : below.some(needs)
+			&& offers(room, viewer)) ? target(room, viewer, family) : null;
 		// What it converts for a viewer under it that needs it (`makes`), and what its GPU encodes
 		// (`encodes`: convert.js's `link.conv`, which its report's BUSY says), which goes on for
 		// HOLD_MS after the last such viewer while it could still make something of the stream.
@@ -202,15 +226,16 @@ const feed = (room) => {
 		if (viewer.makes) Object.assign(viewer, {encodes: viewer.makes, neededAt: sim.clock});
 		else if (!to || sim.clock - viewer.neededAt >= convert.HOLD_MS) viewer.encodes = null;
 		for (const kid of below) {
-			visit(kid, to && needs(kid) ? {layer: 'conv', codec: to.codec, by: viewer.id} : got);
+			visit(kid, to && needs(kid) ? {layer: 'conv', codec: to.codec, rung: to.rung, by: viewer.id}
+				: kid.stick && got.rung !== undefined && largeRung(got.rung) ? {layer: 'world'} : got);
 		}
 	};
 	for (const viewer of room.viewers.values()) {
 		if (room.relayed.has(viewer.id) || viewer.parent < 0) viewer.got = {layer: 'relay'};
 		if (viewer.parent !== 0) continue;
 		const peer = share.peers.get(viewer.id);
-		const full = share.plan.strong ? {layer: 'sent', codec: room.codec}
-			: {layer: share.plan.plain ? 'held' : 'plain', codec: H264};
+		const full = share.plan.strong ? {layer: 'sent', codec: room.codec, rung: room.natural}
+			: {layer: share.plan.plain ? 'held' : 'plain', codec: H264, rung: room.natural};
 		visit(viewer, !peer || !peer.want || direct.refuses(share, peer) ? {layer: 'world'} : full);
 	}
 };
@@ -235,9 +260,10 @@ const entries = (room, viewer, parent) => {
 			| (viewer.elsewhere ? ELSE : 0) | (viewer.viaTurn ? TURNED : 0)
 			| (flags & TAKES && viewer.guess ? GUESS : 0);
 	const own = [viewer.id, parent, below.length, flags, more,
-		viewer.old ? 0 : viewer.takes | (caps ? caps.dec << 2 : 0)
+		viewer.old ? 0 : viewer.takes | (caps ? (caps.dec & STRONG_CODECS) << 2 : 0)
 			| (viewer.elsewhere > 1 ? gpu.pack(viewer.elsewhere) << 4 : 0), enc[H264] || 0, enc[HEVC] || 0,
-		enc[AV1] || 0, viewer.fineUp || 0];
+		enc[AV1] || 0, viewer.fineUp || 0,
+		caps ? (caps.shrinks ? SHRINKS : 0) | (caps.dec & H264 ? PLAIN_IN : 0) : 0];
 	return [own, ...below.flatMap((kid) => entries(room, kid, viewer.id))];
 };
 const admit = (room, viewer) => {
@@ -315,18 +341,21 @@ export const returns = (room, viewer) => {
 // wide reports; `elsewhere`, what its GPU does besides this screen, in pixels a second (gpu.js's
 // `elsewhere`), or true on a page from before that number, whose report sets ELSE alone; `turn`,
 // its network lets nothing through but the TURN server, which the sharer's page sees of their
-// connection (peers.js's `relayed`); `id`, its member id where it watches another room's screen
+// connection (peers.js's `relayed`); `stick`, it plays nothing over 1080p and passes nothing on, as
+// the TV app's page; `id`, its member id where it watches another room's screen
 // too (screens-sim.mjs). A test
 // sets `away` on a viewer whose page has been hidden for AWAY_MS; its report keeps OWN_FULL
 // from `wants`.
 export const join = (room, name, {plain = false, takes = plain ? 0 : AV1 | HEVC, caps = null,
-	wants = true, leaf = false, old = false, elsewhere = 0, turn = false, id = ids++} = {}) => {
-	const viewer = {id, name, takes, caps, wants, leaf, old, elsewhere, turn, stepped: false,
+	wants = true, stick = false, leaf = stick, old = false, elsewhere = 0, turn = false,
+	id = ids++} = {}) => {
+	const viewer = {id, name, takes, caps, wants, leaf, old, elsewhere, turn, stick, stepped: false,
 		away: false, parent: -1, asked: 0, named: 0, says: 0, got: null, makes: null,
 		encodes: null, neededAt: -Infinity};
 	room.viewers.set(viewer.id, viewer);
 	peers.sawRoute(viewer.id, turn || !!room.sharerTurn);
 	if (~takes & STRONG_CODECS) room.share.cannot.set(viewer.id, ~takes & STRONG_CODECS);
+	if (stick) room.share.no1440.add(viewer.id);
 	ask(room, viewer);
 	return viewer;
 };
@@ -369,6 +398,7 @@ export const part = (room, viewer) => {
 	leave(room, viewer);
 	room.viewers.delete(viewer.id);
 	room.share.cannot.delete(viewer.id);
+	room.share.no1440.delete(viewer.id);
 	peers.sawRoute(viewer.id, null);
 };
 // Everyone asks, the stream flows, and each direct viewer reports; twice, since what a viewer
@@ -524,8 +554,14 @@ export const trouble = (room, strict = true) => [...room.viewers.values()].filte
 	if (viewer.parent < 0 || got.layer === 'relay') return true;
 	if (got.layer === 'world') return wanting(viewer);
 	if (!((viewer.takes | H264) & got.codec)) return true;
-	return strict && wanting(viewer) && !!(viewer.takes & room.codec) && got.codec !== room.codec;
+	if (viewer.stick && largeRung(got.rung)) return true;
+	return strict && wanting(viewer) && !!(viewer.takes & room.codec) && got.codec !== room.codec
+		&& !viewer.stick;
 }).map((viewer) => viewer.name);
+// Whose picture of a 1440p share is no larger than 1080p, sticks aside.
+export const shrunk = (room) => [...room.viewers.values()].filter((viewer) => !viewer.stick
+	&& largeRung(room.rung) && wanting(viewer) && !largeRung(gets(room, viewer).rung ?? -1))
+	.map((viewer) => viewer.name);
 // How many viewers a converter's stream reaches, by the codec it is in.
 export const converted = (room) => {
 	const count = {};

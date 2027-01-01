@@ -98,7 +98,7 @@ by second rarely reach the rarer rules:
 | Files | What they do |
 | --- | --- |
 | `room-sim.mjs`, `screens-sim.mjs` | Simulators. They run the real planning code over made-up viewers that join, leave, fall behind, and come back, and count moves, codec changes, and time spent behind. |
-| `seats.test.mjs`, `cover.test.mjs`, `screens-rooms.test.mjs`, `gpu-rooms.test.mjs`, `scenarios.test.mjs` | Whole rooms played through the simulators. |
+| `seats.test.mjs`, `cover.test.mjs`, `size.test.mjs`, `screens-rooms.test.mjs`, `gpu-rooms.test.mjs`, `scenarios.test.mjs` | Whole rooms played through the simulators. |
 | `*-rules.test.mjs`, built with `planned.mjs` | One rule each, in a room written down for a single tick of the planner. A ranking is tried with the viewers listed both ways round, and a limit at the last moment before it holds and the first after. |
 
 `simulator.test.cjs` holds the simulator to real pages: it plays the same rooms both ways,

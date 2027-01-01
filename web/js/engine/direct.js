@@ -13,10 +13,10 @@ import {CALL, callTick, callTrack, hangUp, hear, quiet, speak} from './call.js';
 import {AV1, H264, HEVC, STRONG_CODECS} from './codecs.js';
 import {boost, boostOf, unboost} from './boost.js';
 import {
-	CONVERTED, absorbs, convertBits, convertTick, converted, needs, offers, probe, stopConvert,
+	CONVERTED, absorbs, convertBits, convertTick, converted, holdsBack, offers, probe, stopConvert,
 	wantsPlain,
 } from './convert.js';
-import {begins, planCover, strongOf} from './cover.js';
+import {begins, isStick, planCover, strongOf, tooLarge} from './cover.js';
 import {elsewhere, pack, rungWork, unpack} from './gpu.js';
 import {route} from './joins.js';
 import {
@@ -41,6 +41,7 @@ import {
 import {
 	bounce, noted, promoteMove, reliefMove, seatSurplus, swapMove, track, undoMove,
 } from './seats.js';
+import {planSize} from './size.js';
 import {SYNC_WINDOW} from './sync.js';
 import {checking} from './upload-check.js';
 import {heardAbove, heardBelow, lagging, syncCaps} from './timing.js';
@@ -93,15 +94,21 @@ export const WEAK = 128, BALANCE_BITS = 0x3f | WEAK;
 // in H.264, in HEVC, and in AV1 (a byte each, bit `at` for rung `at`: convert.js's `offers`, all 0
 // for a viewer that does not convert). `rate`: capacity.js's `fine` of what its page's upload
 // leaves this stream, 0 unmeasured. A stored entry is [id, parent, children, flags, more, codecs,
-// plain, hevc, av1, rate], the last six 0 from a TREE report.
+// plain, hevc, av1, rate, sizes], the last seven 0 from a TREE report.
+// A source that offers SIZES (ACCEPTED's second byte; every page that reads wide reports does) is
+// sent one byte more an entry, SIZED_ENTRY in all: `sizes`, SHRINKS, its page makes a 1440p picture
+// smaller for a viewer that plays nothing over 1080p (convert.js), and PLAIN_IN, its GPU decodes
+// H.264 for that too.
 export const TREE_WIDE = 14, WIDE_ENTRY = 16, TOLD = 1, BUSY = 2, STEPPED = 4, SAID = 8;
+export const SIZED_ENTRY = 17, SHRINKS = 1, PLAIN_IN = 2;
 export const ELSE = 16, TURNED = 32, QUEUED = 64, GUESS = 128;
 export const MORE_BITS = TOLD | BUSY | STEPPED | SAID | ELSE | TURNED | QUEUED | GUESS;
 // A stored entry's converter capabilities, as codecs.js's `pickTarget` reads them, or null.
 export const entryCaps = (entry) => {
-	const dec = ((entry[5] || 0) >> 2) & STRONG_CODECS;
+	const dec = ((entry[5] || 0) >> 2) & STRONG_CODECS, sizes = entry[10] || 0;
 	return dec && (entry[6] || entry[7] || entry[8])
-		? {dec, enc: {[H264]: entry[6] || 0, [HEVC]: entry[7] || 0, [AV1]: entry[8] || 0}} : null;
+		? {dec: dec | (sizes & PLAIN_IN ? H264 : 0), shrinks: !!(sizes & SHRINKS),
+			enc: {[H264]: entry[6] || 0, [HEVC]: entry[7] || 0, [AV1]: entry[8] || 0}} : null;
 };
 // What the GPU of a stored entry's viewer does besides converting this stream, in pixels a second
 // (gpu.js). A page from before that number, or one behind such a page, which passes it on without,
@@ -178,6 +185,8 @@ export const ADMIT_MS = 250;
 // and it takes this viewer to try whether it carries a copy more now (capacity.js's `guessing`).
 // A viewer coming back from the relay then stays on it until the try has held (return.js).
 export const TRIAL = 2;
+// The same byte: this source reads a report whose entries carry `sizes` (SIZED_ENTRY).
+export const SIZES = 4;
 // the relay's CACHE_BYTES, VIEWER_DROP_BYTES and MAX_LAYER_REQUESTS_PER_SECOND.
 export const CACHE = 1 << 20, DROP = 1 << 19, LAYER_RATE = 8;
 // Reports, keyframe asks, and timing messages past their rates are let go, as after a network cut
@@ -382,10 +391,10 @@ export const admit = (link, peer) => {
 		| (noApart() ? 0 : APART) : 0) | (sharing ? MOVES : 0) | syncCaps(link);
 	peer.caps = caps;
 	// ACCEPTED's second byte, which an older page never reads: the picture lane (pictures.js),
-	// for a stream with pictures (a voice has none, and a voice's watch never forwards), and
-	// whether a forwarder takes this viewer on a guess (TRIAL).
+	// for a stream with pictures (a voice has none, and a voice's watch never forwards),
+	// whether a forwarder takes this viewer on a guess (TRIAL), and the longer report (SIZES).
 	const caps2 = (((sharing && !link.voice) || link.tree) && !noOffer() ? PICTURES : 0)
-		| (!sharing && guessing(link) ? TRIAL : 0);
+		| (!sharing && guessing(link) ? TRIAL : 0) | (caps & CONVERTS ? SIZES : 0);
 	for (const bytes of [new Uint8Array([WIRE, ACCEPTED, 0, caps, caps2]), callOn(link, peer),
 		world.config, ...(world.keyed ? world.cache : [])]) {
 		if (!bytes) continue;
@@ -404,13 +413,11 @@ export const passing = (link, peer) => !!peer.tree && !!(peer.tree[0][4] & SAID)
 // codec, while that layer is strong. While the room's converters cover such viewers (`absorb`)
 // only one that itself does not take the layer as sent is turned away, to wait on the world
 // layer for its move under a converter; one `passing` a request on keeps the layer as sent,
-// for everyone else in its branch. A forwarder's viewers follow the layer it receives.
-export const refuses = (link, peer) => link.role === 'share' && peer.want >= ASK_PLAIN
-	&& link.layers[1].strong && !(link.absorb && passing(link, peer));
-// Whether a converter keeps the strong full layer it receives from a viewer that does not take
-// it (convert.js's `needs`): the viewer waits for the converted layer instead (`switchPeer`).
-export const holdsBack = (link, peer) => link.role === 'watch' && link.layers[1].strong
-	&& needs(link, peer) && absorbs(link);
+// for everyone else in its branch. One that plays nothing over 1080p is turned away from a larger
+// picture, whatever it asked for. A forwarder's viewers follow the layer it receives.
+export const refuses = (link, peer) => link.role === 'share' && ((peer.want >= ASK_PLAIN
+	&& link.layers[1].strong && !(link.absorb && passing(link, peer)))
+	|| (isStick(link, peer.id) && tooLarge(link)));
 // The layer a viewer's request puts it on, as the relay's `_target`; on a converter, the
 // converted layer for one that does not take the full layer as sent (convert.js's `converted`).
 export const targetLayer = (link, peer) => (link.role !== 'share' && converted(link, peer)
@@ -579,12 +586,13 @@ export const fanout = (link, bytes, slot, lost = 0) => {
 // A tree room's viewer and its subtree: entry 0 is itself (id and parent 0), then its viewers'
 // reports in turn, each entry the id and parent (u32 LE) of a viewer, how many it serves and
 // its flags: bit 0 alone, or BALANCE_BITS from a viewer this link offered BALANCE; a wide report
-// (TREE_WIDE, only from a viewer this link offered CONVERTS) adds each entry's six bytes.
-// Stored with the viewer's own id in place of 0. Viewers move while reports travel, so an entry
-// repeating an id or naming an unknown parent is dropped with its subtree; a malformed report
-// returns null.
+// (TREE_WIDE, only from a viewer this link offered CONVERTS) adds each entry's six bytes, or seven
+// from a viewer that read its SIZES. Stored with the viewer's own id in place of 0. Viewers move
+// while reports travel, so an entry repeating an id or naming an unknown parent is dropped with its
+// subtree; a malformed report returns null.
 export const readTree = (peer, bytes) => {
-	const n = bytes[3], wide = bytes[1] === TREE_WIDE, size = wide ? WIDE_ENTRY : TREE_ENTRY;
+	const n = bytes[3], wide = bytes[1] === TREE_WIDE;
+	const size = !wide ? TREE_ENTRY : bytes.length === 4 + SIZED_ENTRY * n ? SIZED_ENTRY : WIDE_ENTRY;
 	if (bytes[2] !== 0 || n < 1 || n > TREE_MAX || bytes.length !== 4 + size * n
 		|| (wide && !(peer.caps & CONVERTS))) return null;
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -594,7 +602,8 @@ export const readTree = (peer, bytes) => {
 		const at = 4 + size * i, children = bytes[at + 8], flags = bytes[at + 9];
 		const id = view.getUint32(at, true), parent = view.getUint32(at + 4, true);
 		const more = wide ? [bytes[at + 10] & MORE_BITS, bytes[at + 11], bytes[at + 12],
-			bytes[at + 13], bytes[at + 14], bytes[at + 15]] : [0, 0, 0, 0, 0, 0];
+			bytes[at + 13], bytes[at + 14], bytes[at + 15],
+			size === SIZED_ENTRY ? bytes[at + 16] & (SHRINKS | PLAIN_IN) : 0] : [0, 0, 0, 0, 0, 0, 0];
 		if (flags & ~known || (i === 0 && (id !== 0 || parent !== 0))) return null;
 		if (i === 0) tree.push([peer.id, 0, children, flags, ...more]);
 		else if (id !== 0 && id !== peer.id && !seen.has(id) && seen.has(parent)) {
@@ -681,14 +690,15 @@ export const sendsAll = (link, peers = link.peers.values()) => {
 		sum + (converted(link, peer) ? convertBits(link) : each), 0);
 };
 // This viewer's report: itself, then its viewers' subtrees, up to TREE_MAX entries, with the
-// flags its source reads (`link.caps`, from ACCEPTED), wide for a source that offers CONVERTS.
+// flags its source reads (`link.caps`, from ACCEPTED), wide for a source that offers CONVERTS, with
+// the sizes too for one that offers SIZES.
 // `fullScreen` is the viewer's own choice; streams.js follows a planned move (`_on_move`), a
 // direct watch's too, so every page viewer is MOVABLE and DIRECT_MOVE.
 export const treeBytes = (link) => {
 	// Full screen counts only while the watch takes the full layer (watch.js's forms).
 	const full = link.fullScreen && link.form > 0 && !link.fullRefused;
 	const now = performance.now(), wide = !!(link.caps & CONVERTS);
-	const takes = accepting(link);
+	const sized = wide && !!((link.caps2 || 0) & SIZES), takes = accepting(link);
 	const own = (takes ? TAKES : 0) | (full ? OWN_FULL : 0) | MOVABLE
 		| DIRECT_MOVE | bucket(uploadFor(link)) << UPLOAD | (late(link) ? WEAK : 0);
 	const bits = (link.caps & BALANCE ? BALANCE_BITS : TAKES)
@@ -699,8 +709,9 @@ export const treeBytes = (link) => {
 		| (rising(link) ? QUEUED : 0) | (takes && guessing(link, true) ? GUESS : 0);
 	const caps = offers(link, now), enc = caps ? caps.enc : {};
 	const entries = [[0, 0, link.peers.size, own, more,
-		takesNow(link) | (caps ? caps.dec << 2 : 0) | pack(other) << 4, enc[H264] || 0,
-		enc[HEVC] || 0, enc[AV1] || 0, fine(uploadFor(link))]];
+		takesNow(link) | (caps ? (caps.dec & STRONG_CODECS) << 2 : 0) | pack(other) << 4,
+		enc[H264] || 0, enc[HEVC] || 0, enc[AV1] || 0, fine(uploadFor(link)),
+		caps ? (caps.shrinks ? SHRINKS : 0) | (caps.dec & H264 ? PLAIN_IN : 0) : 0]];
 	const seen = new Set([0]);
 	for (const peer of serving(link)) {
 		for (const entry of peer.tree || [[peer.id, 0, 0, 0]]) {
@@ -716,10 +727,10 @@ export const treeBytes = (link) => {
 			const told = !(entry[4] & SAID) && wantsPlain(peer);
 			entries.push([entry[0], entry[1], entry[2], entry[3] | (weak(peer, now) ? WEAK : 0),
 				(entry[4] || 0) | (told ? TOLD : 0), told ? peer.takes || 0 : entry[5] || 0,
-				entry[6] || 0, entry[7] || 0, entry[8] || 0, entry[9] || 0]);
+				entry[6] || 0, entry[7] || 0, entry[8] || 0, entry[9] || 0, entry[10] || 0]);
 		}
 	}
-	const size = wide ? WIDE_ENTRY : TREE_ENTRY;
+	const size = sized ? SIZED_ENTRY : wide ? WIDE_ENTRY : TREE_ENTRY;
 	const bytes = new Uint8Array(4 + size * entries.length);
 	const view = new DataView(bytes.buffer);
 	bytes.set([WIRE, wide ? TREE_WIDE : TREE, 0, entries.length]);
@@ -730,9 +741,10 @@ export const treeBytes = (link) => {
 		bytes[at + 8] = Math.min(255, children);
 		bytes[at + 9] = flags & bits;
 		if (!wide) return;
-		const [said = 0, codecs = 0, plain = 0, hevc = 0, av1 = 0, rate = 0] = extra;
+		const [said = 0, codecs = 0, plain = 0, hevc = 0, av1 = 0, rate = 0, sizes = 0] = extra;
 		bytes.set([said & MORE_BITS, codecs & 0xff, plain & 0xff, hevc & 0xff, av1 & 0xff,
 			rate & 0xff], at + 10);
+		if (sized) bytes[at + 16] = sizes;
 	});
 	return bytes;
 };
@@ -876,11 +888,11 @@ export const claim = (link, id, viewer, now) => {
 // the full layer has chunks of its own, none while any viewer's full-screen choice changed in the last
 // SETTLE_MS; else a layer move (`layerMove`), a promotion to a free seat (`promoteMove`), an idle
 // seat-holder making way for a forwarder (`swapMove`), a peak move (`peakMove`), a lift
-// (`liftMove`) or a late cover move (cover.js's `late`), in that order. A layer move, a peak
-// move, and a lift never put a viewer that does not take the stream as sent under one that does
-// and is fed a conversion (cover.js's `pins`: the late cover move would only take it out again),
-// and the last three never put a viewer back under the source a planned move took it from within
-// BACK_MS, unless that source has itself moved since (`cameFrom`).
+// (`liftMove`) or a late cover move (cover.js's `late`, then size.js's), in that order. A layer
+// move, a peak move, and a lift never put a viewer that does not take the stream as sent under one
+// that does and is fed a conversion (cover.js's `pins`: the late cover move would only take it out
+// again), and the last three never put a viewer back under the source a planned move took it from
+// within BACK_MS, unless that source has itself moved since (`cameFrom`).
 // While other screens are shared too, this one is planned with them (screens.js): the plan is said
 // to the other sharers' pages at the end of each tick; no move but an overload, a rescue or a
 // cover move puts a viewer under someone whom that takes past one upload over every screen
@@ -949,6 +961,8 @@ export const balance = (link) => {
 	// SPARE_MS): no surplus to move off (capacity.js's `leaving`), and none that keeps a viewer
 	// coming back from the relay waiting (joins.js's `route`), which may be that converter.
 	room.waiting = link.sparing = cover.waiting;
+	// Whether a picture too large for a stick stays so, or the whole room's shrinks (size.js).
+	const sizes = planSize(room, cover);
 	// Those the reports say take the layer only with pictures they may skip, in a branch that
 	// carries it: a converter above one answers its request itself, so the sharer hears of it
 	// here, for the layers of a plan in H.264.
@@ -1000,7 +1014,7 @@ export const balance = (link) => {
 		|| !worth(room, node, target)};
 	const late = () => {
 		const bars = (node, target) => back(node, target) || crowds(room, target);
-		const found = cover.late(bars);
+		const found = cover.late(bars) || (sizes && sizes(bars));
 		return found && !bars(found.node, found.target) ? found : null;
 	};
 	const soon = gap ? seatSurplus(light) || surplusMove(light)
@@ -1023,14 +1037,15 @@ export const balance = (link) => {
 	say();
 };
 // The reports as the sharer's page reads them: every viewer a node {id, parent, children,
-// flags, branch, level, kids, weak, shaky, more, takes, caps, upload} by id, parents before
+// flags, branch, level, kids, weak, shaky, more, takes, caps, stick, upload} by id, parents before
 // their viewers, each direct viewer's `branch` ({want, size, full, slow, peer}) and the deepest
 // level. A node is `weak` where nobody should watch through it and `shaky` where it is weak or
 // watches through one that is, so nobody is moved under it either. `takes` is the strong codecs
 // it takes the full layer in (codecs.js's family bits): its own word (SAID) or its source's
 // (TOLD); for a viewer nothing is said of, what its request said if it asks the sharer itself
 // for a plain codec, else every strong codec but those the room's list says its browser cannot
-// decode (`link.cannot`, by id). `caps` is what its GPU would convert (`entryCaps`), or null.
+// decode (`link.cannot`, by id). `caps` is what its GPU would convert (`entryCaps`), or null, and
+// `stick` whether it plays nothing over 1080p.
 export const survey = (link, now) => {
 	const nodes = new Map(), branches = [], cannot = link.cannot;
 	// Every direct viewer weak at once is the sharer's own upload short (as capacity.js's
@@ -1053,7 +1068,8 @@ export const survey = (link, now) => {
 					: STRONG_CODECS & ~((cannot && cannot.get(id)) || 0);
 			const node = {id, parent, children, flags, branch, level, kids: [], weak: frail,
 				shaky: frail || (!!up && up.shaky), more, takes, caps: entryCaps(entry),
-				work: entryWork(entry), upload: uploadNow(link, id, entryUpload(entry), now)};
+				stick: isStick(link, id), work: entryWork(entry),
+				upload: uploadNow(link, id, entryUpload(entry), now)};
 			nodes.set(id, node);
 			if (up) up.kids.push(node);
 			branch.size++;

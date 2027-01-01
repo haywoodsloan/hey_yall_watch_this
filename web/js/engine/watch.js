@@ -2,7 +2,9 @@
 // Ported from Untitled Friends Game (scripts/media/web_media_watch.gd).
 
 import {gauge, output} from './audio.js';
-import {AV1, HEVC, STRONG_CODECS, codecBit, familyOfBit} from './codecs.js';
+import {
+	AV1, HEVC, STRONG_CODECS, codecBit, familyOfBit, largeRung, naturalRung,
+} from './codecs.js';
 import {convertChunk, convertFrame, convertOwn, gpuDecodes} from './convert.js';
 import {askKey, replayed} from './direct.js';
 import {laneCarries} from './lane.js';
@@ -217,9 +219,26 @@ const unbar = (link) => {
 	link.strongNo = false;
 	if (link.form === 2) link.form = 1;
 };
+// This device plays nothing over 1080p (reach.js, a stick in the TV app alone), so a watch lets go
+// a larger full layer, whatever its codec, and keeps the picture it has (`declines`). The sharer
+// and its converters know it from the room's list and send no such layer (cover.js); this is for
+// what was on its way, and for the relay, which passes on what the sharer sends. There the watch
+// takes the small picture for LARGE_MS, longer than the sharer's page takes to shrink the whole
+// room's picture for it (size.js, after cover.js's SPARE_MS), and twice as long each time the
+// layer is still too large.
+export const LARGE_MS = 30000, LARGE_MOST_MS = 480000;
+let noLarge = false;
+export const setNoLarge = (on) => { noLarge = !!on; };
+const largeIn = (link, video, now) => {
+	link.tooLarge = noLarge && !!video && largeRung(naturalRung(Number(video.width),
+		Number(video.height), Number(video.framerate)));
+	link.largeWait = !link.tooLarge || !link.ws ? 0
+		: Math.min(link.largeWait ? link.largeWait * 2 : LARGE_MS, LARGE_MOST_MS);
+	link.largeUntil = link.largeWait ? now + link.largeWait : 0;
+};
 // For tests: the page as it loaded.
 export const resetForms = () => {
-	plainOnly = false;
+	plainOnly = noLarge = false;
 	undecodable.clear();
 	shown = focused = true;
 	shownAt = returnedAt = hiddenAt = -Infinity;
@@ -376,10 +395,11 @@ export const plainWait = (link, now) => {
 // layer comes.
 export const plainWanted = (link) => link.form !== 1;
 // Whether a watch lets go the full layer it is sent: one it refuses for good, one it rests from,
-// or a strong one while it takes the layer only in a plain codec. A forwarded watch is sent
-// whatever layer its source receives and has nothing else to show, so at form 0 it decodes that
-// as at form 3 instead.
-export const declines = (link) => !!link.fullRefused || (!link.form && !link.forwarded)
+// one larger than this device plays, or a strong one while it takes the layer only in a plain
+// codec. A forwarded watch is sent whatever layer its source receives and has nothing else to show,
+// so at form 0 it decodes that as at form 3 instead.
+export const declines = (link) => !!link.fullRefused || !!link.tooLarge
+	|| (!link.form && !link.forwarded)
 	|| (!!link.strongIn && plainWanted(link) && !takenIn(link) && !awaits(link));
 // Whether a watch that stepped down to a plain form keeps decoding the strong layer it is still
 // sent as best it can: a forwarded one whose page decodes that codec, from a source new enough
@@ -395,14 +415,14 @@ export const awaits = (link) => !!link.forwarded && link.form >= ASK_PLAIN
 // 'small' (the world layer, with its picture's `height`: `smallHeight`), or 'converted' (what
 // another viewer's computer makes of the share's strong codec for this one, convert.js, which
 // costs the rest of the room nothing: `codec` is the family this page did not take and `to` the
-// one it gets); `cause` is 'browser' (this browser cannot decode it), 'behind' (this computer
-// could not keep up), or 'waiting' (the small picture, while the computer that converted for this
-// page has stopped for a moment: `link.spared`, cover.js's SPARE_MS). Form 2 on a share in
-// H.264 anyway costs nobody anything, and says nothing.
+// one it gets; a picture only made smaller, for a stick, says nothing); `cause` is 'browser' (this
+// browser cannot decode it), 'behind' (this computer could not keep up), or 'waiting' (the small
+// picture, while the computer that converted for this page has stopped for a moment: `link.spared`,
+// cover.js's SPARE_MS). Form 2 on a share in H.264 anyway costs nobody anything, and says nothing.
 export const lowered = (link) => {
 	if (!link || link.role !== 'watch' || !link.fullScreen) return null;
 	if (link.fullRefused) return {what: 'small', cause: 'browser', height: smallHeight(link)};
-	if (link.spared && link.form >= ASK_PLAIN && !link.forwarded && link.layer !== 1) {
+	if (link.spared && (link.form >= ASK_PLAIN || noLarge) && !link.forwarded && link.layer !== 1) {
 		return {what: 'small', cause: 'waiting', height: smallHeight(link)};
 	}
 	// A forwarded watch at form 0 is still sent the full layer while its branch wants it, and
@@ -418,7 +438,7 @@ export const lowered = (link) => {
 		return {what: 'plain', cause: plainBound(link) ? 'browser' : 'behind',
 			codec: link.plainFor || 'av01'};
 	}
-	if (link.form !== 1 && link.layer === 1 && link.convertedIn) {
+	if (link.form !== 1 && link.layer === 1 && link.convertedIn && link.convertedFor !== 'avc1') {
 		return {what: 'converted', cause: plainBound(link) ? 'browser' : 'behind',
 			codec: link.convertedFor || 'av01', to: familyOf(link.codec)};
 	}
@@ -805,6 +825,7 @@ export const configure = (link, body, layer, flags = 0, now = performance.now())
 		const unwanted = link.strongIn && !takenIn(link);
 		if (unwanted && link.unwantedIn === false && link.plainAt) link.plainAt = now;
 		link.unwantedIn = unwanted;
+		largeIn(link, config.video, now);
 	}
 	if (layer && declines(link)) return;
 	if (!layer || !video || typeof VideoDecoder.isConfigSupported !== 'function') {
@@ -847,10 +868,11 @@ export const reconfigure = (link, config, layer, setup) => {
 		if (!decodes(link.plainFor)) bar(link);
 		else if (link.strongNo) unbar(link);
 	}
-	// A full layer another viewer's computer made of the share's strong one (convert.js), and
-	// that codec's family, as the converter says it (`from`).
+	// A full layer another viewer's computer made of the share's own (convert.js), and the family
+	// that one is in, as the converter says it (`from`).
 	link.convertedIn = !!setup && layer === 1 && config.video.converted === true;
-	link.convertedFor = !link.convertedIn ? '' : config.video.from === 'hvc1' ? 'hvc1' : 'av01';
+	link.convertedFor = !link.convertedIn ? ''
+		: ['hvc1', 'avc1'].includes(config.video.from) ? config.video.from : 'av01';
 	// The full layer's decoder configuration, for a conversion's own decoder (convert.js): a
 	// new one each time the layer is configured.
 	link.fullSetup = setup && layer === 1 ? setup : null;
@@ -1058,7 +1080,8 @@ export const watcher = (options) => {
 		asked: 0, askedAt: -1e9, noFull: false, fullRefused: false, slowAt: [],
 		form: topForm(null), ...freshLadder(), behind: [], plainAt: 0, strongNo: false, slowOn: 0,
 		strongIn: false, layered: false, plainIn: false, plainFor: '', convertedIn: false,
-		convertedFor: '', fullVideo: null, sealWith: 0, skipped: 0, forwarded: false, audioKey: '', epoch: null,
+		convertedFor: '', fullVideo: null, tooLarge: false, largeWait: 0, largeUntil: 0, sealWith: 0,
+		skipped: 0, forwarded: false, audioKey: '', epoch: null,
 		catchUp: false, rate: 0, voice: !!(options && options.voice), videoOff: false,
 		sounds: [], missed: null, staleAt: null, spared: false, away: false});
 	return link;
@@ -1108,8 +1131,11 @@ export const ask = (link, wanted, below, named = below, now = performance.now(),
 	// On the relay within SPARE_MS of the last picture a converter made for it (`link.spared`,
 	// from the page's Watcher), a watch keeps its request for a plain codec to itself and takes
 	// the small picture: the relay would pass it to the sharer's worker, and the sharer's page is
-	// finding it a converter again (cover.js). When the time is up it asks as before.
-	const waits = out === link.ws && !!link.spared && !(made & ASK_IF) && made >= ASK_PLAIN;
+	// finding it a converter again (cover.js). When the time is up it asks as before. So does one
+	// that plays nothing over 1080p, which would be sent the layer too large, and one that was
+	// (`largeIn`).
+	const waits = out === link.ws && !(made & ASK_IF) && ((!!link.spared
+		&& (made >= ASK_PLAIN || noLarge)) || now < (link.largeUntil || 0));
 	link.holds = holds(link, wanted, below) && !waits;
 	const form = out === link.ws && (made & ASK_IF || waits) ? 0 : made;
 	// A page that reads them (CONVERTS) also hears which strong codecs this watch and the

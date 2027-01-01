@@ -2,8 +2,10 @@
 // Ported from Untitled Friends Game (scripts/media/web_media_joins.gd).
 
 import {entryUpload, holds, rated, sharerBits, uploadFor} from './capacity.js';
-import {STRONG_CODECS} from './codecs.js';
-import {awaits, coverJoin, model, shareOf, spares, strongPlan, waitJoin} from './cover.js';
+import {STRONG_CODECS, formsOf, largeRung} from './codecs.js';
+import {
+	awaits, coverJoin, isStick, model, needsCover, sentAs, shareOf, spares, waitJoin,
+} from './cover.js';
 import {
 	CONNECT_MS, FAN_OUT, GUESS, MAX_DEPTH, MAX_VIA, OWN_FULL, REJOIN_MS, SIGNALS, SLOW_MS, STAY_MS,
 	TAKES, WAIT_MS, WEAK, claim, layerBits, maxDirect, pendingAt, serving, sharerFanOut, survey, weak,
@@ -18,14 +20,14 @@ import {swaps} from './seats.js';
 const SURPLUS_MS = 10000;
 
 // The room as cover.js reads it (`model`), for placing a viewer while the share has a strong
-// codec; null while it has none, when nobody needs covering.
+// codec, or a picture too large for a stick in the room; null otherwise, when nobody needs covering.
 export const coverView = (link, now) => {
-	if (!strongPlan(link, now)) return null;
+	if (!needsCover(link, now)) return null;
 	const view = survey(link, now), bits = layerBits(link), share = shareOf(link, now);
 	model(view.nodes, share);
 	const parents = new Map([...view.nodes.values()].map((node) => [node.id, node.parent]));
 	return Object.assign(view, {link, bits, sharer: sharerBits(link, bits), now, parents, share,
-		sent: !!link.plan.strong});
+		sent: sentAs(link, now)});
 };
 // The strong codecs the viewer `from` takes the full layer in, as far as the sharer knows: what
 // its reports said within STAY_MS (direct.js's `balance`), else every one but those the room's
@@ -34,6 +36,10 @@ export const joinTakes = (link, from) => {
 	const last = link.tookSeen && link.tookSeen.get(from);
 	return last ? last.takes : STRONG_CODECS & ~((link.cannot && link.cannot.get(from)) || 0);
 };
+
+// Whether the viewer `from`, which takes the strong codecs `takes`, cannot take the share as sent.
+const needy = (link, view, from, takes) => !!view
+	&& !(formsOf(takes, isStick(link, from)) & view.share.codec);
 
 // The forwarders a sharer names for a viewer, from its direct viewers' reports, ranked as the
 // balance spec ranks the tree each makes: the fewest levels (counting the subtree a
@@ -56,12 +62,12 @@ export const joinTakes = (link, from) => {
 // there are none. Naming one claims a place in it (`claim`), so `route` calls this once an ask.
 // Nobody that does not offer to take a viewer is named: a seat-holder idle that way is moved
 // under a forwarder by seats.js instead.
-// While the share has a strong codec (cover.js), a viewer that does not take it is named the
-// place that covers it first (`coverJoin`), and for any other a forwarder where the stream
-// comes as sent ranks before one where it does not (`away`: it is fed a conversion, or watches
-// through a direct viewer the sharer turns away), and, after the layer, one that is no
-// converter before one that is (`kept`), so a converter's places stay free for the viewers
-// that need them.
+// While the share has a strong codec, or a picture too large for a stick (cover.js), a viewer that
+// does not take it as sent is named the place that covers it first (`coverJoin`), and for any
+// other a forwarder where the stream comes as sent ranks before one where it does not (`away`: it
+// is fed a conversion, or watches through a direct viewer the sharer turns away), and, after the
+// layer, one that is no converter before one that is (`kept`), so a converter's places stay free
+// for the viewers that need them.
 // With `last`, the forwarders named are the costly ones instead (direct.js's `heard`: reached
 // through the TURN server, kept without TAKES), with room: `route`'s last resort before the
 // relay, ranked and claimed the same way, and never a place that covers by converting. With
@@ -73,7 +79,7 @@ export const forwarders = (link, from, spare, last = false) => {
 		link.namings = 0;
 	}
 	const view = coverView(link, now), takes = joinTakes(link, from);
-	const plain = !!view && !(takes & view.share.codec);
+	const plain = needy(link, view, from, takes);
 	const cover = plain && !last ? coverJoin(view, from, takes) || waitJoin(view, from) : 0;
 	const depth = new Map(), blocked = new Set(), mine = new Set(), found = [];
 	const parents = new Map();
@@ -240,8 +246,10 @@ export const route = (link, from, waited, back, blind) => {
 	}
 	// Until its worker has said what it makes, a share cannot tell what a second copy costs
 	// (`layerBits` gives the small picture's rate for both), so that viewer waits a moment.
-	// Nor can it tell whether one whose browser lacks a strong codec needs a converter.
-	const lacks = !!link.strong && !!link.cannot && link.cannot.has(from);
+	// Nor can it tell whether one whose browser lacks a strong codec, or that plays nothing over
+	// 1080p, needs a converter.
+	const lacks = (!!link.strong && !!link.cannot && link.cannot.has(from))
+		|| (isStick(link, from) && largeRung(link.wish ?? -1));
 	if (((some && up) || lacks) && !link.plan && waited < WAIT_MS && held < SIGNALS) return 'wait';
 	// The swap seat (seats.js's `swaps`) is taken wherever the viewer would otherwise wait or go
 	// to the relay for want of a seat.
@@ -266,7 +274,7 @@ export const route = (link, from, waited, back, blind) => {
 	// beside those that wait for one (`placed`), ahead of a slot of the sharer's own, which would
 	// send it the layer as sent.
 	const view = coverView(link, now), takes = joinTakes(link, from);
-	const plain = !!view && !(takes & view.share.codec);
+	const plain = needy(link, view, from, takes);
 	const placed = plain && !!(coverJoin(view, from, takes) || waitJoin(view, from));
 	const waits = plain && !placed && spares(link, from, now);
 	const seen = link.known && link.known.get(from);

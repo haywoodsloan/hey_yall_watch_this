@@ -13,11 +13,11 @@ import {
 	FULL_QUEUE, KEY, LAYER, LAYERS, STRONG, WIRE, links,
 } from '../../../web/js/engine/state.js';
 import {
-	AWAY_MS, HELD_FREE, HELD_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES,
+	AWAY_MS, HELD_FREE, HELD_MS, LARGE_MOST_MS, LARGE_MS, PLAIN_WAIT_MS, REST_MOST_MS, REST_MS, SLOW_MS, SLOW_TIMES,
 	WATCHED_GRACE_MS, ask, away,
 	awaits, cannotDecode, configure, declines, decodes, freshLadder, handle, holds, isPlainOnly,
 	judged, lowered, pageFocused, pageWatched, plainWait,
-	request, resetForms, restore, rested, setPlainOnly, slowDecode, smallHeight, takesNow,
+	request, resetForms, restore, rested, setNoLarge, setPlainOnly, slowDecode, smallHeight, takesNow,
 	watchedFor, watcher,
 } from '../../../web/js/engine/watch.js';
 
@@ -759,6 +759,71 @@ test('on the relay a watch that was converted for holds its plain request while 
 	assert.equal(lowered({...direct, forwarded: true, layer: 1, convertedIn: true}).what,
 		'converted');
 	assert.equal(lowered({...direct, layer: 1, plainIn: true}).what, 'plain');
+});
+
+test('a stick lets a picture over 1080p go, and keeps to the small one on the relay for a while',
+	async () => {
+		globalThis.VideoDecoder = class {
+			static async isConfigSupported() { return {supported: true}; }
+
+			configure() { this.state = 'configured'; }
+
+			close() { this.state = 'closed'; }
+		};
+		const body = (width, height, more = {}) => new TextEncoder().encode(JSON.stringify({video: {
+			codec: 'avc1.640033', width, height, framerate: 60, ...more}, audio: null, epoch: 0}));
+		const make = (more) => listed(watchLink({fullScreen: true, accepted: true, layer: 0,
+			codec: 'avc1', strongIn: false, queue: [], sounds: [], audioKey: '',
+			stash: [null, null], ...more}));
+		const large = (link, now) => configure(link, body(2560, 1440), 1, 0, now);
+		// Any other page plays it.
+		const other = make({});
+		await large(other, 0);
+		assert.deepEqual([declines(other), other.layer], [false, 1]);
+		setNoLarge(true);
+		// In anyone's stream it is let go, and the picture it has stays.
+		const fed = make({forwarded: true});
+		await large(fed, 0);
+		assert.deepEqual([declines(fed), fed.layer, fed.fullRefused, fed.form], [true, 0, false, 1]);
+		assert.equal(fed.largeUntil, 0, 'its source is told by the sharer, and it asks as ever');
+		await configure(fed, body(1920, 1080, {converted: true, from: 'avc1'}), 1, 0, 1);
+		assert.deepEqual([declines(fed), fed.layer, fed.convertedFor], [false, 1, 'avc1']);
+		assert.equal(lowered(fed), null, 'made smaller for it: nothing it could do better');
+		// On the relay it asks for the small picture until the room's may have shrunk.
+		const sent = [];
+		const link = make({ws: {readyState: 1, send: (bytes) => sent.push([...bytes])}});
+		await large(link, 1000);
+		ask(link, true, 0, 0, 1000 + LARGE_MS - 1);
+		assert.deepEqual(sent, [], 'no more than the small picture');
+		ask(link, true, 0, 0, 1000 + LARGE_MS);
+		assert.equal(sent.length, 1);
+		assert.equal(sent[0][1], LAYER);
+		assert.ok(sent[0][3] >= 1, 'then the full one again');
+		// Still too large: twice as long each time, to a most.
+		const waits = [];
+		for (let time = 0, at = 1e6; time < 6; time++, at += 1e6) {
+			await large(link, at);
+			waits.push(link.largeUntil - at);
+		}
+		assert.deepEqual(waits, [2, 4, 8, 16, 16, 16].map((times) => times * LARGE_MS));
+		assert.equal(LARGE_MOST_MS, 16 * LARGE_MS);
+		await configure(link, body(1920, 1080), 1, 0, 1e7);
+		assert.deepEqual([link.largeUntil, link.largeWait, declines(link)], [0, 0, false]);
+		delete globalThis.VideoDecoder;
+	});
+
+test('a stick that lost its converter holds its request to the relay, whatever codec it takes', () => {
+	const sent = [];
+	const link = watchLink({layer: 0, accepted: true, spared: true, fullScreen: true,
+		ws: {readyState: 1, send: (bytes) => sent.push([...bytes])}});
+	setNoLarge(true);
+	ask(link, true, 0, 0, 1000);
+	assert.deepEqual(sent, []);
+	assert.deepEqual(lowered(link), {what: 'small', cause: 'waiting', height: 720});
+	link.spared = false;
+	ask(link, true, 0, 0, 2000);
+	assert.equal(sent.length, 1);
+	assert.equal(lowered(link), null);
 });
 
 test('a page is away once it has been hidden for ten seconds, and back the moment it shows', () => {

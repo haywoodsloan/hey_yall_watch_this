@@ -180,9 +180,9 @@ export class Room {
 				.map((member) => member.id),
 			noHevc: () => this.others().filter((member) => !member.away && member.no_hevc)
 				.map((member) => member.id),
-			// Those who play nothing larger than 1080p (`no_1440`): a screen goes out at that.
-			no1440: () => this.others().filter((member) => !member.away && member.no_1440)
-				.map((member) => member.id),
+			// Those who play nothing larger than 1080p (`no_1440`), a viewer makes the picture smaller
+			// for, or a screen goes out at that.
+			no1440: () => this.others().filter((member) => member.no_1440).map((member) => member.id),
 			// The members here, by id: a screen share waits for a converter only while it is
 			// in the room (engine/cover.js's SPARE_MS). `away` is the server's word for a member
 			// whose connection it holds open for a while, not a hidden page.
@@ -304,11 +304,12 @@ export class Room {
 	}
 
 	// The names of the members whose TV plays nothing larger than 1080p, while this page's
-	// screen goes out at that for them instead of the 1440p chosen here (`Share.top`).
+	// screen goes out at that for them instead of the 1440p chosen here (`Share.top`): nobody here
+	// makes it smaller for them alone.
 	get heldFor() {
 		const screen = this.streams && this.streams.shares.get('screen');
 		if (!screen || screen.top === screen.choice) return [];
-		return screen.env.no1440().map((id) => this.nameOf(id));
+		return screen.sticks.map((id) => this.nameOf(id));
 	}
 
 	others() {

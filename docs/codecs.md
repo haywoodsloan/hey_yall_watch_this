@@ -163,10 +163,18 @@ slow. So in the [TV app](features.md#on-a-tv) the page asks the stick's chip wha
   [converter](#converters) or the whole room gives it another codec at the same size and
   rate. 30 fps is form 3, as for anyone.
 
-A converter changes only the codec. So while a stick that plays nothing over 1080p is in the
-room (`no_1440`), a 1440p share goes out at 1080p to everyone, at the same frame rate
-(`Share.top` in `streams.js`), and goes back to 1440p when the stick leaves. The sharer's own
-tile says whom it's for.
+A 1440p share is too large for a stick that plays nothing over 1080p (`no_1440`). There are two
+ways to serve it, and the sharer's page picks one (`engine/size.js`):
+
+- **A converter** makes a [1080p picture](#what-a-converter-makes) for the stick, and everyone
+  else keeps 1440p.
+- **The whole room** goes down to 1080p at the same frame rate (`Share.top` in `streams.js`),
+  while no converter covers the stick. The sharer's own tile says whom it's for.
+
+A room that's down goes back to 1440p when the stick leaves, or once somebody can convert for it.
+In that case the stick moves under the converter first, and the picture grows three seconds
+later, so the stick never loses it. If a picture that grew has to shrink again within a minute,
+the next try waits a minute, and then twice as long each time.
 
 ### What people see
 
@@ -183,8 +191,9 @@ tile says whom it's for.
 ## Converters
 
 Without converters, one viewer that can't play the share's codec turns the full layer to
-H.264 for everyone. With them, that viewer watches through another viewer whose GPU
-re-encodes the layer for it, and the share stays as it is.
+H.264 for everyone, and one [stick](#streaming-sticks) that can't play its size turns it to
+1080p. With them, that viewer watches through another viewer whose GPU re-encodes the layer
+for it, and the share stays as it is.
 
 ### Who converts
 
@@ -205,10 +214,13 @@ setting.
 `pickTarget` in `codecs.js` is the one rule. The converter's page follows it and the
 sharer's page plans by it, so a change to it changes both.
 
-- **Size.** The rung the picture belongs to, or the next rung down that the GPU encodes.
-  It never scales a picture up, and never makes a rung the world layer already gives.
+- **Size.** The rung the picture belongs to, or the next rung down that the GPU encodes. For a
+  stick, that's the next rung down from 1080p at the share's frame rate, so 1080p30 where the
+  GPU encodes no 1080p60. It never scales a picture up, and never makes a rung the world layer
+  already gives.
 - **Codec.** The one with the fewest bits that all of its viewers can play: the other
-  strong codec at half the rung's bitrate, or else H.264 at the full bitrate.
+  strong codec at half the rung's bitrate, or else H.264 at the full bitrate. A smaller picture
+  may be in the share's own codec. A share in H.264 is converted only to make it smaller.
 - **Exceptions.** Never HEVC for a picture of text. Only H.264 with two temporal layers
   when one of its viewers needs form 3.
 
@@ -231,18 +243,22 @@ the GPU's encoder.
 
 A source that offers `CONVERTS` gets more detail from its viewers: each request says
 which strong codecs the viewer and those under it can play, and each report adds what the
-viewer's GPU decodes, which rungs it encodes, and how busy it is. A page from before
-converters, and the relay, see exactly what they always did.
+viewer's GPU decodes, which rungs it encodes, and how busy it is. A source that offers `SIZES`
+also hears whether the viewer makes a picture smaller for a stick, and whether its GPU decodes
+H.264 at 1440p. A page from before either, and the relay, see exactly what they always did.
 
 A converter answers requests for a plain codec itself, so the sharer's worker never hears
-of them and the share keeps its codec.
+of them and the share keeps its codec. A stick asks for nothing special. Everyone in the room
+knows it by its `no_1440`, so a converter makes the smaller picture for a stick under it, and for
+a viewer under it that has a stick under it and can't convert.
 
 ### Placing viewers
 
 The sharer's page reads the reports to work out which codecs each viewer can play, who
-could convert, and who is left with no codec it can play (`cover.js`).
+could convert, and who is left with no codec it can play (`cover.js`). A picture over 1080p
+counts as a codec of its own there, which a stick doesn't play.
 
-- A newcomer that can't play the share's codec is sent where it's covered: under a viewer
+- A newcomer that can't play the share as sent is sent where it's covered: under a viewer
   already fed a conversion it can play, or under a converter.
 - If there's no such place yet but someone may still turn out to be a converter, as in the
   first second or two of a share, the newcomer waits up to three seconds. Placed at once,
@@ -252,15 +268,18 @@ could convert, and who is left with no codec it can play (`cover.js`).
   that covers it. That comes ahead of every other planned move.
 - Every other planned move is checked against the same picture (`veto`). None may leave a
   viewer without a codec it can play, put a viewer into a conversion it doesn't need, take
-  a viewer from a strong codec to H.264, change what a running conversion makes, or put an
-  idle converter to work.
+  a viewer from a strong codec to H.264 or from 1440p to 1080p, change what a running
+  conversion makes, or put an idle converter to work.
+- A converter makes one stream for all of its viewers. So a viewer that needs another codec and
+  shares a converter with a stick gets 1080p too, until another converter has room for it.
 
 ### The fallback
 
 The whole room in H.264 is always possible. The sharer's page keeps plain requests from
 its worker only while every viewer is covered. The room falls back when there's no
 converter, or when a viewer has had no playable codec for a second and a half with no
-place in sight, or four seconds with one.
+place in sight, or four seconds with one. For a stick that only the size keeps from playing the
+share, the room goes to 1080p by the same rule and keeps its codec.
 
 A converter that can't keep up stops offering for a minute, then twice as long each time,
 up to eight minutes.
@@ -304,7 +323,8 @@ because everyone who watches decodes.
   H.264 would be, and it arrives a few milliseconds later.
 - Only a viewer with a suitable GPU converts. A room of laptops without one falls back to
   H.264.
-- Nothing is converted for a slow network or a small screen, only for a codec.
+- Nothing is converted for a slow network or a small window, only for a codec or a stick's
+  size.
 - A viewer on the server's relay is never covered. The relay passes on only what the
   sharer sends.
 - The browser tests have no GPU and convert in software (`__hywtMediaConvert`), so a
