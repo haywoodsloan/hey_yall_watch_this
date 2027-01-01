@@ -35,12 +35,12 @@ text differ, follow this text.
 
 - A message is sealed in the browser and sent as `chat {box}`, at most 8,192 characters. The
   server passes it to everyone present, the sender too, so all pages have the same order.
-- A page that resumes gets the room's last messages again: those of the last 40 seconds, at
-  most 64 of them and 256 KB. Someone who joins fresh gets none.
+- A page that resumes gets the room's last messages again: those of the last 40 seconds, at most
+  64 of them and 256 KB. Someone who joins fresh gets none.
 - Each browser keeps the messages it received as plain text, for up to seven days
   (`chat-store.js`).
-- Messages count against the `CHAT` allowance by bytes times people present: 1 MB saved up,
-  and 4 KB a second back.
+- Messages count against the `CHAT` allowance by bytes times people present: 1 MB saved up, and
+  4 KB a second back.
 - `/` opens a list of commands (`ui/commands.js`).
 - The box takes only text from a paste (`ui/plain-box.js`), and puts a fence around code
   (`ui/code-paste.js`). Pasting a picture does nothing.
@@ -75,15 +75,22 @@ The form is one of the page's dialogs (`.dialog`), so it also works in full scre
 - The first problem shows in the form's error line and takes the focus: "Write a question.",
   "Write at least two choices.", "Two choices are the same.", or "Set the timer from 1 to 120
   minutes."
-- Two choices are the same when they differ only in case.
+- Two choices are the same when, once cleaned, they differ only in case (`sameChoice`).
 - In a text box, Enter moves to the next one and never posts. **(choice)**
 - Cancel keeps what you wrote, and the next `/poll` shows it again. Posting, leaving the room,
   or a reload clears it. **(choice)**
 - **Post poll** keeps the form open until the server passes the poll back. If it's refused, the
   form stays, with the reason. While chat can't send, the button is off. **(choice)**
+- Meanwhile the form says "Posting…", its boxes are locked, and **Cancel** reads **Close**,
+  because the poll may already be on its way. **Close** only closes the form. The poll still
+  shows in the chat if it's passed on. If it's refused after that, the draft is kept and the
+  chat's error line says why. **(choice)**
+- If the connection drops meanwhile, the poll goes again after the next welcome under the same
+  id, as a message does, so it's never posted twice.
 
 Questions and choices are plain text on one line: no Markdown and no links. They're cleaned on
-the way out and on the way in, as a topic is (`cleanTopic`), each to its own length.
+the way out and on the way in, as a topic is (`cleanTopic`), each to its own length. A choice is
+also brought to one Unicode form (NFC) before it's cut (`cleanChoice`).
 
 ### Voting
 
@@ -100,6 +107,8 @@ the way out and on the way in, as a topic is (`cleanTopic`), each to its own len
   either.
 - The line under the choices says "5 votes · closes in 4:12", or only "5 votes" with no timer.
 - While chat can't send, the choices can't be pressed.
+- A choice that can't be pressed is `aria-disabled`, never `disabled`, so it keeps the focus and
+  can still be read.
 
 ### Adding a choice
 
@@ -107,8 +116,9 @@ With the switch on, **+ Add your own choice** shows under the choices. Pressing 
 in its place, with **Add** and **Cancel**. Enter adds and Escape cancels.
 
 - Adding a choice also votes for it. **(choice)**
-- If the text matches a choice that's there, apart from case, you vote for that one.
-- Two people who add exactly the same text at once make one choice.
+- If it's the same as a choice that's there (`sameChoice`), you vote for that one.
+- Each page applies `sameChoice` to what arrives too. So two people who add the same text at
+  once, in any case, make one choice, spelled as the first to arrive.
 - A poll holds 10 choices in all. Then the button goes. **(choice)**
 - Added choices come after the creator's, in the order they arrived. One that loses its votes
   stays, at 0.
@@ -119,16 +129,17 @@ in its place, with **Add** and **Cancel**. Enter adds and Escape cancels.
   again. **(choice)**
 - The timer starts when the poll reaches each page, and each page closes it by itself. Nobody
   has to be there, and computer clocks don't need to match.
-- When the time is up, the choices can't be pressed and the line says "Closing…". Votes already
-  on their way count for 5 more seconds. Then the poll is closed. **(choice)**
+- When the time is up, the choices can't be pressed and the line says "Closing…". Votes that
+  arrive in the next 5 seconds still count. Then the poll is closed. **(choice)**
 - After a close from the creator, votes that come later in the server's order don't count, so
-  every page has the same result.
+  every page that was there has the same result. See [order](#order).
 - A closed poll shows "Closed · 5 votes", or "Closed · no votes". The bars and your check stay.
 
 **If the creator leaves, the poll stays open.** **(choice)** People can still vote, and a timer
 still ends it. The creator is known by person ID, so they can still close it after a reload or a
-rejoin in the same browser. Nobody else can, not even the room's owner. A poll with no timer
-whose creator never comes back stays open, which harms nothing.
+rejoin in the same browser. Nobody else can, not even the room's owner. A page that was away may
+learn from others that a poll has closed, under the strict rules in [coming back](#coming-back).
+A poll with no timer whose creator never comes back stays open, which harms nothing.
 
 ### One vote per browser
 
@@ -168,13 +179,14 @@ A vote belongs to a person ID, which a browser keeps across reloads, rejoins, re
 - Leaving the room empties the tray.
 - While the picture is being shrunk, the tray says "Getting the picture ready…" and Send is off.
 
-Any still picture the browser can decode will do, except SVG. An animated one is sent as its
-first frame. When it can't be sent, the chat's error line says why:
+PNG, JPEG, WebP, GIF, and BMP will do. **(choice)** Browsers paste a copied picture as PNG. An
+animated one is sent as its first frame. The page reads the picture's size from the file before
+it decodes anything. When it can't be sent, the chat's error line says why:
 
 | Problem | Words |
 | --- | --- |
-| The browser can't decode it, or it's an SVG | "That picture can't be read." |
-| The file is over 50 MB | "That picture is too large." |
+| It's another type, SVG included, or can't be decoded | "That picture can't be read." |
+| The file is over 50 MB, or the picture over 100 megapixels | "That picture is too large." |
 | It can't be made small enough | "That picture can't be made small enough to send." |
 
 ### Shrinking
@@ -187,19 +199,20 @@ when a photo was taken, and anything else hidden in the file, is never sent.
 - Its longest side is at most 800 pixels, and it's never made larger. **(choice)** The chat is
   300 pixels wide, and this stays sharp on a dense screen.
 - The browser lowers the quality first and then the size until the copy fits, down to a longest
-  side of 160 pixels.
+  side of 80 pixels. No side goes under 1 pixel.
 
-What fits follows from the chat allowance. A picture may use a quarter of the saved-up 1 MB,
-counting every copy, and a box holds at most 32,768 characters. **(choice)**
+What fits follows from the chat allowance. A picture may use 240,000 bytes of the saved-up
+1,048,576, counting every copy, and a box holds at most 32,768 characters. **(choice)**
 
 | People present | Picture |
 | --- | --- |
-| Up to 8 | About 24 KB |
-| 16 | About 12 KB |
-| 64 | About 3 KB |
+| Up to 7 | About 24 KB |
+| 16 | About 11 KB |
+| 64 | Under 3 KB |
 
-So four pictures can go back to back from one address in any room, and then at least one about
-every minute. If people joined since the paste, Send shrinks the picture again first.
+So with a full allowance, four pictures can go back to back from one address in any room, and
+there's still room for messages, votes, and a close. After that, one fits about every minute. If
+people joined since the paste, Send shrinks the picture again first.
 
 ### The cover
 
@@ -208,6 +221,9 @@ every minute. If people joined since the paste, Send shrinks the picture again f
 - Pressing it shows the picture in the same place, with **Hide** under it. **Hide** covers it
   again. Nothing moves when the picture shows or hides, because the space for **Hide** is always
   kept.
+- The cover is at least 180 pixels wide and 64 tall, whatever the picture's shape, so its words
+  always fit. A smaller or thinner picture shows in the middle of that space, on `raised`.
+  **(choice)**
 - Showing and hiding is yours alone. Nobody is told.
 - The cover is `raised` with 20% of the picture's most common color mixed in. **(choice)** So
   the base color comes from the theme, a bright picture never makes a bright block, and it fits
@@ -215,58 +231,110 @@ every minute. If people joined since the paste, Send shrinks the picture again f
   picture's color in all eleven themes. The mockup's stronger color wouldn't keep that.
 - A picture is as wide as the chat allows and at most 320 pixels tall. It's never stretched past
   its own size.
-- The picture isn't decoded until you press the cover.
+- The picture isn't decoded until you press the cover. Its canvas is only as large as it shows.
+  **Hide** lets the canvas go, and so does the message leaving the list. A shown picture that's
+  scrolled out of sight lets go of it too, and is drawn again as it comes back. Its space stays.
 
 ### In the chat
 
 - A picture counts as a message. Its toast says "Priya: Picture", and it has no speaker button.
-- **Pictures aren't kept after a reload.** **(choice)** They stay in the page's memory only.
-  After a reload, their place says "Picture, not kept after a reload."
+- **Pictures aren't kept after a reload.** **(choice)** They stay in the page's memory only, at
+  most 24 KB for each of the 200 messages it holds. For `trimMessages`, a picture counts as the
+  7 characters of "Picture", which is all that's stored. After a reload, their place says
+  "Picture, not kept after a reload."
 - If a picture can't be opened, its place says "This picture can't be shown."
 
 ## How it travels
 
-Everything goes in `chat` boxes, sealed like a message and bound to the room and the sender. The
-order is the server's, as for messages. There is no new message type.
+Polls, votes, closes, and pictures go in `chat` boxes, sealed like a message and bound to the
+room and the sender. The order is the server's, as for messages. Catching up goes in `card`
+boxes, sealed for one member, as the topic does. There is no new message type.
 
 | Box | Holds |
 | --- | --- |
 | Poll | `{id, text, poll: {question, choices, others, ms?}}`. `text` is "Poll: " and the question, for a page from before polls. |
 | Vote | `{id, vote: {poll, n, choice}, pad}`. `choice` is the text, so an added choice needs nothing more. |
 | Close | `{id, close: <poll id>}` |
-| Again | `{id, again: [{poll, n, choice, closed}], ask, pad}`. See [coming back](#coming-back). |
 | Picture | The picture's bytes as they are, after a short header with its id, type, size in pixels, and main color. |
 
-- `n` is a whole number that rises with each vote a person casts in a poll. The highest counts,
-  and with equal ones the `choice` that sorts first. So a vote sent again or replayed changes
-  nothing.
+- `n` is a whole number from 1 to 2147483647 that rises with each vote a person casts in a poll.
+  The highest counts, and with equal ones the `choice` that sorts first. So a vote sent again or
+  replayed changes nothing.
 - A vote with an unknown `choice` counts only if the poll lets others add choices and has room.
-- Votes, closes, and Again boxes have no `text`, and a picture isn't JSON, so an older page
-  ignores them without an error.
+- Votes and closes have no `text`, and a picture isn't JSON, so an older page ignores them
+  without an error.
 - A page checks everything it opens: types, lengths, counts, and ranges. It ignores what doesn't
   fit, and votes for a poll it doesn't hold.
-- From the picture's own bytes, a page first reads the type and the size. It decodes only one
-  still WebP or JPEG, at most 800 pixels a side, that matches the header. So a small file can't
-  unpack into a huge picture.
+- When a picture arrives, the page walks through its bytes without decoding them. It takes only
+  a WebP or a JPEG with exactly one frame. Every size the file declares must be the header's,
+  and at most 800 pixels a side: in a WebP, the extended canvas and the frame, and in a JPEG,
+  the one frame header. An animated file, one with a second frame header, or one cut short isn't
+  taken. So a small file can't unpack into a huge picture.
 - A picture is drawn on a canvas. The Content-Security-Policy doesn't change.
+
+### Order
+
+A box sealed under a key the page doesn't hold yet waits up to 15 seconds for it, while later
+ones open (`Chat.open`). So boxes can open out of order. Polls don't depend on that:
+
+- A page numbers every `chat` box as it arrives, before opening it, and notes the time.
+- Votes, added choices, and closes count by that number, whenever they open. A vote with a lower
+  number than the close counts, and one with a higher number doesn't. The timer goes by when a
+  vote arrived.
+- A vote for an unknown poll waits while an earlier box does.
+- A poll isn't finished while a box that arrived before its end still waits for a key, for 15
+  seconds at most (`WAIT_MS`). Until then it says "Closing…" and keeps its votes.
+- The server and the page can't tell a vote from a message before it opens, so they share one
+  queue. `MAX_WAITING_BOXES` goes from 32 to 128, with at most 262,144 characters in all. The
+  oldest goes first.
 
 ### Coming back
 
-After any welcome, a page that holds open polls sends one Again box: its own vote in each of the
-newest three, and an ask for the others'. **(choice)**
+After a welcome, a page may have missed something. It asks about the newest three polls that it
+holds as open, or whose time ran out in the last minute. **(choice)** It asks with `askPolls`, a
+list of their ids, in the cards it already sends everyone after a welcome. Every card it sends
+in the next 10 seconds carries it, so a lost one is made good by the cards' own asking again
+(`Cards.tick`).
 
-- A page that holds one of those polls, open or closed, answers with an Again box of its own,
-  and says whether the poll has closed. It answers at most once every 30 seconds, and one answer
-  serves everyone. An ask inside that time waits for it.
-- A page believes that a poll has closed from its creator, or from anyone while the creator
-  isn't in the room. It counts answers for 10 more seconds and then closes the poll.
-- A vote told again counts only on a page where the poll is still open.
-- A poll that reaches a page late, after a resume, may have started up to 40 seconds before.
-  That page stops taking its own person's vote as if the poll had started when the connection
-  dropped, and counts others' votes until the full time is over.
+A page that holds such a poll, open or closed, answers the asker alone, with one box for each
+poll:
 
-**A limit that stays:** if someone voted and left while you were reloading, your page never
-hears of that vote, so your count can be lower than everyone else's.
+`{poll: {id, n, choice, at, closed}, pad}`
+
+- It says the answerer's own vote as it counted, that choice's place in the list, and whether
+  the poll has closed. Nobody says anyone else's vote.
+- Every answer is the same length, at most 600 characters. That fits `MAX_CARD_BOX_LENGTH`
+  (1,024).
+- A page answers one member at most once every 2 seconds, and after 3 answers at most once a
+  minute, until that member joins as a new one or comes back from away. An ask in between waits
+  its turn. Answers go through `post` in `cards.js`, so its 32 boxes a second hold.
+
+What the asker does with them:
+
+- It takes answers only from members it asked, only about polls it asked about, and only for 10
+  seconds after its welcome. Any other answer changes nothing. So a page that never left can't
+  be told that a poll has closed.
+- When the 10 seconds are over, it decides. If the creator answered, only their word on closing
+  counts. If they didn't, one other member's word is enough. A creator who is reconnecting can't
+  answer, so they count as absent.
+- It puts added choices at the places the answers give.
+- Someone who was away at the welcome is asked when they come back, with 10 seconds of their
+  own.
+
+The answers don't touch the chat allowance or what the room holds for a resume. With 16 people
+and three polls, one return costs about 61 KB of signaling in all, spread over those who answer.
+
+A poll that reaches a page late, after a resume, may have started up to 40 seconds before. That
+page stops taking its own person's vote as if the poll had started when the connection dropped.
+It counts others' votes until the full time has passed since the poll arrived, so it can close
+up to 40 seconds after the others.
+
+**Limits that stay,** on the page of someone who was away:
+
+- The vote of someone who voted and left meanwhile is missing, so the count can be lower.
+- An added choice that nobody votes for now can be missing. If someone votes for it later, it
+  comes last. So the list can also take a choice that's an eleventh elsewhere.
+- A fourth open poll isn't asked about.
 
 ### Refusals
 
@@ -278,7 +346,6 @@ hears of that vote, so your count can be lower than everyone else's.
 | A vote or an added choice | The line under the poll says "Your vote wasn't counted. Wait a moment and try again." The text of an added choice stays in its box. |
 | A close | The same line says "The poll is still open. Wait a moment and try again." |
 | A picture | It goes back to the tray if that's empty, and the chat's error line says why. |
-| An Again box | It's sent once more after 30 seconds. |
 
 The page never sends a refused picture again by itself: the server counts a refused message's
 bytes against the signaling allowance, which closes the socket when it runs out.
@@ -288,12 +355,21 @@ bytes against the signaling allowance, which closes the socket when it runs out.
 | Change | Why |
 | --- | --- |
 | `MAX_CHAT_BOX_LENGTH` goes from 8,192 to 32,768 | A picture needs it. |
+| `MAX_TEXT_BOX_LENGTH`, 8,192, is new and mirrored | The page's limit for any box but a picture. |
 | `CHAT_HELD_MESSAGES` goes from 64 to 128 | A busy vote mustn't push messages out of what a resume gets. |
 | `CHAT_BURST` and `CHAT_PER_SECOND` move to `protocol.py`, unchanged, and are mirrored on the page | The page sizes pictures by them. |
 | `pictures: true` in the welcome | The page offers pictures only then. |
 
 - The allowances, the 256 KB a room holds, and the 64 KB limit on any message don't change. So
   the most that one visitor can cost the site, and the most memory a room takes, stay the same.
+- `test_a_full_room_can_talk_and_chat_alone_never_closes_a_socket` in
+  `server/tests/test_limits.py` wants seven of the longest boxes at once in a room of 16, which
+  32,768 characters breaks. Its new rule is: seven of the longest text boxes
+  (`MAX_TEXT_BOX_LENGTH`), or four pictures at the page's 240,000 bytes, and at least one box of
+  `MAX_CHAT_BOX_LENGTH`. Its other checks stay.
+- The comment on `chat` in `limits.py` says that the longest message costs about 130 KB in a
+  full room. That stays true of text. It must add what a picture costs, and that a box of the
+  full length costs about 525 KB there.
 - A page still takes at most 8,192 characters for a box that isn't a picture, and 1,000
   characters of text.
 - With an older server, pasting a picture does nothing, as today. Polls work.
@@ -309,7 +385,7 @@ pictures. `window.__hywtMediaNoExtras` makes a page one from before both, for th
 | | On screen | In the browsers of people in the room | The server |
 | --- | --- | --- | --- |
 | The question, the choices, and the counts | Everyone | Yes | Can't read them |
-| **Who voted for what** | **Nobody** | **Yes, while the poll is open** | Can't read it |
+| **Who voted for what** | **Nobody** | **Yes, until the poll closes on that page, or up to seven days** | Can't read it |
 | That someone voted | Nobody | Yes | Can tell, from a box's length and time |
 | A picture | Whoever presses the cover | Yes, covered or not | Can't read it, but can tell it's a picture and its rough size |
 
@@ -317,15 +393,24 @@ pictures. `window.__hywtMediaNoExtras` makes a page one from before both, for th
   has to know whose they are. Someone who opens the browser's developer tools, or changes their
   page, can read them. In a small room, the counts alone may tell.
 - Every vote box is the same length, whatever the choice and whether it was added. A `pad` evens
-  it out, as in cards (`pad.js`). An Again box's length tells only how many polls it's about.
-- The browser keeps polls with the room's messages, for up to seven days. While a poll is open,
-  that includes who voted for what, so that a reload keeps the count. When it closes, the page
-  deletes that and keeps only the counts and your own choice.
-- At most 200 votes are kept for a poll, and a poll counts toward the room's 100,000 characters.
+  it out, as in cards (`pad.js`). An answer to someone who comes back is always one length too.
+  The server can tell that they asked, about how many polls, and who answered.
+- The browser keeps polls with the room's messages, for up to seven days: the text, the choices,
+  when it started and ends, your own vote and its `n`, and, while it's open there, who voted for
+  what. That's how a reload keeps the count and one vote each. When the poll closes, the page
+  deletes the others' votes and keeps the counts.
+- **If you leave before a poll closes, those votes stay in your browser.** Each time the site
+  loads, it goes through every stored room, deletes the others' votes of each poll whose time
+  ran out over a minute ago, and deletes rooms older than seven days. A poll with no timer keeps
+  them until the seven days are over, or until you come back and learn that it closed.
+- A poll counts at most 200 people. A vote from someone new past that is ignored, and the 200
+  can still move theirs. A poll's whole stored entry, votes included, counts toward the room's
+  100,000 characters.
 - A covered picture has reached your computer already. The cover hides it from your eyes only.
 - Anyone who got a picture can save it. **Hide** and a reload don't take it back from others.
-- A member with a changed page can vote more than once, or, once the creator has left, tell
-  someone who returns that a poll is over. Members are trusted, as now.
+- A member with a changed page can vote more than once, or tell someone who returns that a poll
+  is over when the creator isn't there to answer. It can't close a poll for anyone who stayed.
+  Members are trusted, as now.
 - In a room without a password, the [same
   limit](../../docs/security.md#what-the-encryption-promises) applies as to messages.
 
@@ -350,9 +435,11 @@ pictures. `window.__hywtMediaNoExtras` makes a page one from before both, for th
 | The timer ends while the page is hidden | It closes on time. The upkeep tick does it, never a page timer. |
 | The computer sleeps past the end | The poll closes when it wakes. |
 | The creator reloads | They can still close the poll. Their vote stays. |
-| You come back after the poll closed | It closes on your page once someone answers. With nobody there who knows, a timed poll closes on time and another stays open. |
+| You come back after the poll closed | It closes on your page about 10 seconds after you're back, if someone there knows. With nobody who does, a timed poll closes on time and another stays open. |
 | A poll's message falls off the newest 200 | The poll goes from that page, and votes for it are ignored. |
 | Someone is renamed | Nothing on a poll changes but its creator's name. |
+| A close opens before an earlier vote whose key was late | The vote counts, since it arrived first. |
+| A picture of 1 by 1 pixel, or 4 by 800 | It shows in the middle of a cover of the least size. |
 | A card joins two votes of one person | The higher `n` stays. |
 | A question or choice is one long word | It wraps. Nothing is cut. |
 | The list is drawn again while a picture shows, or while someone types a choice | The picture still shows, and the text and the focus stay. |
@@ -389,9 +476,15 @@ pictures. `window.__hywtMediaNoExtras` makes a page one from before both, for th
 
 - Every control is a real button, and the choices are a group named by the question. The arrow
   keys don't vote.
-- The chat list is a live log, so a new poll or picture is read once. Counts and the time left
-  are kept out of it. A close is read politely once: "Poll closed: What next? Most votes: Loops,
-  3." A tie names each choice, and a poll with no votes says "No votes."
+- The chat list is a live log. A poll and a picture in it are `aria-live="off"`, so nothing that
+  changes inside them is read: counts, the time left, an added choice, and a picture shown or
+  hidden.
+- One hidden polite region speaks for them, once each, and only for what happens live, never
+  after a reload: "Sam's poll: What next? 3 choices: Loops, Functions, Classes", "Priya sent a
+  picture", and "Poll closed: What next? Most votes: Loops, 3." A tie names each choice, and a
+  poll with no votes says "No votes."
+- The focused choice's new name, with its count, can be read by the screen reader as the focus's
+  own change. That's wanted after your own vote.
 - After a vote, the focus stays on the choice. After **Add**, it's on the new choice. After
   **Cancel**, it's on **+ Add your own choice**.
 - After showing a picture, the focus is on **Hide**, and after hiding it, on the cover. After
@@ -403,8 +496,8 @@ pictures. `window.__hywtMediaNoExtras` makes a page one from before both, for th
 
 Update in the same change: [features](../../docs/features.md) (the command, polls, and pictures,
 and that a picture in Markdown is still a link), [protocol](../../docs/protocol.md) (the boxes,
-the longer limit, and the welcome's flag), [security](../../docs/security.md) (the table above,
-and what the browser keeps), [testing](../../docs/testing.md) (the hook),
+catching up, the longer limit, and the welcome's flag), [security](../../docs/security.md) (the
+table above, and what the browser keeps), [testing](../../docs/testing.md) (the hook),
 [architecture](../../docs/architecture.md) (the code map), and `CLAUDE.md` (a short rule on
 both).
 
@@ -438,6 +531,8 @@ both).
 5. Enter in any text box of the form posts nothing.
 6. Cancel and `/poll` again shows the same draft. After posting, the form is empty.
 7. With the poll refused (`chat_too_fast`), the form is still open with its text and the reason.
+   Closed before the refusal, it keeps the draft, and the chat's error line says why. With the
+   connection dropped after **Post poll**, the poll is posted exactly once after the resume.
 
 ### Votes
 
@@ -447,13 +542,13 @@ both).
 10. With five people voting, every page shows the same counts, the total is 5, and each bar's
     length is its share within 1 pixel.
 11. No page's visible text, `title`, or accessibility tree names a voter or who added a choice.
-12. Someone who votes, reloads, and votes again has one vote on every page. The same holds after
-    losing their place and rejoining, and for two tabs of one browser.
+12. Someone who votes, reloads, and votes again has one vote on every page, the new one. The
+    same holds after losing their place and rejoining, and for two tabs of one browser.
 13. A vote from a member whose card comes late, followed by the card, counts once.
 14. An added choice shows for everyone with the adder's vote. With the switch off there is no
     way to add one, and a vote for an unknown choice changes nothing.
-15. Two people adding the same text at once make one choice with two votes. Adding "loops" when
-    "Loops" is there votes for "Loops".
+15. Two people adding "Café" and "café" at once, one with a composed é and one without, make one
+    choice with two votes on every page. Adding "loops" when "Loops" is there votes for "Loops".
 16. At 10 choices the add button goes, and an eleventh that arrives anyway is ignored.
 17. Markup, links, and line breaks in a question or choice show as plain text on one line, also
     when another page sent them unclean.
@@ -465,14 +560,17 @@ both).
 19. After a close, no choice can be pressed on any page, and a vote that the server passed on
     after the close isn't counted on any.
 20. A 1-minute poll closes on every page within 6 seconds of its minute, with the creator gone,
-    and on a hidden page too.
+    and on a hidden page too. A page that got it late, after a resume, is excepted: it closes
+    within 46 seconds of that minute.
 21. A vote pressed half a second before the end counts on every page.
 22. The creator leaves and the poll can still be voted on. The creator reloads, and closes it.
-23. Someone reloads while a vote is cast and the poll is closed. Within 12 seconds their page
-    shows it closed, with everyone else's counts. The same holds when the creator left before
-    the reload.
-24. In a unit test with 16 members and three open polls, one reload makes each page send at most
-    one Again box, and five reloads within 30 seconds make it send at most two.
+23. Someone reloads while a vote is cast and the poll is closed. Within 12 seconds of their
+    welcome, their page shows it closed, with everyone else's counts. The same holds when the
+    creator left before the reload, and for a second and a third reload right after.
+24. In a unit test with 16 members and three open polls, one return makes at most 45 answer
+    boxes and 65,000 bytes of signaling more than without polls, counted in and out, and no
+    `chat` message. In one with 64 members, every answer arrives within the 10 seconds. A member
+    who asks every second for 5 minutes gets at most 7 answers from each page for a poll.
 
 ### Pictures
 
@@ -486,12 +584,15 @@ both).
     Pressing the cover shows it on that page only, and **Hide** covers it.
 29. Showing and hiding moves no other message by a pixel.
 30. A 12-megapixel photo is sent in a room of 2, of 16, and (in a unit test) of 64, and its
-    charge is at most 262,144 bytes each time. Four in a row from one address are all accepted.
+    charge is at most 240,000 bytes each time. With a full allowance, four in a row from one
+    address are all accepted, and so are a vote and a close right after them.
 31. A photo with a location in its file is sent without any metadata: the bytes that arrive hold
     no EXIF, XMP, or comment block, for a small picture too.
-32. An SVG, a broken file, and one over 50 MB each show their words and send nothing.
-33. A picture whose bytes say a size over 800 pixels or other than its header, one of another
-    type, and one that's animated all show "This picture can't be shown.", and none is decoded.
+32. An SVG, a broken file, one over 50 MB, and a small file that declares 20,000 by 20,000 pixels
+    each show their words and send nothing. The last is never decoded.
+33. Each of these shows "This picture can't be shown." and is never decoded: bytes that say a
+    size over 800 pixels or other than the header's, an extended WebP whose canvas and frame
+    differ, a JPEG with two frame headers, an animated WebP, another type, and a file cut short.
 34. After a reload, the place says "Picture, not kept after a reload.", and no picture is in
     `localStorage` or `sessionStorage`.
 35. A refused picture is back in the tray, and the page doesn't send it again by itself.
@@ -502,13 +603,16 @@ both).
     and `test_privacy.py` passes with both in flight.
 37. Every vote box is the same length: for a 1-character choice, a 60-character one in four-byte
     characters, and an added one.
-38. While a poll is open, its stored entry holds at most 200 votes. Once it's closed, the entry
-    holds no person's vote but your own.
+38. While a poll is open, its stored entry holds at most 200 votes, and a 201st person's changes
+    nothing. Once it's closed, the entry holds no person's vote but your own. After leaving
+    before the end, and loading the front page over a minute past it, the stored entry holds
+    none of the others' votes either.
 39. The server refuses a box over 32,768 characters with `invalid_message`. The `CHAT` allowance
-    is what it was, and `test_protocol_drift.py` compares the new and changed constants.
+    is what it was, and `test_protocol_drift.py` compares the new and changed constants. The
+    test in `test_limits.py` holds the rule under [Server](#server).
 40. With 128 short boxes in 30 seconds, someone who resumes gets all of them, and never more
     than 256 KB.
-41. A vote, close, or Again box the server sends twice, or moves to another sender, changes
+41. A vote, close, or answer the server sends twice, or moves to another sender, changes
     nothing.
 
 ### Quiet, and everywhere
@@ -517,8 +621,10 @@ both).
     sound. A vote, an added choice, and a close add none and don't move a list scrolled up.
 43. The poll form, a poll, the tray, and a picture all work by keyboard alone, with the names in
     the table and the focus as described. Focus never lands on the page's body.
-44. A change of counts or of the time left is announced by no live region. A close is announced
-    once.
+44. A change of counts or of the time left, an added choice, and showing a picture are announced
+    by no live region. A new poll, a new picture, and a close are each announced once, and not
+    again after a reload. While chat can't send, a focused choice keeps the focus and is
+    `aria-disabled`.
 45. In all eleven themes, every new text has a contrast of at least 4.5, and the cover's words
     do for a white, black, pure red, green, blue, and yellow picture. `theme-css.test.mjs` finds
     no new literal color.
@@ -535,6 +641,18 @@ both).
     vote, and a picture, and pictures work in the Firefox tests.
 52. The guides under [Docs](#docs) describe the feature, and the lint, unit, server, and browser
     tests pass.
+53. With the creator gone, and also right after the creator is kicked, an answer with `closed`
+    that a page didn't ask for changes nothing on a page that never left. A page that did ask
+    ignores one about another poll, one after its 10 seconds, and, if the creator answered that
+    the poll is open, any other member's `closed`.
+54. In a unit test, a vote arrives under a key the page lacks, then the close under one it has,
+    then the key. The vote counts, and the result is that of a page that had both keys. With the
+    key never coming, the poll finishes 15 seconds later. A vote that arrived after the close
+    never counts. 100 votes waiting for one key all count once it comes.
+55. Pictures of 1 by 1 and 4 by 800 pixels have a cover at least 180 by 64 pixels, with its
+    words whole, and can be shown and hidden.
+56. After **Hide**, after the picture's message leaves the list, and while a shown picture is
+    out of sight, the page holds no canvas for it.
 
 ## Checks only a person can do
 
