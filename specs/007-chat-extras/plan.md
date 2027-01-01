@@ -18,7 +18,7 @@ its n-th check only a person can do.
 | `web/js/chat-picture.js` | New: the canvas check, turning, shrinking, encoding, and the main color. |
 | `web/js/chat.js` | Arrival numbers, the waiting queue's limits, polls, votes, closes, pictures, refusals by kind, `again`, and `noExtras()`. |
 | `web/js/chat-store.js` | Keeps `poll` and `picture: true`, counts a poll's entry, never writes a picture's bytes, and `clean()`. |
-| `web/js/cards.js` | `askPolls` in cards, answer boxes (`poll:<id>` entries in `pending`), and `received` stops at `poll`. |
+| `web/js/cards.js` | `askPolls` in cards, answer boxes (`poll:<member>:<poll>` keys in `pending`, so one member can be owed three), and `received` stops at `poll`. |
 | `web/js/pad.js` | `votePad` and `answerPad`. |
 | `web/js/room.js` | The welcome's `pictures`, `again`, when the connection dropped, and wiring between `Cards`, `Chat`, and `PollSync`. |
 | `web/js/main.js` | `new ChatStore().clean()` once as the site loads. |
@@ -78,11 +78,17 @@ No new message type. The page takes a box over 8,192 characters only if it opens
   pending, votes: {who: [n, index]}, closed, closedAt, final}`.
 - `Chat.received` gives every box `seq` and `at` before it's queued. A vote counts if its `seq`
   is under the close's. A vote for an unknown poll waits while a box with a lower `seq` does.
+- `seq` starts again after a reload, and is never stored. A poll loaded as closed takes no
+  live votes, only catch-up answers.
+- A live vote counts until 5 seconds past `ends`. A vote marked `again` counts whatever the
+  timer says.
 - A poll finishes when its time plus 5 seconds has passed, the page is connected and not
   catching up, and no box that arrived before then still waits (`WAIT_MS` at most). `Chat.tick`
   does it, from `room.tick`. No page timers. Times are `Date.now`, which runs on through sleep.
 - A poll marked `again` takes `ends` for this person's own vote from when the connection
   dropped, and for others' votes from when it arrived.
+- A new membership of the same room code loads messages from the store, which has no picture
+  bytes. `Chat.begin` carries them over by message id.
 - `Chat.known` moves votes and a waiting close from a tag to the person, keeping the higher `n`.
   `Chat.begin` drops votes under a tag.
 - `waiting` items get a `kind`. One refusal still takes the oldest sent item, and hands it to
@@ -96,12 +102,13 @@ No new message type. The page takes a box over 8,192 characters only if it opens
 
 ### Catching up
 
-`poll-sync.js` holds no keys or sockets, like `marks-sync.js`.
+`poll-sync.js` holds no keys or sockets, like `marks-sync.js`. Each welcome records who was
+away then. Nobody else ever gets a later window, so a page that never left asks no one.
 
 | In | Out |
 | --- | --- |
 | A welcome | The newest three polls with votes, and a 10-second window for each member present. Cards to them carry `askPolls`. |
-| A member back from away | A window of its own, and that member's answer count starts over. |
+| A member back from away | Their answer count starts over. Only if they were away at this page's last welcome, a window of their own, once. |
 | A card with `askPolls` | One answer for each held poll, now or at the next turn: 2 seconds apart, and a minute apart after three. |
 | An answer | Taken only from a member asked, about a poll asked about, inside its window. Votes apply at once. |
 | The window ends | The creator's word on `closed` if they answered, else any one member's. |
@@ -136,8 +143,9 @@ No new message type. The page takes a box over 8,192 characters only if it opens
   seconds.
 - A poll's and a picture's own node has `aria-live="off"`. Name lines group as today.
 - `#chat-said` speaks for live arrivals only, never for `again`. The toast for a poll or a
-  picture is `aria-hidden`, so each is said once. An `again` poll or picture shows no toast. It
-  still counts as unread.
+  picture is `aria-hidden`, so each is said once. With a dialog open, the toast goes inside
+  it and `#chat-said` can't be heard, so that toast stays readable and `#chat-said` is
+  skipped. An `again` poll or picture shows no toast. It still counts as unread.
 - A picture's canvas exists only while it's shown and in sight (`IntersectionObserver` on the
   list), at the shown size times `devicePixelRatio`. Nothing calls `createImageBitmap` on
   received bytes before a press.
@@ -149,8 +157,6 @@ No new message type. The page takes a box over 8,192 characters only if it opens
 - A trial calculation gives `text` on that mix at least 4.6 for the worst of the six test
   colors in the themes it read. `theme-css.test.mjs` checks all eleven.
 - The bar is set with `element.style.width`. It has no transition.
-- New controls join the focus ring selector, and `theme-css.test.mjs`'s `FIXED` key for it
-  changes with it.
 - `prefers-contrast: more` outlines the bar. The forced-colors block goes at the end of
   `app.css`.
 - No new literal color, inline style, or script. The Content-Security-Policy doesn't change.
@@ -164,10 +170,10 @@ No new message type. The page takes a box over 8,192 characters only if it opens
 - A page checks every opened box before use, and draws text with `textContent` only.
 - Limits on the page: 10 choices, 200 voters, 3 polls asked, 128 waiting boxes and 262,144
   characters, 240,000 bytes a picture, and 24 KB a picture in memory.
-- A signaling socket fails past 256 unsent messages (`MAX_QUEUED_SIGNALS`). A resume can now
-  queue 128, and a 64-member room then answers with up to 252 more. Task 1 adds a test of a
-  full resume. Task 6 counts the answers. If a slow socket can reach the limit, stop and ask:
-  the spec doesn't cover raising it.
+- Known limit: a signaling socket fails past 256 unsent messages (`MAX_QUEUED_SIGNALS`, which
+  doesn't change). At the default 16 members, a resume queues at most 128 held messages, 45
+  answers, and 15 cards, so it can't be reached. In a much larger room, a slow connection
+  could reach it.
 - One narrow race stays. If you reload between sending a vote and its echo, and the poll
   closes meanwhile, your own page's count can differ by that one vote.
 
@@ -177,14 +183,19 @@ Each starts with its tests where the code is pure, ends with lint, unit, and ser
 passing, and is a commit.
 
 1. Server and mirror: constants, `again`, `pictures`, and `chat.js` moved to
-   `MAX_TEXT_BOX_LENGTH`. Tests first: `test_rooms.py`, `test_limits.py`, drift.
+   `MAX_TEXT_BOX_LENGTH`. Tests first: `test_rooms.py`, `test_limits.py`, drift. Two
+   `HeldChatTest` cases compare exact dicts and break with `again`:
+   `test_a_resume_is_sent_what_was_passed_on_after_its_welcome_in_order` and
+   `test_a_resume_on_a_socket_not_yet_noticed_dead_is_sent_the_recent_ones`. Update them, and
+   assert that the live copy has no `again`.
 2. `chat.js` plumbing: `seq` and `at`, the queue limits, `again`, `noExtras()`.
 3. `polls.js` with `polls.test.mjs`.
 4. Polls through `Chat` and `ChatStore`: send, vote, add, close, timer, tags, pending votes,
    refusals, and `votePad`. `poll-chat.test.mjs`.
 5. Letting go and `clean()`, called from `main.js`. `chat-store.test.mjs`.
 6. `poll-sync.js`, `cards.js`, `answerPad`, and `room.js`. `poll-sync.test.mjs`, and the cost
-   cases in `signals-cost.test.mjs`.
+   cases in `signals-cost.test.mjs`. Include a page that stayed: a member goes away and comes
+   back with an unasked `closed`. The page sends no `askPolls` and changes nothing (AC 53).
 7. `/poll` and the form. `commands.test.mjs`, then `polls.test.cjs`.
 8. The poll in the chat: view, focus, scroll, announcements, toast, and speaker button.
    `chat-view.test.mjs`, `polls.test.cjs`, `polls-room.test.cjs`.
@@ -195,7 +206,7 @@ passing, and is a commit.
 12. Themes, forced colors, narrow and full screen, and keyboard. `extras-ui.test.cjs`,
     `theme-css.test.mjs`.
 13. Mixed pages, `evening.test.cjs` (poll, vote, and picture moments with dice of their own,
-    so earlier evenings don't change), and `firefox.test.cjs`.
+    seeded `number + 3`, so earlier evenings don't change), and `firefox.test.cjs`.
 14. Docs, then every suite.
 
 ## Tests
@@ -215,8 +226,9 @@ The existing `pictures.test.*` files are about the picture lane. The new ones ar
 
 Browser tests paste with a synthetic `ClipboardEvent` holding a `DataTransfer`. They drop,
 delay, and inject messages with `routeWebSocket`, as the marks tests do, and count decodes by
-wrapping `createImageBitmap`. Drive a timed poll's end with Playwright's clock, or wait out one
-real minute in one test only. Put each fixed bug back once to see its test fail.
+wrapping `createImageBitmap`. To reach a timed poll's end, don't use
+Playwright's clock: it fakes `performance.now` and drops signaling. In an init script for
+`person`, wrap only `Date.now` with an offset the test moves. Put each fixed bug back once to see its test fail.
 
 | Test | Acceptance criteria |
 | --- | --- |
@@ -230,12 +242,12 @@ real minute in one test only. Put each fixed bug back once to see its test fail.
 | `signals-cost.test.mjs` | 24 |
 | `commands.test.mjs` | 1, 2 |
 | `chat-picture-file.test.mjs` | 30 (64 members), 31, 32, 33 |
-| `chat.test.mjs`, `plain-box.test.mjs` | 26, 30, 35, 41, 58 |
+| `chat.test.mjs`, `plain-box.test.mjs` | 26, 30, 35, 41, 58, and picture bytes kept over a new membership |
 | `theme-css.test.mjs` | 45 |
 | `polls.test.cjs` | 1-11, 14, 16, 17, 42, 43 |
 | `polls-room.test.cjs` | 7, 12, 18-23, 36, 49, 57 |
 | `chat-pictures.test.cjs` | 25-36, 42, 49, 50, 55, 56, 58, 59 |
-| `extras-ui.test.cjs` | 43-48, and 51 (no CSP error) |
+| `extras-ui.test.cjs` | 43-48 (44 also with a dialog open), and 51 (no CSP error) |
 | `evening.test.cjs`, `firefox.test.cjs` | 51 |
 | Every suite, and the docs | 52 |
 
@@ -246,7 +258,7 @@ P 1-8 are the spec's person checks. Add them to the run's `for-you.md`.
 | File | What |
 | --- | --- |
 | `docs/features.md` | `/poll`, polls, pictures, and that a picture in Markdown is still a link. |
-| `docs/protocol.md` | The boxes, catching up, 32,768 and 8,192, 128 held messages, `again`, and `pictures`. |
+| `docs/protocol.md` | The boxes, catching up, 32,768 and 8,192, 128 held messages, `again`, `pictures`, and the 256-message limit in much larger rooms. |
 | `docs/security.md` | The spec's table and bullets, that nothing is deleted while the site stays closed, and the `hywt.chat.v1` row. |
 | `docs/testing.md` | `__hywtMediaNoExtras`. |
 | `docs/architecture.md` | The new modules. |

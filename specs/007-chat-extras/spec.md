@@ -361,6 +361,8 @@ up to 40 seconds after the others.
 - Only the newest three polls are asked about.
 - Someone who loads the page again over a minute after a poll's time ran out keeps the count
   that they had.
+- In a room much larger than the default 16, a resume on a slow connection can pass the 256
+  messages the server queues for one socket, and the socket drops.
 
 ### Letting go of votes
 
