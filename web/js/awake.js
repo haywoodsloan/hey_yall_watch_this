@@ -17,7 +17,6 @@
 // (audio.js's `rest`), which the next join's click starts again.
 
 import {rest, steady} from './engine/audio.js';
-import {app} from './tv.js';
 
 // How long a refused or lost lock waits to be asked for again.
 export const RETRY_MS = 5000;
@@ -60,8 +59,6 @@ const ask = async (now) => {
 export const stayAwake = (on, now = performance.now()) => {
 	wanted = !!on;
 	steady(wanted, 'room');
-	// The app on a TV keeps its own screen on: its browser has no wake lock to give.
-	app('awake', wanted);
 	if (!wanted) {
 		const held = lock;
 		lock = null;

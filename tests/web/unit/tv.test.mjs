@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 const {nextIn} = await import('../../../web/js/ui/spatial.js');
-const {listed, playing, turnTo} = await import('../../../web/js/ui/tv-view.js');
+const {heir, listed, playing, turnTo} = await import('../../../web/js/ui/tv-view.js');
 const {stageEmpty} = await import('../../../web/js/ui/stage-empty.js');
 
 const box = (left, top, width, height) => ({left, top, right: left + width, bottom: top + height});
@@ -45,4 +45,13 @@ test('the menu says who is there and what plays, in plain words', () => {
 test('the empty stage on a TV points at nothing a remote cannot do', () => {
 	assert.deepEqual(stageEmpty(false, 0, true), {title: 'Nobody is sharing a screen yet',
 		hint: 'It shows here as soon as someone in the room shares theirs.'});
+});
+
+test('a TV that is left with the room hands it to whoever else has been there longest', () => {
+	const ann = {id: 5, name: 'Ann'}, bo = {id: 3, name: 'Bo'};
+	assert.equal(heir([ann, bo]), bo);
+	assert.equal(heir([ann, {...bo, away: true}]), ann, 'someone who dropped cannot take it');
+	assert.equal(heir([ann, {id: 2, name: 'TV', tv: true}]), ann, 'never another TV');
+	assert.equal(heir([{id: 2, name: 'TV', tv: true}]), undefined, 'alone with a TV, it keeps the room');
+	assert.equal(heir([]), undefined);
 });

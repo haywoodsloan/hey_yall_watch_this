@@ -3,14 +3,16 @@
      built, and how to put it on a TV. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
 	package="hywt.tv"
-	android:versionCode="1"
-	android:versionName="1.0">
+	android:versionCode="2"
+	android:versionName="1.1">
 
 	<!-- 26 is Android 8, whose WebView still got versions with everything the page needs. -->
 	<uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 	<uses-permission android:name="android.permission.INTERNET" />
 	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-	<uses-feature android:name="android.software.leanback" android:required="false" />
+	<!-- The app is for a remote alone, so Google Play offers it only to TVs. Android itself never
+	     refuses an install for this. -->
+	<uses-feature android:name="android.software.leanback" android:required="true" />
 	<uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
 	<application

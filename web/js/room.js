@@ -85,7 +85,7 @@ export class Room {
 		this.ice = [];
 		this.mediaUrl = MEDIA_URL;
 		this.maxMembers = 0;
-		// id -> {id, name, pub, away, no_av1, no_hevc, no_1440}
+		// id -> {id, name, pub, away, no_av1, no_hevc, no_1440, tv}
 		this.members = new Map();
 		this.connection = 'idle';
 		// For the connection report: when this page was first in the room (performance.now()),
@@ -161,6 +161,8 @@ export class Room {
 		if (!await engine.decodesHevc()) hello.noHevc = true;
 		// And who plays nothing larger than 1080p, a stick in the TV app alone (`no1440`).
 		if (engine.no1440) hello.no1440 = true;
+		// A TV only watches, so nobody makes it the room's owner (ui/tv-view.js, ui/people.js).
+		if (onTv) hello.tv = true;
 		this.keys = new RoomKeys(this.identity, (message) => this.net.send(message));
 		const self = this;
 		this.streams = new Streams({

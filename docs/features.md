@@ -26,7 +26,8 @@ invite link.
 The owner's row in the people panel has a filled star. On everyone else's row the owner
 sees an empty star, which makes that person the owner, and a kick button. Both ask first,
 and the question starts on Cancel. A kicked person can rejoin unless the room has a
-password they don't know, and the question says so.
+password they don't know, and the question says so. A [TV](#on-a-tv) has no star: it can't
+run a room.
 
 The password dialog can generate a strong password: twenty random letters and digits in
 four groups, copied to the clipboard. The page doesn't keep a password once it's set. The
@@ -349,7 +350,8 @@ A tile's own full-screen button shows that one screen alone.
 
 From joining a room until leaving it, the computer and its screen don't go to sleep by
 themselves (`awake.js`). This is deliberate: someone in a room wants its streams, even
-with the page minimized for a while. To get your sleep timers back, leave the room.
+with the page minimized for a while. To get your sleep timers back, leave the room. The
+[TV app](#on-a-tv) is the exception.
 
 A page has no single call for that, so it does two things:
 
@@ -373,7 +375,9 @@ It's a TV when the page runs in the [TV app](../tv/android/README.md), or at the
   A chat message shows for a moment, as it does while the chat is out of sight.
 - **OK** opens a menu: who is there, the size, rate, and codec each screen is playing at,
   **Mute voices** (remembered, for a TV in the same room as your computer), and **Leave the
-  room**. After the stick fell behind, **Try the best quality again** is there too.
+  room**. After the stick fell behind, **Try the best quality again** is there too. A key
+  held down counts once, so OK held a moment too long doesn't also press the menu's first
+  button.
 - **Left and right** go through the screens where several are shared: all together, then each
   alone. A screen left out gives no picture and no sound, but stays connected
   (`Watcher.aside`).
@@ -382,8 +386,21 @@ It's a TV when the page runs in the [TV app](../tv/android/README.md), or at the
 
 A TV always has the [bandwidth saver](#bandwidth-saver) on, so it never passes a stream on.
 It asks for the full picture whatever size its browser thinks the screen is, and [what its
-chip plays](codecs.md#streaming-sticks) decides what it's sent. The app leaves the room when
-you leave the app, and goes back in when you return.
+chip plays](codecs.md#streaming-sticks) decides what it's sent.
+
+A TV can't set a password, kick anyone, or hand the room on. So its hello says `tv`, and a
+TV that is left as the owner hands the room to the first person there who isn't a TV
+(`heir`), who is told "TV made you the room owner."
+
+The app differs from a TV's browser in three ways:
+
+- **It leaves the room when you leave the app,** and goes back in when you return. A room
+  with a password asks for it again, as after any reload.
+- **It keeps the TV awake only while a screen shows.** With none shared, the TV's screen
+  saver may start, as app stores ask of a TV app. Voices alone don't hold it.
+- **A page that stops working is opened again,** in its room. One that stops twice within a
+  minute shows a button to try again instead, so a page that can't run on a stick doesn't
+  loop.
 
 ## After a deployment
 

@@ -13,6 +13,7 @@
 import {resumeAudio} from '../engine/audio.js';
 import {codecName, familyOf} from '../engine/ladder.js';
 import {settings} from '../settings.js';
+import {app} from '../tv.js';
 import {$, el, set, swap} from './dom.js';
 import {nextIn} from './spatial.js';
 import {toast} from './toast.js';
@@ -22,6 +23,8 @@ import {toast} from './toast.js';
 const LEAVE_MS = 4000, HINT_MS = 7000;
 // How long a picture's rate is counted over (ms).
 const RATE_MS = 1000;
+// How long a TV that is the room's owner waits before it tries again to hand the room on (ms).
+const HAND_MS = 15000;
 const ARROWS = {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down'};
 // A remote's Back: the app calls `__hywtBack` itself, a keyboard has Escape, and TV browsers send
 // a key of their own (LG's 461 and Samsung's 10009).
@@ -39,6 +42,11 @@ export const turnTo = (choices, now, step) => {
 	const at = Math.max(0, choices.indexOf(now));
 	return choices[(at + step + choices.length) % choices.length];
 };
+
+// Who a TV that finds itself the room's owner hands the room to: of `others` (room.js's members),
+// whoever is here, is no TV, and has been longest. Undefined with nobody like that.
+export const heir = (others) => others.filter((member) => !member.away && !member.tv)
+	.sort((a, b) => a.id - b.id)[0];
 
 // What a screen is playing at, for the menu: "1440p, 60 fps, AV1". `stats` is the watch's own
 // (engine/index.js) and `rate` the pictures a second it showed, null until counted.
@@ -61,6 +69,9 @@ export class TvView {
 		this.only = 0;
 		this.told = 0;
 		this.backAt = -Infinity;
+		// Whether the app was told to keep the TV awake, and when the room was last handed on.
+		this.awake = false;
+		this.handedAt = -Infinity;
 		// Sharer -> {frames, at, rate}: how fast each screen shows pictures, for the menu.
 		this.rates = new Map();
 		this.menu = $('tv-menu');
@@ -113,6 +124,7 @@ export class TvView {
 	}
 
 	closed() {
+		this.wake(false);
 		this.close();
 		$('toasts').replaceChildren();
 		this.room = null;
@@ -125,11 +137,32 @@ export class TvView {
 			.sort((a, b) => a.sharer - b.sharer);
 	}
 
+	// The app keeps the TV awake while it shows a screen, and no longer: a TV left in a room where
+	// nothing is shared goes to its screen saver like any other (Google's TV-BY), and voices
+	// alone keep nothing on. A TV's own browser has the room-long wake lock (awake.js).
+	wake(on) {
+		if (on === this.awake) return;
+		this.awake = on;
+		app('awake', on);
+	}
+
+	// A TV can do none of the owner's work (the password, kicking, picking a new owner), so one
+	// that is left with the room hands it to whoever else has been there longest.
+	handOn(now) {
+		if (!this.room.canHandOver || now - this.handedAt < HAND_MS) return;
+		const next = heir(this.room.others());
+		if (!next) return;
+		this.handedAt = now;
+		this.room.setOwner(next.id);
+	}
+
 	// With the room's upkeep: which screens and voices are left out for now. A screen that fills
 	// the TV and ends gives way to the others.
-	tick() {
+	tick(now = performance.now()) {
 		if (!this.room) return;
+		this.handOn(now);
 		const screens = this.screens();
+		this.wake(screens.length > 0);
 		if (!screens.some((watcher) => watcher.sharer === this.only)) this.only = 0;
 		for (const watcher of screens) {
 			watcher.aside = !!this.only && watcher.sharer !== this.only;
@@ -242,6 +275,9 @@ export class TvView {
 	take(event, typed) {
 		// A browser that held the sound back lets it go on any key.
 		if (this.room) resumeAudio();
+		// A key held down is one press: OK held a moment too long would open the menu and press
+		// its first button, and Back would leave at once.
+		if (event.repeat && (event.key === 'Enter' || isBack(event))) return true;
 		if (isBack(event)) return this.back();
 		const direction = ARROWS[event.key];
 		if (this.room && this.menu.hidden) {

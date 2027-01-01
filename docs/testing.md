@@ -148,9 +148,11 @@ What Playwright's Chromium can't show:
 
 `app.test.cjs` installs the Android TV app on an emulated TV and uses it with key presses
 alone: it types the code on the TV's keyboard, watches a screen shared from Chromium, leaves
-with Home and comes back, and leaves with Back. The rest of the TV view is in the browser
-tests (`tv.test.cjs`). An emulator has no video chip, so how fast a stick plays is only ever
-checked on a real one: its menu says the size, rate, and codec.
+with Home and comes back, and leaves with Back. It also ends the page's process, as Android
+does to one that takes too much memory, and installs the signed app and the app a store makes
+from the bundle. The rest of the TV view is in the browser tests (`tv.test.cjs`). An emulator
+has no video chip, so how fast a stick plays is only ever checked on a real one: its menu
+says the size, rate, and codec.
 
 ## What every page is held to
 

@@ -11,8 +11,8 @@ microphone and the camera.
 
 ## Put it on a TV
 
-The app isn't in an app store. The signed app is on the site, at
-`https://watchthis.mywire.org/tv.apk`.
+The app isn't in an app store yet ([what a store needs](#in-an-app-store)). The signed app is
+on the site, at `https://watchthis.mywire.org/tv.apk`.
 
 1. On the TV, install **Downloader by AFTVnews** (free) from the Play Store.
 2. Open it, type `watchthis.mywire.org/tv.apk`, and select **Go**.
@@ -40,7 +40,7 @@ covers 50 devices. `adb` keeps working without one.
 
 | File | Role |
 | --- | --- |
-| `MainActivity.java` | The WebView, the remote's Back, leaving the room with the app and coming back to it, and a screen for when the site can't be reached. |
+| `MainActivity.java` | The WebView, the remote's Back, leaving the room with the app and coming back to it, opening a page again whose process died, and a screen for when the site can't be reached or the page keeps stopping. |
 | `Bridge.java` | What the page can call, as `HywtTV`: `plays` and `awake`. `web/js/tv.js` is the page's side. |
 | `res/` | The name, the colors, and the launcher's icon and banner. |
 | `build.sh` | The build. |
@@ -57,9 +57,15 @@ nothing:
 ```sh
 ANDROID_HOME=~/Android/Sdk tv/android/build.sh debug out/hywt-tv-debug.apk
 ANDROID_HOME=~/Android/Sdk tv/android/build.sh release out/hywt-tv-unsigned.apk
+ANDROID_HOME=~/Android/Sdk BUNDLETOOL=~/bundletool-all.jar \
+  tv/android/build.sh bundle out/hywt-tv-unsigned.aab
 ```
 
-GitHub builds both on each change here and tries the debug one on an emulated TV
+A bundle is the release build in the form Google Play takes. It needs Google's
+[bundletool](https://github.com/google/bundletool/releases), which isn't part of the SDK.
+
+GitHub builds all three on each change here, and tries the debug one, and the app a store
+would make from the bundle, on an emulated TV
 ([tests](../../docs/testing.md#the-tv-app-teststv)). A debug build also opens another page:
 
 ```sh
@@ -73,11 +79,37 @@ Android installs an update only if it's signed with the same key as the app it r
 isn't in this repository, and never may be.
 
 1. Raise `versionCode` and `versionName` in `AndroidManifest.xml`, and push to a branch.
-2. Once the **TV app** run has passed, take its release build: `hywt-tv-unsigned.apk` in the
-   run's files, or the same bytes as text in the log of its **Build** step.
-3. Sign it: `apksigner sign --ks <the key> --out web/tv.apk hywt-tv-unsigned.apk`
+2. Once the **TV app** run has passed, take its release build and its bundle:
+   `hywt-tv-unsigned.apk` and `hywt-tv-unsigned.aab` in the run's files, or the same bytes as
+   text in the log of its **Build** step.
+3. Sign the app: `apksigner sign --ks <the key> --out web/tv.apk hywt-tv-unsigned.apk`
 4. Put both figures below in place. The unit tests (`tv-app.test.mjs`) check them, so the
    app on the site is always the one this folder builds.
+5. Sign the bundle, for the stores:
+   `jarsigner -keystore <the key> -sigalg SHA256withRSA -digestalg SHA-256 hywt-tv-unsigned.aab <the key's name>`
+
+## In an app store
+
+A store never takes a `versionCode` twice, so each release goes to the site and the stores
+together.
+
+- **Google Play** takes the signed bundle. Its listing needs the TV banner, at least one
+  picture of the app on a TV, and Android TV switched on under the app's form factors. Have
+  Play sign the app with the same key as the app on the site ("use your own key" when the app
+  is created), or a TV can't update one with the other.
+- **Amazon's Appstore** takes `web/tv.apk` as it is, for Fire TVs that run Fire OS. The ones
+  that run Vega need another kind of app.
+
+What Google checks in a TV app, and where the app answers it:
+
+| Google asks | Here |
+| --- | --- |
+| Every control works with the remote's arrows, OK, and Back, and Back leads out. | [On a TV](../../docs/features.md#on-a-tv) |
+| The screen stays on only while video plays. | `wake` in `web/js/ui/tv-view.js` |
+| No sound once the app is left. | `onStop` in `MainActivity.java` |
+| Nothing opens a browser. | `shouldOverrideUrlLoading` |
+| A launcher banner with the app's name, 320 by 180. | `res/drawable-nodpi/banner.png` |
+| Text and controls stay off the screen's outer 5%. | `.tv` in `web/css/app.css` |
 
 | | |
 | --- | --- |

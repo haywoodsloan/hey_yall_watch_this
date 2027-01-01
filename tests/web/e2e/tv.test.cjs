@@ -76,8 +76,12 @@ scene('a TV joins by the code, fills itself with the screen, and leaves, all by 
 		return [...room.streams.watchers.values()][0].options(false, performance.now()).leaf;
 	}), true, 'a TV passes nothing on');
 
-	// OK opens the menu, which says what is playing; Back closes it and does not leave.
-	await press(page, 'Enter');
+	// OK opens the menu, which says what is playing; Back closes it and does not leave. OK held a
+	// moment too long is still one press, and not a second one on the menu's first button.
+	await page.keyboard.down('Enter');
+	await page.keyboard.down('Enter');
+	await page.keyboard.up('Enter');
+	assert.ok(await page.isVisible('#tv-menu'));
 	assert.equal(await focused(page), 'tv-stay');
 	assert.equal(await page.textContent('#tv-room'), `Room ${code}`);
 	assert.equal(await page.textContent('#tv-people'), 'With Ana');
@@ -181,10 +185,17 @@ scene('a stick that plays no AV1 and nothing over 1080p gets the most it plays',
 	await ana.page.waitForFunction(() => document.querySelector('.tile.mine .tile-bar .tile-badge')
 		.textContent.includes('1080p for TV'));
 	assert.match(await note(), /^1 person watching · 1080p for TV/);
-	assert.deepEqual(await stick.page.evaluate(() => window.__said), [true], 'the TV stays awake');
+	const said = () => stick.page.evaluate(() => window.__said);
+	assert.deepEqual(await said(), [true], 'the TV stays awake');
+	// Only while it shows a screen: with none, a TV may go to its screen saver.
+	await ana.page.click('#tool-screen');
+	await stick.page.waitForFunction(() => window.__said.length === 2);
+	await ana.page.click('#tool-screen');
+	await stick.page.waitForFunction(() => window.__said.length === 3);
+	assert.deepEqual(await said(), [true, false, true]);
 	await press(stick.page, 'Escape', 'Escape');
 	await stick.page.waitForSelector('#lobby:not([hidden])');
-	assert.deepEqual(await stick.page.evaluate(() => window.__said), [true, false]);
+	assert.deepEqual(await said(), [true, false, true, false]);
 	// A box takes typing from OK on it, which brings the TV's keyboard up rather than sending the
 	// form, until the arrows leave it.
 	const typing = () => stick.page.evaluate(() => !document.activeElement.readOnly);
@@ -196,4 +207,22 @@ scene('a stick that plays no AV1 and nothing over 1080p gets the most it plays',
 	assert.equal(await typing(), false);
 	await ana.page.waitForFunction(() => window.__hywtTest.room().streams.shares.get('screen').rung === 0);
 	assert.doesNotMatch(await note(), /1080p for/);
+});
+
+scene('a TV that is left with the room hands it to someone who can run it', async () => {
+	const ana = await visit(), code = await create(ana.page, 'Ana');
+	const {page} = await visit(`?tv#${code}`, TV);
+	await inRoom(page);
+	const owns = (whose) => whose.evaluate(() => {
+		const room = window.__hywtTest.room();
+		return !!room && room.isOwner;
+	});
+	assert.equal(await ana.page.evaluate(() => window.__hywtTest.room().others()[0].tv), true);
+	assert.deepEqual([await owns(ana.page), await owns(page)], [true, false]);
+	// Ana's page goes, and the TV has been there longest. She is back as someone new.
+	await ana.page.reload();
+	await inRoom(ana.page);
+	await ana.page.waitForFunction(() => document.getElementById('toasts').textContent
+		.includes('TV made you the room owner.'));
+	assert.deepEqual([await owns(ana.page), await owns(page)], [true, false]);
 });
