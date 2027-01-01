@@ -438,7 +438,7 @@ export class Room {
 	// A member raised their hand: the owner is told.
 	raised(id, at) {
 		if (this.isOwner && this.handToasts.due(id, at, performance.now())) {
-			this.onNotice(`\u270b ${this.nameOf(id)} raised a hand \u00b7 only the owner sees this`);
+			this.news(`\u270b ${this.nameOf(id)} raised a hand \u00b7 only the owner sees this`);
 		}
 	}
 
@@ -619,7 +619,7 @@ export class Room {
 			this.sync.forget(message.member.id);
 			this.cards.joined(message.member);
 			this.marks.joined(message.member);
-			this.onNotice(`${message.member.name} joined.`);
+			this.news(`${message.member.name} joined.`);
 			// Someone whose page reloaded back into the room (`back`) makes no sound.
 			if (!message.back) this.chimeFor('join', message.member.name, true);
 			this.onChange();
@@ -639,10 +639,10 @@ export class Room {
 			this.syncKeys([], true);
 			if (member && message.kicked === true) {
 				// Not a coming and going: the same name back makes a sound like anyone's join.
-				this.onNotice(message.by === this.me ? `You kicked ${member.name} from the room.`
-					: `${this.nameOf(message.by)} kicked ${member.name} from the room.`);
+				if (message.by === this.me) this.onNotice(`You kicked ${member.name} from the room.`);
+				else this.news(`${this.nameOf(message.by)} kicked ${member.name} from the room.`);
 			} else if (member) {
-				this.onNotice(`${member.name} left.`);
+				this.news(`${member.name} left.`);
 				this.chimeFor('join', member.name, false);
 			}
 			this.onChange();
@@ -654,7 +654,7 @@ export class Room {
 			if (message.id === this.me) {
 				this.named(member.name);
 			} else if (old !== member.name) {
-				this.onNotice(`${old} is now ${member.name}.`);
+				this.news(`${old} is now ${member.name}.`);
 			}
 			this.chat.namesChanged();
 			this.nameTopic();
@@ -734,6 +734,12 @@ export class Room {
 		}
 	}
 
+	// News about other people, which Focus's Pop-up notices quiets. Every other notice goes
+	// straight to `onNotice`, so a new one gets through.
+	news(text) {
+		if (!focusMode.value.notices) this.onNotice(text);
+	}
+
 	// Whether `message` is another person's and names this one, by the name the room has now
 	// (name-match.js). Such a message gets past Focus.
 	namesMe(message) {
@@ -809,10 +815,10 @@ export class Room {
 	// The owner, `was`, made someone else the owner: everyone is told, each in their own words.
 	handedOver(was) {
 		const from = this.nameOf(was), to = this.nameOf(this.owner);
-		this.onNotice(this.owner === this.me
-			? `${from} made you the room owner. You can set its password now.`
-			: was === this.me ? `${to} is the room owner now.`
-				: `${from} made ${to} the room owner.`);
+		if (this.owner === this.me) {
+			this.onNotice(`${from} made you the room owner. You can set its password now.`);
+		} else if (was === this.me) this.onNotice(`${to} is the room owner now.`);
+		else this.news(`${from} made ${to} the room owner.`);
 	}
 
 	// Sets the room's password, or with null or '' removes it. The owner's to do, and not while

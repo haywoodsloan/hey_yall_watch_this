@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
-	closeAll, create, join, launch, person, sleep, startServer, watches,
+	closeAll, create, fakeMic, join, launch, person, sleep, startServer, watches,
 } = require('./helpers.cjs');
 
 const KEY = 'hywt.focus';
@@ -346,4 +346,152 @@ scene('a message naming you sounds just after a quieted one, and not with your c
 		await shown(ana.page, 'hey @ana');
 		await toned(ana.page, CHAT.length);
 		assert.deepEqual(await tones(ana.page), CHAT, 'the quieted one started no wait');
+	});
+
+// Keeps in `__hywtToasts` the words of every toast the page adds, in order.
+function notices() {
+	window.__hywtToasts = [];
+	new window.MutationObserver((records) => {
+		for (const record of records) {
+			for (const node of record.addedNodes) {
+				if (node.classList && node.classList.contains('toast')) {
+					window.__hywtToasts.push(node.textContent);
+				}
+			}
+		}
+	}).observe(document, {childList: true, subtree: true});
+}
+const said = (page) => page.evaluate(() => window.__hywtToasts);
+const toasted = (page, words) => page.waitForFunction((text) =>
+	window.__hywtToasts.includes(text), words);
+// Forgets the toasts so far.
+const forget = (page) => page.evaluate(() => { window.__hywtToasts.length = 0; });
+const listed = (page, name) => page.waitForFunction((who) =>
+	[...document.querySelectorAll('.person-name')].some((node) => node.textContent.startsWith(who)),
+name);
+const unlisted = (page, name) => page.waitForFunction((who) =>
+	![...document.querySelectorAll('.person-name')].some((node) => node.textContent.startsWith(who)),
+name);
+const OPENING = 'Focus is on. You can change it in Settings.';
+
+scene('with notices quiet, news about others shows no toast and the panel still updates', async () => {
+	const init = {init: notices};
+	const ana = await visit(init);
+	const code = await create(ana.page, 'Ana');
+	const [ben, cy] = [await visit({...init, hash: code}), await visit({...init, hash: code})];
+	assert.equal(await join(ben.page, 'Ben'), '');
+	assert.equal(await join(cy.page, 'Cy'), '');
+	const owner = ana.page, quiet = ben.page, control = cy.page;
+	for (const page of [owner, quiet]) await focusOn(page, 'notices');
+	await listed(owner, 'Cy');
+	for (const page of [owner, quiet, control]) await forget(page);
+	// A join, a rename, and someone leaving.
+	const dee = await visit({hash: code});
+	await join(dee.page, 'Dee');
+	await toasted(control, 'Dee joined.');
+	await listed(owner, 'Dee');
+	await dee.page.evaluate(() => window.__hywtTest.room().rename('Dora'));
+	await toasted(control, 'Dee is now Dora.');
+	await listed(owner, 'Dora');
+	await dee.page.click('#room-leave');
+	await toasted(control, 'Dora left.');
+	await unlisted(owner, 'Dora');
+	// A raised hand, which only the owner hears of.
+	await control.click('#tool-hand');
+	await owner.waitForSelector('[aria-label="Lower Cy\'s hand"]');
+	await control.click('#tool-hand');
+	// Someone kicked by another person.
+	const eve = await visit({hash: code});
+	await join(eve.page, 'Eve');
+	await listed(owner, 'Eve');
+	await owner.click('[aria-label="Kick Eve from the room"]');
+	await owner.click('#kick-save');
+	await toasted(control, 'Ana kicked Eve from the room.');
+	await toasted(owner, 'You kicked Eve from the room.');
+	await unlisted(quiet, 'Eve');
+	// A message with the panel closed is counted, with no preview.
+	await quiet.click('#room-people-toggle');
+	await control.click('#room-people-toggle');
+	await say(owner, 'look at this');
+	await toasted(control, 'Ana: look at this');
+	await quiet.waitForFunction(() => document.getElementById('room-chat-unread').textContent === '1');
+	await control.click('#room-people-toggle');
+	// The owner changes between two other people.
+	await owner.click('[aria-label="Make Cy the room owner"]');
+	await owner.click('#owner-save');
+	await toasted(owner, 'Cy is the room owner now.');
+	await toasted(control, 'Ana made you the room owner. You can set its password now.');
+	await quiet.waitForFunction(() => {
+		const room = window.__hywtTest.room();
+		return room.members.get(room.owner).name === 'Cy';
+	});
+	assert.deepEqual(await said(quiet), []);
+	assert.deepEqual((await said(owner)).filter((each) => each !== 'You kicked Eve from the room.'
+		&& each !== 'Cy is the room owner now.'), []);
+});
+
+scene('with notices quiet, problems, news about you, and your own answers still show', async () => {
+	const init = {init: notices};
+	const ana = await visit(init);
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code, init: `(${notices})(); (${fakeMic})();`});
+	assert.equal(await join(ben.page, 'Ben'), '');
+	const page = ben.page;
+	await focusOn(page, 'notices', 'chimes');
+	await forget(page);
+	await page.click('#tool-hand');
+	await ana.page.click('[aria-label="Lower Ben\'s hand"]');
+	await toasted(page, 'Ana lowered your hand.');
+	await ana.page.click('[aria-label="Make Ben the room owner"]');
+	await ana.page.click('#owner-save');
+	await toasted(page, 'Ana made you the room owner. You can set its password now.');
+	await ben.context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await page.click('#room-copy');
+	await page.waitForFunction(() => window.__hywtToasts.some((each) =>
+		each.startsWith('Invite link copied.')));
+	await page.evaluate(() => {
+		window.__hywtShare = navigator.mediaDevices.getDisplayMedia;
+		navigator.mediaDevices.getDisplayMedia = async () => {
+			throw new DOMException('no', 'NotReadableError');
+		};
+	});
+	await page.click('#tool-screen');
+	await toasted(page, 'That could not be shared. Try another window or tab.');
+	await page.evaluate(() => {
+		navigator.mediaDevices.getDisplayMedia = window.__hywtShare;
+	});
+	await page.click('#tool-screen');
+	await page.waitForFunction(() => window.__hywtTest.room().streams.shares.has('screen'));
+	await page.evaluate(() =>
+		window.__hywtTest.room().streams.shares.get('screen').auto.onLowered(0, 'upload'));
+	await page.waitForFunction(() => window.__hywtToasts.some((each) =>
+		each.includes('could not keep up')));
+	await page.click('#tool-mic');
+	await page.waitForSelector('#tool-mic[aria-pressed="true"]');
+	await page.click('#tool-mic');
+	await toasted(page, 'Your mic is off, so nobody can hear you.');
+});
+
+scene('a room entered with a switch on says so, after a reload too, and not after a reconnect',
+	async () => {
+		const ana = await visit({init: notices});
+		const {page} = ana;
+		await create(page, 'Ana');
+		await toasted(page, 'Your mic is currently muted.');
+		assert.ok(!(await said(page)).includes(OPENING), 'all off');
+		await focusOn(page, 'notices');
+		await page.reload();
+		await inRoom(page);
+		await toasted(page, OPENING);
+		assert.equal((await said(page)).at(-1), OPENING, 'the last of the opening messages');
+		await forget(page);
+		await page.evaluate(() => window.__hywtTest.room().net.socket.close());
+		await page.waitForFunction(() => window.__hywtTest.room().connection !== 'open');
+		await page.waitForFunction(() => window.__hywtTest.room().connection === 'open');
+		await sleep(1000);
+		assert.ok(!(await said(page)).includes(OPENING));
+		await page.click('#room-leave');
+		await forget(page);
+		await create(page, 'Ana');
+		await toasted(page, OPENING);
 	});

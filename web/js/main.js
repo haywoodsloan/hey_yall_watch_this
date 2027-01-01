@@ -9,6 +9,7 @@ import {chime} from './chimes.js';
 // For its side effect: the sound comfort chosen before shapes the first sound.
 import './comfort.js';
 import {resumeAudio} from './engine/audio.js';
+import {NAMES, focusMode} from './focus.js';
 import {KICKED} from './net/protocol.js';
 import {Room, errorText} from './room.js';
 import {settings} from './settings.js';
@@ -95,6 +96,11 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	else if (straight) toast(`Joined as ${name} (can be changed in Settings).`, false, JOIN_SHOWN_MS);
 	// The microphone as it was in this room before a reload, or a note that it is off.
 	view.greetMic();
+	// The last of the opening messages, so a quiet room doesn't look broken. It shows whatever
+	// Focus quiets.
+	if (NAMES.some((name) => focusMode.value[name])) {
+		toast('Focus is on. You can change it in Settings.', false, JOIN_SHOWN_MS);
+	}
 });
 
 // One Settings dialog for the lobby and the room: it acts on the room while there is one.

@@ -26,6 +26,7 @@ import {tip} from './tip.js';
 import {TopicBar} from './topic-bar.js';
 import {dropUnder, liftOver, pickFocus} from './chips.js';
 import {Popouts} from './popouts.js';
+import {focusMode} from '../focus.js';
 import {JOIN_SHOWN_MS, toast} from './toast.js';
 import {fresh} from './zoom.js';
 
@@ -131,7 +132,8 @@ export class RoomView {
 		});
 		this.topic = new TopicBar();
 		this.chat = new ChatView({changed: () => this.render(), preview: (message) => {
-			if (document.visibilityState !== 'visible' || this.chatOnScreen() || !this.room) {
+			if (document.visibilityState !== 'visible' || this.chatOnScreen() || !this.room
+				|| (focusMode.value.notices && !this.room.namesMe(message))) {
 				return false;
 			}
 			const plain = !!(message.poll || message.picture);
