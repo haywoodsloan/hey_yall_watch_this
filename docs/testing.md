@@ -105,7 +105,7 @@ A new planning rule or tie-break gets a row in the matching `*-rules.test.mjs`.
 Several Chromium pages in one room, through the real server. They cover the features end
 to end: direct, forwarded, and relayed watching, TURN, passwords, key changes, chat,
 settings, noise cancelling, full screen, zoom, popped-out windows, overlays at rest, marks,
-stronger compression, converters, and recovery from failures. Each file is named for what it covers.
+stronger compression, converters, Focus mode, and recovery from failures. Each file is named for what it covers.
 `cleaner.test.cjs` covers Only send my voice and the self-check. Its speech tests render phrases
 of the page's robot voice through the microphone's own stages in an `OfflineAudioContext`.
 

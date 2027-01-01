@@ -128,6 +128,7 @@ style, which is why it, workers, and audio worklets are separate files.
 | `ceiling.js` | The loudness ceiling this person chose. |
 | `duck.js` | When a friend's talking turns shared screens down. |
 | `comfort.js` | Sound comfort's choices: kept, read, and handed to the engine. |
+| `focus.js`, `name-match.js` | Focus's choices and whether the page keeps still, and whether a chat message names you. |
 | `mic-cleanup.js`, `self-check.js` | Your own microphone's switches, and recording what it sends to play it back. |
 | `voice-cleanup.js` | Friends' own cleanup switches, and whose voices get noise cancelling. |
 | `voice-places.js` | Where each friend's voice sits between left and right. |

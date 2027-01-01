@@ -88,6 +88,11 @@ marks a decision that isn't yours to change.
   it). Mixes are declared on every element that sets a theme, not `:root` alone. A new emoji
   sign goes in a `span.sign-mark`, which backs it where a theme would swallow it, unless
   words beside it say the same. Never put `danger` text on `raised` or `hover`.
+- **Focus.** A new sound, notice about other people, or motion goes through Focus
+  (`focus.js`), and a problem never does. A notice about other people goes through `Room.news`,
+  everything else through `onNotice`. Script asks `still(win)`, never the reduced-motion media
+  query. A quiet check comes before `Chimes.due` starts its wait, and a message that names its
+  reader (`Room.namesMe`) gets past.
 - **Vendored builds.** `web/vendor/` holds other projects' code as they built it: RNNoise
   from Jitsi, and DeepFilterNet 3 from its own repository. Each folder's README says where
   it came from and how to replace it, and ESLint skips it. New DeepFilterNet files need

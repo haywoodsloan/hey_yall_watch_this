@@ -201,6 +201,7 @@ The page stores these in the browser and sends them to nobody:
 | `hywt.ceiling` (`localStorage`) | The loudness ceiling's step. | One. |
 | `hywt.mic-cleanup` (`localStorage`) | [Only send my voice](features.md#only-send-my-voice): on or off, and its strictness. | One. |
 | `hywt.comfort` (`localStorage`) | [Sound comfort](features.md#sound-comfort)'s switches, steps, and which sounds they act on. | One. |
+| `hywt.focus` (`localStorage`) | [Focus](features.md#focus)'s six switches, each on or off. | One. |
 | `hywt.marks` (`localStorage`) | Whether marks are on for screens you share. | One. |
 | `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
 | `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, status notes included, as plain text, and [polls](#polls-and-pictures) with your vote. No picture, only that there was one. | 200 messages and 100,000 characters a room, polls included, six rooms, seven days, cleaned as the site loads. |

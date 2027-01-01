@@ -74,6 +74,7 @@ never on the real desktop or in the picture that's sent.
 | `D` with the picture focused | Turns **Draw** on or off. |
 | With **Draw** on: arrows, Enter, and Space | Move a crosshair, point, and start or end a line. |
 
+- [Focus](#focus) can hide other people's points and drawings, on your page alone.
 - A click waits 300 ms for a second one, so a double click still fills the screen and points
   at nothing. A click on black, on an overlay, one that closes a note or menu, and one that
   only brings the window forward point at nothing.
@@ -170,6 +171,7 @@ the front page. Everything applies at once.
 | You | Your name, "Always ask for my name before joining", and "Post a chat note when I pick a status". |
 | Appearance | The [color theme](#themes). |
 | Sound | Microphone with [noise cancelling](#noise-cancelling), [Only send my voice](#only-send-my-voice), and [Hear what friends hear](#hear-what-friends-hear), speakers with a test tone, [left and right voices](#left-and-right-voices), the [loudness ceiling](#loudness-ceiling) with its own test, [quieter screen sound](#quieter-screen-sound), the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, "Play /tts messages", and [sound comfort](#sound-comfort). |
+| Focus | [Focus](#focus)'s six switches and **All off**. |
 | Streaming | The bandwidth saver and stronger compression. |
 
 - **Renaming** in a room asks the server. The new name is yours, here and for everyone,
@@ -210,6 +212,39 @@ frame rate, delay, freezes, route changes, keyframes asked for, and how the soun
 
 The report lives in memory only. It names people as the page shows them and holds no room
 code, password, address, or chat.
+
+## Focus
+
+Settings' **Focus** section has a switch for each thing that can pull your attention
+(`focus.js`), each off until you turn it on. They change only your own page. The other people
+aren't told, and nothing is sent.
+
+| Switch | While it's on |
+| --- | --- |
+| **Join and chat chimes** | No [room sounds](#room-sounds): no join, screen-share, or chat sound. |
+| **Pop-up notices** | No toast for news about other people, and no chat preview. |
+| **Pointing ripples** | Other people's [points](#marks) don't show. |
+| **Drawings on screens** | Other people's lines don't show. |
+| **Reading messages aloud** | Nothing is [read by itself](#reading-aloud). The switch also stops what's being read. |
+| **Motion** | No animations or transitions, as when your computer asks to reduce motion. |
+
+- **Your name gets through.** A chat message or poll from someone else that has your name in it
+  makes the chat sound, shows its preview, and is read, if your other settings would have done
+  each. Case and `@` don't matter, emoji and punctuation at the ends of your name may be left
+  out, and no letter or number may touch it (`name-match.js`).
+- **Problems get through.** Only joins, leaves, renames, kicks and owner changes between other
+  people, raised hands, and chat previews are quieted. Every other toast shows.
+- **Your own settings stay.** **Join and stream sounds**, **Chat message sound**, and **Play
+  /tts messages** keep your choice, and say "Focus is quieting this." while Focus overrides
+  them. Focus never turns anything on.
+- A message's speaker button still reads it, and your own marks always show. The note about who
+  marks your screen leaves out the kinds you quieted.
+- **Motion** covers pop-outs too: a point's ring appears at full size, lines go without fading,
+  and a timed poll counts down in steps of 10 seconds. It can't bring motion back where your
+  computer asks for less.
+- **All off** turns the six off and changes nothing else.
+- Entering a room with a switch on shows "Focus is on. You can change it in Settings."
+- The choices are remembered under `hywt.focus`, and your other tabs follow.
 
 ## Left and right voices
 
@@ -481,7 +516,8 @@ downloaded, and they play while the page is in the background too.
 
 No sound plays for your own join or screen, for anyone already there when you arrive, for
 a microphone, or for someone coming straight back after a reload. A crowd joining at once
-makes one sound. One switch in Settings turns both off.
+makes one sound. One switch in Settings turns both off, and [Focus](#focus) can quiet every
+room sound.
 
 A third, softer sound can play for each message from someone else. It has its own switch,
 **Chat message sound**, which is off until you turn it on. A burst of messages makes one
@@ -569,7 +605,7 @@ text alone, so shell commands and YAML mostly stay as they are.
 
 Every message has a speaker button. Press it to hear the message, and press it again to
 stop. A message that starts with `/tts` is read on every page as it arrives, unless **Play
-/tts messages** is off. Messages are read one at a time, and each starts with who sent it,
+/tts messages** is off or [Focus](#focus) quiets reading. Messages are read one at a time, and each starts with who sent it,
 as in "Bill says" (`ui/speech.js`).
 
 - **Markdown shapes the voice.** Bold is louder, italic is higher, headings are louder and
