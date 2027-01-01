@@ -3,6 +3,20 @@
 Plan for [spec.md](spec.md). Read it first. "AC n" is its acceptance criterion n, and "P n"
 its n-th check only a person can do.
 
+## From the last plan review
+
+These three override anything below that says otherwise.
+
+1. A catch-up answer covers each poll asked about that this page still has in its messages:
+   open, closed, or let go of. A page keeps its own vote for this after letting go.
+   `poll-sync.test.mjs`: the answerer has let go, and the asker was away two minutes.
+2. With a dialog open, a `#chat-said` line that no toast inside that dialog said is held, and
+   spoken when the dialog closes. A poll's close has no toast, chat in view shows none, and
+   some dialogs have no `.toasts` of their own. Test a close and an arrival with the chat in
+   view.
+3. The tray's preview is a canvas drawn from the shrunk copy, never a `blob:` URL: the
+   Content-Security-Policy says `img-src 'self' data:`.
+
 ## Files
 
 | File | Change |
