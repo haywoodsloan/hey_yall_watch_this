@@ -131,8 +131,12 @@ export class RoomView {
 		});
 		this.topic = new TopicBar();
 		this.chat = new ChatView({changed: () => this.render(), preview: (message) => {
-			if (document.visibilityState !== 'visible' || this.chatOnScreen() || !this.room) return;
-			toast(previewText(this.room.chat.nameOf(message), message.text));
+			if (document.visibilityState !== 'visible' || this.chatOnScreen() || !this.room) {
+				return false;
+			}
+			const plain = !!(message.poll || message.picture);
+			return toast(previewText(this.room.chat.nameOf(message), message.text, plain), false,
+				undefined, plain);
 		}});
 		// The page's title, which carries the unread count while the tab is hidden.
 		this.title = document.title;

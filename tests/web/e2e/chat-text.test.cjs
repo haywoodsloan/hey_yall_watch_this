@@ -746,7 +746,7 @@ scene('a slash lists the commands, letters narrow the list, and Tab, Enter or a 
 		await page.click('#chat-input');
 		await page.keyboard.type('/');
 		await opened();
-		assert.deepEqual(await listed(), ['/tts', '/code-aloud', '/away', '/bathroom', '/eating',
+		assert.deepEqual(await listed(), ['/tts', '/code-aloud', '/poll', '/away', '/bathroom', '/eating',
 			'/busy', '/noisy', '/status', '/here']);
 		assert.equal(await marked(), '/tts');
 		await page.keyboard.press('ArrowDown');

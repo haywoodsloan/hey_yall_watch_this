@@ -8,6 +8,9 @@ import {test} from 'node:test';
 import {
 	GROUP_MS, PREVIEW_LENGTH, previewText, startsGroup, timeWords, unreadWords,
 } from '../../../web/js/ui/chat-view.js';
+import {closedSaid, pictureSaid, pollSaid} from '../../../web/js/ui/chat-said.js';
+import {closePoll, countVote, newPoll} from '../../../web/js/polls.js';
+import {footWords} from '../../../web/js/ui/poll-view.js';
 
 test('one sender\'s messages within five minutes of each other share a name line', () => {
 	const at = 1_000_000;
@@ -61,4 +64,36 @@ test('the unread count goes up to 99, then says 99+', () => {
 	assert.equal(unreadWords(1), '1');
 	assert.equal(unreadWords(99), '99');
 	assert.equal(unreadWords(100), '99+');
+});
+
+test('a poll\'s line says its votes and the time left, by the second or by ten', () => {
+	const poll = newPoll({question: 'q', choices: ['a', 'b'], others: false, ms: 300000}, 1000);
+	assert.equal(footWords(poll, 1000), '0 votes · closes in 5:00');
+	countVote(poll, 'A'.repeat(22), {n: 1, choice: 'a'});
+	assert.equal(footWords(poll, 1000 + 47500), '1 vote · closes in 4:13');
+	assert.equal(footWords(poll, 1000 + 47500, true), '1 vote · closes in 4:20');
+	assert.equal(footWords(poll, 301000), 'Closing…');
+	closePoll(poll, 306000);
+	assert.equal(footWords(poll, 306000), 'Closed · 1 vote');
+	const none = newPoll({question: 'q', choices: ['a', 'b'], others: false}, 0);
+	assert.equal(footWords(none, 5), '0 votes');
+	closePoll(none, 1);
+	assert.equal(footWords(none, 5), 'Closed · no votes');
+});
+
+test('the words the live region says for a poll and a picture', () => {
+	assert.equal(pollSaid('Sam', {question: 'What next?',
+		choices: ['Loops', 'Functions', 'Classes']}),
+	'Sam\'s poll: What next? 3 choices: Loops, Functions, Classes');
+	assert.equal(pictureSaid('Priya'), 'Priya sent a picture');
+	assert.equal(closedSaid('What next?', ['Loops', 'Functions'], [3, 1]),
+		'Poll closed: What next? Most votes: Loops, 3.');
+	assert.equal(closedSaid('What next?', ['Loops', 'Functions', 'Classes'], [2, 2, 2]),
+		'Poll closed: What next? Most votes: Loops, Functions, and Classes, 2.');
+	assert.equal(closedSaid('What next?', ['Loops', 'Functions'], [0, 0]),
+		'Poll closed: What next? No votes.');
+});
+
+test('a poll\'s preview keeps its text as it is', () => {
+	assert.equal(previewText('Sam', 'Poll: *what* next?', true), 'Sam: Poll: *what* next?');
 });

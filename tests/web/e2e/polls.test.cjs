@@ -70,7 +70,7 @@ const wire = () => {
 				socket.close();
 				return;
 			}
-			const onward = socket.connectToServer();
+			const onward = line.onward = socket.connectToServer();
 			line.sockets.push(socket);
 			line.page = socket;
 			socket.onMessage((message) => {
@@ -81,6 +81,7 @@ const wire = () => {
 			});
 			onward.onMessage((message) => socket.send(message));
 		}),
+		send: (message) => line.onward.send(message),
 		refuse: () => line.page.send(JSON.stringify({type: 'error', reason: 'chat_too_fast'})),
 		async drop(ms = 1500) {
 			line.down = true;
@@ -274,4 +275,257 @@ scene('a poll posted as the connection drops is posted once after the resume', a
 	await sleep(1000);
 	assert.deepEqual(await polls(ben.page), ['What next?']);
 	assert.deepEqual(await polls(ana.page), ['What next?']);
+});
+
+// The page's poll, by its question, as it reads: each choice's name, whether pressed and able to
+// be pressed, the bar's share of the choice's width, and the lines under.
+const view = (page, question = 'What next?') => page.evaluate((asked) => {
+	const poll = [...document.querySelectorAll('.chat-poll')].find((each) =>
+		each.querySelector('.chat-poll-question').textContent === asked);
+	return poll && {
+		choices: [...poll.querySelectorAll('.chat-choice')].map((each) => ({
+			label: each.getAttribute('aria-label'),
+			pressed: each.getAttribute('aria-pressed') === 'true',
+			disabled: each.getAttribute('aria-disabled') === 'true',
+			mine: each.querySelector('.icon.shown') !== null,
+			bar: each.querySelector('.chat-choice-bar').getBoundingClientRect().width
+				/ each.clientWidth,
+		})),
+		foot: poll.querySelector('.chat-poll-count').textContent,
+		line: poll.querySelector('.chat-poll-line').textContent,
+		add: !poll.querySelector('.chat-poll-add').hidden,
+		close: !poll.querySelector('.chat-poll-close').hidden,
+	};
+}, question);
+const labels = (page) => view(page).then((poll) => poll.choices.map((each) => each.label));
+const shows = (page, wanted) => page.waitForFunction((texts) => [...document
+	.querySelectorAll('.chat-choice')].map((each) => each.getAttribute('aria-label'))
+	.join('|') === texts.join('|'), wanted);
+const choice = (page, text) => page.locator('.chat-choice', {hasText: text});
+const post = async (page, choices, {others = false, question = 'What next?'} = {}) => {
+	await command(page, `/poll ${question}`);
+	await opened(page);
+	for (const [index, each] of choices.entries()) await box(page, index + 1).fill(each);
+	if (others) await page.click('#poll-others');
+	await page.click('#poll-post');
+	await shut(page);
+};
+const said = (page) => page.$$eval('#chat-said p', (nodes) => nodes.map((node) =>
+	node.textContent));
+
+scene('a poll shows for everyone, and a vote moves the count and the check', async () => {
+	const {ana, ben} = await pair();
+	await post(ana.page, ['Loops', 'Functions']);
+	await shows(ben.page, ['Loops, 0 votes', 'Functions, 0 votes']);
+	await choice(ben.page, 'Loops').click();
+	await shows(ana.page, ['Loops, 1 vote', 'Functions, 0 votes']);
+	await shows(ben.page, ['Loops, 1 vote', 'Functions, 0 votes']);
+	let seen = await view(ben.page);
+	assert.deepEqual(seen.choices.map((each) => [each.mine, each.pressed]),
+		[[true, true], [false, false]]);
+	assert.equal((await view(ana.page)).choices.some((each) => each.mine), false);
+	assert.equal(seen.foot, '1 vote');
+	await choice(ben.page, 'Functions').click();
+	await shows(ana.page, ['Loops, 0 votes', 'Functions, 1 vote']);
+	await shows(ben.page, ['Loops, 0 votes', 'Functions, 1 vote']);
+	seen = await view(ben.page);
+	assert.deepEqual(seen.choices.map((each) => each.mine), [false, true]);
+	assert.equal(seen.foot, '1 vote');
+	assert.ok(Math.abs(seen.choices[1].bar - 1) < 0.01, String(seen.choices[1].bar));
+	// Only the creator has Close poll.
+	assert.deepEqual([(await view(ana.page)).close, (await view(ben.page)).close], [true, false]);
+	// No name in the poll, its titles, or its accessibility tree.
+	const text = await ana.page.$eval('.chat-poll', (node) => node.outerHTML);
+	assert.ok(!text.includes('Ben'), text);
+});
+
+scene('a poll\'s speaker button reads its question and choices, never the counts', async () => {
+	const {ana, ben} = await pair({init: () => {
+		window.__spoken = [];
+	}});
+	await post(ana.page, ['Loops', 'Functions']);
+	await shows(ben.page, ['Loops, 0 votes', 'Functions, 0 votes']);
+	await choice(ben.page, 'Loops').click();
+	const heard = await ben.page.evaluate(async () => {
+		const speech = await import('/js/ui/speech.js');
+		const speak = speech.Speaker.prototype.speak;
+		let list;
+		speech.Speaker.prototype.speak = function (each) {
+			list = each.map((one) => one.text);
+		};
+		document.querySelector('.chat-poll').closest('.chat-line').querySelector('.chat-speak')
+			.click();
+		speech.Speaker.prototype.speak = speak;
+		return list;
+	});
+	assert.deepEqual(heard, ['Ana says:', 'What next?', 'Loops', 'Functions']);
+});
+
+scene('an added choice shows with its vote, by keyboard, and the switch off gives no way',
+	async () => {
+		const {ana, ben} = await pair();
+		await post(ana.page, ['Loops', 'Functions'], {others: true});
+		await shows(ben.page, ['Loops, 0 votes', 'Functions, 0 votes']);
+		await ben.page.focus('.chat-poll-add');
+		await ben.page.keyboard.press('Enter');
+		assert.equal(await active(ben.page), 'Your own choice');
+		await ben.page.keyboard.press('Escape');
+		assert.equal(await active(ben.page), 'Add your own choice');
+		await ben.page.keyboard.press('Enter');
+		await ben.page.fill('.chat-poll-box input', 'c'.repeat(61));
+		await ben.page.keyboard.press('Enter');
+		assert.equal(await ben.page.textContent('.chat-poll-box .error'),
+			'A choice holds 60 characters.');
+		assert.equal(await ben.page.inputValue('.chat-poll-box input'), 'c'.repeat(61));
+		await ben.page.fill('.chat-poll-box input', 'Classes');
+		await ben.page.keyboard.press('Enter');
+		await shows(ana.page, ['Loops, 0 votes', 'Functions, 0 votes', 'Classes, 1 vote']);
+		await ben.page.waitForSelector('.chat-poll-box', {state: 'hidden'});
+		assert.equal(await active(ben.page), 'Classes, 1 vote');
+		assert.deepEqual((await view(ben.page)).choices.map((each) => each.mine),
+			[false, false, true]);
+		await post(ana.page, ['a', 'b'], {question: 'Closed ones?'});
+		await ben.page.waitForFunction(() => document.querySelectorAll('.chat-poll').length === 2);
+		assert.equal((await view(ben.page, 'Closed ones?')).add, false);
+	});
+
+scene('at ten choices the button goes, and a poll full for one says so', async () => {
+	const line = wire();
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	const ben = await visit({hash: code, prepare: line.prepare});
+	assert.equal(await join(ben.page, 'Ben'), '');
+	await ready(ben.page);
+	await post(ana.page, Array.from({length: 9}, (_, i) => `c${i}`), {others: true});
+	await ben.page.waitForSelector('.chat-poll-add:not([hidden])');
+	// Ben's added choice is held back while Ana takes the last place.
+	let held;
+	line.up = (message) => {
+		if (typeof message === 'string' && JSON.parse(message).type === 'chat') {
+			held = () => line.send(message);
+			return false;
+		}
+		return true;
+	};
+	await ben.page.click('.chat-poll-add');
+	await ben.page.fill('.chat-poll-box input', 'mine');
+	await ben.page.click('.chat-poll-box .button:not(.quiet)');
+	await ana.page.click('.chat-poll-add');
+	await ana.page.fill('.chat-poll-box input', 'theirs');
+	await ana.page.click('.chat-poll-box .button:not(.quiet)');
+	await ben.page.waitForFunction(() => document.querySelectorAll('.chat-choice').length === 10);
+	line.up = () => true;
+	held();
+	await ben.page.waitForFunction(() =>
+		document.querySelector('.chat-poll-line').textContent === 'This poll is full.');
+	assert.equal((await view(ben.page)).add, false);
+	assert.equal((await said(ben.page)).filter((words) => words === 'This poll is full.').length, 1);
+	assert.equal((await said(ana.page)).includes('This poll is full.'), false);
+	assert.equal((await view(ana.page)).add, false);
+	assert.equal((await labels(ana.page)).length, 10);
+});
+
+scene('markup and links in a poll show as plain text on one line, also from another page',
+	async () => {
+		const {ana, ben} = await pair();
+		await ben.page.evaluate(() => {
+			const chat = window.__hywtTest.room().chat;
+			chat.post({kind: 'poll', spec: {question: '<b>**q**</b>\nhttps://x.test',
+				choices: ['<img src=x>\nmore', '[a](https://x.test)'], others: false}});
+		});
+		await ana.page.waitForSelector('.chat-poll');
+		assert.equal(await ana.page.textContent('.chat-poll-question'),
+			'<b>**q**</b> https://x.test');
+		await shows(ana.page, ['<img src=x> more, 0 votes', '[a](https://x.test), 0 votes']);
+		assert.equal(await ana.page.locator('.chat-poll a, .chat-poll img, .chat-poll b').count(),
+			0);
+	});
+
+scene('a new poll is one unread, a toast, a sound, and said once; votes and the close are quiet',
+	async () => {
+		const chimes = () => {
+			window.__chimes = 0;
+		};
+		const {ana, ben} = await pair({init: chimes});
+		await ben.page.click('#room-people-toggle');
+		await post(ana.page, ['Loops', 'Functions']);
+		await ben.page.waitForSelector('#toasts .toast:has-text("Ana: Poll: What next?")');
+		assert.equal(await ben.page.getAttribute('#toasts .toast:has-text("Poll:")', 'aria-hidden'),
+			'true');
+		assert.equal(await ben.page.textContent('#room-chat-unread'), '1');
+		assert.deepEqual(await said(ben.page),
+			['Ana\'s poll: What next? 2 choices: Loops, Functions']);
+		assert.equal(await ben.page.evaluate(() => document.querySelector('.chat-poll')
+			.getAttribute('aria-live')), 'off');
+		await choice(ana.page, 'Loops').click();
+		await shows(ana.page, ['Loops, 1 vote', 'Functions, 0 votes']);
+		await ana.page.click('.chat-poll-close');
+		await ben.page.waitForFunction(() => document.querySelector('.chat-poll-count')
+			.textContent === 'Closed · 1 vote');
+		assert.equal(await ben.page.textContent('#room-chat-unread'), '1');
+		assert.deepEqual((await said(ben.page)).slice(1),
+			['Poll closed: What next? Most votes: Loops, 1.']);
+		assert.equal((await view(ben.page)).choices.every((each) => each.disabled), true);
+	});
+
+scene('a vote, an added choice, and a close never move a list scrolled up', async () => {
+	const {ana, ben} = await pair();
+	await post(ana.page, ['Loops', 'Functions'], {others: true});
+	await ben.page.waitForSelector('.chat-poll');
+	for (let i = 0; i < 25; i++) {
+		await ana.page.evaluate((n) => window.__hywtTest.room().chat.send(`line ${n}`), i);
+		await sleep(70);
+	}
+	await ben.page.waitForFunction(() => document.getElementById('chat-list')
+		.textContent.includes('line 24'));
+	const top = await ben.page.$eval('#chat-list', (list) => {
+		list.scrollTop = Math.floor(list.scrollHeight / 2);
+		return list.scrollTop;
+	});
+	await sleep(300);
+	await ana.page.click('.chat-poll-add');
+	await ana.page.fill('.chat-poll-box input', 'Classes');
+	await ana.page.click('.chat-poll-box .button:not(.quiet)');
+	await sleep(600);
+	await ana.page.click('.chat-poll-close');
+	await ben.page.waitForFunction(() => document.querySelector('.chat-poll-count')
+		.textContent.startsWith('Closed'));
+	const height = await ben.page.$eval('#chat-list', (list) => list.scrollTop);
+	assert.ok(await ben.page.isHidden('#chat-new'));
+	// The poll grew above the view, so the scroll follows it.
+	const first = await ben.page.evaluate(() => {
+		const list = document.getElementById('chat-list').getBoundingClientRect();
+		return [...document.querySelectorAll('#chat-list .chat-text')]
+			.find((node) => node.getBoundingClientRect().top >= list.top).textContent;
+	});
+	assert.ok(height >= top, `${height} ${top}`);
+	assert.match(first, /^line /);
+});
+
+scene('a poll works by keyboard, keeps the focus, and never gives it to the page', async () => {
+	const {ana, ben} = await pair();
+	await post(ana.page, ['Loops', 'Functions'], {others: true});
+	await ben.page.waitForSelector('.chat-choice');
+	await ben.page.focus('.chat-choice >> nth=0');
+	await ben.page.keyboard.press('Enter');
+	await shows(ben.page, ['Loops, 1 vote', 'Functions, 0 votes']);
+	assert.equal(await active(ben.page), 'Loops, 1 vote');
+	await ben.page.keyboard.press('ArrowDown');
+	assert.equal(await active(ben.page), 'Loops, 1 vote', 'arrows do not vote');
+	// Someone writing a choice when the poll closes is left on the poll.
+	await ben.page.click('.chat-poll-add');
+	await ben.page.fill('.chat-poll-box input', 'half');
+	await ana.page.focus('.chat-poll-close');
+	await ana.page.keyboard.press('Enter');
+	await ben.page.waitForSelector('.chat-poll-box', {state: 'hidden'});
+	assert.equal(await ben.page.evaluate(() => document.activeElement.className), 'chat-poll');
+	await ana.page.waitForSelector('.chat-poll-close', {state: 'hidden'});
+	assert.equal(await ana.page.evaluate(() => document.activeElement.className), 'chat-poll');
+	await ben.page.focus('.chat-choice >> nth=1');
+	assert.equal(await active(ben.page), 'Functions, 0 votes');
+	assert.equal(await ben.page.getAttribute(':focus', 'aria-disabled'), 'true');
+	// The choices are a group named by the question.
+	assert.equal(await ben.page.getAttribute('.chat-poll-choices', 'role'), 'group');
+	const named = await ben.page.getAttribute('.chat-poll-choices', 'aria-labelledby');
+	assert.equal(await ben.page.textContent(`#${named}`), 'What next?');
 });

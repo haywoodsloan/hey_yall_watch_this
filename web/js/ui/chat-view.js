@@ -9,6 +9,10 @@
 // only ever goes to an http or https address and opens in a new tab. The line that marks an
 // absence (chat-store.js) separates what was kept from what arrives now.
 //
+// A poll (`poll` on a message) is drawn by poll-view.js, whose nodes are kept and updated in
+// place. Polls are silent in the log: `#chat-said`, outside the panel, speaks for them once each
+// (chat-said.js), and waits while a dialog that it cannot be heard past is open.
+//
 // A status command (commands.js) sets the status and empties the box instead of sending. A
 // status note (`note` on a message) is drawn as one run of italic text and is quiet: no unread
 // count, toast, read-aloud, or New messages button, and it never moves a list scrolled up.
@@ -24,25 +28,32 @@
 // scrolling past run under it, and shows again under the pointer (Sloan, 2026-12-20 and 21).
 //
 // The room's view redraws several times a second, so `render` does nothing while the list's
-// version, whether a message can be sent, and whether the chat is on screen are as they were,
-// and only appends when all that changed is that messages arrived.
+// version, whether a message can be sent, whether the chat is on screen, and each poll's line and
+// whether it can be voted on are as they were, and only appends when all that changed is that
+// messages arrived.
 
 import {MAX_CHAT_LENGTH, chatLength, noExtras} from '../chat.js';
 import {ERROR_TEXT} from '../net/protocol.js';
 import {noSignals} from '../pad.js';
+import {counts} from '../polls.js';
 import {settings} from '../settings.js';
+import {closedSaid, pollSaid} from './chat-said.js';
 import {EDITOR_DATA, fenced} from './code-paste.js';
 import {COMMANDS, CommandList, pollCommand, statusCommand} from './commands.js';
 import {$, el, iconButton, relabel, set} from './dom.js';
 import {linkTitle, openFence, parseMarkdown, plainText} from './markdown.js';
 import {PlainBox} from './plain-box.js';
 import {PollForm} from './poll-form.js';
+import {PollView, footWords} from './poll-view.js';
 import {Speaker, canSpeak, preface, ttsCommand, utterances} from './speech.js';
 
 // Messages from one sender this close together share a name line.
 export const GROUP_MS = 5 * 60 * 1000;
 // How much of a message a preview shows, in characters.
 export const PREVIEW_LENGTH = 120;
+// The most lines the hidden live region keeps.
+const SAID_MOST = 5;
+const STILL = '(prefers-reduced-motion: reduce)';
 // Past this many characters the box shows its count.
 export const COUNT_FROM = 900;
 // The most lines the box grows to before it scrolls, and the most characters it takes.
@@ -125,9 +136,11 @@ export const timeWords = (at, now = Date.now(), locale = undefined) => {
 };
 
 // A message as a toast shows it: `Name: words` on one line, the words without their markdown
-// (`plainText`), cut to PREVIEW_LENGTH characters with `…` where it was cut.
-export const previewText = (name, text) => {
-	const line = plainText(parseMarkdown(ttsCommand(text).body)).replace(/\s+/g, ' ').trim();
+// (`plainText`), cut to PREVIEW_LENGTH characters with `…` where it was cut. A `plain` text, a
+// poll's or a picture's, has no markdown.
+export const previewText = (name, text, plain = false) => {
+	const words = plain ? text : plainText(parseMarkdown(ttsCommand(text).body));
+	const line = words.replace(/\s+/g, ' ').trim();
 	const characters = [...line];
 	const cut = characters.length > PREVIEW_LENGTH
 		? `${characters.slice(0, PREVIEW_LENGTH).join('').trimEnd()}…` : line;
@@ -139,7 +152,8 @@ export const unreadWords = (count) => (count > 99 ? '99+' : String(count));
 
 export class ChatView {
 	// `changed` runs when the unread count changes; `preview(message)` decides whether a message
-	// from someone else is shown as a toast, and shows it.
+	// from someone else is shown as a toast, and shows it, answering true where the toast can be
+	// heard past an open dialog.
 	constructor({changed, preview}) {
 		this.changed = changed;
 		this.preview = preview;
@@ -199,6 +213,11 @@ export class ChatView {
 		this.reading = null;
 		this.queue = [];
 		this.buttons = new WeakMap();
+		// A poll's message -> its PollView, kept while the message is.
+		this.views = new WeakMap();
+		this.said = $('chat-said');
+		// Words that wait for a dialog to close.
+		this.unsaid = [];
 		this.bind();
 	}
 
@@ -208,8 +227,11 @@ export class ChatView {
 		this.reading = message;
 		this.shown(message);
 		const name = this.room ? this.room.chat.nameOf(message) : message.name;
-		const list = [preface(name),
-			...utterances(parseMarkdown(body), {readCode: code})];
+		// A poll is its question and choices, never the counts.
+		const blocks = message.poll ? [message.poll.question, ...message.poll.choices]
+			.map((text) => ({type: 'paragraph', children: [{type: 'text', text}]}))
+			: parseMarkdown(body);
+		const list = [preface(name), ...utterances(blocks, {readCode: code})];
 		this.speaker.speak(list, () => {
 			this.reading = null;
 			this.shown(message);
@@ -226,7 +248,8 @@ export class ChatView {
 
 	// A /tts message arrived: it is read now, or after those before it.
 	announce(message) {
-		if (!canSpeak() || !settings.get('ttsPlay') || !ttsCommand(message.text).tts) return;
+		if (message.poll || !canSpeak() || !settings.get('ttsPlay')
+			|| !ttsCommand(message.text).tts) return;
 		if (!this.reading) this.read(message);
 		else if (this.queue.push(message) > QUEUE_MOST) this.queue.shift();
 	}
@@ -336,6 +359,11 @@ export class ChatView {
 		chat.onRefused = (reason, text) => this.refused(reason, text);
 		chat.onPosted = (id) => this.form.posted(id);
 		chat.onRefusedPoll = (reason, spec, id) => this.form.refused(reason, id);
+		chat.onSay = (words) => this.say(words);
+		chat.onPollClosed = (message) => this.say(closedSaid(message.poll.question,
+			message.poll.choices, counts(message.poll)));
+		this.unsaid = [];
+		this.said.replaceChildren();
 	}
 
 	close() {
@@ -347,7 +375,10 @@ export class ChatView {
 			chat.onChange = () => {};
 			chat.onPosted = () => {};
 			chat.onRefusedPoll = () => {};
+			chat.onSay = () => {};
+			chat.onPollClosed = () => {};
 		}
+		this.unsaid = [];
 		this.room = null;
 		this.form.reset();
 		this.unread = 0;
@@ -364,7 +395,13 @@ export class ChatView {
 		const room = this.room;
 		if (!room) return;
 		const chat = room.chat, ready = chat.ready;
-		const drawn = `${chat.version}|${ready}|${onScreen}|${document.visibilityState}`;
+		if (this.unsaid.length && !document.querySelector('dialog[open]')) {
+			for (const words of this.unsaid.splice(0)) this.say(words);
+		}
+		const now = Date.now(), still = window.matchMedia(STILL).matches;
+		const polls = this.items.filter(({message}) => message.poll).map(({message}) =>
+			`${footWords(message.poll, now, still)}${chat.canVote(message)}`);
+		const drawn = `${chat.version}|${ready}|${onScreen}|${document.visibilityState}|${polls}`;
 		if (drawn === this.drawn) return;
 		this.drawn = drawn;
 		const shown = onScreen && !this.onScreen;
@@ -372,6 +409,8 @@ export class ChatView {
 		if (chat.version !== this.version) {
 			this.version = chat.version;
 			this.draw(chat);
+		} else if (polls.length) {
+			this.inPlace(() => this.updatePolls());
 		}
 		if (shown) {
 			this.fit();
@@ -390,9 +429,11 @@ export class ChatView {
 		const starts = messages.map((message, index) => startsGroup(messages[index - 1], message));
 		const kept = this.items.length <= messages.length && this.items.every((item, index) =>
 			item.message === messages[index] && item.start === starts[index]);
-		let held = null;
+		// A list scrolled up stays where it is, whatever grows above.
+		const held = this.stuck ? null : this.places();
+		// Taking the list apart takes the focus with it.
+		const focused = this.list.contains(document.activeElement) ? document.activeElement : null;
 		if (!kept) {
-			if (!this.stuck) held = this.places();
 			this.items = [];
 			this.groups = [];
 			this.list.replaceChildren();
@@ -406,12 +447,32 @@ export class ChatView {
 			set(group.name, 'textContent', chat.nameOf(group.first));
 			group.head.classList.toggle('mine', chat.mine(group.first));
 		}
+		if (focused && focused.isConnected && document.activeElement !== focused) {
+			focused.focus({preventScroll: true});
+		}
+		this.updatePolls();
 		set($('chat-empty'), 'hidden', messages.length > 0);
 		if (this.stuck) this.toEnd();
 		else if (held) this.holdPlace(held);
-		else if (kept && messages.slice(messages.length - added).some((each) => !each.note)) {
+		if (!this.stuck && kept && messages.slice(messages.length - added)
+			.some((each) => !each.note)) {
 			set(this.newer, 'hidden', false);
 		}
+	}
+
+	updatePolls() {
+		const now = Date.now(), still = window.matchMedia(STILL).matches;
+		for (const {message} of this.items) {
+			if (message.poll) this.views.get(message).update(now, still);
+		}
+	}
+
+	// Runs `change` with a list scrolled up held where it is, and one at its end kept there.
+	inPlace(change) {
+		const held = this.stuck ? null : this.places();
+		change();
+		if (this.stuck) this.toEnd();
+		else if (held) this.holdPlace(held);
 	}
 
 	// Where the messages from the first one in sight on stand, below the list's top edge, before
@@ -443,10 +504,11 @@ export class ChatView {
 			this.list.append(item.node);
 			return;
 		}
-		// A note is plain text, whatever it holds.
-		const body = message.note
-			? el('div', {className: 'chat-text chat-note', text: message.text})
-			: el('div', {className: 'chat-text'}, ...messageNodes(ttsCommand(message.text).body));
+		// A note is plain text, whatever it holds. A poll's nodes are kept from draw to draw.
+		const body = message.poll ? this.view(message).node
+			: message.note ? el('div', {className: 'chat-text chat-note', text: message.text})
+				: el('div', {className: 'chat-text'},
+					...messageNodes(ttsCommand(message.text).body));
 		// The speaker button sits beside the message's text, not in it: the text holds only
 		// what the message's markdown makes.
 		const text = el('div', {className: 'chat-line'}, body);
@@ -463,6 +525,22 @@ export class ChatView {
 		} else {
 			this.list.lastElementChild.append(text);
 		}
+	}
+
+	view(message) {
+		let view = this.views.get(message);
+		if (!view) this.views.set(message, view = new PollView(this.room.chat, message));
+		return view;
+	}
+
+	// Says `words` in the hidden live region, or keeps them until no dialog is open.
+	say(words) {
+		if (document.querySelector('dialog[open]')) {
+			this.unsaid.push(words);
+			return;
+		}
+		this.said.append(el('p', {text: words}));
+		while (this.said.children.length > SAID_MOST) this.said.firstChild.remove();
 	}
 
 	// The box and its button: switched off, saying so, while a message cannot be sent. The
@@ -525,14 +603,23 @@ export class ChatView {
 		const chat = this.room && this.room.chat;
 		if (!chat || message.note) return;
 		this.announce(message);
+		// A poll sent again after a resume is not news: it counts as unread, and no more.
+		const silent = !!(message.poll && message.again);
+		const spoken = message.poll && !silent
+			? pollSaid(chat.nameOf(message), message.poll) : '';
 		if (chat.mine(message)) {
 			this.stuck = true;
+			if (spoken) this.say(spoken);
 			return;
 		}
-		if (this.inView) return;
-		this.unread++;
-		this.preview(message);
-		this.changed();
+		let heard = false;
+		if (!this.inView) {
+			this.unread++;
+			if (!silent) heard = this.preview(message);
+			this.changed();
+		}
+		// A toast inside an open dialog has said it already.
+		if (spoken && !heard) this.say(spoken);
 	}
 
 	// The server did not take a message: its text comes back into an empty box, with why.

@@ -2029,6 +2029,72 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .poll-time:has(:focus-visible) span { outline: var(--ring) solid var(--accent); outline-offset: 2px; }
 .poll-time:has(:disabled) span { opacity: .45; cursor: default; }
 
+/* A poll in the chat (ui/poll-view.js). */
+.chat-poll { margin-top: 1px; color: var(--text); overflow-wrap: anywhere; }
+.chat-poll-question { white-space: pre-wrap; }
+.chat-poll-choices { display: grid; gap: 6px; margin-top: 6px; }
+.chat-choice {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	min-height: 32px;
+	padding: 5px 10px;
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius);
+	background: var(--raised);
+	color: var(--text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.chat-choice[aria-disabled="true"] { cursor: default; }
+.chat-choice.pending { border-color: var(--accent); }
+.chat-choice-bar {
+	position: absolute;
+	inset: 0 auto 0 0;
+	border-right: 2px solid var(--control-border);
+	border-radius: var(--radius) 0 0 var(--radius);
+	background: var(--hover);
+}
+.chat-choice > :not(.chat-choice-bar) { position: relative; }
+.chat-choice .icon { flex: none; width: 14px; height: 14px; display: none; }
+.chat-choice .icon.shown { display: block; }
+.chat-choice-text { flex: 1; min-width: 0; }
+.chat-choice-count { flex: none; font-variant-numeric: tabular-nums; }
+.chat-poll-add {
+	width: 100%;
+	min-height: 32px;
+	margin-top: 6px;
+	padding: 5px 10px;
+	border: 1px dashed var(--control-border);
+	border-radius: var(--radius);
+	background: transparent;
+	color: var(--muted);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.chat-poll-add[aria-disabled="true"] { cursor: default; }
+.chat-poll-box { display: grid; gap: 6px; margin-top: 6px; }
+.chat-poll-box input[type="text"] { padding: 6px 10px; }
+.chat-poll-actions { display: flex; gap: 6px; }
+.chat-poll-actions .button { padding-block: 4px; }
+.chat-poll-foot {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: center;
+	gap: 4px 8px;
+	margin-top: 6px;
+	color: var(--muted);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+.chat-poll-close { min-height: 24px; }
+.chat-poll-line { margin-top: 4px; color: var(--muted); font-size: 12px; }
+
 /* Forced colors replace every fill with the system's, so what a fill alone said gets an edge or
    a system color of its own. Last in the file, so that no rule of the same weight comes after
    it. */
