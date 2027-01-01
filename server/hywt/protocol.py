@@ -98,9 +98,16 @@ PUBLIC_KEY_LENGTH: int = 87
 AUTH_LENGTH: int = 43
 # A sealed room-key box: a few kept secrets and their envelope, base64url.
 MAX_KEY_BOX_LENGTH: int = 4096
-# A sealed chat message, base64url: the page takes 1000 characters of text, which fit with room
-# to spare however they are spelled. The server never opens one.
-MAX_CHAT_BOX_LENGTH: int = 8192
+# A sealed chat box, base64url: the longest the server passes on, which a pasted picture needs.
+# The server never opens one.
+MAX_CHAT_BOX_LENGTH: int = 32768
+# The longest the page takes of a box that is not a picture: it takes 1000 characters of text,
+# which fit with room to spare however they are spelled.
+MAX_TEXT_BOX_LENGTH: int = 8192
+# Each visitor's allowance of chat bytes, every copy counted (`limits.py`): what it saves up,
+# and what comes back a second. The page sizes pictures by it.
+CHAT_BURST: int = 1048576
+CHAT_PER_SECOND: int = 4096
 # A sealed card, base64url: who a member is across names and visits, for one other member
 # (`web/js/cards.js`). The server never opens one either.
 MAX_CARD_BOX_LENGTH: int = 1024
@@ -130,7 +137,7 @@ EMPTY_ROOM_MS: int = 30_000
 # sent on its resume (the grace and the time a dead socket takes to be noticed), and the most
 # it keeps.
 CHAT_HELD_MS: int = RESUME_GRACE_MS + SOCKET_TIMEOUT_MS
-CHAT_HELD_MESSAGES: int = 64
+CHAT_HELD_MESSAGES: int = 128
 CHAT_HELD_BYTES: int = 262_144
 # A member who chose to leave closes with this code and is held for nothing.
 LEAVE_CLOSE_CODE: int = 4001

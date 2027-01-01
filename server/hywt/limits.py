@@ -127,10 +127,11 @@ class Policy:
     renames: Allowance | None = Allowance(30, 1 / 10)
     # A chat message is sent to everyone in the room, so it costs its bytes times all of them:
     # a room of 16 takes a short message a second from one address for good and about 300 at
-    # once, and a message at the longest in a full room costs about 130 KB. It comes back at
-    # half the signaling allowance's rate, which counts each message too, so chat alone never
-    # reaches the limit that closes the socket.
-    chat: Allowance | None = Allowance(1 << 20, 4 << 10)
+    # once, and a message of text at the longest in a full room costs about 130 KB. A pasted
+    # picture costs at most 240,000 bytes (the page keeps to that), and a box of the full length
+    # in a full room about 525 KB. It comes back at half the signaling allowance's rate, which
+    # counts each message too, so chat alone never reaches the limit that closes the socket.
+    chat: Allowance | None = Allowance(protocol.CHAT_BURST, protocol.CHAT_PER_SECOND)
     # Marks on shared screens (points and lines) go to everyone too. Every byte counts within
     # `signaling` as well, which comes back faster than this, so marks alone never reach the
     # limit that closes the socket. The page keeps the same count and slows down before it runs

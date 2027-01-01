@@ -1083,8 +1083,11 @@ class HeldChatTest(RoomsTestCase):
         self.assertEqual(kinds, ["welcome", "chat", "chat", "chat"])
         # Every one still held, the one it had too: the page knows them again by their ids.
         self.assertEqual(self.boxes(back), ["one", "two", "three"])
-        self.assertEqual(back.last("chat"), {"type": "chat", "from": 1, "box": "three"})
+        again = {"type": "chat", "from": 1, "box": "three", "again": True}
+        self.assertEqual(back.last("chat"), again)
         self.assertEqual(self.boxes(ann), ["one", "two", "three"])
+        # The copy passed on live has no `again`.
+        self.assertEqual(ann.last("chat"), {"type": "chat", "from": 1, "box": "three"})
 
     def test_a_resume_on_a_socket_not_yet_noticed_dead_is_sent_the_recent_ones(self) -> None:
         ann = self.create()
@@ -1096,8 +1099,8 @@ class HeldChatTest(RoomsTestCase):
         self.assertEqual(
             back.socket.messages_of("chat"),
             [
-                {"type": "chat", "from": 1, "box": "one"},
-                {"type": "chat", "from": 2, "box": "two"},
+                {"type": "chat", "from": 1, "box": "one", "again": True},
+                {"type": "chat", "from": 2, "box": "two", "again": True},
             ],
         )
 
@@ -1121,9 +1124,34 @@ class HeldChatTest(RoomsTestCase):
         bo = self.join(key=pub("B"))
         sent = [f"box{number}" for number in range(protocol.CHAT_HELD_MESSAGES + 3)]
         for box in sent:
+            # Under the socket's message rate, which more than the hold takes would reach.
+            self.clock.now_ms += 10
             ann.send(chat(box))
         back = self.join(key=pub("B"), resume=bo.last("welcome")["resume"])
         self.assertEqual(self.boxes(back), sent[3:])
+
+    def test_a_busy_half_minute_is_all_sent_again_and_never_past_the_bytes(self) -> None:
+        ann = self.create()
+        bo = self.join(key=pub("B"))
+        sent = [f"box{number}" for number in range(128)]
+        for box in sent:
+            self.clock.now_ms += 200
+            ann.send(chat(box))
+        back = self.join(key=pub("B"), resume=bo.last("welcome")["resume"])
+        self.assertEqual(self.boxes(back), sent)
+        self.assertLessEqual(self.rooms.room("HYWT22").chat_bytes, protocol.CHAT_HELD_BYTES)
+
+    def test_the_welcome_says_that_pictures_are_taken(self) -> None:
+        ann = self.create()
+        self.assertIs(ann.last("welcome")["pictures"], True)
+
+    def test_a_box_past_the_longest_is_refused(self) -> None:
+        ann = self.create()
+        ann.send(chat("x" * protocol.MAX_CHAT_BOX_LENGTH))
+        self.assertEqual(ann.count("chat"), 1)
+        ann.send(chat("x" * (protocol.MAX_CHAT_BOX_LENGTH + 1)))
+        self.assertEqual(ann.last("error")["reason"], "invalid_message")
+        self.assertEqual(ann.count("chat"), 1)
 
     def test_a_room_holds_only_so_many_bytes(self) -> None:
         ann = self.create()

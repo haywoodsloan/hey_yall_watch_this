@@ -21,8 +21,8 @@ nothing held for it. It may join again as anyone may: a password it does not kno
 Members also pass each other chat messages, sealed for the room, and cards, sealed for one
 member, that say who each is across names and visits; the server opens neither. A room keeps
 its last chat messages, still sealed, for CHAT_HELD_MS (at most CHAT_HELD_MESSAGES and
-CHAT_HELD_BYTES of them), and sends them again to a member that resumes; one that joins afresh
-is sent none.
+CHAT_HELD_BYTES of them), and sends them again, each marked `again`, to a member that resumes;
+one that joins afresh is sent none.
 
 Marks on shared screens (points and lines) pass the same way, sealed, in `mark` messages: to
 everyone else present, or to one member. None is held for a resume, since the pages send each
@@ -571,7 +571,7 @@ class Rooms:
         # gone: a socket can be dead well before that, and the page knows again what it had.
         room.age_chat(self.clock())
         for held in room.chat:
-            self._send_member(room, member.id, held.message)
+            self._send_member(room, member.id, {**held.message, "again": True})
         self._announce_room(room, owner_before, member.id)
 
     def _ice(self) -> list[dict[str, Any]]:
@@ -607,6 +607,8 @@ class Rooms:
                 "kick": True,
                 # It passes `mark` messages on: the page offers marks on screens.
                 "marks": True,
+                # It takes the longer chat boxes a pasted picture needs.
+                "pictures": True,
             },
         )
 

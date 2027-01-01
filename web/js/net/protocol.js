@@ -19,7 +19,13 @@ export const NAME_UNSEEN = '34f 115f-1160 200c-200d 2800 3164 fe00-fe0f ffa0 e00
 export const PUBLIC_KEY_LENGTH = 87;
 export const AUTH_LENGTH = 43;
 export const MAX_KEY_BOX_LENGTH = 4096;
-export const MAX_CHAT_BOX_LENGTH = 8192;
+export const MAX_CHAT_BOX_LENGTH = 32768;
+// The longest box the page takes that is not a picture.
+export const MAX_TEXT_BOX_LENGTH = 8192;
+// Each visitor's allowance of chat bytes, every copy counted: what it saves up, and what comes
+// back a second. The page sizes pictures by it (chat-picture-file.js).
+export const CHAT_BURST = 1048576;
+export const CHAT_PER_SECOND = 4096;
 export const MAX_CARD_BOX_LENGTH = 1024;
 export const MAX_MEMBER_ID = 2147483647;
 export const MAX_MARK_BOX_LENGTH = 2048;

@@ -19,7 +19,7 @@
 import {LATER, openChat, randomBytes, sealChat, toBase64Url} from './crypto/keys.js';
 import {serial} from './cards.js';
 import {MAX_MESSAGES, MESSAGE_ID, trimMessages} from './chat-store.js';
-import {MAX_CHAT_BOX_LENGTH} from './net/protocol.js';
+import {MAX_TEXT_BOX_LENGTH} from './net/protocol.js';
 import {noSignals, notePad} from './pad.js';
 
 export const MAX_CHAT_LENGTH = 1000;
@@ -160,7 +160,7 @@ export class Chat {
 			if (item.note) Object.assign(payload, {note: true, pad: notePad(item.text)});
 			const box = await sealChat(id, keys.secrets.get(id), this.code, this.env.me, payload);
 			// Not reached by 1000 characters; a box the server would refuse is never sent.
-			if (box.length > MAX_CHAT_BOX_LENGTH) {
+			if (box.length > MAX_TEXT_BOX_LENGTH) {
 				this.waiting = this.waiting.filter((each) => each !== item);
 				return;
 			}
@@ -183,7 +183,7 @@ export class Chat {
 	// A sealed message the server passed on from member `from`, this page's own too.
 	received(from, box, replayed = false) {
 		const sender = this.env.member(from) || this.gone.get(from);
-		if (!sender || typeof box !== 'string' || box.length > MAX_CHAT_BOX_LENGTH) return;
+		if (!sender || typeof box !== 'string' || box.length > MAX_TEXT_BOX_LENGTH) return;
 		const entry = {from, box, at: this.clock(), sender, replayed};
 		const membership = this.membership;
 		this.queue(() => this.open(entry, membership));
