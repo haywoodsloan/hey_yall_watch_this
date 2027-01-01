@@ -118,8 +118,12 @@ jobs:
           done
           tail -25 emulator.log
           adb devices
-          adb shell settings put global window_animation_scale 0
-          adb shell dumpsys webviewupdate | head -20
+          # A TV that has only just started now and then closes a command's connection.
+          for _ in 1 2 3 4 5; do
+            adb shell settings put global window_animation_scale 0 && break
+            sleep 3
+          done
+          adb shell dumpsys webviewupdate | head -20 || true
       - name: Try the app
         run: |
           HYWT_TV_APK=out/hywt-tv-debug.apk HYWT_TV_SHOTS=shots \
