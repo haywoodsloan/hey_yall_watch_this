@@ -325,3 +325,16 @@ scene('a press and a waiting vote on a poll that closed unseen count nowhere', a
 	await shows(ana.page, id, ['0', '0']);
 	await shows(ben.page, id, ['0', '0']);
 });
+
+scene('a dropped connection counts from when the socket was last heard', async () => {
+	const {ana} = await host();
+	const behind = await ana.page.evaluate(() => {
+		const room = window.__hywtTest.room();
+		room.net.heardAt = performance.now() - 8000;
+		room.netState('reconnecting', '');
+		const ago = Date.now() - room.chat.droppedAt;
+		room.netState('open', '');
+		return ago;
+	});
+	assert.ok(behind >= 7900 && behind < 9000, String(behind));
+});

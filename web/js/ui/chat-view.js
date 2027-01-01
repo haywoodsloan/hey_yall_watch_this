@@ -52,8 +52,9 @@ import {Speaker, canSpeak, preface, ttsCommand, utterances} from './speech.js';
 export const GROUP_MS = 5 * 60 * 1000;
 // How much of a message a preview shows, in characters.
 export const PREVIEW_LENGTH = 120;
-// The most lines the hidden live region keeps.
-const SAID_MOST = 5;
+// The most lines the hidden live region keeps, and the most that wait for a dialog to close:
+// past it the oldest is not said.
+const SAID_MOST = 5, UNSAID_MOST = 30;
 const STILL = '(prefers-reduced-motion: reduce)';
 // Past this many characters the box shows its count.
 export const COUNT_FROM = 900;
@@ -236,7 +237,8 @@ export class ChatView {
 			}
 		}, {root: this.list});
 		this.said = $('chat-said');
-		// Words that wait for a dialog to close.
+		// Words that wait for a dialog to close, then go SAID_MOST a redraw, so that none leaves
+		// the region before it is read.
 		this.unsaid = [];
 		this.bind();
 	}
@@ -424,7 +426,7 @@ export class ChatView {
 		if (!room) return;
 		const chat = room.chat, ready = chat.ready;
 		if (this.unsaid.length && !document.querySelector('dialog[open]')) {
-			for (const words of this.unsaid.splice(0)) this.say(words);
+			for (const words of this.unsaid.splice(0, SAID_MOST)) this.utter(words);
 		}
 		const now = Date.now(), still = window.matchMedia(STILL).matches;
 		const polls = this.items.filter(({message}) => message.poll).map(({message}) =>
@@ -582,10 +584,16 @@ export class ChatView {
 
 	// Says `words` in the hidden live region, or keeps them until no dialog is open.
 	say(words) {
-		if (document.querySelector('dialog[open]')) {
+		// Behind any still waiting, to keep their order.
+		if (this.unsaid.length || document.querySelector('dialog[open]')) {
 			this.unsaid.push(words);
-			return;
+			if (this.unsaid.length > UNSAID_MOST) this.unsaid.shift();
+		} else {
+			this.utter(words);
 		}
+	}
+
+	utter(words) {
 		this.said.append(el('p', {text: words}));
 		while (this.said.children.length > SAID_MOST) this.said.firstChild.remove();
 	}

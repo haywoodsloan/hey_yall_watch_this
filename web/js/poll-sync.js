@@ -39,7 +39,7 @@ export class PollSync {
 		this.anyone = false;
 		// member -> {end, main, asked, askedAt, answered}
 		this.windows = new Map();
-		// poll -> (member -> whether they say it closed)
+		// poll -> (member -> {closed, creator}): what they say, and whether they wrote it.
 		this.words = new Map();
 		// member -> {count, at, want}: what this page owes them.
 		this.turns = new Map();
@@ -95,8 +95,18 @@ export class PollSync {
 		const window = this.windows.get(from);
 		if (!window || !window.asked || now >= window.end || !this.words.has(poll)) return false;
 		window.answered.add(poll);
-		this.words.get(poll).set(from, closed);
+		// Noted now: one who leaves is no longer known by their member id.
+		this.words.get(poll).set(from, {closed, creator: this.env.isCreator(from, poll)});
 		return true;
+	}
+
+	// A card arrived: an answer before it may turn out to be the creator's.
+	known() {
+		for (const [poll, words] of this.words) {
+			for (const [from, word] of words) {
+				if (!word.creator) word.creator = this.env.isCreator(from, poll);
+			}
+		}
 	}
 
 	catchingUp(now) {
@@ -106,8 +116,7 @@ export class PollSync {
 	// Whether `poll` takes no vote here yet.
 	held(poll, now) {
 		if (now >= this.end || !this.anyone || !this.words.has(poll)) return false;
-		return ![...this.words.get(poll)].some(([from, closed]) => !closed
-			&& this.env.isCreator(from, poll));
+		return ![...this.words.get(poll).values()].some((word) => word.creator && !word.closed);
 	}
 
 	// Member `from` asks about `polls`.
@@ -128,11 +137,10 @@ export class PollSync {
 		turn.want.add(poll);
 	}
 
-	// The creator's word on whether `poll` closed, or else anyone's; `said` is one member's.
+	// The creator's word on whether `poll` closed, or else anyone's among `said`.
 	verdict(poll, said) {
-		const words = [...this.words.get(poll)];
-		const creator = words.find(([from]) => this.env.isCreator(from, poll));
-		return creator ? creator[1] : said.some((closed) => closed);
+		const creator = [...this.words.get(poll).values()].find((word) => word.creator);
+		return creator ? creator.closed : said.some((word) => word.closed);
 	}
 
 	// {answers: [{to, poll}], closes: [poll], ended}: what to send now, the polls found closed,

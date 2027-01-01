@@ -190,11 +190,12 @@ export class Chat {
 		this.changed();
 	}
 
-	// The connection went down, at the time a poll sent again after it counts from.
-	dropped() {
+	// The connection went down. A poll sent again after it counts from `heard`, when the server
+	// was last heard: a dead socket takes seconds to be noticed.
+	dropped(heard = this.clock()) {
 		if (this.down) return;
 		this.down = true;
-		this.droppedAt = this.clock();
+		this.droppedAt = Math.min(heard, this.clock());
 	}
 
 	// Any welcome: what still waits goes again, under the same id. A vote waits for `tick`,
@@ -545,8 +546,9 @@ export class Chat {
 			if (result === 'full') this.tell(vote.poll, POLL_FULL);
 			else if (result === 'counted') this.lines.delete(vote.poll);
 		}
-		// A close waiting for its key may turn out to have come first.
-		if (result === 'counted' && this.waitsBefore(entry.seq)) {
+		// A close waiting for its key, or for its sender's card, may turn out to have come first.
+		if (result === 'counted' && (this.waitsBefore(entry.seq) || this.closes
+			.some((close) => close.poll === vote.poll && close.seq < entry.seq))) {
 			(poll.undo = poll.undo || []).push({seq: entry.seq, who, before,
 				added: added ? vote.choice : ''});
 		}

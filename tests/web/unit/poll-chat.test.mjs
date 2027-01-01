@@ -415,3 +415,36 @@ test('every vote box is the same length', async () => {
 	}
 	assert.equal(new Set(lengths).size, 1, String(lengths));
 });
+
+test('a vote after a close that waits for its sender\'s card is taken back once the card comes',
+	async () => {
+		const {room, ann, bo, cy} = await three();
+		const id = await post(room, ann);
+		await room.leave(3);
+		// Back with the poll kept, and no card from Ann: her close comes from a tag.
+		room.rules.lose = (message) => message.type === 'card' && message.from === 1
+			&& message.to === 4;
+		const late = await room.join(4, 'Cy', {person: cy.person, storage: cy.storage});
+		room.rules.hold = (message) => message.from === 2 && message.type === 'chat';
+		await vote(room, bo, id, 'Loops');
+		ann.chat.close(id);
+		await room.settle();
+		room.release();
+		await room.settle();
+		assert.equal(poll(late, id).closed, false, 'the close waits');
+		room.rules.lose = () => false;
+		for (let i = 0; i < 4; i++) await room.tick(3000);
+		assert.deepEqual([poll(late, id).closed, counts(poll(late, id))], [true, [0, 0]]);
+		assert.deepEqual(counts(poll(ann, id)), [0, 0]);
+	});
+
+test('the connection dropped when the socket was last heard, not when that was noticed',
+	async () => {
+		const {room, ann, bo} = await three();
+		room.clock.now = 100000;
+		bo.chat.dropped(91000);
+		bo.chat.received(1, await sealed(ann,
+			{id: 'p1', text: 'Poll: What next?', poll: {...SPEC, ms: 60000}}, 1), true);
+		await room.settle();
+		assert.equal(poll(bo, 'p1').mineEnds, 151000);
+	});

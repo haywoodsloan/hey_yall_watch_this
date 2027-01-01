@@ -275,3 +275,29 @@ test('a later window does not delay closing', async () => {
 	assert.equal(poll(ann, id).closed, true);
 	assert.equal(cy.gone, false);
 });
+
+test('the creator\'s word stays theirs after they leave, and one whose card comes late counts',
+	() => {
+		let creator = 1;
+		const sync = started({isCreator: (member) => member === creator});
+		sync.ask(1, 0);
+		sync.ask(2, 0);
+		sync.answer(1, 'a', false, 1);
+		// Gone: nobody is known by that member id now.
+		creator = 0;
+		sync.answer(2, 'a', true, 2);
+		assert.equal(sync.held('a', 2), false);
+		assert.deepEqual(sync.tick(CATCH_UP_MS).closes, []);
+
+		// The card comes after the answer, and they leave before the window ends.
+		creator = 0;
+		const late = started({isCreator: (member) => member === creator});
+		late.ask(1, 0);
+		late.ask(2, 0);
+		late.answer(1, 'a', false, 1);
+		late.answer(2, 'a', true, 1);
+		creator = 1;
+		late.known();
+		creator = 0;
+		assert.deepEqual(late.tick(CATCH_UP_MS).closes, []);
+	});

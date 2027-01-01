@@ -492,7 +492,10 @@ export class Room {
 			return;
 		}
 		this.connection = state;
-		if (state !== 'open' && this.chat) this.chat.dropped();
+		// `heardAt` is on performance.now's clock, and a poll's times on Date.now's.
+		if (state !== 'open' && this.chat) {
+			this.chat.dropped(Date.now() - (performance.now() - this.net.heardAt));
+		}
 		this.onChange();
 	}
 
@@ -1200,6 +1203,7 @@ export class Room {
 	// set for them applies to their streams.
 	personKnown(id, person) {
 		this.chat.known(id, person);
+		this.sync.known();
 		this.prefs.seen(person);
 		this.applyPrefs();
 		this.applyPlace(id, person);

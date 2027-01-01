@@ -4,7 +4,7 @@
 
 const assert = require('node:assert/strict');
 // Named for the functions that run in the page.
-/* global ClipboardEvent, DataTransfer, File */
+/* global ClipboardEvent, DataTransfer, File, MutationObserver */
 const {after, before, test} = require('node:test');
 const {create, join, launch, person, sleep, startServer} = require('./helpers.cjs');
 
@@ -302,4 +302,30 @@ scene('getting a picture ready is said once, to its sender alone', async () => {
 	await inTray(ana.page);
 	assert.deepEqual(await said(ana.page), ['Getting the picture ready…']);
 	assert.deepEqual(await said(ben.page), []);
+});
+
+scene('after a long dialog every held line is said, a few at a time', async () => {
+	const {ana} = await pair();
+	const page = ana.page;
+	await page.click('#room-settings');
+	await page.waitForSelector('#settings-dialog[open]');
+	for (let i = 0; i < 8; i++) await post(page, {question: `Number ${i}?`});
+	await page.waitForFunction(() => document.querySelectorAll('.chat-poll').length === 8);
+	// A line taken out in the same turn as it went in is never read.
+	await page.evaluate(() => {
+		window.__lines = [];
+		new MutationObserver((records) => {
+			for (const record of records) {
+				for (const node of record.addedNodes) {
+					window.__lines.push([node.textContent, node.isConnected]);
+				}
+			}
+		}).observe(document.getElementById('chat-said'), {childList: true});
+	});
+	await page.click('#settings-done');
+	await page.waitForFunction(() => window.__lines.length === 8);
+	const lines = await page.evaluate(() => window.__lines);
+	assert.ok(lines.every(([, there]) => there), JSON.stringify(lines));
+	assert.deepEqual(lines.map(([words]) => words.match(/Number \d/)[0]),
+		Array.from({length: 8}, (_, i) => `Number ${i}`));
 });

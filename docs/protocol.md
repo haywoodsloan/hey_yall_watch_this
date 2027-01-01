@@ -167,14 +167,16 @@ A `chat` box is sealed for the room. Its plaintext is one of these. The page tak
   a picture, and votes and closes, which have no `text`.
 - `n` is 1 to 2147483647 and rises with each vote a person casts in a poll. The highest
   counts, and with equal ones the `choice` that sorts first. A vote sent again changes nothing.
+- A poll sent again after a resume takes its own person's vote only as if it had started when
+  the server was last heard.
 - A page numbers every box as it arrives, before it opens it. Votes, added choices, and
   closes count by that number, whenever they open, since a box under a key the page lacks
   waits up to 15 seconds while later ones open.
 - Every vote is one length (`pad.js`).
 - A page walks a picture's bytes without decoding them, and takes only a WebP or JPEG of
   exactly one frame, whose every declared size is the header's, at most 800 pixels a side.
-- `CHAT_BURST` and `CHAT_PER_SECOND` size pictures: the page keeps one picture's copies under
-  240,000 bytes.
+- The page keeps one picture's copies under 240,000 bytes, so that four fit `CHAT_BURST` at
+  once and `CHAT_PER_SECOND` brings one back within a minute.
 - The server takes the longer boxes where its welcome says `pictures`. With an older one, a
   pasted picture does nothing, and a replay is told by its time (`REPLAY_MS`).
 

@@ -187,7 +187,8 @@ export class PictureView {
 		this.hide.classList.add('on');
 		this.sight.observe(this.node);
 		this.paint();
-		this.hide.focus();
+		// A press never scrolls the list.
+		this.hide.focus({preventScroll: true});
 	}
 
 	conceal() {
@@ -195,7 +196,7 @@ export class PictureView {
 		this.release();
 		this.cover.hidden = false;
 		this.hide.classList.remove('on');
-		this.cover.focus();
+		this.cover.focus({preventScroll: true});
 	}
 
 	// Lets the canvas go: its space stays.

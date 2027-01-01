@@ -23,7 +23,7 @@ export const MAX_CHAT_BOX_LENGTH = 32768;
 // The longest box the page takes that is not a picture.
 export const MAX_TEXT_BOX_LENGTH = 8192;
 // Each visitor's allowance of chat bytes, every copy counted: what it saves up, and what comes
-// back a second. The page sizes pictures by it (chat-picture-file.js).
+// back a second. The page's budget for a picture fits within them (chat-picture-file.js).
 export const CHAT_BURST = 1048576;
 export const CHAT_PER_SECOND = 4096;
 export const MAX_CARD_BOX_LENGTH = 1024;

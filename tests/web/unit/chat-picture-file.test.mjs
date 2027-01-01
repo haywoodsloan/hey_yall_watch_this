@@ -5,8 +5,11 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-	JPEG, WEBP, boxMost, fileMost, packPicture, sizeOf, sizes, sound, unpackPicture,
+	JPEG, PICTURE_BUDGET, WEBP, boxMost, fileMost, packPicture, sizeOf, sizes, sound, unpackPicture,
 } from '../../../web/js/chat-picture-file.js';
+import {
+	CHAT_BURST, CHAT_PER_SECOND, MAX_CHAT_BOX_LENGTH,
+} from '../../../web/js/net/protocol.js';
 import {LATER, openChat, sealChatBytes, toBase64Url} from '../../../web/js/crypto/keys.js';
 
 const bytes = (...parts) => Uint8Array.from(parts.flatMap((part) => (typeof part === 'string'
@@ -130,3 +133,11 @@ test('a copy is never larger than the picture, down to a longest side of 80', ()
 	assert.deepEqual(sizes(1, 1), [{width: 1, height: 1}]);
 	assert.deepEqual(sizes(4, 800).at(-1), {width: 1, height: 80});
 });
+
+test('a picture\'s budget fits the chat allowance: four at once with room to spare, one a minute',
+	() => {
+		assert.equal(boxMost(1), MAX_CHAT_BOX_LENGTH);
+		// Then a vote and a close still go, in a room of 16.
+		assert.ok(CHAT_BURST - 4 * PICTURE_BUDGET > 2 * 16 * 1024);
+		assert.ok(PICTURE_BUDGET / CHAT_PER_SECOND <= 60);
+	});

@@ -105,7 +105,7 @@ MAX_CHAT_BOX_LENGTH: int = 32768
 # which fit with room to spare however they are spelled.
 MAX_TEXT_BOX_LENGTH: int = 8192
 # Each visitor's allowance of chat bytes, every copy counted (`limits.py`): what it saves up,
-# and what comes back a second. The page sizes pictures by it.
+# and what comes back a second. The page's budget for a picture fits within them.
 CHAT_BURST: int = 1048576
 CHAT_PER_SECOND: int = 4096
 # A sealed card, base64url: who a member is across names and visits, for one other member

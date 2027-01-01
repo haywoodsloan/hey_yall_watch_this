@@ -475,3 +475,27 @@ scene('a new picture is one unread, a toast, and said once', async () => {
 	assert.deepEqual(await ben.page.$$eval('#chat-said p', (nodes) => nodes.map((node) =>
 		node.textContent)), ['Ana sent a picture']);
 });
+
+scene('showing and hiding never scroll the list, with Hide or the cover out of view', async () => {
+	const {ana, ben} = await pair();
+	await send(ana.page, {width: 600, height: 800});
+	await ben.page.waitForSelector('.chat-cover');
+	await say(ana.page, 'below');
+	await ben.page.waitForFunction(() => document.querySelectorAll('.chat-line').length === 2);
+	await ben.page.setViewportSize({width: 1280, height: 500});
+	// The top of the list, so that Hide, under a tall picture, is out of view. A press by script,
+	// since a click by the mouse would scroll to what it presses.
+	const press = (selector) => ben.page.evaluate(async (what) => {
+		const list = document.getElementById('chat-list');
+		list.scrollTop = 0;
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		document.querySelector(what).click();
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		return list.scrollTop;
+	}, selector);
+	assert.ok(await ben.page.$eval('.chat-picture-hide', (node) => node.getBoundingClientRect()
+		.bottom > document.getElementById('chat-list').getBoundingClientRect().bottom));
+	assert.equal(await press('.chat-cover'), 0, 'showing');
+	await ben.page.waitForFunction(() => document.querySelector('.chat-canvas')?.width > 0);
+	assert.equal(await press('.chat-picture-hide'), 0, 'hiding');
+});

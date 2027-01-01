@@ -1,3 +1,5 @@
+import {MAX_CHAT_BOX_LENGTH} from './net/protocol.js';
+
 // A pasted picture as bytes: the size a file says it is, before anything decodes it; the header a
 // sealed picture starts with; the walk through a received WebP or JPEG, so a small file cannot
 // unpack into a huge picture; and how many bytes one may take.
@@ -12,10 +14,10 @@ export const PICTURE_MARK = 1, HEADER_BYTES = 21;
 export const LONGEST = 800, SHORTEST = 80;
 // A pasted file and the picture it holds may be no larger.
 export const MAX_FILE_BYTES = 50 * 1024 * 1024, MAX_PIXELS = 100e6;
-// What a picture may use of the saved-up chat allowance, counting every copy, and the bytes of
-// the message around its box.
+// What a picture may use of the saved-up chat allowance (CHAT_BURST), counting every copy:
+// four fit at once, and CHAT_PER_SECOND brings one back within a minute, which the unit tests
+// check. And the bytes of the message around its box.
 export const PICTURE_BUDGET = 240000, ENVELOPE = 48;
-const BOX_MOST = 32768;
 
 const ascii = (bytes, at, length) => String.fromCharCode(...bytes.subarray(at, at + length));
 const be16 = (bytes, at) => (bytes[at] << 8) | bytes[at + 1];
@@ -190,7 +192,7 @@ export const unpackPicture = (bytes) => {
 
 // The most characters a picture's box may be with `present` people to receive it, and the most
 // bytes its file may then have.
-export const boxMost = (present) => Math.min(BOX_MOST,
+export const boxMost = (present) => Math.min(MAX_CHAT_BOX_LENGTH,
 	Math.floor(PICTURE_BUDGET / Math.max(1, present)) - ENVELOPE);
 export const fileMost = (present) => Math.floor(boxMost(present) * 3 / 4) - 32 - HEADER_BYTES;
 
