@@ -57,7 +57,8 @@ once.
 | **Reading messages aloud** | Nothing is read by itself. |
 | **Motion** | The page moves as it does with [reduced motion](#motion). |
 
-**All off** turns all six switches off. It changes nothing else, and the focus stays on it.
+**All off** turns all six switches off. It changes nothing else, and the focus stays on it. A
+polite status then says "All Focus switches are off." **(choice)**
 **Reading messages aloud** isn't there in a browser that can't read aloud, as today's
 reading settings aren't.
 
@@ -75,7 +76,8 @@ reading settings aren't.
 Focus overrides **Join and stream sounds**, **Chat message sound**, and **Play /tts
 messages** without changing them. Each keeps showing your own choice and still works as a
 switch. While Focus overrides one, a line under it says "Focus is quieting this."
-**(choice)** Turn the Focus switch off, and your choice is back in charge.
+**(choice)** That line, and **Motion**'s note, are part of their switch's
+`aria-describedby`. Turn the Focus switch off, and your choice is back in charge.
 
 Focus only ever takes away. It never turns on a sound or a reading that your own switches
 have off.
@@ -87,6 +89,8 @@ enter a room with any Focus switch on, the page shows "Focus is on. You can chan
 Settings." **(choice)**
 
 - It's a toast that stays as long as the other opening messages (`JOIN_SHOWN_MS`).
+- It comes last of the opening messages. At most four toasts show at once, so the newest
+  stays longest.
 - It shows even with **Pop-up notices** on. It shows after a reload too, and not when a lost
   connection comes back by itself.
 - There's no badge, icon, or button. The [line under an overridden
@@ -117,9 +121,13 @@ These still show, among others:
   room.", the full-screen hint, and what a room says as it opens.
 
 A quieted notice isn't shown or read out by a screen reader, and doesn't come back later.
-What it said is still on screen where it always was: the people panel, **Waiting to speak**,
-the unread count on the People button, and the tab's title. A new poll or picture is still
-announced to a screen reader, as it is today when no toast says it. **(choice)**
+The people panel shows how things stand now: who's here, their names, the owner, and
+**Waiting to speak**. Who left, who was kicked, and what someone was called before aren't
+kept anywhere. With the panel closed or in full screen, you see none of it until you open
+the panel. Unread messages are still counted on the People button and in the tab's title. A new poll or picture is still
+announced to a screen reader, as it is today when no toast says it. **(choice)** Poll and
+topic announcements don't change, and the [sharer's note](#pointing-ripples-and-drawings)
+follows the two marks switches, not this one.
 
 ## Pointing ripples and drawings
 
@@ -139,7 +147,8 @@ announced to a screen reader, as it is today when no toast says it. **(choice)**
 ## Reading messages aloud
 
 - A `/tts` message isn't read as it arrives, unless it [names you](#your-name-in-chat).
-- Turning the switch on stops what's being read and drops what waits.
+- Turning the switch on stops what's being read and drops what waits, all of it: readings
+  you started with a speaker button and messages that name you too.
 - A message's speaker button still reads it. Pressing it is asking. **(choice)**
 - The robot voice's test and **Reading volume** work as today.
 
@@ -152,9 +161,13 @@ computer already asks for this." **(choice)**
 With either one on, the whole page behaves as it does today under reduced motion, in the
 lobby, the room, full screen, and pop-outs:
 
-- no CSS animations or transitions,
+- no CSS animations or transitions, pseudo-elements included (a switch's knob too),
 - a point's ring appears at full size, and lines go without fading, and
 - a timed poll counts down in steps of 10 seconds.
+
+Today's reduce-motion rule names only `*`, so `::before` and `::after` still move. The rule
+for the computer's setting and the one for this switch both cover `*`, `*::before`, and
+`*::after`.
 
 It doesn't touch shared screens' pictures, the microphone level icons, or progress bars.
 Those are information. **(choice)**
@@ -169,17 +182,23 @@ sound** off, a message naming you makes no sound.
 A message names you when your name, as the room has it when the message arrives, appears in
 it: **(choice)**
 
+- Both are compared in Unicode NFC, with each run of whitespace as one space.
 - Upper and lower case don't matter, and `@Sam` counts as well as `Sam`.
 - The whole name has to be there. "Sam Lee" isn't named by "Sam".
-- No letter or number may be right before or after it. "Sam" isn't in "Samantha". This check
-  is the page's own and never reaches the server, so it isn't one of the name rules that the
-  protocol mirrors.
-- It looks at a message's text as written, code and links included, and at a poll's question
-  and choices.
+- Emoji and punctuation at a name's start or end may be left out, as long as letters or
+  numbers remain: "Sam 🎸" is named by "Sam".
+- No letter, number, or combining mark may be right before or after it. "Sam" isn't in
+  "Samantha". This check is the page's own and never reaches the server, so it isn't one of
+  the name rules that the protocol mirrors.
+- It looks only at what the sender wrote: a message's text, code and links included, after
+  `ttsCommand` strips `/tts`, or a poll's question and choices. The page's own words around
+  them don't count, and a picture never names anyone.
 
-Only a live message from someone else counts: never your own, a status note, or history
-shown after a reload. The message looks the same in the chat. A quieted message doesn't
-start the chat sound's 2-second wait, so one naming you right after it still sounds.
+Only another person's message counts: never your own or a status note, and not history
+shown after a reload. A message sent again after a resume (`message.again`) that names you
+keeps today's rules: an ordinary one shows its preview and is read, with no sound, and a
+poll stays silent. The message looks the same in the chat. A quieted message doesn't start
+the chat sound's 2-second wait, so one naming you right after it still sounds.
 
 ## Edge cases
 
@@ -205,12 +224,14 @@ change, and the connection report doesn't mention it.
 - **Yours to choose.** Everything starts off, and each thing has its own switch, so quieting
   pop-ups doesn't cost you drawings.
 - **Easy to undo.** **All off** is one press, and your other settings are as you left them.
-- **Nothing important lost.** Problems and your name still get through, and what a quieted
-  notice said is still on screen.
-- **Not a mystery.** The opening message and the line under an overridden switch say why
-  it's quiet. Nothing new stays on screen to catch your eye.
+- **What matters gets through.** Problems and your name do. The people panel shows how
+  things stand now, though past comings and goings aren't kept.
+- **An answer in one place.** The opening message says Focus is on, but it goes after a
+  few seconds, and newer toasts can push it out. The Focus section is where the answer
+  stays. Nothing new stays on screen to catch your eye.
 - **Predictable.** Focus only takes away, and never turns anything on.
-- **No time pressure.** Nothing here runs on a timer.
+- **Little time pressure.** Nothing needs an answer in time. Only the opening message goes
+  by itself.
 - **Keyboard and screen readers.** Each switch has its visible name and says whether it's
   on. Because "Motion, on" alone could sound like motion is on, the section is a group, and
   each switch is also described by "Switch on what to quiet, only for you". **(choice)** The
@@ -250,10 +271,12 @@ problem never does).
    as before this branch.
 3. A switch holds after a reload, after leaving and joining another room, and follows in a
    second open tab. A garbled `hywt.focus` reads as all off.
-4. **All off** turns all six off and leaves every other setting as it was.
+4. **All off** turns all six off, leaves every other setting as it was, keeps the focus, and
+   a polite status says so.
 5. With a Focus switch on, each of the three overridden switches it covers keeps its value
    and shows "Focus is quieting this." With it off, the line is gone and the value is
-   unchanged.
+   unchanged. The line, and **Motion**'s note while it shows, are in that switch's
+   `aria-describedby`.
 
 ### Chimes, notices, and reading
 
@@ -266,7 +289,8 @@ problem never does).
 9. With notices quiet, these toasts still show: a share that fails, a lowered quality,
    talking with the mic off, a lowered hand, being made owner, and a copied invite link.
 10. With reading quiet, an arriving `/tts` message isn't read, and its speaker button reads
-    it. Turning the switch on during a reading stops it, and nothing queued follows.
+    it. Turning the switch on during a reading, a pressed one or one naming you included, stops it,
+    and nothing queued follows.
 11. Entering a room with any switch on shows "Focus is on. You can change it in Settings.",
     with notices quiet too, and again after a reload. With all off it doesn't show, and
     reconnecting doesn't repeat it.
@@ -278,9 +302,12 @@ problem never does).
     doesn't name you does none of these.
 13. With **Chat message sound** off, a message naming you makes no sound.
 14. A unit test of the match: case and `@` are ignored, a name inside a longer word doesn't
-    count, part of a two-word name doesn't count, a name with punctuation or an emoji
-    matches, and a poll's question and choices count.
-15. Your own message, a status note, and history after a reload set off nothing.
+    count, part of a two-word name doesn't count, a name with punctuation
+    or an emoji matches, and a poll's question and choices count. "Sam 🎸" is matched by
+    "Sam". NFC and NFD forms match, as do runs of spaces, and a following combining mark
+    stops a match. `/tts` itself and a picture never match.
+15. Your own message, a status note, and history after a reload set off nothing. A message
+    sent again after a resume that names you previews and is read, and makes no sound.
 16. A message naming you less than 2 seconds after a quieted one still sounds.
 17. After a rename, the new name gets through and the old one doesn't.
 
@@ -297,16 +324,16 @@ problem never does).
 
 ### Motion and everywhere
 
-23. With **Motion** on, a toast, a switch, the full-screen panels, and a point's ring don't
+23. With **Motion** on, a toast, a switch and its knob, the full-screen panels, and a point's ring don't
     animate, a line goes without fading, and a timed poll counts in 10-second steps, in the
     room and in a pop-out. Off, with no system setting, they move as before.
-24. With the computer asking for reduced motion, the page is still with the switch off, and
-    the switch shows its note.
+24. With the computer asking for reduced motion, the page is still with the switch off, a switch's
+    knob included, and **Motion** shows its note.
 25. Every control in the section works by keyboard, has its name and state, and shows a
     focus ring in all eleven themes, with `prefers-contrast: more`, and with forced colors.
     At 360 pixels wide, nothing is clipped.
-26. Focus sends no signaling message: a test sees the same traffic with all six on as with
-    all off. No page logs a content security policy error.
+26. With no other activity in the room, toggling all six switches and pressing **All off**
+    sends only keep-alives, and nothing sent mentions Focus. No page logs a content security policy error.
 27. A page with every switch on shares a room with a current page with none: the second
     behaves as today.
 
