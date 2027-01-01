@@ -97,7 +97,7 @@ Messages are JSON objects with a `type`. The protocol version is `VERSION` in
 
 | Message | Meaning |
 | --- | --- |
-| `create {v, name, pub, no_av1?, no_hevc?, no_1440?}` | Start a room. `pub` is the member's ECDH public key. `no_av1: true` and `no_hevc: true` say this browser can't decode that codec, and `no_1440: true` that this [stick](codecs.md#streaming-sticks) plays nothing larger than 1080p. They're only ever `true`, and they show in the member's roster entry. |
+| `create {v, name, pub, no_av1?, no_hevc?, no_1440?, tv?}` | Start a room. `pub` is the member's ECDH public key. `no_av1: true` and `no_hevc: true` say this browser can't decode that codec, `no_1440: true` that this [stick](codecs.md#streaming-sticks) plays nothing larger than 1080p, and `tv: true` that this is [a TV](features.md#on-a-tv), which can't run a room. They're only ever `true`, and they show in the member's roster entry. |
 | `join {v, room, name, pub, auth?, resume?, replaces?, …}` | Join a room. `auth` proves the password, `resume` takes a held place back, and `replaces` names the place a reloaded page held. |
 | `leave` | Leave for good. |
 | `ping` | Keep-alive. |

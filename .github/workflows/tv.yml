@@ -3,8 +3,8 @@
 # and apart from tests.yml, so that the emulator never holds up a deployment: the site is live
 # without the app, which hardly ever changes.
 #
-# The run keeps three files for a week: the debug build, the release build, which is not signed
-# (tv/android/README.md says how it is), and pictures of the TV's screen.
+# The run keeps for a week: the debug build, the release build and the bundle for Google Play,
+# which are not signed (tv/android/README.md says how they are), and pictures of the TV's screen.
 name: TV app
 
 on:
@@ -33,6 +33,9 @@ defaults:
 
 env:
   IMAGE: system-images;android-36;android-tv;x86_64
+  # Google's tool that makes the bundle, and the app a store makes from one. Change both together.
+  BUNDLETOOL_VERSION: 1.18.3
+  BUNDLETOOL_SHA256: a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
 
 jobs:
   app:
@@ -52,15 +55,31 @@ jobs:
         run: |
           tv/android/build.sh debug out/hywt-tv-debug.apk
           tv/android/build.sh release out/hywt-tv-unsigned.apk
+          export BUNDLETOOL="$RUNNER_TEMP/bundletool.jar"
+          curl -fsSL --retry 3 -o "$BUNDLETOOL" \
+            "https://github.com/google/bundletool/releases/download/$BUNDLETOOL_VERSION/bundletool-all-$BUNDLETOOL_VERSION.jar"
+          sha256sum "$BUNDLETOOL"
+          echo "$BUNDLETOOL_SHA256  $BUNDLETOOL" | sha256sum --check --quiet
+          tv/android/build.sh bundle out/hywt-tv-unsigned.aab
+          java -jar "$BUNDLETOOL" validate --bundle out/hywt-tv-unsigned.aab
+          # The app as a store hands it to a TV, signed with a key made on the spot.
+          keytool -genkeypair -keystore "$RUNNER_TEMP/key" -storepass testing -alias store \
+            -keyalg RSA -dname 'CN=Store' -validity 365 2> /dev/null
+          java -jar "$BUNDLETOOL" build-apks --bundle out/hywt-tv-unsigned.aab --mode universal \
+            --output "$RUNNER_TEMP/store.apks" --ks "$RUNNER_TEMP/key" --ks-pass pass:testing \
+            --ks-key-alias store
+          unzip -p "$RUNNER_TEMP/store.apks" universal.apk > out/hywt-tv-from-bundle.apk
           sha256sum out/*
-          # For signing it on a computer that can't fetch a run's files.
-          echo '::group::hywt-tv-unsigned.apk, in base64'
-          base64 out/hywt-tv-unsigned.apk
-          echo '::endgroup::'
+          # For signing them on a computer that can't fetch a run's files.
+          for file in hywt-tv-unsigned.apk hywt-tv-unsigned.aab; do
+            echo "::group::$file, in base64"
+            base64 "out/$file"
+            echo '::endgroup::'
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: apk
-          path: out/*.apk
+          path: out/*
           retention-days: 7
       - name: Install
         run: |
@@ -99,11 +118,16 @@ jobs:
           done
           tail -25 emulator.log
           adb devices
-          adb shell settings put global window_animation_scale 0
-          adb shell dumpsys webviewupdate | head -20
+          # A TV that has only just started now and then closes a command's connection.
+          for _ in 1 2 3 4 5; do
+            adb shell settings put global window_animation_scale 0 && break
+            sleep 3
+          done
+          adb shell dumpsys webviewupdate | head -20 || true
       - name: Try the app
         run: |
           HYWT_TV_APK=out/hywt-tv-debug.apk HYWT_TV_SHOTS=shots \
+            HYWT_TV_BUNDLED=out/hywt-tv-from-bundle.apk \
             node --test --test-timeout=240000 tests/tv/app.test.cjs
       - name: Keep what the TV showed
         if: ${{ !cancelled() }}

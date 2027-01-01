@@ -4,16 +4,21 @@ import android.app.Activity;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Color;
 import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -29,6 +34,8 @@ public final class MainActivity extends Activity {
 	private static final String SITE = "https://watchthis.mywire.org/?tv";
 	private static final String BLANK = "about:blank";
 	private static final String ROOM = "room";
+	/** A page whose process dies again within this long is not started again by itself (ms). */
+	private static final long DIED_MS = 60000;
 
 	/** Whether this is a debug build, which the tests use (tests/tv). */
 	private boolean testing;
@@ -37,6 +44,12 @@ public final class MainActivity extends Activity {
 	private Uri site = Uri.parse(SITE);
 	/** The room the page was in when the app was last left ("" for none), to go back to. */
 	private String room = "";
+	/** Whether the app is on the screen: from onStart to onStop. */
+	private boolean started;
+	/** When the page's process last died (uptime, ms). */
+	private long diedAt = -DIED_MS;
+	/** Whether the page now loading was refused for its certificate. */
+	private boolean unsafe;
 
 	@Override
 	protected void onCreate(Bundle saved) {
@@ -54,13 +67,15 @@ public final class MainActivity extends Activity {
 	@Override
 	protected void onStart() {
 		super.onStart();
+		started = true;
 		open();
 	}
 
 	@Override
 	protected void onStop() {
+		started = false;
 		if (web != null) {
-			room = roomIn(web.getUrl());
+			remember();
 			// The page says goodbye to the room as it is taken away.
 			web.loadUrl(BLANK);
 		}
@@ -70,6 +85,8 @@ public final class MainActivity extends Activity {
 	@Override
 	protected void onSaveInstanceState(Bundle state) {
 		super.onSaveInstanceState(state);
+		// Before Android 9 this comes ahead of onStop.
+		remember();
 		state.putString(ROOM, room);
 	}
 
@@ -84,6 +101,25 @@ public final class MainActivity extends Activity {
 		return code == null ? "" : code;
 	}
 
+	private boolean onSite(Uri address) {
+		return String.valueOf(site.getScheme()).equals(address.getScheme())
+				&& String.valueOf(site.getAuthority()).equals(address.getAuthority());
+	}
+
+	/**
+	 * Keeps the room the page is in. Only the site's own page says which: the blank one that
+	 * stands in for it while the app is away says nothing.
+	 */
+	private void remember() {
+		String address = web == null ? null : web.getUrl();
+		if (address != null && onSite(Uri.parse(address))) room = roomIn(address);
+	}
+
+	/** The page keeps the TV awake while it shows a screen. One that is gone can't say it stopped. */
+	private void sleepy() {
+		getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+	}
+
 	private void open() {
 		if (web == null) {
 			try {
@@ -94,12 +130,15 @@ public final class MainActivity extends Activity {
 				return;
 			}
 		}
+		sleepy();
+		unsafe = false;
 		setContentView(web);
 		web.requestFocus();
 		web.loadUrl(room.isEmpty() ? site.toString() : site + "#" + room);
 	}
 
 	private void close() {
+		sleepy();
 		if (web == null) return;
 		if (web.getParent() != null) ((ViewGroup) web.getParent()).removeView(web);
 		web.destroy();
@@ -131,25 +170,48 @@ public final class MainActivity extends Activity {
 			@Override
 			public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
 				// The bridge is for the site alone, so nothing else is ever shown here.
-				Uri to = request.getUrl();
-				return !(String.valueOf(site.getScheme()).equals(to.getScheme())
-						&& String.valueOf(site.getAuthority()).equals(to.getAuthority()));
+				return !onSite(request.getUrl());
 			}
 
 			@Override
 			public void onReceivedError(WebView view, WebResourceRequest request,
 					WebResourceError error) {
-				if (!request.isForMainFrame()) return;
+				if (!request.isForMainFrame() || !onSite(request.getUrl())) return;
+				room = roomIn(request.getUrl().toString());
+				trouble(unsafe ? R.string.unsafe : R.string.unreachable);
+			}
+
+			@Override
+			public void onReceivedHttpError(WebView view, WebResourceRequest request,
+					WebResourceResponse answer) {
+				// The site's own "not found" or "try later" has no way on from it for a remote.
+				if (!request.isForMainFrame() || !onSite(request.getUrl())) return;
 				room = roomIn(request.getUrl().toString());
 				trouble(R.string.unreachable);
 			}
 
 			@Override
+			public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+				// Most often the TV's clock is wrong, as after a power cut.
+				handler.cancel();
+				unsafe = true;
+				trouble(R.string.unsafe);
+			}
+
+			@Override
 			public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-				// The device ran out of memory, or the page's process crashed: start it again.
-				room = roomIn(view.getUrl());
+				// The device ran out of memory, or the page's process crashed: start it again, in
+				// its room. One that dies again at once would go on doing so, in and out of the
+				// room, so the person is asked.
+				remember();
 				close();
-				if (!isFinishing() && hasWindowFocus()) open();
+				long now = SystemClock.uptimeMillis();
+				boolean again = now - diedAt < DIED_MS;
+				diedAt = now;
+				// While the app is away, coming back opens it.
+				if (isFinishing() || !started) return true;
+				if (again) trouble(R.string.stopped);
+				else open();
 				return true;
 			}
 		});
@@ -158,6 +220,7 @@ public final class MainActivity extends Activity {
 
 	/** Says what is wrong, with a button to try again. */
 	private void trouble(int what) {
+		sleepy();
 		float unit = getResources().getDisplayMetrics().density;
 		LinearLayout box = new LinearLayout(this);
 		box.setOrientation(LinearLayout.VERTICAL);

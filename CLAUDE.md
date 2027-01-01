@@ -97,6 +97,16 @@ marks a decision that isn't yours to change.
   OK, and Back. Whatever a TV shows must be reachable by those or left out (`ui/tv-view.js`,
   `.tv` in `app.css`). A new thing on the page that a person must click, such as a dialog, needs
   a look with `?tv`.
+  - A TV never keeps a room it can't run: its hello says `tv`, and it hands the room on
+    (`heir`). Anything new that only the owner can do needs a thought for a room whose other
+    members are all TVs.
+  - The app keeps the TV awake only while a screen shows (`wake` in `tv-view.js`), and stops
+    when its page is gone. Google's rules for a TV app ask for that, so don't make it
+    room-long, and keep the page from taking a screen lock of its own there (`inTvApp` in
+    `awake.js`).
+  - Never tell a held key by `event.repeat` alone: Android's WebView doesn't set it (`held`).
+  - The app is also in store form. A change under `tv/android` needs a new signed app on the
+    site and the same version as a bundle for the stores (`tv/android/README.md`).
 
 ### Protocol, server, and privacy
 

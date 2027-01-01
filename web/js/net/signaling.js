@@ -36,11 +36,12 @@ export class Signaling {
 	}
 
 	// Creates a room, or joins `hello.room`: `hello` is {name, pub, room?, auth?, replaces?,
-	// noAv1?, noHevc?, no1440?}, `noAv1` true where this browser cannot decode AV1 (every hello
-	// then says `no_av1`), `noHevc` where it cannot decode HEVC (`no_hevc`), and `no1440` where
-	// the device plays nothing larger than 1080p (`no_1440`). `replaces` names the place
-	// the page before this one held in the room (seat-memory.js), and goes only with the first
-	// join, never a resume or a join after the place was lost.
+	// noAv1?, noHevc?, no1440?, tv?}, `noAv1` true where this browser cannot decode AV1 (every
+	// hello then says `no_av1`), `noHevc` where it cannot decode HEVC (`no_hevc`), `no1440` where
+	// the device plays nothing larger than 1080p (`no_1440`), and `tv` on a TV, which cannot run
+	// a room. `replaces` names the place the page before this one held in the room
+	// (seat-memory.js), and goes only with the first join, never a resume or a join after the
+	// place was lost.
 	open(hello) {
 		this.hello = {...hello};
 		this.state = 'connecting';
@@ -94,6 +95,7 @@ export class Signaling {
 		if (this.hello.noAv1) message.no_av1 = true;
 		if (this.hello.noHevc) message.no_hevc = true;
 		if (this.hello.no1440) message.no_1440 = true;
+		if (this.hello.tv) message.tv = true;
 		return message;
 	}
 

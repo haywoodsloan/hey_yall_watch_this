@@ -106,6 +106,21 @@ beforeEach(async () => {
 	await audio.resumeAudio();
 });
 
+test('in the TV app the page takes no screen lock: the app holds the screen, while a screen shows', async () => {
+	globalThis.HywtTV = {};
+	try {
+		stayAwake(true, 0);
+		awakeTick(RETRY_MS * 3);
+		show(false);
+		show(true);
+		await settle();
+		assert.deepEqual(locks.asked, []);
+		assert.deepEqual(awake(), {wanted: true, screen: false});
+	} finally {
+		delete globalThis.HywtTV;
+	}
+});
+
 test('in a room the screen is kept on, and let go when the room ends', async () => {
 	assert.deepEqual(awake(), {wanted: false, screen: false});
 	stayAwake(true, 0);

@@ -239,7 +239,7 @@ class Person {
 		}
 		const here = !me && !member.away;
 		this.showOwnerButton(this.hand, `Make ${member.name} the room owner`,
-			room.canHandOver && here);
+			room.canHandOver && here && !member.tv);
 		this.showOwnerButton(this.kick, `Kick ${member.name} from the room`,
 			room.canKick && here);
 		if (!me) {

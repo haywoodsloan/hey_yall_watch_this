@@ -16,8 +16,9 @@ const {after, before, test} = require('node:test');
 const {closeAll, create, person, pickQuality, sleep, startServer} = require('../web/e2e/helpers.cjs');
 const {chromium} = require('playwright');
 
-const APP = 'hywt.tv', {HYWT_TV_APK: APK, HYWT_TV_SHOTS: SHOTS} = process.env;
-const WAIT_MS = 30000, ANSWER_MS = 10000;
+const APP = 'hywt.tv';
+const {HYWT_TV_APK: APK, HYWT_TV_SHOTS: SHOTS, HYWT_TV_BUNDLED: BUNDLED} = process.env;
+const WAIT_MS = 30000, ANSWER_MS = 10000, GONE_MS = 2000;
 const CENTER = 23, DOWN = 20, BACK = 4, HOME = 3, ENTER = 66;
 
 const adb = (...args) => execFileSync('adb', args, {encoding: 'utf8', timeout: 120000,
@@ -54,8 +55,9 @@ const until = async (what, ask, most = WAIT_MS) => {
 const running = () => shell('dumpsys', 'activity', 'activities').split('\n')
 	.some((line) => /ResumedActivity/.test(line) && line.includes(`${APP}/`));
 
-// Evaluates in the app's page, over the WebView's debugging port, which a debug build opens.
-const inApp = async (run, ...args) => {
+// Asks the app's page something over the WebView's debugging port, which a debug build opens.
+// `answered` false is for a question that takes the page away, so that nothing answers.
+const debug = async (method, params, answered = true) => {
 	const pid = shell('pidof', APP);
 	const port = adb('forward', 'tcp:0', `localabstract:webview_devtools_remote_${pid}`);
 	try {
@@ -68,22 +70,28 @@ const inApp = async (run, ...args) => {
 		});
 		const answer = await new Promise((resolve, reject) => {
 			// A page that is taken away meanwhile never answers.
-			setTimeout(reject, ANSWER_MS, new Error('the page took too long')).unref();
-			socket.onclose = () => reject(new Error('the page went away'));
+			setTimeout(answered ? reject : resolve, answered ? ANSWER_MS : GONE_MS,
+				new Error('the page took too long')).unref();
+			socket.onclose = () => (answered ? reject(new Error('the page went away')) : resolve());
 			socket.onmessage = (event) => resolve(JSON.parse(event.data));
-			socket.send(JSON.stringify({id: 1, method: 'Runtime.evaluate', params: {
-				expression: `(${run})(${args.map((each) => JSON.stringify(each)).join(',')})`,
-				awaitPromise: true, returnByValue: true}}));
+			socket.send(JSON.stringify({id: 1, method, params}));
 		});
 		socket.close();
-		const {result, exceptionDetails} = answer.result;
-		if (exceptionDetails) {
-			throw new Error((exceptionDetails.exception || {}).description || exceptionDetails.text);
-		}
-		return result.value;
+		return answer;
 	} finally {
 		adb('forward', '--remove', `tcp:${port}`);
 	}
+};
+// Evaluates in the app's page.
+const inApp = async (run, ...args) => {
+	const answer = await debug('Runtime.evaluate', {
+		expression: `(${run})(${args.map((each) => JSON.stringify(each)).join(',')})`,
+		awaitPromise: true, returnByValue: true});
+	const {result, exceptionDetails} = answer.result;
+	if (exceptionDetails) {
+		throw new Error((exceptionDetails.exception || {}).description || exceptionDetails.text);
+	}
+	return result.value;
 };
 const visible = (id) => inApp((which) => {
 	const node = document.getElementById(which);
@@ -107,6 +115,11 @@ const screen = () => {
 	return shell('cat', '/sdcard/screen.xml');
 };
 const typing = () => /mInputShown=true/.test(shell('dumpsys', 'input_method'));
+// Whether the app keeps the TV from its screen saver now.
+const awake = () => /KEEP_SCREEN_ON/.test(
+	shell('dumpsys', 'window', 'windows').split(`${APP}/`).slice(1).join(''));
+// Ends the page's process, as Android does to one that takes too much memory.
+const crash = () => debug('Page.crash', {}, false);
 
 before(async () => {
 	assert.ok(APK && fs.existsSync(APK), 'HYWT_TV_APK names the app to test');
@@ -176,16 +189,28 @@ test('the shared screen plays, edge to edge, and the menu opens and closes', asy
 		start('--es', 'address', `http://localhost:${port}/?tv#${code}`);
 	}
 	await until('showed the screen', async () => (await watch()).shown);
-	press(CENTER);
+	// OK held a moment too long is one press: the menu opens, and stays open.
+	await inApp(() => {
+		window.__keys = [];
+		for (const type of ['keydown', 'keypress', 'keyup']) {
+			window.addEventListener(type, (event) => {
+				window.__keys.push(`${type} ${event.key}${event.repeat ? ' again' : ''} at `
+					+ `${Math.round(event.timeStamp)} (heard at ${Math.round(performance.now())})`);
+			}, true);
+		}
+	});
+	shell('input', 'keyevent', '--longpress', String(CENTER));
+	console.log(`A held OK reaches the page as: ${await inApp(() => window.__keys.join(', '))}`);
 	await until('opened the menu', () => visible('tv-menu'));
+	await sleep(1000);
+	assert.ok(await visible('tv-menu'), 'the held key did not press the menu\'s first button');
 	const says = await until('counted pictures', async () => {
 		const {says: words} = await watch();
 		return /\d+ fps/.test(words || '') && !/, 0 fps/.test(words) && words;
 	});
 	console.log(`The menu says ${says}`);
 	shot('3-menu');
-	assert.match(shell('dumpsys', 'window', 'windows').split(`${APP}/`).slice(1).join(''),
-		/KEEP_SCREEN_ON/, 'the TV stays awake in a room');
+	assert.ok(awake(), 'the TV stays awake while it shows a screen');
 	press(BACK);
 	await until('closed the menu', async () => !(await visible('tv-menu')));
 	assert.deepEqual(await people(), ['TV']);
@@ -201,6 +226,51 @@ test('Home leaves the room, and coming back goes back in', async () => {
 	await until('left the room', async () => (await people()).length === 0);
 	start();
 	await until('came back', async () => (await people()).includes('TV'));
+	await until('showed the screen again', async () => (await watch()).shown);
+});
+
+test('a page whose process dies comes back to its room, and one that dies again asks first', async () => {
+	await inApp(() => {
+		window.__old = true;
+	});
+	await crash();
+	await until('started again', () => inApp(() => !window.__old));
+	await until('showed the screen again', async () => (await watch()).shown);
+	await crash();
+	await until('asked', () => /stopped working/.test(screen()) && /Try again/i.test(screen()));
+	shot('6-stopped');
+	assert.ok(!awake(), 'a page that is gone keeps no TV awake');
+	await until('left the room', async () => (await people()).length === 0);
+	press(CENTER);
+	await until('came back', async () => (await people()).includes('TV'));
+	await until('showed the screen again', async () => (await watch()).shown);
+});
+
+test('a page whose process dies while the app is away still comes back to its room', async () => {
+	press(HOME);
+	await until('left the room', async () => (await people()).length === 0);
+	await crash();
+	await sleep(1000);
+	start();
+	await until('came back', async () => (await people()).includes('TV'));
+	await until('showed the screen again', async () => (await watch()).shown);
+});
+
+test('with no screen to show, the TV may go to its screen saver', async () => {
+	assert.ok(awake());
+	console.log(`The WebView has a screen lock of its own to give: ${await inApp(() =>
+		!!navigator.wakeLock && typeof navigator.wakeLock.request === 'function')}`);
+	await ana.page.click('#tool-screen');
+	await until('let the TV sleep', () => !awake()).catch((error) => {
+		// What still holds the screen, for whoever reads the failure.
+		console.log(shell('dumpsys', 'window', 'windows').split('\n')
+			.filter((line) => /KEEP_SCREEN_ON|Window #|mHoldScreen/.test(line))
+			.map((line) => line.trim().slice(0, 300)).join('\n'));
+		throw error;
+	});
+	assert.deepEqual(await people(), ['TV'], 'still in the room');
+	await ana.page.click('#tool-screen');
+	await until('kept the TV awake again', awake);
 	await until('showed the screen again', async () => (await watch()).shown);
 });
 
@@ -238,13 +308,18 @@ test('a site that cannot be reached is said, with a button to try again', async 
 	await until('tried again', () => visible('lobby-code'));
 });
 
-test('the signed app on the site installs and opens', async () => {
-	// Signed with another key, so it can't go over the debug build.
+// An app that is not the debug build: signed with another key, so it can't go over that one.
+const opens = async (file) => {
 	adb('uninstall', APP);
-	adb('install', path.join(__dirname, '../../web/tv.apk'));
+	adb('install', file);
 	start();
 	// It shows the live site, or that this TV can't reach it.
 	await until('opened', () => running() && /android\.webkit\.WebView|Try again/i.test(screen()));
 	await sleep(3000);
 	assert.ok(running(), 'it stays open');
-});
+};
+
+test('the signed app on the site installs and opens', () => opens(path.join(__dirname, '../../web/tv.apk')));
+
+// HYWT_TV_BUNDLED names the app as a store would make it from the bundle (build.sh bundle).
+if (BUNDLED) test('the app a store makes from the bundle installs and opens', () => opens(BUNDLED));

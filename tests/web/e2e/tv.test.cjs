@@ -5,7 +5,8 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {
-	closeAll, create, fakeMic, launch, person, pickQuality, pictured, startServer, watches, watching,
+	closeAll, create, fakeMic, launch, person, pickQuality, pictured, sleep, startServer, watches,
+	watching,
 } = require('./helpers.cjs');
 
 let server, browser;
@@ -76,8 +77,12 @@ scene('a TV joins by the code, fills itself with the screen, and leaves, all by 
 		return [...room.streams.watchers.values()][0].options(false, performance.now()).leaf;
 	}), true, 'a TV passes nothing on');
 
-	// OK opens the menu, which says what is playing; Back closes it and does not leave.
-	await press(page, 'Enter');
+	// OK opens the menu, which says what is playing; Back closes it and does not leave. OK held a
+	// moment too long is still one press, and not a second one on the menu's first button.
+	await page.keyboard.down('Enter');
+	await page.keyboard.down('Enter');
+	await page.keyboard.up('Enter');
+	assert.ok(await page.isVisible('#tv-menu'));
 	assert.equal(await focused(page), 'tv-stay');
 	assert.equal(await page.textContent('#tv-room'), `Room ${code}`);
 	assert.equal(await page.textContent('#tv-people'), 'With Ana');
@@ -86,6 +91,20 @@ scene('a TV joins by the code, fills itself with the screen, and leaves, all by 
 	await press(page, 'Escape');
 	assert.equal(await page.isVisible('#tv-menu'), false);
 	assert.ok(await page.isVisible('#room'));
+	// Android's WebView sends a held key again without marking it as a repeat.
+	const remote = await page.context().newCDPSession(page);
+	const ok = (type) => remote.send('Input.dispatchKeyEvent', {type, key: 'Enter', code: 'Enter',
+		windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined, autoRepeat: false});
+	await ok('keyDown');
+	// A TV whose settings make a held key wait longer before it comes again.
+	await sleep(900);
+	await ok('keyDown');
+	await ok('keyUp');
+	assert.ok(await page.isVisible('#tv-menu'), 'a held OK that is not marked is one press too');
+	// Once it's let go, the next press counts at once.
+	await ok('keyDown');
+	await ok('keyUp');
+	assert.equal(await page.isVisible('#tv-menu'), false, 'OK on "Keep watching"');
 	assert.ok(await page.evaluate(() => document.getElementById('room').classList.contains('immersive')),
 		'Escape did not bring the toolbar back');
 	// Once from the menu, and once by Back pressed twice.
@@ -183,10 +202,17 @@ scene('a stick that plays no AV1 and nothing over 1080p gets the most it plays',
 	await ana.page.waitForFunction(() => document.querySelector('.tile.mine .tile-bar .tile-badge')
 		.textContent.includes('1080p for TV'));
 	assert.match(await note(), /^1 person watching · 1080p for TV/);
-	assert.deepEqual(await stick.page.evaluate(() => window.__said), [true], 'the TV stays awake');
+	const said = () => stick.page.evaluate(() => window.__said);
+	assert.deepEqual(await said(), [true], 'the TV stays awake');
+	// Only while it shows a screen: with none, a TV may go to its screen saver.
+	await ana.page.click('#tool-screen');
+	await stick.page.waitForFunction(() => window.__said.length === 2);
+	await ana.page.click('#tool-screen');
+	await stick.page.waitForFunction(() => window.__said.length === 3);
+	assert.deepEqual(await said(), [true, false, true]);
 	await press(stick.page, 'Escape', 'Escape');
 	await stick.page.waitForSelector('#lobby:not([hidden])');
-	assert.deepEqual(await stick.page.evaluate(() => window.__said), [true, false]);
+	assert.deepEqual(await said(), [true, false, true, false]);
 	// A box takes typing from OK on it, which brings the TV's keyboard up rather than sending the
 	// form, until the arrows leave it.
 	const typing = () => stick.page.evaluate(() => !document.activeElement.readOnly);
@@ -279,4 +305,22 @@ scene('a viewer makes a 1440p screen smaller for the stick alone, and without on
 		.stats.frames > then + 5, before);
 	const last = await sees(page);
 	assert.deepEqual([last.height, last.converted], [1080, false]);
+});
+
+scene('a TV that is left with the room hands it to someone who can run it', async () => {
+	const ana = await visit(), code = await create(ana.page, 'Ana');
+	const {page} = await visit(`?tv#${code}`, TV);
+	await inRoom(page);
+	const owns = (whose) => whose.evaluate(() => {
+		const room = window.__hywtTest.room();
+		return !!room && room.isOwner;
+	});
+	assert.equal(await ana.page.evaluate(() => window.__hywtTest.room().others()[0].tv), true);
+	assert.deepEqual([await owns(ana.page), await owns(page)], [true, false]);
+	// Ana's page goes, and the TV has been there longest. She is back as someone new.
+	await ana.page.reload();
+	await inRoom(ana.page);
+	await ana.page.waitForFunction(() => document.getElementById('toasts').textContent
+		.includes('TV made you the room owner.'));
+	assert.deepEqual([await owns(ana.page), await owns(page)], [true, false]);
 });
