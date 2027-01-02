@@ -316,6 +316,8 @@ turn_build() {
 }
 
 # The room server's systemd unit: its own user, and no way to touch the rest of the machine.
+# The one folder it can write, which systemd makes for it, lets open rooms come back after a
+# restart.
 unit() {
 	cat <<EOF
 # Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
@@ -339,6 +341,8 @@ MemoryMax=2G
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
+StateDirectory=hywt-rooms
+StateDirectoryMode=0700
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -377,6 +381,7 @@ HYWT_MAX_ROOMS=${HYWT_MAX_ROOMS}
 HYWT_MAX_MEMBERS=${HYWT_MAX_MEMBERS}
 HYWT_RELAY_PERSON_MB_PER_DAY=${HYWT_RELAY_PERSON_MB_PER_DAY}
 HYWT_RELAY_SERVER_MB_PER_DAY=${HYWT_RELAY_SERVER_MB_PER_DAY}
+HYWT_ROOMS_DIR=/var/lib/hywt-rooms
 PYTHONUNBUFFERED=1
 PYTHONDONTWRITEBYTECODE=1
 EOF
@@ -768,6 +773,16 @@ release() {
 	VENV="$venv"
 }
 
+# How many open rooms a restart of the room server now ends: all but those it can bring back.
+# None when it does not answer. A release from before rooms came back does not say which it can.
+rooms_lost() {
+	local health rooms recoverable
+	health="$(healthy || true)"
+	rooms="$(sed -n 's/.*"rooms":\([0-9]*\).*/\1/p' <<<"$health")"
+	recoverable="$(sed -n 's/.*"recoverable":\([0-9]*\).*/\1/p' <<<"$health")"
+	echo "$((${rooms:-0} - ${recoverable:-0}))"
+}
+
 room_server() {
 	local changed="" before
 	before="$(readlink "$ROOT/current" 2>/dev/null || true)"
@@ -780,7 +795,7 @@ room_server() {
 	systemctl daemon-reload
 	systemctl enable hywt.service >/dev/null 2>&1
 	if [ -n "$changed" ] || ! systemctl is-active --quiet hywt.service; then
-		ROOMS_BEFORE="$(healthy | sed -n 's/.*"rooms":\([0-9]*\).*/\1/p' || true)"
+		ROOMS_ENDED="$(rooms_lost)"
 		systemctl restart hywt.service
 		ROOM_RESTARTED=yes
 	fi
@@ -819,7 +834,7 @@ install_everything() {
 		HYWT_PRIVATE_IP="$(ip -4 -o route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
 	fi
 	need HYWT_PRIVATE_IP
-	TURN_RESTARTED=no ROOM_RESTARTED=no ROOMS_BEFORE=""
+	TURN_RESTARTED=no ROOM_RESTARTED=no ROOMS_ENDED=0
 	packages caddy coturn nftables python3-venv curl
 	machine_settings
 	release
@@ -829,7 +844,7 @@ install_everything() {
 	tidy
 	# `server` is the release whose server runs: an earlier one, when this one's is the same.
 	say "HYWT_OK tag=${HYWT_TAG} server=${RELEASE##*/} room_server_restarted=${ROOM_RESTARTED}" \
-		"rooms_ended=${ROOMS_BEFORE:-0} turn_restarted=${TURN_RESTARTED} coturn=${COTURN_VERSION}"
+		"rooms_ended=${ROOMS_ENDED} turn_restarted=${TURN_RESTARTED} coturn=${COTURN_VERSION}"
 	say "HYWT_HEALTH $(healthy)"
 }
 

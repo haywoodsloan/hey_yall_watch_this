@@ -834,6 +834,30 @@ def test_the_room_server_runs_as_its_own_user_with_settings_it_reads() -> None:
     assert names <= set(DEFAULTS), names - set(DEFAULTS)
     assert {"HYWT_SITE", "HYWT_PROXY_HOPS", "HYWT_TURN_URLS", "HYWT_TURN_SECRET_FILE"} <= names
     assert "HYWT_BIND_ADDRESS=127.0.0.1" in block and "HYWT_PROXY_HOPS=1" in block
+    # What brings open rooms back after a restart is in a folder only that user can read, which
+    # systemd makes. /var/lib/hywt is root's own.
+    assert "\nStateDirectory=hywt-rooms\nStateDirectoryMode=0700\n" in unit
+    assert "\nHYWT_ROOMS_DIR=/var/lib/hywt-rooms\n" in block
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "health, ended",
+    [
+        ('{"rooms":3,"recoverable":2,"members":5}', "1"),
+        ('{"rooms":2,"recoverable":2,"members":5}', "0"),
+        # A release from before rooms came back, and a server that does not answer.
+        ('{"rooms":3,"members":5}', "3"),
+        ("", "0"),
+    ],
+)
+def test_a_deployment_counts_only_the_rooms_that_will_not_come_back(health, ended) -> None:
+    code = functions("rooms_lost") + f"\nhealthy() {{ echo '{health}'; }}\nrooms_lost\n"
+    done = subprocess.run([BASH, "-c", code], capture_output=True, text=True, timeout=30)
+    assert (done.returncode, done.stdout.strip()) == (0, ended), done.stderr
+    script = SETUP.read_text("utf-8")
+    assert 'ROOMS_ENDED="$(rooms_lost)"\n\t\tsystemctl restart hywt.service' in script
+    assert "rooms_ended=${ROOMS_ENDED}" in script
 
 
 def test_the_room_server_accepts_what_the_machine_gives_it(tmp_path) -> None:
