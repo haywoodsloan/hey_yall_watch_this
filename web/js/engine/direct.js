@@ -17,7 +17,7 @@ import {
 	wantsPlain,
 } from './convert.js';
 import {begins, planCover, strongOf} from './cover.js';
-import {testTick} from './friend.js';
+import {friendTry, friendWatch, testTick, tryOut} from './friend.js';
 import {elsewhere, pack, rungWork, unpack} from './gpu.js';
 import {route} from './joins.js';
 import {
@@ -961,6 +961,9 @@ export const balance = (link) => {
 		link.stepping = stepping;
 		refresh(link);
 	}
+	room.veto = cover.veto;
+	// Before anything returns: what a try waits for goes on whatever other move is made.
+	friendWatch(room);
 	const say = () => tellScreens(link, nodes, now);
 	if (bounced || cover.move) link.next = null;
 	if (bounced) return say();
@@ -968,7 +971,6 @@ export const balance = (link) => {
 		issue(room, cover.move);
 		return say();
 	}
-	room.veto = cover.veto;
 	// Only a surplus move goes within MOVE_GAP_MS of another (`surplusMove` waits for its own).
 	const gap = now - (link.movedAt || -Infinity) < MOVE_GAP_MS;
 	if (gap && link.peers.size <= sharerFanOut(link)) return say();
@@ -1007,9 +1009,11 @@ export const balance = (link) => {
 	const soon = gap ? seatSurplus(light) || surplusMove(light)
 		: (over ? overloadMove(room) : null) || rescueMove(room) || seatSurplus(light)
 			|| surplusMove(light);
-	const waits = soon || gap ? null : reliefMove(light) || undoMove(light)
-		|| (settling ? null : (layers ? layerMove(kept) : null) || promoteMove(sure)
-			|| swapMove(light) || peakMove(calm) || liftMove(calm) || late());
+	const found = soon || gap ? null : reliefMove(light) || undoMove(light);
+	const attempt = soon || gap || found ? null : friendTry(room);
+	const waits = soon || gap ? null : found || attempt || (settling ? null
+		: (layers ? layerMove(kept) : null) || promoteMove(sure) || swapMove(light) || peakMove(calm)
+			|| liftMove(calm) || late());
 	if (!waits) link.next = null;
 	const best = soon || (waits && agreed(link, waits, now) ? waits : null);
 	// A late cover move marks its viewer as tried when it is found (cover.js's `send`). One that
@@ -1017,7 +1021,8 @@ export const balance = (link) => {
 	if (waits && !best && link.coverAt && link.coverAt.get(waits.node.id) === now) {
 		link.coverAt.delete(waits.node.id);
 	}
-	if (best) {
+	if (best && best === attempt) tryOut(room, best);
+	else if (best) {
 		issue(room, best);
 		noted(room, best);
 	}
