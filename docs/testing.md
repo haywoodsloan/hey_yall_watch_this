@@ -178,7 +178,7 @@ real server. The whole run takes over ten minutes. GitHub runs it
 | `p256`, `keys` | The curve, key derivation, and AES-GCM in BrightScript, against OpenSSL and the page's own seals. |
 | `brs-connect`, `brs-stream` | The same connection and room tests as the stand-in's, run by the BrightScript. |
 | `brs-return` | The server cut off by a door between it and the Roku (`door` in `helpers.cjs`): the picture goes on, the Roku takes its place back, asks for the keys, joins afresh once the place is gone, and gives up in the end. |
-| `media`, `brs-play` | The stream the app serves its player, read by ffmpeg: every picture decodes, and a share is read as fast as it happens. |
+| `media`, `brs-play` | The stream the app serves its player, read by ffmpeg: every picture decodes, a share is read as fast as it happens, and a picture larger than a socket takes at once arrives whole. |
 | `app` | The packed app, worked by remote key presses: the code grid, a password, two screens, a share that ends, a kick, a server out of reach, a server that checks `Origin`, and **Test this Roku**. |
 | `brs-lint` | A variable that hides a function, a key named twice, a whole number long enough to turn floating-point, and the syntax checker over the app. |
 
@@ -195,7 +195,8 @@ The TURN tests take whichever coturn is installed (`HYWT_TURNSERVER`, or `turnse
 the machine's release: what they hold is the Roku's side.
 
 The simulator's player plays nothing and its speed isn't a Roku's, so the player and the speed
-are only ever checked on a real one, with **Test this Roku**.
+are only ever checked on a real one, with **Test this Roku**. Until then, the speed is
+[estimated from timings of real Rokus](../tv/roku/README.md#how-fast-a-roku-has-to-be).
 
 ## What every page is held to
 

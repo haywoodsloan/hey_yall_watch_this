@@ -144,14 +144,46 @@ BrightScript makes easy, and runs the syntax checker over the app (`bsconfig.jso
 - Two objects can't be compared with `=`.
 - A Roku sorts an object's keys. The simulator keeps the order they were added in.
 
+## How fast a Roku has to be
+
+No Roku has run the app, so this is an estimate. A copy of the simulator that counts what the
+BrightScript does (statements, operators, calls, and objects made, by function) played real
+shares, and each kind of work was priced with
+[bsbench](https://rokucommunity.github.io/bsbench/), which times BrightScript's operations on
+real Rokus every night. The kit is in the project's files (`roku-app/speed/`), and `HYWT_BRS`
+names the counting copy to any Roku test.
+
+| What the BrightScript takes | Ultra (4850X) | Premiere (4620X) | Streaming Stick (3800X) | Express (3960X) |
+| --- | --- | --- | --- | --- |
+| The small picture (720p30), of one core | 4% | 6% | 7% | 6% |
+| 1080p30 | 6% | 9% | 10% | 10% |
+| 1080p60 | 9% | 14% | 17% | 15% |
+| 1080p60 at twice its bits, the most a share sends | 16% | 25% | 30% | 28% |
+| The arithmetic of one connection | 0.6 s | 1.0 s | 1.2 s | 1.1 s |
+| A room's password | 1.6 s | 2.5 s | 3.0 s | 2.7 s |
+
+- A stream's work grows with its packets, not its pixels: the code never loops over a
+  picture's bytes. Keep it that way.
+- Half of a stream's cost is operations bsbench times, two fifths are priced from its nearest
+  tests, and a tenth (reading and writing sockets) is a guess. Take the table as right within
+  a factor of two.
+- It leaves out what isn't BrightScript: AES and SHA-1 by the byte, and Roku's player.
+- The oldest models that still get updates have chips about half as fast as the Premiere's.
+  Nothing times them.
+- A connection's arithmetic runs in four parts of about 0.3 s on a small Roku, and nothing is
+  read from the network during one.
+- The simulator's own speed says little. Against an Express it is three times slower at
+  arithmetic, as fast at calls, and three times faster at making objects, and its sockets keep
+  it busy whatever the app does.
+
 ## What isn't known or built
 
-The simulator isn't a Roku. Its player plays nothing, and its speed is a guess.
+The simulator isn't a Roku. Its player plays nothing, and its speed isn't a Roku's.
 
 | Question | Where it stands |
 | --- | --- |
 | Does Roku's player take live Matroska from the Roku itself, with Opus sound, and how far behind? | Unknown. ffmpeg reads it. HLS is the fallback, and isn't built. |
-| Is BrightScript fast enough on a small stick? | Unknown. In the simulator a connection takes about 2 seconds and a password about 15. |
+| Is BrightScript fast enough on a small stick? | By [the estimate](#how-fast-a-roku-has-to-be), with room to spare. No Roku has run it. |
 | Does a Roku's WebSocket reach the server? | Unknown. The app states the site as its `Origin`, which the server asks for. |
 | Can it connect through any router? | Through every kind the tests have: directly through ordinary home routers, and by the site's TURN server through one that opens for no STUN answer. A network that blocks UDP needs the relay, which the app doesn't have. |
 | Does a relay address last a whole evening? | In a 12-minute run it outlasted the 10 minutes the server gives it. The tests only hold that the server takes the asking again. |

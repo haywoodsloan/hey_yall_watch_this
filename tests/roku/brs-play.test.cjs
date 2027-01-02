@@ -18,18 +18,21 @@ const {
 	closeAll, create, fakeTabWithSound, launch, person, sleep, startServer,
 } = require('../web/e2e/helpers.cjs');
 const {until} = require('./helpers.cjs');
+const {start} = require('./brs.cjs');
 const {room} = require('./brs-room.cjs');
 
 const exec = promisify(execFile);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hywt-roku-play-'));
 let server, browser;
-const open = [], readers = new Set();
+const open = [], readers = new Set(), scripts = new Set();
 before(async () => {
 	[server, browser] = await Promise.all([startServer(), launch()]);
 });
 afterEach(async () => {
 	// A test that failed may have left a read going.
 	for (const reader of readers) reader.kill('SIGKILL');
+	for (const script of scripts) await script.stop();
+	scripts.clear();
 	for (const thing of open.splice(0)) await (thing.close ? thing.close() : thing.leave());
 });
 after(async () => {
@@ -169,4 +172,35 @@ test('a share that ends ends what the player reads', async () => {
 	const decoded = await exec('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-xerror', '-i', file,
 		'-f', 'null', '-']);
 	assert.equal(decoded.stderr, '');
+});
+
+// Everything the Roku's server sends for an address, to the end of its answer.
+const whole = (address, within) => new Promise((resolve, reject) => {
+	const parts = [];
+	const request = http.get(address, (response) => {
+		response.on('data', (chunk) => parts.push(chunk));
+		response.on('end', () => resolve(Buffer.concat(parts)));
+		response.on('error', reject);
+	});
+	request.setTimeout(within, () => {
+		request.destroy(new Error(`the answer stopped for ${within} ms, ${Buffer.concat(parts).length} bytes in`));
+	});
+	request.on('error', reject);
+});
+
+test('a picture larger than a socket takes at once reaches the player whole', async () => {
+	// The server alone, with no room: a first picture of a sharp 1080p share is hundreds of
+	// kilobytes, and a socket that is handed that much at once may take none of it.
+	const sizes = [400000, 1000, 131072, 40];
+	const script = start('serve', {sizes, within: 20000});
+	scripts.add(script);
+	const {address} = await script.next();
+	const started = Date.now();
+	const got = await whole(address, 5000);
+	const pictures = sizes.map((size) => Buffer.from(Array.from({length: size}, (_, at) => at & 255)));
+	const sent = Buffer.concat([Buffer.from('head'), ...pictures]);
+	assert.equal(got.length, sent.length);
+	assert.ok(got.equals(sent), 'the bytes, in their order');
+	assert.ok(Date.now() - started < 3000, `it took ${Date.now() - started} ms`);
+	assert.deepEqual(await script.next(), {done: true});
 });

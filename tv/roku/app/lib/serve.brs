@@ -19,6 +19,7 @@ function ServeNew(port as object) as object
         links: {}
         count: 0
         feed: invalid
+        PIECE: 32768
         Listen: ServeListen
         Show: ServeShow
         Tick: ServeTick
@@ -93,7 +94,11 @@ sub ServeTick(now as integer)
         end if
         while not gone and link.pending.Count() > 0
             block = link.pending[0]
-            sent = link.socket.Send(block, link.at, block.Count() - link.at)
+            ' In pieces: a socket may refuse a write it can't take whole, and a first picture
+            ' can be hundreds of kilobytes.
+            size = block.Count() - link.at
+            if size > m.PIECE then size = m.PIECE
+            sent = link.socket.Send(block, link.at, size)
             if GetInterface(sent, "ifInt") = invalid then sent = -1
             if sent < 0 then
                 ' A socket that takes no more just now is no failure.
@@ -102,9 +107,12 @@ sub ServeTick(now as integer)
             end if
             link.at = link.at + sent
             link.queued = link.queued - sent
-            if link.at < block.Count() then exit while
-            link.pending.Shift()
-            link.at = 0
+            ' It took less than it was given: it is full for now.
+            if sent < size then exit while
+            if link.at >= block.Count() then
+                link.pending.Shift()
+                link.at = 0
+            end if
         end while
         ' A player that stopped reading is no longer playing what is live.
         if link.queued > 8000000 then gone = true

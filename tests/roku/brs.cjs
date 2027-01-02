@@ -15,7 +15,10 @@ const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..', '..');
 const LIB = path.join(ROOT, 'tv', 'roku', 'app', 'lib');
-const CLI = path.join(ROOT, 'tv', 'roku', 'node_modules', 'brs-node', 'bin', 'brs.cli.js');
+// HYWT_BRS names another simulator to run in its place, such as a copy that counts the work a
+// program does (tv/roku/README.md, "How fast a Roku has to be").
+const CLI = process.env.HYWT_BRS
+	|| path.join(ROOT, 'tv', 'roku', 'node_modules', 'brs-node', 'bin', 'brs.cli.js');
 
 // What the simulator says of the machine it runs on, which is nothing about the script.
 const NOISE = /^Unable to get the Network Gateway|^spawnSync ip ENOENT/;

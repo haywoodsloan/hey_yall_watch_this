@@ -606,9 +606,15 @@ whatever a page and a Roku must agree on is written twice. These rules aren't Sl
   `web/` or `server/`. A red one is yours to fix, as the site's tests are.
 - **It only watches**, like any TV ([on a TV](#the-page)). Its hello says `tv`, `no_av1`,
   `no_hevc`, and `no_1440`, so it only ever gets H.264 at up to 1080p.
-- **The simulator isn't a Roku.** Its player plays nothing and its speed is a guess. Never
+- **The simulator isn't a Roku.** Its player plays nothing and its speed isn't a Roku's. Never
   write that the app plays or keeps up on a Roku because a test passed.
   `tv/roku/README.md` lists what only a device answers.
+- **Work by the packet.** The app keeps up on a small Roku only because its BrightScript does
+  a fixed amount for each packet, picture, and turn of its loop
+  ([the estimate](tv/roku/README.md#how-fast-a-roku-has-to-be)). Never loop over the bytes of
+  a packet or a picture: hand them whole to Roku's own components (`roByteArray`,
+  `roEVPCipher`, a string search). Write to a socket in pieces (`PIECE` in `serve.brs`): one
+  handed a whole first picture may take none of it.
 - **Connections.**
   - Every connection shares one UDP socket (`net.brs`), so one STUN answer and one relay
     address serve them all.
