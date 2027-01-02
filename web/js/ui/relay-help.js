@@ -39,6 +39,9 @@ export const relayHelp = (who, kinds, canConnect) => {
 			`If everyone you watch is relayed, the cause is probably on your side. If only ${who} `
 				+ `is, ask ${who} to try these too.`,
 		],
-		after: 'The page keeps trying to connect directly, and this badge goes away when it does.',
+		after: kinds.includes('screen')
+			? `The page keeps looking for a direct way, from ${who} or through a friend, and this `
+				+ 'badge goes away when it finds one.'
+			: 'The page keeps trying to connect directly, and this badge goes away when it does.',
 	};
 };

@@ -22,7 +22,7 @@ test('a browser that could connect is told why it did not and what to try', () =
 	assert.match(help.tips.join(' '), /VPN.*another network.*Chrome or Edge/);
 	// Whose side to look at: everyone relayed points here, one person points there.
 	assert.match(help.tips[3], /probably on your side.*ask Ana/);
-	assert.match(help.after, /keeps trying to connect directly/);
+	assert.match(help.after, /keeps looking for a direct way/);
 });
 
 test('a browser without WebRTC is told that instead, and to reload', () => {
@@ -31,4 +31,15 @@ test('a browser without WebRTC is told that instead, and to reload', () => {
 	assert.doesNotMatch(help.why, /VPN/);
 	assert.match(help.tips.join(' '), /Turn WebRTC back on.*Chrome or Edge/);
 	assert.match(help.after, /reload/);
+});
+
+test('for a screen the note says the page looks for a way through a friend too', () => {
+	const line = 'The page keeps looking for a direct way, from Ana or through a friend, and this '
+		+ 'badge goes away when it finds one.';
+	assert.equal(relayHelp('Ana', ['screen'], true).after, line);
+	assert.equal(relayHelp('Ana', ['screen', 'mic'], true).after, line);
+	// A voice never goes through a friend, and without WebRTC there is no way to look for.
+	assert.equal(relayHelp('Ana', ['mic'], true).after,
+		'The page keeps trying to connect directly, and this badge goes away when it does.');
+	assert.equal(relayHelp('Ana', ['screen'], false).after, 'Then reload this page.');
 });
