@@ -130,6 +130,11 @@ jobs:
           .venv/bin/pip install -q -r server/requirements.txt
           npm ci
           npx playwright install --with-deps chromium
+      - name: Build the machine's TURN server
+        run: |
+          sudo apt-get install -y -q libssl-dev libevent-dev libsystemd-dev
+          bash infra/azure-vm/host/setup.sh turn-build "$RUNNER_TEMP/coturn"
+          echo "HYWT_TURNSERVER=$RUNNER_TEMP/coturn/bin/turnserver" >> "$GITHUB_ENV"
       - name: Network tests
         run: |
           sudo -E env "PATH=$PATH" node --test --test-concurrency=1 \
