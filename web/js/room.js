@@ -753,6 +753,7 @@ export class Room {
 		const message = {type: 'media_signal', sharer, kind, to, signal};
 		if (signal === 'forward') message.via = payload.via;
 		else if (signal === 'ask' && payload.blind) message.blind = true;
+		else if (signal === 'try' || signal === 'reached') message.friend = payload.friend;
 		this.net.send(message);
 	}
 

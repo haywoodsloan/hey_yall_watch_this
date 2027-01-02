@@ -152,6 +152,8 @@ export class Watcher {
 		this.askedSharer = false;
 		this.movedFrom = 0;
 		this.moves = 0;
+		// Whether this direct screen watch was ever reached through TURN (`via`).
+		this.turned = false;
 		// Whether, since this share last showed anything, the watch asked its sharer blind:
 		// for forwarders alone, its own connection to the sharer having failed.
 		this.askedBlind = false;
@@ -203,10 +205,17 @@ export class Watcher {
 	}
 
 	// Whether the stream reaches this page by way of the server: through its relay, or from a
-	// member this page connects to only through the room's TURN server.
+	// member this page connects to only through the room's TURN server. While the watch moves, the
+	// source it left still says.
 	get relayed() {
-		return this.path === 'relay'
-			|| (!!this.link && this.direct && engine.peers.relayed(this.peer) === true);
+		return this.path === 'relay' || (!!this.link && this.direct
+			&& engine.peers.relayed(this.movedFrom || this.peer) === true);
+	}
+
+	// The friend who sends this screen directly, where it came through TURN before, else 0.
+	get via() {
+		return this.turned && this.direct && this.forwarded && this.live && !this.moving
+			&& engine.peers.relayed(this.peer) === false ? this.peer : 0;
 	}
 
 	// What this page gets of the screen less than it could, and why (engine/watch.js's
@@ -276,6 +285,9 @@ export class Watcher {
 				this.ret.check(now);
 			}
 		}
+		if (!this.voice && this.link && this.direct && engine.peers.relayed(this.peer) === true) {
+			this.turned = true;
+		}
 		this.updateKeys(now);
 		this.flush();
 		this.sayBehind(now);
@@ -320,6 +332,7 @@ export class Watcher {
 		this.relayOnly = false;
 		this.forwardVia = [];
 		this.moves = 0;
+		this.turned = false;
 		this.startMisses = 0;
 		this.askedBlind = false;
 	}
@@ -619,6 +632,16 @@ export class Watcher {
 	// to a watch it does not serve, or to a settled live one it does, is a planned move. A
 	// return probe's source speaks to the probe.
 	onSignal(from, kind, payload) {
+		// The sharer asks a watch on TURN to see whether it reaches a friend (engine/friend.js):
+		// a settled direct watch of a screen does, whoever sends it the screen.
+		if (kind === 'try') {
+			const friend = Number(payload.friend);
+			if (from === this.sharer && !this.voice && this.direct && this.link && this.settled()
+				&& ![0, this.env.me, this.sharer, this.peer].includes(friend)) {
+				engine.tryFriend(this.link, this.sharer, friend);
+			}
+			return;
+		}
 		if (this.ret.link && from === this.ret.peer) return this.ret.receive(from, kind, payload);
 		const watching = !!this.link && this.direct;
 		const inbound = () => engine.inbound(this.link, from, kind, payload);
@@ -1008,7 +1031,8 @@ export class Streams {
 	// A `media_signal` from the server, as the engine's {signal, payload}.
 	onSignal(message) {
 		const {sharer, kind, from, signal} = message;
-		const payload = message.via ? {via: message.via} : message.blind ? {blind: true} : {};
+		const payload = message.via ? {via: message.via} : message.blind ? {blind: true}
+			: message.friend ? {friend: message.friend} : {};
 		if (sharer === this.env.me) {
 			const share = this.shares.get(kind);
 			if (share) share.onSignal(from, signal, payload);

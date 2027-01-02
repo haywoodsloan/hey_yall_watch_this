@@ -10,10 +10,15 @@ let clock = 100000;
 performance.now = () => clock;
 // For `reattach`, which moves a watch only in a browser with WebRTC.
 globalThis.RTCPeerConnection = class {};
+// For the watches of streams.js.
+globalThis.document = {createElement: () => ({}), addEventListener() {}, hidden: false};
 
 const direct = await import('../../../web/js/engine/direct.js');
 const friend = await import('../../../web/js/engine/friend.js');
 const {links} = await import('../../../web/js/engine/state.js');
+const peers = await import('../../../web/js/engine/peers.js');
+const {engine} = await import('../../../web/js/engine/index.js');
+const {Watcher} = await import('../../../web/js/streams.js');
 
 const SHARER = 1, SOURCE = 1, FRIEND = 7;
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -54,8 +59,11 @@ const start = async (link, net, id = FRIEND) => {
 };
 const reached = [{to: SHARER, signal: 'reached', payload: {friend: FRIEND}}];
 
+const real = engine.tryFriend;
 afterEach(() => {
 	links.clear();
+	peers.reset();
+	engine.tryFriend = real;
 	clock = 100000;
 });
 
@@ -148,4 +156,84 @@ test('the page\'s tick carries the test on', async () => {
 	await settle();
 	assert.equal(link.test.asked, clock);
 	assert.deepEqual(link.outbox, []);
+});
+
+// This page's watch (member 2) of member 1's screen, live and settled on member `peer`.
+const watcher = (peer = 1, kind = 'screen') => {
+	const made = new Watcher({me: 2, signal() {}, sharing: () => true}, 1, kind);
+	Object.assign(made, {link: 9, direct: true, peer, forwarded: peer !== 1, started: true,
+		stats: {state: 'live', orphan: ''}});
+	return made;
+};
+
+test('a watch tries the friend its sharer names, and ignores the rest', () => {
+	const asked = [];
+	engine.tryFriend = (...args) => asked.push(args);
+	watcher().onSignal(1, 'try', {friend: 7});
+	assert.deepEqual(asked, [[9, 1, 7]]);
+	// Forwarded: `try` still comes from the sharer.
+	watcher(5).onSignal(1, 'try', {friend: 7});
+	assert.deepEqual(asked, [[9, 1, 7], [9, 1, 7]]);
+	asked.length = 0;
+	watcher(5).onSignal(5, 'try', {friend: 7});
+	watcher(5).onSignal(1, 'try', {friend: 5});
+	watcher().onSignal(1, 'try', {friend: 2});
+	watcher().onSignal(1, 'try', {friend: 1});
+	watcher(1, 'mic').onSignal(1, 'try', {friend: 7});
+	Object.assign(watcher(), {moving: true}).onSignal(1, 'try', {friend: 7});
+	Object.assign(watcher(), {direct: false}).onSignal(1, 'try', {friend: 7});
+	const connecting = watcher();
+	connecting.stats = {state: 'connecting', orphan: ''};
+	connecting.onSignal(1, 'try', {friend: 7});
+	assert.deepEqual(asked, []);
+});
+
+test('while a watch moves, Relayed says what the source it left was', () => {
+	peers.sawRoute(1, true);
+	peers.sawRoute(7, false);
+	const made = watcher();
+	assert.equal(made.relayed, true);
+	Object.assign(made, {peer: 7, forwarded: true, moving: true, movedFrom: 1});
+	assert.equal(made.relayed, true);
+	Object.assign(made, {moving: false, movedFrom: 0});
+	assert.equal(made.relayed, false);
+});
+
+test('Via names the friend who sends a screen that has come through TURN', () => {
+	peers.sawRoute(7, false);
+	const made = watcher(7);
+	assert.equal(made.via, 0, 'never through TURN: an ordinary viewer of a friend');
+	made.turned = true;
+	assert.equal(made.via, 7);
+	for (const change of [{moving: true}, {forwarded: false}, {direct: false}, {started: false}]) {
+		assert.equal(Object.assign(watcher(7), {turned: true}, change).via, 0, JSON.stringify(change));
+	}
+	peers.sawRoute(7, true);
+	assert.equal(made.via, 0, 'Relayed then');
+	peers.sawRoute(7, null);
+	assert.equal(made.via, 0, 'not yet looked at');
+	made.forget();
+	assert.equal(made.turned, false);
+});
+
+test('a watch remembers that its screen came through TURN', () => {
+	const made = new Watcher({me: 2, signal() {}, sharing: () => true, keysFor: () => null,
+		online: () => true}, 1, 'screen');
+	Object.assign(made, {link: 9, direct: true, peer: 1, phase: 2, liveSince: 0, started: true});
+	const {tick, signals} = engine;
+	engine.tick = () => ({state: 'live', orphan: '', frames: 1, audio: 0});
+	engine.signals = () => [];
+	try {
+		peers.sawRoute(1, false);
+		made.update(clock);
+		assert.equal(made.turned, false);
+		peers.sawRoute(1, true);
+		made.update(clock);
+		assert.equal(made.turned, true);
+		peers.sawRoute(1, false);
+		made.update(clock);
+		assert.equal(made.turned, true);
+	} finally {
+		Object.assign(engine, {tick, signals});
+	}
 });
