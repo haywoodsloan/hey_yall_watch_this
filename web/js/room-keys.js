@@ -41,9 +41,11 @@ const RETURN_MS = HANDOVER_MS + 5000;
 // An owner that is behind is sent this page's box at most this often.
 const ANSWER_MS = 5000;
 const ERA_BYTES = 16;
-// The highest epoch an owner takes from someone else. Its own go on up from there, and past a
-// safe integer nobody would take them.
-const MOST_EPOCH = 2 ** 52;
+// A page's epochs go on up from those it took, and past a safe integer nobody would take them.
+// No honest count comes near MOST_EPOCH: an owner takes nothing above it from someone else, and
+// a page that takes such a box counts on from EPOCH_FROM instead, well below it, so the changes
+// after are taken as ever.
+const EPOCH_FROM = 2 ** 51, MOST_EPOCH = 2 ** 52;
 const newEra = () => toBase64(randomBytes(ERA_BYTES));
 
 export const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
@@ -435,7 +437,7 @@ export class RoomKeys {
 	take(pub, {epoch, era, secrets, current}) {
 		this.taken.set(pub, epoch);
 		// A page's own epoch never goes down.
-		this.epoch = Math.max(this.epoch, epoch);
+		this.epoch = Math.max(this.epoch, epoch > MOST_EPOCH ? EPOCH_FROM : epoch);
 		if (era && era !== this.era) {
 			if (this.era) this.left.add(this.era);
 			this.era = era;

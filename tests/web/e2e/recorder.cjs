@@ -12,7 +12,7 @@
 // `person` (helpers.cjs) attaches it, so a test has nothing to do. A test that breaks something
 // on purpose says so on the page that suffers for it: `person(browser, url, {rough: ['freeze']})`,
 // with any of the names in RULES. A harm that lasts only while something changes is excused for
-// those moments alone, with `changing`. HYWT_SEEN_OUT=<file> also adds what each page went through
+// those moments alone, with `changing`: 'freeze' and 'unopened' can be. HYWT_SEEN_OUT=<file> also adds what each page went through
 // to that file, one page a line, to see how far from its limits good code stays.
 
 const fs = require('node:fs');
@@ -52,12 +52,13 @@ const lookOn = () => {
 		const me = room && room.members && room.members.get(room.me);
 		if (room && room.streams && room.streams.watchers) {
 			const now = performance.now();
-			// Set by `changing`: what stops and what does not open meanwhile is not counted.
-			const changing = !!window.__hywtChanging;
+			// Set by `changing`: the rules that count nothing meanwhile.
+			const rules = window.__hywtChanging || [];
+			const still = rules.includes('freeze'), shut = rules.includes('unopened');
 			for (const [key, watcher] of room.streams.watchers) {
 				const journal = watcher.journal, stats = watcher.stats;
 				// The longest stop there was, and when, as the last such moment ended.
-				if (changing) excused.set(journal, {longest: journal.longest, until: now});
+				if (still) excused.set(journal, {longest: journal.longest, until: now});
 				const skip = excused.get(journal) || {longest: 0, until: 0};
 				if (!seen.has(journal)) {
 					seen.set(journal, {key, voice: watcher.voice, start: 0, still: 0, unopened: {}});
@@ -71,7 +72,7 @@ const lookOn = () => {
 					else record.start = Math.round(now - asked.get(journal));
 				}
 				// A picture that never moved again is in no freeze the journal has counted yet.
-				if (journal.shownAt !== null && !changing) {
+				if (journal.shownAt !== null && !still) {
 					record.still = Math.max(record.still, now - Math.max(journal.shownAt, skip.until));
 				}
 				if (journal.longest > skip.longest) record.still = Math.max(record.still, journal.longest);
@@ -84,12 +85,13 @@ const lookOn = () => {
 					const link = links.get(watcher.link)
 						|| {begun: false, before: 0, last: 0, excused: 0};
 					links.set(watcher.link, link);
+					// What does not open before a link has shown anything is set aside below.
+					if (shut && link.begun) link.excused += stats.unopened - link.last;
+					link.last = stats.unopened;
 					if (!link.begun) {
 						link.before = stats.unopened;
 						link.begun = (watcher.voice ? stats.audio : stats.frames) > 0;
 					}
-					if (changing) link.excused += stats.unopened - link.last;
-					link.last = stats.unopened;
 					record.unopened[watcher.link] = Math.max(0,
 						stats.unopened - link.before - link.excused);
 				}
@@ -176,8 +178,9 @@ if (require.main && /\.test\.cjs$/.test(require.main.filename)) {
 	});
 }
 
-// Says that `pages` go through a change that stops their pictures on purpose, or no longer do.
-const changing = (pages, on) => Promise.all(pages.map((page) =>
-	page.evaluate((value) => { window.__hywtChanging = value; }, on)));
+// Says that `pages` go through a change that does the harm `rules` name on purpose; none, that it
+// is over.
+const changing = (pages, rules) => Promise.all(pages.map((page) =>
+	page.evaluate((names) => { window.__hywtChanging = names; }, rules)));
 
-module.exports = {attach, changing, tell};
+module.exports = {attach, changing, lookOn, tell};

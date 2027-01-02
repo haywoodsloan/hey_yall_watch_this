@@ -106,7 +106,7 @@ scene('a password set with people in the room is typed by each, and everything c
 		await watches(cy, 'Ana');
 		await watches(cy, 'Ben', 'mic');
 		// Until the pictures are back, they stand still on purpose.
-		await changing([ana, ben, cy], true);
+		await changing([ana, ben, cy], ['freeze']);
 		await setPassword(ana, 'correct horse');
 		for (const page of [ben, cy]) {
 			await asked(page);
@@ -134,18 +134,36 @@ scene('a password set with people in the room is typed by each, and everything c
 		await watches(cy, 'Ana');
 		await watches(cy, 'Ben', 'mic');
 		await sleep(1000);
-		await changing([ana, ben, cy], false);
+		await changing([ana, ben, cy], []);
 		await chat(ben, 'still here');
 		await says(cy, 'still here');
 		await says(ana, 'still here');
 		assert.match(await ben.evaluate(() => location.hash), /^#-/);
 	});
 
+scene('a wait that ends by itself puts whoever was in the field on the screens too', async () => {
+	const {pages: [ana, ben]} = await party(['Ana', 'Ben']);
+	await setPassword(ana, 'correct horse');
+	await asked(ben);
+	await type(ben, 'correct horse');
+	await answered(ben);
+	await setPassword(ana, 'battery staple');
+	await asked(ben);
+	await ben.click('#question-input');
+	await ben.evaluate(() => { document.getElementById('toasts').textContent = ''; });
+	// The owner goes back to the one Ben has, so what they send opens without typing.
+	await setPassword(ana, 'correct horse');
+	await answered(ben);
+	await ben.waitForFunction(() => document.activeElement.id === 'stage');
+	await ben.waitForFunction(() => document.getElementById('toasts').textContent
+		.includes('back in the room'));
+});
+
 scene('a removed password has the others leave and join again by a new link', async () => {
 	const {code, pages: [ana, ben]} = await party(['Ana', 'Ben'], [{init: fakeTabWithSound}]);
 	await ana.click('#tool-screen');
 	// Ben shows no screen from here until he leaves, on purpose.
-	await changing([ben], true);
+	await changing([ben], ['freeze']);
 	await setPassword(ana, 'correct horse');
 	await asked(ben);
 	await type(ben, 'correct horse');

@@ -362,3 +362,32 @@ test('a page that waits for the password sends nobody its card', async (t) => {
 	await room.settle();
 	assert.equal(from(), before + 1);
 });
+
+test('a status typed under a password is not sent without one until it is set again', async () => {
+	const room = hub();
+	const ana = await room.join(1, inside), ben = await room.join(2, inside);
+	const own = customStatus('ask me about the surprise');
+	ana.cards.setStatus(own);
+	await room.settle();
+	assert.equal(ben.cards.statusOf(1), own);
+	const remove = async () => {
+		for (const page of [ana, ben]) Object.assign(page, {kex: OPEN_KEX, era: 'open'});
+		ana.cards.eraChanged(room.clock.now, false);
+		ben.cards.eraChanged(room.clock.now, false);
+		await room.settle();
+	};
+	await remove();
+	assert.equal(ben.cards.statusOf(1), 'here');
+	room.clock.now += STATUS_GAP_MS;
+	ana.cards.setStatus(own);
+	await room.settle();
+	assert.equal(ben.cards.statusOf(1), own, 'set again, knowingly');
+	// A status from the list says nothing of one's own.
+	Object.assign(ana, inside);
+	Object.assign(ben, inside);
+	room.clock.now += STATUS_GAP_MS;
+	ana.cards.setStatus('eat');
+	await room.settle();
+	await remove();
+	assert.equal(ben.cards.statusOf(1), 'eat');
+});

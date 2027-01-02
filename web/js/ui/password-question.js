@@ -1,7 +1,7 @@
 // What the stage asks a page that waits for the room's password (`room.keys.waiting`): to type
 // it. It is part of the page, not a dialog, and never takes the focus, so someone typing a
-// message keeps their place. Once the password is right, whoever was in it is put on the
-// screens, and it is said.
+// message keeps their place. Once the wait ends, whoever was in it is put on the screens, and
+// it is said.
 
 import {$, set} from './dom.js';
 import {toast} from './toast.js';
@@ -52,6 +52,8 @@ export class PasswordQuestion {
 	// Brings it in line with the room; true while it asks.
 	render(room) {
 		const waiting = room && room.keys && room.keys.waiting;
+		// Read before the question goes, and the focus with it.
+		const was = this.asking, here = this.form.contains(document.activeElement);
 		this.asking = !!waiting;
 		if (!waiting) {
 			this.tries = 0;
@@ -74,14 +76,14 @@ export class PasswordQuestion {
 		set(error, 'textContent', shown);
 		set(error, 'hidden', !shown);
 		this.input.setAttribute('aria-invalid', String(!!shown));
+		// Over, by a password just typed or by itself while someone was in the field.
+		if (was && !waiting && room && (here || this.checking)) this.done(here);
 		return this.asking;
 	}
 
 	async submit() {
 		const room = this.room, text = this.input.value;
 		if (!room || !text || this.checking) return;
-		// Whether the person is in the question, where the focus would be lost with it.
-		const here = this.form.contains(document.activeElement);
 		this.checking = true;
 		this.render(room);
 		let opened = false;
@@ -89,16 +91,17 @@ export class PasswordQuestion {
 			opened = await room.typePassword(text);
 		} finally {
 			if (this.room === room) {
+				if (opened) this.render(room);
 				this.checking = false;
 				if (!opened) this.tries++;
 				this.render(room);
-				if (opened) this.done(here);
 			}
 		}
 	}
 
 	done(here) {
-		toast('Password accepted. You\'re back in the room.');
+		toast(this.checking ? 'Password accepted. You\'re back in the room.'
+			: 'You\'re back in the room.');
 		const at = document.activeElement;
 		if (!here || !(at === document.body || this.form.contains(at))) return;
 		// A TV's arrows start from nowhere.

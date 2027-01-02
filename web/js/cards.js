@@ -12,7 +12,8 @@
 // A card also carries its person's status (status.js), once it is not Here: a member who joins,
 // or is back from away, learns it with the card. A change sends a fresh card to everyone present,
 // at most once every STATUS_GAP_MS (a quicker change waits for the next tick), and a card with
-// no status says Here.
+// no status says Here. A message of the person's own that was typed under a password is left out
+// of a card sealed without one, until they set their status again.
 //
 // Where the room has a password, a card is also the proof that its sender typed it: one that
 // opens under the present `kex`, passes its signature check, and names the present era
@@ -30,7 +31,7 @@
 import {MAX_CARD_BOX_LENGTH} from './net/protocol.js';
 import {OPEN_KEX, openCard, sealCard} from './crypto/keys.js';
 import {makeCard, readCard} from './crypto/person.js';
-import {HERE, cleanStatus} from './status.js';
+import {CUSTOM, HERE, cleanStatus, statusOf} from './status.js';
 
 export const ASK_MS = 3000, ASK_TRIES = 3, ANSWER_MS = 2000, STATUS_GAP_MS = 500;
 
@@ -62,6 +63,8 @@ export class Cards {
 		this.me = 0;
 		// This page's person's status, a code from status.js; it outlasts a membership.
 		this.status = HERE;
+		// Whether it is a message of their own, typed under a password.
+		this.statusPrivate = false;
 		this.statusSentAt = -Infinity;
 		this.statusDue = false;
 		// id -> {id, pub, away, person, proof, status, since, tries, answeredAt}; `proof` is the
@@ -178,8 +181,11 @@ export class Cards {
 	// This page's person set their status: everyone present is sent the card again.
 	setStatus(status) {
 		status = cleanStatus(status);
-		if (status === this.status) return;
+		const typed = statusOf(status).code === CUSTOM && !sameBytes(this.env.kex, OPEN_KEX);
+		// The same words set again without a password are sent from then on.
+		if (status === this.status && typed === this.statusPrivate) return;
 		this.status = status;
+		this.statusPrivate = typed;
 		this.statusDue = true;
 		this.sendStatus(this.clock());
 	}
@@ -201,8 +207,10 @@ export class Cards {
 			const card = await makeCard(this.env.person, room, me, this.env.identity.pub, want);
 			// The wait may have begun meanwhile.
 			if (this.env.waiting) return;
-			if (this.status !== HERE) card.status = this.status;
 			const {kex} = this.env;
+			if (this.status !== HERE && !(this.statusPrivate && sameBytes(kex, OPEN_KEX))) {
+				card.status = this.status;
+			}
 			const {era} = this.env;
 			if (era !== undefined) card.era = era;
 			const box = await sealCard(this.env.identity, member.pub, room, me, id, kex, card);

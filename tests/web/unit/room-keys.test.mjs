@@ -988,3 +988,30 @@ test('an owner refuses an epoch from someone else that would use the count up', 
 	assert.ok(!await ana.keys.unlock(kex, room.others(ana)));
 	assert.ok(ana.keys.waiting);
 });
+
+test('an ex-owner who used the epochs up leaves the room able to change its password', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+	for (const to of [ben, cy]) {
+		await give(room, ana, to, await handMade(ana, to,
+			{epoch: Number.MAX_SAFE_INTEGER, current: 77, keys: other()}));
+	}
+	await room.hand(3);
+	const kex = await password('one', room, cy);
+	assert.ok(ana.keys.waiting);
+	assert.ok(await ana.keys.unlock(kex, room.others(ana)));
+	await room.settle();
+	assert.equal(current(ana), current(cy));
+	// And an owner still takes back what a stand-in changed while it was away.
+	assert.ok(await ben.keys.unlock(kex, room.others(ben)));
+	await room.settle();
+	// Ana's own later boxes count for less than what she sent, so she is gone by then.
+	await room.leave(1);
+	await room.away(3);
+	await room.join(4, kex);
+	await room.leave(4);
+	const changed = current(ben);
+	await room.back(3);
+	assert.equal(current(cy), changed);
+	assert.equal(current(ben), changed);
+});

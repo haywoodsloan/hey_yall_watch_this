@@ -174,8 +174,10 @@ whatever it was about, when a person would have noticed something:
 A failure here is a finding. Look for the cause first: so far, each one was real.
 
 A test that does harm on purpose takes a rule off for that one page:
-`person(browser, url, {rough: ['freeze']})`. The limits come from many runs on GitHub's
-machines. Change one only on figures from many runs, which `HYWT_SEEN_OUT=<file>` collects.
+`person(browser, url, {rough: ['freeze']})`. Where the harm lasts only while something
+changes, as when a room's password does, the test says so for those moments with
+`changing(pages, ['freeze'])`, and `changing(pages, [])` once it's over. The limits come
+from many runs on GitHub's machines. Change one only on figures from many runs, which `HYWT_SEEN_OUT=<file>` collects.
 
 ## Busy evenings
 

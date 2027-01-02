@@ -193,7 +193,7 @@ scene('an owner makes someone else the owner, and the streams and the keys carry
 	// Ben sets the password, and lets in whoever knows it, to a stream that opens.
 	await ben.page.click('#room-lock');
 	// Ana and Cy show no screen between the new password and typing it, on purpose.
-	await changing([ana.page, ben.page, cy.page], true);
+	await changing([ana.page, ben.page, cy.page], ['freeze']);
 	await ben.page.fill('#password-input', 'correct horse');
 	await ben.page.click('#password-save');
 	// Everyone already there types it too.
@@ -205,7 +205,7 @@ scene('an owner makes someone else the owner, and the streams and the keys carry
 	}
 	await watches(cy.page, 'Ana');
 	await sleep(1000);
-	await changing([ana.page, ben.page, cy.page], false);
+	await changing([ana.page, ben.page, cy.page], []);
 	const dee = await visit({hash: code});
 	assert.equal(await join(dee.page, 'Dee'), 'password');
 	assert.equal(await join(dee.page, 'Dee', {password: 'correct horse'}), '');
@@ -297,7 +297,7 @@ scene('an owner kicks someone, whom only a password keeps out, and the streams a
 	// Kicked again, with a password on the room by then, he is out until he is told it.
 	await ana.page.click('#room-lock');
 	// Nobody types it: Ben's and Cy's pictures stop from here on, on purpose.
-	await changing([ben.page, cy.page], true);
+	await changing([ben.page, cy.page], ['freeze']);
 	await ana.page.fill('#password-input', 'not for Ben');
 	await ana.page.click('#password-save');
 	await ben.page.locator('#room-lock-text', {hasText: 'Password needed'}).waitFor();

@@ -226,11 +226,11 @@ const evening = async (number) => {
 		// On purpose, a page that waits for the password shows no screen until it is typed, and one
 		// that has moved to new keys opens nothing still sealed under the old ones.
 		const here = [...everyone, ...(tv ? [tv] : [])].map(({page}) => page);
-		await changing(words ? here : [owner.page], true);
+		await changing(words ? here : [owner.page], ['freeze', 'unopened']);
 		const settled = async (pages) => {
 			await whole();
 			await sleep(1000);
-			await changing(pages, false);
+			await changing(pages, []);
 		};
 		await owner.page.click('#room-lock');
 		if (words) {

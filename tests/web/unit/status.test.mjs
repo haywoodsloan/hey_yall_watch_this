@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {afterEach, beforeEach, test} from 'node:test';
 
 import {FakeStorage} from './fake-storage.mjs';
-import {MAX_STATUS_TEXT, STATUSES, cleanStatus, customStatus, recallStatus, rememberStatus,
-	statusOf} from '../../../web/js/status.js';
+import {MAX_STATUS_TEXT, STATUSES, cleanStatus, customStatus, recallPrivate, recallStatus,
+	rememberStatus, statusOf} from '../../../web/js/status.js';
 
 beforeEach(() => {
 	globalThis.sessionStorage = new FakeStorage();
@@ -59,4 +59,12 @@ test('a stored value that is damaged, or storage that refuses, gives Here', () =
 	globalThis.sessionStorage.broken = true;
 	rememberStatus('ROOM1', 'away');
 	assert.equal(recallStatus('ROOM1'), 'here');
+});
+
+test('a reload remembers that a status was typed under a password', () => {
+	rememberStatus('ROOM1', 'custom:brb', true);
+	assert.ok(recallPrivate('ROOM1'));
+	assert.ok(!recallPrivate('ROOM2'));
+	rememberStatus('ROOM1', 'custom:brb');
+	assert.ok(!recallPrivate('ROOM1'));
 });

@@ -24,7 +24,7 @@ import {canDenoise} from './engine/denoise.js';
 import {engine} from './engine/index.js';
 import {RUNGS, codecName} from './engine/ladder.js';
 import {micWasOn, rememberMic} from './mic-memory.js';
-import {HERE, cleanStatus, recallStatus, rememberStatus} from './status.js';
+import {HERE, cleanStatus, recallPrivate, recallStatus, rememberStatus} from './status.js';
 import {MutedTalk} from './muted-talk.js';
 import {
 	CHAT_ERRORS, ERROR_TEXT, KICKED, KICK_ERRORS, OWNER_ERRORS, RENAME_ERRORS, cleanName,
@@ -361,7 +361,7 @@ export class Room {
 	setStatus(status) {
 		status = cleanStatus(status);
 		this.cards.setStatus(status);
-		rememberStatus(this.code, status);
+		rememberStatus(this.code, status, this.cards.statusPrivate);
 		this.onChange();
 	}
 
@@ -435,6 +435,7 @@ export class Room {
 			this.cards.begin(this.code, this.me);
 			// A reload into this room keeps what this person said they were doing.
 			this.cards.status = recallStatus(this.code);
+			this.cards.statusPrivate = recallPrivate(this.code);
 			this.chat.begin(this.code, this.creating);
 			this.creating = false;
 			this.streams.reset(welcome.streams || []);

@@ -62,3 +62,16 @@ test('the unread count goes up to 99, then says 99+', () => {
 	assert.equal(unreadWords(99), '99');
 	assert.equal(unreadWords(100), '99+');
 });
+
+test('what comes back as the password is removed goes before a draft, and a refusal does not', async () => {
+	const {ChatView} = await import('../../../web/js/ui/chat-view.js');
+	const back = (draft, reason) => {
+		const view = {plain: {value: draft}, error: {}, fit() {}, measure() {}};
+		ChatView.prototype.refused.call(view, reason, 'from before');
+		assert.match(view.error.textContent, /./);
+		return view.plain.value;
+	};
+	assert.equal(back('', 'password_removed'), 'from before');
+	assert.equal(back('half typed', 'password_removed'), 'from before\nhalf typed');
+	assert.equal(back('half typed', 'chat_too_fast'), 'half typed');
+});
