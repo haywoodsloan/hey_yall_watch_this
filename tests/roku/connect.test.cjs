@@ -14,7 +14,12 @@ before(async () => {
 	({CBC_SHA, GCM} = await load('dtls.mjs'));
 	[browser, plain] = await Promise.all([launch(), launch(true)]);
 });
-after(() => Promise.all([browser.close(), plain.close()]));
+// A test that fails leaves its stand-in open, which would keep this file from ending.
+const peers = new Set();
+after(() => {
+	for (const peer of peers) peer.close();
+	return Promise.all([browser.close(), plain.close()]);
+});
 
 // A stand-in and a page, connected: the page offers unless `offers` says the stand-in does.
 // Returns them with the stand-in's view of the channels the page opened.
@@ -26,6 +31,7 @@ const pair = async ({offers = false, suites, rough, from = browser} = {}) => {
 		theirs.set(channel.label, channel);
 		if (waiting.has(channel.label)) waiting.get(channel.label)(channel);
 	}});
+	peers.add(peer);
 	await peer.listen();
 	const counts = rough ? roughen(peer, rough) : null;
 	const started = Date.now();
@@ -47,6 +53,7 @@ const pair = async ({offers = false, suites, rough, from = browser} = {}) => {
 	const close = async () => {
 		stop();
 		peer.close();
+		peers.delete(peer);
 		await page.close();
 	};
 	return {page, peer, mine, channel, took, counts, close};
@@ -141,6 +148,19 @@ test('a rough link loses nothing of an ordered channel', async () => {
 		await until(async () => (await heard(page, label)).length >= 40, 15000, 'the reports');
 		assert.deepEqual(await heard(page, label), Array.from({length: 40}, (_, n) => `report ${n}`));
 		assert.ok(counts.lost > 50, 'the link was rough');
+		await close();
+	}
+});
+
+test("the stand-in's first message never reaches a page before its link is up", async () => {
+	// Nearly every packet late, so the stand-in's COOKIE_ACK often comes after the message that
+	// opens its channel. A page handed that message first sees the channel open, go back to
+	// connecting, and open again a second later.
+	for (let n = 0; n < 6; n++) {
+		const {page, close} = await pair({offers: true, rough: {late: 0.9, lateMs: 40, seed: 11 + n}});
+		await new Promise((resolve) => setTimeout(resolve, 1300));
+		assert.equal(await page.evaluate(() => window.rig.opened.roku), 1, `connection ${n}`);
+		assert.equal(await page.evaluate(() => window.rig.channels.roku.readyState), 'open');
 		await close();
 	}
 });

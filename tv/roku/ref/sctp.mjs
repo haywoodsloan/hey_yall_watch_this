@@ -1,8 +1,11 @@
 // SCTP over DTLS (RFC 9260, RFC 8831) and the data channel protocol on it (RFC 8832), for an
 // end that mostly receives. It never starts an association: a browser always sends INIT, and
 // this end answers. It takes messages whole and in the order they were sent, and sends only
-// small messages of its own. After the packets that came in one read, the caller calls
-// `flush`, which acknowledges them together.
+// small messages of its own.
+//
+// An acknowledgement goes out for every second piece of a stream or at the next tick (the
+// caller calls `flush` after the packets of one read), at once only where something is
+// missing, came twice, or was given up. A Roku pays for each packet it sends.
 
 import {randomBytes} from 'node:crypto';
 
@@ -58,12 +61,22 @@ export class Sctp {
 		this.closing = [];
 		this.reset = null;
 		this.now = 0;
+		this.owed = 0;
+		this.urgent = false;
+		this.proven = false;
 		this.peerPort = 5000;
 		this.port = 5000;
 	}
 
+	// A packet of chunks. The other end counts the association as up only once it hears this
+	// end's COOKIE_ACK, which can be lost or come late, and a browser handed this end's first
+	// message before that shows its page a channel that is open and then isn't. So every packet
+	// begins with a COOKIE_ACK until one comes that the other end could only send once up: one
+	// that doesn't begin with its COOKIE_ECHO.
 	packet(chunks, tag = this.peerTag) {
-		const out = Buffer.concat([Buffer.alloc(12), ...chunks]);
+		const first = this.state === 'open' && !this.proven
+			? [chunk(COOKIE_ACK, 0, Buffer.alloc(0))] : [];
+		const out = Buffer.concat([Buffer.alloc(12), ...first, ...chunks]);
 		out.writeUInt16BE(this.port, 0);
 		out.writeUInt16BE(this.peerPort, 2);
 		out.writeUInt32BE(tag, 4);
@@ -75,6 +88,7 @@ export class Sctp {
 		if (packet.length < 16) return;
 		this.now = now;
 		const tag = packet.readUInt32BE(4);
+		if (this.state === 'open' && tag === this.tag && packet[12] !== COOKIE_ECHO) this.proven = true;
 		let offset = 12;
 		while (offset + 4 <= packet.length) {
 			const type = packet[offset], flags = packet[offset + 1];
@@ -89,22 +103,20 @@ export class Sctp {
 			if (tag !== this.tag) return;
 			if (type === COOKIE_ECHO) {
 				if (this.state === 'closed' || !value.equals(this.cookie)) return;
-				this.out(this.packet([chunk(COOKIE_ACK, 0, Buffer.alloc(0))]));
-				if (this.state !== 'open') {
-					this.state = 'open';
-					this.onOpen();
-				}
+				const up = this.state === 'open';
+				this.state = 'open';
+				// Until the other end is known to be up, the packet brings its own COOKIE_ACK.
+				this.out(this.packet(this.proven ? [chunk(COOKIE_ACK, 0, Buffer.alloc(0))] : []));
+				if (!up) this.onOpen();
 			} else if (this.state !== 'open') {
 				continue;
 			} else if (type === DATA) {
-				this.owed = true;
 				this.data(flags, value);
 			} else if (type === SACK) {
 				this.acked(value);
 			} else if (type === HEARTBEAT) {
 				this.out(this.packet([chunk(HEARTBEAT_ACK, 0, value)]));
 			} else if (type === FORWARD_TSN) {
-				this.owed = true;
 				this.skip(value.readUInt32BE(0));
 			} else if (type === RECONFIG) {
 				this.reconfigure(value);
@@ -116,11 +128,11 @@ export class Sctp {
 		}
 	}
 
-	// Acknowledges what came since the last call.
+	// Acknowledges what came, where it is time to: at once where something is missing or the
+	// other end should know now, and otherwise at every second piece. The tick sees to a piece
+	// that is left waiting.
 	flush() {
-		if (!this.owed) return;
-		this.owed = false;
-		this.sack();
+		if (this.urgent || this.pending.size || this.owed >= 2) this.sack();
 	}
 
 	// The other end's INIT: answered the same way however often it comes.
@@ -137,6 +149,7 @@ export class Sctp {
 			this.cum = (value.readUInt32BE(12) - 1) >>> 0;
 			this.heardReset = this.cum;
 			this.state = 'cookie';
+			this.proven = false;
 		}
 		const fixed = Buffer.alloc(16);
 		fixed.writeUInt32BE(this.tag, 0);
@@ -153,6 +166,9 @@ export class Sctp {
 	data(flags, value) {
 		if (value.length < 12) return;
 		const tsn = value.readUInt32BE(0);
+		this.owed += 1;
+		// One that came early, late, or twice: the other end should hear of it now.
+		if (tsn !== ((this.cum + 1) >>> 0) || this.pending.size) this.urgent = true;
 		if (!after(tsn, this.cum) || this.pending.has(tsn)) return;
 		this.pending.set(tsn, {flags, stream: value.readUInt16BE(4), kind: value.readUInt32BE(8),
 			bytes: value.subarray(12)});
@@ -183,6 +199,7 @@ export class Sctp {
 	// The other end gave up on everything up to `to`: what came of it is delivered where it
 	// is whole, and a message with a piece missing is dropped.
 	skip(to) {
+		this.urgent = true;
 		while (after(to, this.cum)) {
 			const next = (this.cum + 1) >>> 0, piece = this.pending.get(next);
 			this.pending.delete(next);
@@ -194,6 +211,8 @@ export class Sctp {
 	}
 
 	sack() {
+		this.owed = 0;
+		this.urgent = false;
 		const gaps = [], held = [...this.pending.keys()].map((tsn) => (tsn - this.cum) >>> 0)
 			.filter((offset) => offset < 0xffff).sort((a, b) => a - b);
 		for (const offset of held) {
@@ -247,6 +266,7 @@ export class Sctp {
 	tick(now) {
 		this.now = now;
 		if (this.state !== 'open') return;
+		if (this.owed || this.urgent) this.sack();
 		for (const sent of this.unacked.values()) {
 			if (now - sent.at >= RESEND_MS) {
 				sent.at = now;

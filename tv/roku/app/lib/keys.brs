@@ -43,7 +43,8 @@ end function
 function SharedWith(curve as object, identity as object, theirs as string) as dynamic
     if not identity.shared.DoesExist(theirs) then
         point = FromBase64Url(theirs)
-        if point.Count() <> 65 or point[0] <> 4 then return invalid
+        if point.Count() <> 65 then return invalid
+        if point[0] <> 4 then return invalid
         secret = P256Shared(curve, identity.key, LCase(point.Slice(1).ToHexString()))
         if secret = invalid then return invalid
         identity.shared[theirs] = Bytes(secret)
@@ -59,7 +60,8 @@ end function
 ' read off the box's text, and never a number that JSON parsing may have rounded.
 function OpenBox(curve as object, identity as object, theirs as string, room as string, sender as string, receiver as string, kex as object, secrets as object, text as string) as dynamic
     sealed = FromBase64Url(text)
-    if sealed.Count() < 34 or sealed[0] > 1 then return invalid
+    if sealed.Count() < 34 then return invalid
+    if sealed[0] > 1 then return invalid
     kind = sealed[0]
     salt = kex
     if kind = 1 then salt = secrets[KeyName(U32LE(sealed, 1))]

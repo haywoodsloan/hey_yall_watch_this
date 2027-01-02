@@ -20,8 +20,9 @@ const VALIDITY = der(0x30, der(0x17, Buffer.from('250101000000Z')),
 // The certificate for the public key `point` (65 bytes, uncompressed), signed by `sign(bytes)`,
 // which returns an ECDSA-SHA256 signature in DER. `serial` is 8 bytes.
 export const selfSigned = (point, serial, sign) => {
+	// Its first byte is from 64 to 127: above zero, and no longer than it needs to be.
 	const number = Buffer.from(serial);
-	number[0] &= 0x7f;
+	number[0] = 0x40 | (number[0] & 0x3f);
 	const tbs = der(0x30, der(0xa0, hex('020102')), der(0x02, number), ECDSA_SHA256, NAME, VALIDITY,
 		NAME, der(0x30, EC_P256, der(0x03, Buffer.from([0]), point)));
 	return der(0x30, tbs, ECDSA_SHA256, der(0x03, Buffer.from([0]), sign(tbs)));

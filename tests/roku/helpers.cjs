@@ -25,11 +25,16 @@ const rig = () => {
 		return `${bytes.length}:${hash}`;
 	};
 	const pc = new RTCPeerConnection({bundlePolicy: 'max-bundle'});
-	const kit = window.rig = {pc, channels: {}, heard: {}, closed: {}, candidates: [], states: []};
+	const kit = window.rig = {pc, channels: {}, heard: {}, closed: {}, opened: {}, candidates: [],
+		states: []};
 	kit.keep = (channel) => {
 		channel.binaryType = 'arraybuffer';
 		kit.channels[channel.label] = channel;
 		kit.heard[channel.label] = [];
+		// How often the page is told the channel opened: once, unless it went back to connecting.
+		channel.addEventListener('open', () => {
+			kit.opened[channel.label] = (kit.opened[channel.label] || 0) + 1;
+		});
 		channel.onmessage = (event) => kit.heard[channel.label].push(typeof event.data === 'string'
 			? event.data : mark(new Uint8Array(event.data)));
 		channel.onclose = () => { kit.closed[channel.label] = true; };
