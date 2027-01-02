@@ -12,6 +12,8 @@
 // Every push plays EVENINGS. HYWT_EVENING=<number> plays that one, and HYWT_EVENINGS=<count>
 // that many new ones, as the nightly run does. A failure says the number and what had happened.
 // Every fourth evening a TV (ui/tv-view.js) is in the room too, which only watches and listens.
+// Every eighth, the owner also sets the room's password, changes it, and removes it: everyone
+// types each new one, and after the removal leaves and joins again by the new link.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
@@ -20,8 +22,11 @@ const {
 } = require('./helpers.cjs');
 const {tell} = require('./recorder.cjs');
 
-// The last one is a night's find: someone leaves just as a newcomer is sent to them for a screen.
-const EVENINGS = [1, 2, 3, 986425929];
+// 986425929 is a night's find: someone leaves just as a newcomer is sent to them for a screen.
+// 7 is one with passwords.
+const EVENINGS = [1, 2, 3, 986425929, 7];
+// At which moments of such an evening the password changes, and to what; '' removes it.
+const PASSWORDS = {4: 'correct horse', 7: 'battery staple', 10: ''};
 const MOMENTS = 14, MOST = 6, MOST_SCREENS = 2;
 const NAMES = ['Ana', 'Ben', 'Cy', 'Dee', 'Eve', 'Fay', 'Gus', 'Hal', 'Ivy', 'Jo', 'Kit', 'Lou',
 	'Max', 'Nia', 'Oz', 'Pam', 'Quin', 'Rae', 'Sam', 'Tia', 'Uma', 'Vic', 'Wes', 'Xan', 'Yao', 'Zoe'];
@@ -95,15 +100,18 @@ const lacking = (page, wanted, lines) => page.evaluate(([everyone, said]) => {
 const evening = async (number) => {
 	const next = dice(number), pick = (list) => list[Math.floor(next() * list.length)];
 	const names = [...NAMES], everyone = [];
-	let code = '', lines = 0, tv = null;
+	let code = '', lines = 0, tv = null, password = '';
+	// A page that waits for the password shows no screen until it is typed, on purpose.
+	const changes = number % 8 === 7, rough = changes ? ['freeze'] : [];
+	const link = () => `${server.url}#${password ? '-' : ''}${code}`;
 	tell(`Evening ${number}, again with HYWT_EVENING=${number}:`);
 
 	const distance = () => 10 + Math.floor(next() * 140);
 	const arrive = async (name, late) => {
-		const {page, close} = await person(browser, code ? `${server.url}#${code}` : server.url,
-			{init: `${init}(${lag})(${late});`});
+		const {page, close} = await person(browser, code ? link() : server.url,
+			{init: `${init}(${lag})(${late});`, rough});
 		const one = {name, page, close, screen: false, mic: false, lines: [], turn: Promise.resolve()};
-		if (code) await join(page, name);
+		if (code) await join(page, name, {password});
 		else code = await create(page, name);
 		// So that a shared screen costs this machine little.
 		await pickQuality(page, '540p · 30 fps');
@@ -165,6 +173,8 @@ const evening = async (number) => {
 			one.away = true;
 			return [`${one.name} reloads`, () => byHand(one, async () => {
 				await one.page.reload();
+				// A reload with a password in use asks for it again.
+				if (password) await join(one.page, one.name, {password});
 				await one.page.waitForSelector('#room:not([hidden])');
 			})];
 		}},
@@ -196,19 +206,68 @@ const evening = async (number) => {
 		}));
 	};
 
+	const watchTv = async () => {
+		const {page, close} = await person(browser, `${server.url}?tv#${code}`,
+			{init: `(${lag})(${distance()});`, rough});
+		tv = {name: 'TV', page, close, screen: false, mic: false, lines: []};
+		await page.waitForSelector('#room:not([hidden])');
+	};
+	// The owner sets, changes, or with '' removes the password, once the room is whole: what is
+	// said as it changes is promised to nobody.
+	const repassword = async (words) => {
+		await whole();
+		let owner = null;
+		for (const until = Date.now() + WAIT_MS; !owner; await sleep(100)) {
+			for (const one of everyone) {
+				if (await one.page.evaluate(() => window.__hywtTest.room().isOwner)) owner = one;
+			}
+			assert.ok(owner || Date.now() < until, 'nobody can set the password');
+		}
+		tell(`${owner.name} ${words ? `sets the password "${words}"` : 'removes the password'}`);
+		await owner.page.click('#room-lock');
+		if (words) {
+			await owner.page.fill('#password-input', words);
+			await owner.page.click('#password-save');
+		} else await owner.page.click('#password-remove');
+		password = words;
+		const others = everyone.filter((each) => each !== owner);
+		if (words) {
+			await Promise.all([...others, ...(tv ? [tv] : [])].map(async ({page}) => {
+				await page.waitForSelector('#question-field:not([hidden])');
+				// A TV's box takes typing only from OK on it.
+				if (await page.evaluate(() => document.getElementById('question-input').readOnly)) {
+					await page.keyboard.press('ArrowDown');
+					await page.keyboard.press('Enter');
+					await page.keyboard.type(words);
+				} else await page.fill('#question-input', words);
+				await page.press('#question-input', 'Enter');
+				await page.waitForSelector('#question-field', {state: 'hidden'});
+			}));
+			return;
+		}
+		// Everyone else leaves, and joins again by the new link.
+		for (const one of others) {
+			gone(one);
+			await one.page.click('#room-leave');
+			await one.close();
+			await arrive(one.name, distance());
+		}
+		if (tv) {
+			await tv.close();
+			await watchTv();
+		}
+	};
+
 	try {
 		for (const name of names.splice(0, 3)) await arrive(name, distance());
 		await everyone[0].page.click('#tool-screen');
 		everyone[0].screen = true;
-		if (number % 4 === 2) {
-			const {page, close} = await person(browser, `${server.url}?tv#${code}`,
-				{init: `(${lag})(${distance()});`});
-			tv = {name: 'TV', page, close, screen: false, mic: false, lines: []};
-			await page.waitForSelector('#room:not([hidden])');
-		}
+		// Evenings with passwords have the TV half the time.
+		if (number % 4 === 2 || number % 16 === 7) await watchTv();
 		tell(`Ana, Ben and Cy${tv ? ' and a TV' : ''}, Ana sharing`);
 		await whole();
 		for (let moment = 0; moment < MOMENTS; moment++) {
+			if (changes && moment in PASSWORDS) await repassword(PASSWORDS[moment]);
 			// One thing, or two or three within 0.3 seconds, to different people.
 			const things = [], busy = new Set();
 			for (let count = pick([1, 1, 2, 2, 3]); count > 0; count--) {
