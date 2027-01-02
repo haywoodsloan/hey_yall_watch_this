@@ -237,3 +237,88 @@ test('the longest card fits the server\'s box', async () => {
 	assert.ok(box.length <= MAX_CARD_BOX_LENGTH, `${box.length}`);
 	assert.ok(room.pages.get(2).cards.proven(1));
 });
+
+test('a card that names no era counts as an older page\'s does, but not after a removal', async () => {
+	const room = hub();
+	const ana = await room.join(1, inside);
+	// Someone who started the room over was never told an era, and names ''.
+	await room.join(2, {kex: PASSWORD, era: ''});
+	assert.ok(ana.cards.proven(2));
+	ana.era = 'second';
+	assert.ok(!ana.cards.proven(2), 'but not once the era moved on');
+	const removed = hub();
+	const cy = await removed.join(1, {era: 'first'});
+	cy.removed = true;
+	await removed.join(2, {era: ''});
+	assert.ok(cy.cards.lacksProof(2));
+});
+
+test('a page that waits for the password sends nobody its card', async (t) => {
+	const room = hub();
+	const ana = await room.join(1, inside);
+	ana.waiting = true;
+	const from = () => cards(room).filter((message) => message.from === 1).length;
+	const before = from();
+	await room.join(2, inside);
+	ana.cards.setStatus(customStatus('brb'));
+	await room.tick(ASK_MS * 2);
+	assert.equal(from(), before);
+	// A wait that begins while a card is being signed or sealed stops it too.
+	for (const name of ['sign', 'encrypt']) {
+		ana.waiting = false;
+		const real = crypto.subtle[name].bind(crypto.subtle);
+		const mocked = t.mock.method(crypto.subtle, name, async (...args) => {
+			ana.waiting = true;
+			return real(...args);
+		});
+		ana.cards.give(2, false);
+		await room.settle();
+		mocked.mock.restore();
+		assert.equal(from(), before, name);
+	}
+	ana.waiting = false;
+	ana.cards.eraChanged(room.clock.now, true);
+	await room.settle();
+	assert.equal(from(), before + 1);
+});
+
+test('a status typed under a password is not sent without one until it is set again', async () => {
+	const room = hub();
+	const ana = await room.join(1, inside), ben = await room.join(2, inside);
+	const own = customStatus('ask me about the surprise');
+	ana.cards.setStatus(own);
+	await room.settle();
+	assert.equal(ben.cards.statusOf(1), own);
+	const remove = async () => {
+		for (const page of [ana, ben]) Object.assign(page, {kex: OPEN_KEX, era: 'open'});
+		ana.cards.eraChanged(room.clock.now, false);
+		ben.cards.eraChanged(room.clock.now, false);
+		await room.settle();
+	};
+	await remove();
+	assert.equal(ben.cards.statusOf(1), 'here');
+	room.clock.now += STATUS_GAP_MS;
+	ana.cards.setStatus(own);
+	await room.settle();
+	assert.equal(ben.cards.statusOf(1), own, 'set again, knowingly');
+	// A status from the list says nothing of one's own.
+	Object.assign(ana, inside);
+	Object.assign(ben, inside);
+	room.clock.now += STATUS_GAP_MS;
+	ana.cards.setStatus('eat');
+	await room.settle();
+	await remove();
+	assert.equal(ben.cards.statusOf(1), 'eat');
+});
+
+test('a status typed while waiting for the password counts as typed under one', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const own = customStatus('ask me about the surprise');
+	Object.assign(ana, {kex: OPEN_KEX, waiting: true});
+	ana.cards.setStatus(own);
+	ana.waiting = false;
+	ana.cards.eraChanged(room.clock.now, false);
+	await room.settle();
+	assert.equal(ben.cards.statusOf(1), 'here');
+});

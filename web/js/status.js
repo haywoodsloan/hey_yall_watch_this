@@ -6,7 +6,8 @@
 //
 // A tab keeps its person's status for a reload into the same room (`sessionStorage`, `hywt.status`:
 // the room's code and the status, one), as mic-memory.js keeps the microphone; a new tab or a
-// later visit starts at Here, and leaving the room on purpose forgets it.
+// later visit starts at Here, and leaving the room on purpose forgets it. It keeps whether a
+// message of one's own was typed under a password, which is never sent without one (cards.js).
 
 import {MAX_NAME_LENGTH, cleanName, cleanText} from './net/protocol.js';
 
@@ -72,10 +73,11 @@ export const statusOf = (code) => {
 const KEY = 'hywt.status';
 
 // Notes that this tab's person is `status` in room `code`; Here, or no room, forgets it.
-export const rememberStatus = (code, status) => {
+export const rememberStatus = (code, status, underPassword = false) => {
 	try {
 		if (code && cleanStatus(status) !== HERE) {
-			sessionStorage.setItem(KEY, JSON.stringify({room: code, status: cleanStatus(status)}));
+			sessionStorage.setItem(KEY, JSON.stringify({room: code, status: cleanStatus(status),
+				private: underPassword || undefined}));
 		} else {
 			sessionStorage.removeItem(KEY);
 		}
@@ -89,5 +91,15 @@ export const recallStatus = (code) => {
 		return code && stored && stored.room === code ? cleanStatus(stored.status) : HERE;
 	} catch (e) {
 		return HERE;
+	}
+};
+
+// Whether that status was typed under a password.
+export const recallPrivate = (code) => {
+	try {
+		const stored = JSON.parse(sessionStorage.getItem(KEY));
+		return !!code && !!stored && stored.room === code && stored.private === true;
+	} catch (e) {
+		return false;
 	}
 };

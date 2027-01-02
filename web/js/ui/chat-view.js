@@ -764,8 +764,11 @@ export class ChatView {
 
 	// The server did not take a message: its text comes back into an empty box, with why.
 	refused(reason, text) {
-		if (!this.plain.value) {
-			this.plain.value = text;
+		// What was written before the password went comes first; any other refusal leaves a draft
+		// alone.
+		const draft = this.plain.value;
+		if (!draft || reason === 'password_removed') {
+			this.plain.value = draft ? `${text}\n${draft}` : text;
 			this.fit();
 			this.measure();
 		}

@@ -32,7 +32,8 @@ run a room.
 Setting or changing the password makes everyone in the room type it. Until they do, their
 stage asks for it, they see and send nothing, and **Mic**, **Share screen**, and the chat box
 wait. The owner sees who hasn't typed it under their name, and can't make them the owner.
-After a removal, everyone else leaves and joins again by a new invite link.
+After a removal, everyone else leaves and joins again by a new invite link, and a chat message
+still on its way comes back to its box unsent.
 
 The password dialog can generate a strong password: twenty random letters and digits in
 four groups, copied to the clipboard. The page doesn't keep a password once it's set. The

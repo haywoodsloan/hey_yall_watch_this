@@ -32,12 +32,17 @@
 // about in `askPolls`, and each answer is a box of its own with only `poll` and `pad`, which
 // says nothing else of its sender.
 //
+// A message of the person's own that was typed under a password is left out of a box sealed
+// without one, until they set their status again.
+//
 // Where the room has a password, a card is also the proof that its sender typed it: one that
 // opens under the present `kex`, passes its signature check, and names the present era
 // (room-keys.js), which every card carries. An older page's names none and counts without one.
 // Proof is compared when it is read, since a card can arrive before the box that starts its
 // era. Every new era sends the card again (`eraChanged`), and a member whose proof is missing
-// is asked like one whose card is.
+// is asked like one whose card is. A card that names '' has no era to name, and counts like an
+// older page's, except on the page that removed the password. A page that waits for the password
+// sends no card.
 //
 // Sealing, sending, and opening all go through one queue, shared with the chat (chat.js): a card
 // leaves before a message typed after it, unless pacing holds it, and one that arrives is read
@@ -49,7 +54,7 @@ import {makeCard, readCard} from './crypto/person.js';
 import {MAX_HAND, nextRaise, orderQueue, readHand, readLower} from './hand.js';
 import {noExtras} from './chat.js';
 import {cardPad, noSignals, topicPad} from './pad.js';
-import {HERE, cleanStatus} from './status.js';
+import {CUSTOM, HERE, cleanStatus, statusOf} from './status.js';
 import {TopicHold, cleanTopic, newer, readMark, readTopic} from './topic.js';
 
 export const ASK_MS = 3000, ASK_TRIES = 3, ANSWER_MS = 2000, STATUS_GAP_MS = 500;
@@ -69,10 +74,10 @@ export const serial = () => {
 };
 
 export class Cards {
-	// `env`: {person, identity, kex, era?, removed?, send, owner?, connected?, queue?, clock?}.
+	// `env`: {person, identity, kex, era?, removed?, waiting?, send, owner?, connected?, queue?, clock?}.
 	// `person` is this browser's person, `identity` this membership's ECDH identity, `kex` and
 	// `era` the room's (read when sealing; the era is '' while this page waits), `removed` whether
-	// this page removed the password, `send` posts a signaling message, `owner` is the member the
+	// this page removed the password, `waiting` whether it waits for one, `send` posts a signaling message, `owner` is the member the
 	// server names as the room's owner, nothing is sent while `connected` is false, `queue` is the
 	// queue shared with the chat, and `clock` gives the time in milliseconds (performance.now
 	// unless a test gives another).
@@ -84,6 +89,8 @@ export class Cards {
 		this.me = 0;
 		// This page's person's status, a code from status.js; it outlasts a membership.
 		this.status = HERE;
+		// Whether it is a message of their own, typed under a password.
+		this.statusPrivate = false;
 		this.statusSentAt = -Infinity;
 		this.statusDue = false;
 		// This person's raised hand, {n, at} on this page's clock, and how many times they have
@@ -202,7 +209,8 @@ export class Cards {
 	proves(proof) {
 		if (!proof || !sameBytes(proof.kex, this.env.kex)) return false;
 		const era = this.env.era || '';
-		return !era || proof.named === era || (proof.named === null && proof.held === era);
+		const named = proof.named === '' && !this.env.removed ? null : proof.named;
+		return !era || named === era || (named === null && proof.held === era);
 	}
 
 	// Whether proof is wanted of member `id` and missing. It is wanted with a password, and on
@@ -236,8 +244,13 @@ export class Cards {
 	// This page's person set their status: everyone present is sent the card again.
 	setStatus(status) {
 		status = cleanStatus(status);
-		if (status === this.status) return;
+		// A page that waits had a password, whatever `kex` it holds.
+		const typed = statusOf(status).code === CUSTOM
+			&& (!!this.env.waiting || !sameBytes(this.env.kex, OPEN_KEX));
+		// The same words set again without a password are sent from then on.
+		if (status === this.status && typed === this.statusPrivate) return;
 		this.status = status;
+		this.statusPrivate = typed;
 		this.statusDue = true;
 		this.sendStatus(this.clock());
 	}
@@ -364,6 +377,11 @@ export class Cards {
 				this.pending.delete(key);
 				return;
 			}
+			// A page that waits for the password sends nothing.
+			if (this.env.waiting) {
+				this.pending.delete(key);
+				return;
+			}
 			if (this.env.connected === false) return;
 			const now = this.clock();
 			this.sends = this.sends.filter((at) => at > now - 1000);
@@ -372,13 +390,19 @@ export class Cards {
 			this.pending.delete(key);
 			const payload = entry.kind === 'topic' ? this.topicBox()
 				: entry.kind === 'poll' ? this.pollAnswer(entry.poll) : await this.card(entry);
-			if (!payload) return;
+			// The wait may have begun meanwhile.
+			if (!payload || this.env.waiting) return;
 			const box = await sealCard(this.env.identity, member.pub, room, me, entry.id,
 				this.env.kex, payload);
-			if (box.length <= MAX_CARD_BOX_LENGTH) {
+			if (!this.env.waiting && box.length <= MAX_CARD_BOX_LENGTH) {
 				this.env.send({type: 'card', to: entry.id, box});
 			}
 		});
+	}
+
+	// The status a box says: one typed under a password is not said without one.
+	get sharedStatus() {
+		return this.statusPrivate && sameBytes(this.env.kex, OPEN_KEX) ? HERE : this.status;
 	}
 
 	async card({id, want, wantTopic, lower}) {
@@ -390,7 +414,7 @@ export class Cards {
 		if (wantTopic) card.wantTopic = true;
 		const polls = noExtras() ? [] : this.askPolls(id);
 		if (polls.length) card.askPolls = polls;
-		if (this.status !== HERE) card.status = this.status;
+		if (this.sharedStatus !== HERE) card.status = this.sharedStatus;
 		if (noSignals()) return card;
 		if (this.hand) {
 			const ms = Math.min(MAX_HAND, Math.max(0, Math.round(this.clock() - this.hand.at)));
@@ -405,7 +429,7 @@ export class Cards {
 	// `status` is there since a page from before the topic reads a card without one as Here.
 	topicBox() {
 		const box = {};
-		if (this.status !== HERE) box.status = this.status;
+		if (this.sharedStatus !== HERE) box.status = this.sharedStatus;
 		box.topic = {...this.topic};
 		const pad = topicPad(box);
 		if (pad !== undefined) box.pad = pad;

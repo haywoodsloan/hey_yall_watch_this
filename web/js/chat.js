@@ -11,7 +11,8 @@
 // to change. So boxes can open out of the server's order: each is numbered and timed as it
 // arrives (`seq`, `at`), before it waits. A new list of secrets (room-keys.js's `cut`)
 // sends whatever still waits again, also what was sent: the others may not open what was sealed
-// before it.
+// before it. Not as the password is removed: what
+// was written under one comes back to its writer instead.
 //
 // Each message records `who` sent it: the sender's person ID from its card (cards.js), or,
 // until a card arrives, a tag for this visit, `~<4 characters>.<member id>`, which the card
@@ -29,7 +30,7 @@
 
 import {packPicture, sound, unpackPicture} from './chat-picture-file.js';
 import {
-	LATER, fromBase64Url, openChat, randomBytes, sealChat, sealChatBytes, toBase64Url,
+	LATER, OPEN_KEX, fromBase64Url, openChat, randomBytes, sealChat, sealChatBytes, toBase64Url,
 } from './crypto/keys.js';
 import {serial} from './cards.js';
 import {MAX_MESSAGES, MESSAGE_ID, trimMessages} from './chat-store.js';
@@ -40,6 +41,7 @@ import {
 	closePoll, countVote, dropTags, findChoice, late, letGo, moveVote, newPoll, overdue, readAnswer,
 	readPoll, readVote, sameChoice, textLength, timeUp,
 } from './polls.js';
+import {sameBytes} from './room-keys.js';
 
 export const MAX_CHAT_LENGTH = 1000;
 // How long, and how many, boxes wait for a secret this page does not hold yet.
@@ -117,7 +119,8 @@ export class Chat {
 		this.people = {};
 		this.version = 0;
 		// Sent and not passed back yet, oldest first: {id, kind, sent}, with `text` and `note`,
-		// a poll's `spec`, a vote's `poll`, `n` and `choice`, or a close's `poll`.
+		// `locked` (written or
+		// sealed under a password), a poll's `spec`, a vote's `poll`, `n` and `choice`, or a close's `poll`.
 		this.waiting = [];
 		// Closes from a member whose card has not come yet: {tag, poll, seq, again, at}.
 		this.closes = [];
@@ -213,6 +216,7 @@ export class Chat {
 			const message = this.pollOf(item.poll);
 			return !!message && !!message.poll.pending && message.poll.pending.n === item.n;
 		});
+		this.giveBack();
 		for (const item of this.waiting) {
 			item.sent = false;
 			if (item.kind === 'vote') item.dropped = true;
@@ -247,7 +251,7 @@ export class Chat {
 	}
 
 	post(item) {
-		const posted = {id: newMessageId(), sent: false, ...item};
+		const posted = {id: newMessageId(), sent: false, locked: this.locked, ...item};
 		this.waiting.push(posted);
 		this.seal(posted);
 		return posted.id;
@@ -322,6 +326,34 @@ export class Chat {
 		this.changed();
 	}
 
+	// Whether the room's keys are under a password now.
+	get locked() {
+		return !sameBytes(this.env.keys.kex, OPEN_KEX);
+	}
+
+	// The password was removed: what waits from under it is never sent without one. Text and
+	// pictures come back to their writer, a vote is lost, and a note or a close is dropped.
+	giveBack() {
+		if (this.locked) return;
+		const back = this.waiting.filter((item) => item.locked);
+		if (!back.length) return;
+		this.waiting = this.waiting.filter((item) => !item.locked);
+		const text = [];
+		for (const item of back) {
+			if (item.kind === 'text' && !item.note) text.push(item.text);
+			else if (item.kind === 'poll') text.push(item.spec.question);
+			else if (item.kind === 'picture') this.onRefusedPicture('password_removed', item);
+			else if (item.kind === 'vote') {
+				const message = this.pollOf(item.poll);
+				if (!message) continue;
+				message.poll.pending = null;
+				this.save();
+				this.tell(item.poll, VOTE_LOST);
+			}
+		}
+		if (text.length) this.onRefused('password_removed', text.join('\n'));
+	}
+
 	seal(item) {
 		item.sealing = true;
 		this.queue(async () => {
@@ -335,6 +367,7 @@ export class Chat {
 					|| this.held(item.poll)) return;
 			}
 			const id = keys.current, cut = keys.cut, kex = keys.kex;
+			item.locked ||= this.locked;
 			const picture = item.kind === 'picture';
 			const box = await (picture ? sealChatBytes : sealChat)(id, keys.secrets.get(id),
 				this.code, this.env.me, this.payload(item));
@@ -698,6 +731,7 @@ export class Chat {
 			this.cut = this.env.keys.cut;
 			for (const item of this.waiting) item.sent = false;
 		}
+		this.giveBack();
 		for (const item of this.waiting) if (!item.sent && !item.sealing) this.seal(item);
 	}
 

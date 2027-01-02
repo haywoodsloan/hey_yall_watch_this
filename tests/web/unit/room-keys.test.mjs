@@ -1061,3 +1061,149 @@ test('a server that invents who asks gets nothing from a waiting owner', async (
 	assert.equal(room.sent.length, sent);
 	assert.ok(!server.holds(kex) && !ben.keys.secrets.size);
 });
+
+test('an owner refuses an epoch from someone else that would use the count up', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const held = current(ana), epoch = ana.keys.epoch;
+	for (const huge of [2 ** 52 + 1, Number.MAX_SAFE_INTEGER]) {
+		await give(room, ben, ana, await handMade(ben, ana, {epoch: huge, current: 77, keys: other()}));
+		assert.equal(current(ana), held);
+		assert.equal(ana.keys.epoch, epoch);
+	}
+	// Nor as a password is typed, by an owner that waits for one.
+	const kex = await password('one', room, ana);
+	await give(room, ben, ana, await handMade(ben, ana,
+		{epoch: Number.MAX_SAFE_INTEGER, current: 77, keys: other()}, kex));
+	ana.keys.hold({from: 2, pub: ben.pub, to: 1, room: ROOM,
+		text: await handMade(ben, ana,
+			{epoch: Number.MAX_SAFE_INTEGER, current: 77, keys: other()}, kex)}, false, true);
+	assert.ok(!await ana.keys.unlock(kex, room.others(ana)));
+	assert.ok(ana.keys.waiting);
+});
+
+test('an ex-owner who used the epochs up leaves the room able to change its password', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+	for (const to of [ben, cy]) {
+		await give(room, ana, to, await handMade(ana, to,
+			{epoch: Number.MAX_SAFE_INTEGER, current: 77, keys: other()}));
+	}
+	await room.hand(3);
+	const kex = await password('one', room, cy);
+	assert.ok(ana.keys.waiting);
+	assert.ok(await ana.keys.unlock(kex, room.others(ana)));
+	await room.settle();
+	assert.equal(current(ana), current(cy));
+	// And an owner still takes back what a stand-in changed while it was away.
+	assert.ok(await ben.keys.unlock(kex, room.others(ben)));
+	await room.settle();
+	// Ana's own later boxes count for less than what she sent, so she is gone by then.
+	await room.leave(1);
+	await room.away(3);
+	await room.join(4, kex);
+	await room.leave(4);
+	const changed = current(ben);
+	await room.back(3);
+	assert.equal(current(cy), changed);
+	assert.equal(current(ben), changed);
+});
+
+// Whatever counts an ex-owner's epoch leaves apart, a stand-in's changes still reach the owner.
+test('a stand-in\'s changes are taken back after an ex-owner sent any epoch at all', async () => {
+	for (const sent of [2 ** 32 + 100, 2 ** 51, 2 ** 52, Number.MAX_SAFE_INTEGER]) {
+		const room = hub();
+		const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+		for (const to of [ben, cy]) {
+			await give(room, ana, to, await handMade(ana, to,
+				{epoch: sent, current: 77, keys: other()}));
+		}
+		await room.hand(3);
+		const kex = await password('one', room, cy);
+		for (const page of [ana, ben]) {
+			assert.ok(await page.keys.unlock(kex, room.others(page)), `${sent}`);
+		}
+		await room.settle();
+		await room.leave(1);
+		await room.away(3);
+		await room.join(4, kex);
+		await room.leave(4);
+		const changed = current(ben);
+		await room.back(3);
+		assert.equal(current(cy), changed, `${sent}`);
+	}
+});
+
+// Cy's count is far ahead of whoever joins later, and the joiner stands in for him.
+test('a later joiner\'s changes are taken back, however far apart the counts are', async () => {
+	for (const sent of [2 ** 32 - 1, 2 ** 32, 2 ** 51, 2 ** 52]) {
+		const room = hub();
+		const ana = await room.join(1);
+		await room.join(2);
+		const cy = await room.join(3);
+		await give(room, ana, cy, await handMade(ana, cy, {epoch: sent, current: 77, keys: other()}));
+		await room.hand(3);
+		await room.leave(1);
+		await room.leave(2);
+		const dee = await room.join(4);
+		await room.away(3);
+		await room.join(5);
+		await room.leave(5);
+		const changed = current(dee);
+		await room.back(3);
+		assert.equal(current(cy), changed, `${sent}`);
+	}
+});
+
+test('a stand-in is followed after two large epochs that only the owner was sent', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+	for (const epoch of [2 ** 32, 2 ** 33]) {
+		await give(room, ana, cy, await handMade(ana, cy, {epoch, current: 77, keys: other()}));
+	}
+	await room.hand(3);
+	await room.leave(1);
+	await room.away(3);
+	await room.join(4);
+	await room.leave(4);
+	const changed = current(ben);
+	await room.back(3);
+	assert.equal(current(cy), changed);
+});
+
+test('no number of boxes takes a page\'s count near the most an owner takes', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	for (const epoch of [2 ** 51 - 1, 2 ** 51 + 2 ** 32, Number.MAX_SAFE_INTEGER]) {
+		await give(room, ana, ben, await handMade(ana, ben, {epoch, current: 77, keys: other()}));
+	}
+	assert.equal(ben.keys.epoch, 2 ** 51);
+});
+
+// A box says which of the owner's epochs its sender last took.
+test('a member\'s box that saw an earlier epoch of the owner\'s is refused', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const seen = ana.keys.epoch;
+	ana.keys.rotate();
+	const held = current(ana);
+	await give(room, ben, ana, await handMade(ben, ana, {epoch: 1, seen, current: 77, keys: other()}));
+	assert.equal(current(ana), held);
+	// Nor one from a page from before boxes said so.
+	await give(room, ben, ana, await handMade(ben, ana, {epoch: 1, current: 77, keys: other()}));
+	assert.equal(current(ana), held);
+	await give(room, ben, ana, await handMade(ben, ana,
+		{epoch: 1, seen: ana.keys.epoch, current: 77, keys: other()}));
+	assert.notEqual(current(ana), held);
+});
+
+test('a box an owner took is not taken again once the owner has changed the keys', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const box = await handMade(ben, ana, {epoch: 2 ** 51 + 100, current: 77, keys: other()});
+	await give(room, ben, ana, box);
+	ana.keys.rotate();
+	const held = current(ana);
+	await give(room, ben, ana, box);
+	assert.equal(current(ana), held);
+});

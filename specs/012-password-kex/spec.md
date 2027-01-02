@@ -108,9 +108,13 @@ each side follows its own owner. The owner sees that they
    leaves none.
 9. **A page refuses old boxes.** For each sender's public key it remembers the highest epoch
    it has taken, and refuses a lower one, so a server can't bring back a secret that someone
-   who was kicked still has. One sender's epochs are never refused for another's. A page's
-   own epoch never goes down, and an owner still takes a stand-in's box only at a newer epoch
-   than its own. An epoch that isn't a safe integer above 0 is refused.
+   who was kicked still has. One sender's epochs are never refused for another's. Each box
+   also carries `seen`, the highest epoch its sender has taken from its receiver. A page's
+   own epoch never goes down. An owner takes a stand-in's box only if it saw the owner's
+   present epoch, or if its epoch is newer than both the owner's own and any taken from that
+   sender. A page from before `seen` gets only the second way. A page counts on from no epoch
+   above 2^51, and an owner takes none above 2^52 from anyone else. An epoch that isn't a safe
+   integer above 0 is refused.
 10. **Of all welcomes, only the page's first sets its `kex`.** No later one changes the
     `kex`, the eras, the epochs, or whether the page is waiting, whatever id, room code,
     roster, or `resumed` it carries. They last as long as the page's key pair. Today a

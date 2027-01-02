@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {afterEach, beforeEach, test} from 'node:test';
 
 import {FakeStorage} from './fake-storage.mjs';
-import {MAX_STATUS_TEXT, STATUSES, cleanStatus, customStatus, noteText, recallStatus, rememberStatus,
+import {MAX_STATUS_TEXT, STATUSES, cleanStatus, customStatus, noteText, recallPrivate,
+	recallStatus, rememberStatus,
 	statusMessage, statusOf} from '../../../web/js/status.js';
 
 beforeEach(() => {
@@ -77,4 +78,12 @@ test('the note a status posts', () => {
 	assert.deepEqual(STATUSES.map(({code}) => noteText(code)), ['is back', 'is away',
 		'is in the bathroom', 'is eating', 'is busy', 'is in a noisy room']);
 	assert.equal(noteText('custom:Back at 3'), 'set their status: Back at 3');
+});
+
+test('a reload remembers that a status was typed under a password', () => {
+	rememberStatus('ROOM1', 'custom:brb', true);
+	assert.ok(recallPrivate('ROOM1'));
+	assert.ok(!recallPrivate('ROOM2'));
+	rememberStatus('ROOM1', 'custom:brb');
+	assert.ok(!recallPrivate('ROOM1'));
 });

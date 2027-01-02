@@ -110,3 +110,17 @@ test('a picture is as wide as the chat allows, 320 pixels tall at most, its cove
 	assert.deepEqual(shownSize(800, 4, 100), {frameWidth: 100, frameHeight: 64, width: 100,
 		height: 0.5});
 });
+
+test('what comes back as the password is removed goes before a draft, and a refusal does not', async () => {
+	const {ChatView} = await import('../../../web/js/ui/chat-view.js');
+	const back = (draft, reason) => {
+		const view = {plain: {value: draft}, error: {}, fit() {}, measure() {},
+			fail: ChatView.prototype.fail};
+		ChatView.prototype.refused.call(view, reason, 'from before');
+		assert.match(view.error.textContent, /./);
+		return view.plain.value;
+	};
+	assert.equal(back('', 'password_removed'), 'from before');
+	assert.equal(back('half typed', 'password_removed'), 'from before\nhalf typed');
+	assert.equal(back('half typed', 'chat_too_fast'), 'half typed');
+});

@@ -35,11 +35,12 @@ export const hub = () => {
 			const identity = await newIdentity();
 			const person = await loadPerson(new FakeStorage());
 			const page = {id, identity, person, gone: false, away: false, kex, era,
-				removed: false, known: [], offset};
+				removed: false, waiting: false, known: [], offset};
 			page.cards = new Cards({person, identity, clock: () => clock.now + page.offset,
 				get kex() { return page.kex; },
 				get era() { return older ? undefined : page.era; },
 				get removed() { return page.removed; },
+				get waiting() { return page.waiting; },
 				get owner() { return room.owner; },
 				get connected() { return !page.away; },
 				send(message) {

@@ -112,6 +112,9 @@ export const ERROR_TEXT = {
 	feedback_closed: 'The site cannot post this for you right now.',
 	feedback_too_often: 'A lot was sent already. Try again in a while.',
 	feedback_failed: 'GitHub did not take it just now.',
+	// The page's own (chat.js), not the server's.
+	password_removed: 'The password was removed, so your message may not have been sent. Send '
+		+ 'it again to post it without one.',
 	rate: 'The server closed the connection: too many messages.',
 	unreachable: 'The server could not be reached.',
 };

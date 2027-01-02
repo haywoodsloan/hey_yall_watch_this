@@ -33,7 +33,7 @@ import {micWasOn, rememberMic} from './mic-memory.js';
 import {namesYou} from './name-match.js';
 import {noSignals} from './pad.js';
 import {ASKED, PollSync} from './poll-sync.js';
-import {HERE, cleanStatus, noteText, recallStatus, rememberStatus} from './status.js';
+import {HERE, cleanStatus, noteText, recallPrivate, recallStatus, rememberStatus} from './status.js';
 import {StatusNote} from './status-note.js';
 import {MutedTalk} from './muted-talk.js';
 import {VoiceCleanup, plan} from './voice-cleanup.js';
@@ -260,7 +260,8 @@ export class Room {
 			peerSignal: (to, signal, payload) => this.peerSignal(to, signal, payload),
 			keysFor: (kind, sharer) => this.keys.keysFor(kind, sharer),
 			waiting: () => !!this.keys.waiting,
-			repairKeys: (now, sharer) => this.keys.repair(now, this.others(), this.cards.lacksProof(sharer)),
+			repairKeys: (now, sharer) =>
+				this.keys.repair(now, this.others(), this.cards.lacksProof(sharer)),
 		});
 		// One queue seals and opens cards and messages, so a card leaves before a message
 		// written after it, and one that arrives is read before the messages behind it.
@@ -272,6 +273,7 @@ export class Room {
 			get connected() { return self.net.connected; },
 			get era() { return self.keys.waiting ? '' : self.keys.era; },
 			get removed() { return self.keys.removed; },
+			get waiting() { return !!self.keys.waiting; },
 			send: (message) => this.net.send(message)});
 		this.cards.onChange = (id, person) => this.personKnown(id, person);
 		this.cards.onStatus = () => this.onChange();
@@ -446,7 +448,7 @@ export class Room {
 		const was = this.cards.status;
 		if (status === was) return;
 		this.cards.setStatus(status);
-		rememberStatus(this.code, status);
+		rememberStatus(this.code, status, this.cards.statusPrivate);
 		if (!noSignals()) {
 			this.statusNote.change(was, status, performance.now(),
 				source === 'command' || settings.get('statusNotes'));
@@ -589,6 +591,7 @@ export class Room {
 			// A reload into this room keeps what this person said they were doing.
 			this.cards.status = recallStatus(this.code);
 			this.handToasts.begin(performance.now());
+			this.cards.statusPrivate = recallPrivate(this.code);
 			this.chat.begin(this.code, this.creating);
 			this.creating = false;
 			this.streams.reset(welcome.streams || []);
@@ -1378,7 +1381,10 @@ export class Room {
 		this.chat.tick();
 		this.marks.tick();
 		const note = this.statusNote.tick(now, this.chat.ready);
-		if (note) this.chat.send(noteText(note), {note: true});
+		// Not a message typed under a password, once there is none.
+		if (note && this.cards.sharedStatus === this.cards.status) {
+			this.chat.send(noteText(note), {note: true});
+		}
 		this.placeVoices();
 		this.cleanVoices();
 		this.streams.tick(now);

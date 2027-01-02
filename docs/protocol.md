@@ -294,7 +294,12 @@ What a password does between the pages of a room (`room-keys.js`):
   watching until its person types the password. No message takes a password off a page, and
   only a typed one ends a wait. After a removal, that means leaving and joining again.
 - **Proof.** A [card](security.md#identity-across-rooms) that opens under the present `kex`
-  shows that its sender has the password.
+  shows that its sender has the password. A page that waits sends no card.
+- **Epochs.** Every box carries its sender's `epoch` and `seen`, the highest epoch the sender
+  has taken from the receiver. An owner takes a stand-in's box if `seen` is the owner's present
+  epoch, or if the box's epoch is newer than both the owner's own and any taken from that
+  sender. A page counts on from no epoch above 2^51, and an owner takes none above 2^52 from
+  anyone else, so the count can't be used up.
 - **Rekey boxes,** which older pages send, are never opened. The page sends `key_request`
   instead.
 

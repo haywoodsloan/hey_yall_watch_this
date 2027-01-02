@@ -1,8 +1,10 @@
 // What the stage asks a page that waits for the room's password (`room.keys.waiting`): to type
 // it. It is part of the page, not a dialog, and never takes the focus, so someone typing a
-// message keeps their place.
+// message keeps their place. Once the wait ends, whoever was in it is put on the screens, and
+// it is said.
 
 import {$, set} from './dom.js';
+import {toast} from './toast.js';
 
 const WRONG = 'That password didn\'t open the room. Check it with the room owner, outside this '
 	+ 'room.';
@@ -33,6 +35,8 @@ export class PasswordQuestion {
 		this.asking = false;
 		this.tries = 0;
 		this.checking = false;
+		// {here} once the wait ended during a try, until the try says what ended it.
+		this.ended = null;
 		this.form.addEventListener('submit', (event) => {
 			event.preventDefault();
 			this.submit();
@@ -44,12 +48,15 @@ export class PasswordQuestion {
 		this.room = room;
 		this.tries = 0;
 		this.checking = false;
+		this.ended = null;
 		this.input.value = '';
 	}
 
 	// Brings it in line with the room; true while it asks.
 	render(room) {
 		const waiting = room && room.keys && room.keys.waiting;
+		// Read before the question goes, and the focus with it.
+		const was = this.asking, here = this.form.contains(document.activeElement);
 		this.asking = !!waiting;
 		if (!waiting) {
 			this.tries = 0;
@@ -72,6 +79,11 @@ export class PasswordQuestion {
 		set(error, 'textContent', shown);
 		set(error, 'hidden', !shown);
 		this.input.setAttribute('aria-invalid', String(!!shown));
+		// Over. During a try, only its result says whether the typed password did that.
+		if (was && !waiting && room) {
+			if (this.checking) this.ended = {here};
+			else if (here) this.done(here, false);
+		}
 		return this.asking;
 	}
 
@@ -85,10 +97,25 @@ export class PasswordQuestion {
 			opened = await room.typePassword(text);
 		} finally {
 			if (this.room === room) {
+				if (opened) this.render(room);
 				this.checking = false;
 				if (!opened) this.tries++;
 				this.render(room);
+				// By the typed password, or by itself while someone was in the field.
+				const ended = this.ended;
+				this.ended = null;
+				if (ended && (opened || ended.here)) this.done(ended.here, opened);
 			}
 		}
+	}
+
+	done(here, accepted) {
+		toast(accepted ? 'Password accepted. You\'re back in the room.'
+			: 'You\'re back in the room.');
+		const at = document.activeElement;
+		if (!here || !(at === document.body || this.form.contains(at))) return;
+		// A TV's arrows start from nowhere.
+		if (this.tv) at.blur();
+		else $('stage').focus();
 	}
 }
