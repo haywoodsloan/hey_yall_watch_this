@@ -1,8 +1,10 @@
 // What the stage asks a page that waits for the room's password (`room.keys.waiting`): to type
 // it. It is part of the page, not a dialog, and never takes the focus, so someone typing a
-// message keeps their place.
+// message keeps their place. Once the password is right, whoever was in it is put on the
+// screens, and it is said.
 
 import {$, set} from './dom.js';
+import {toast} from './toast.js';
 
 const WRONG = 'That password didn\'t open the room. Check it with the room owner, outside this '
 	+ 'room.';
@@ -78,6 +80,8 @@ export class PasswordQuestion {
 	async submit() {
 		const room = this.room, text = this.input.value;
 		if (!room || !text || this.checking) return;
+		// Whether the person is in the question, where the focus would be lost with it.
+		const here = this.form.contains(document.activeElement);
 		this.checking = true;
 		this.render(room);
 		let opened = false;
@@ -88,7 +92,17 @@ export class PasswordQuestion {
 				this.checking = false;
 				if (!opened) this.tries++;
 				this.render(room);
+				if (opened) this.done(here);
 			}
 		}
+	}
+
+	done(here) {
+		toast('Password accepted. You\'re back in the room.');
+		const at = document.activeElement;
+		if (!here || !(at === document.body || this.form.contains(at))) return;
+		// A TV's arrows start from nowhere.
+		if (this.tv) at.blur();
+		else $('stage').focus();
 	}
 }

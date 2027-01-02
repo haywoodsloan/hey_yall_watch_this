@@ -20,7 +20,7 @@ const {after, before, test} = require('node:test');
 const {
 	WAIT_MS, create, fakeMic, fakeTabWithSound, join, launch, person, pickQuality, sleep, startServer,
 } = require('./helpers.cjs');
-const {tell} = require('./recorder.cjs');
+const {changing, tell} = require('./recorder.cjs');
 
 // 986425929 is a night's find: someone leaves just as a newcomer is sent to them for a screen.
 // 7 is one with passwords.
@@ -101,16 +101,14 @@ const evening = async (number) => {
 	const next = dice(number), pick = (list) => list[Math.floor(next() * list.length)];
 	const names = [...NAMES], everyone = [];
 	let code = '', lines = 0, tv = null, password = '';
-	// On purpose, a page that waits for the password shows no screen until it is typed, and one
-	// that has moved to new keys opens nothing still sealed under the old ones.
-	const changes = number % 8 === 7, rough = changes ? ['freeze', 'unopened'] : [];
+	const changes = number % 8 === 7;
 	const link = () => `${server.url}#${password ? '-' : ''}${code}`;
 	tell(`Evening ${number}, again with HYWT_EVENING=${number}:`);
 
 	const distance = () => 10 + Math.floor(next() * 140);
 	const arrive = async (name, late) => {
 		const {page, close} = await person(browser, code ? link() : server.url,
-			{init: `${init}(${lag})(${late});`, rough});
+			{init: `${init}(${lag})(${late});`});
 		const one = {name, page, close, screen: false, mic: false, lines: [], turn: Promise.resolve()};
 		if (code) await join(page, name, {password});
 		else code = await create(page, name);
@@ -209,7 +207,7 @@ const evening = async (number) => {
 
 	const watchTv = async () => {
 		const {page, close} = await person(browser, `${server.url}?tv#${code}`,
-			{init: `(${lag})(${distance()});`, rough});
+			{init: `(${lag})(${distance()});`});
 		tv = {name: 'TV', page, close, screen: false, mic: false, lines: []};
 		await page.waitForSelector('#room:not([hidden])');
 	};
@@ -225,6 +223,15 @@ const evening = async (number) => {
 			assert.ok(owner || Date.now() < until, 'nobody can set the password');
 		}
 		tell(`${owner.name} ${words ? `sets the password "${words}"` : 'removes the password'}`);
+		// On purpose, a page that waits for the password shows no screen until it is typed, and one
+		// that has moved to new keys opens nothing still sealed under the old ones.
+		const here = [...everyone, ...(tv ? [tv] : [])].map(({page}) => page);
+		await changing(words ? here : [owner.page], true);
+		const settled = async (pages) => {
+			await whole();
+			await sleep(1000);
+			await changing(pages, false);
+		};
 		await owner.page.click('#room-lock');
 		if (words) {
 			await owner.page.fill('#password-input', words);
@@ -244,6 +251,7 @@ const evening = async (number) => {
 				await page.press('#question-input', 'Enter');
 				await page.waitForSelector('#question-field', {state: 'hidden'});
 			}));
+			await settled(here);
 			return;
 		}
 		// Everyone else leaves, and joins again by the new link.
@@ -257,6 +265,7 @@ const evening = async (number) => {
 			await tv.close();
 			await watchTv();
 		}
+		await settled([owner.page]);
 	};
 
 	try {

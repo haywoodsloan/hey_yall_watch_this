@@ -7,7 +7,8 @@
 // still waits is sealed and sent again under the same id, and an id already shown is never
 // shown twice. A message sealed under a secret this page does not hold yet waits up to
 // WAIT_MS for the keys to change. A new list of secrets (room-keys.js's `cut`) sends whatever
-// still waits again, also what was sent: the others may not open what was sealed before it.
+// still waits again, also what was sent: the others may not open what was sealed before it. Not
+// as the password is removed: what was written under one comes back to its writer instead.
 //
 // Each message records `who` sent it: the sender's person ID from its card (cards.js), or,
 // until a card arrives, a tag for this visit, `~<4 characters>.<member id>`, which the card
@@ -15,10 +16,11 @@
 //
 // The server cannot read the text, so cleaning it (`cleanChat`) is the page's alone.
 
-import {LATER, openChat, randomBytes, sealChat, toBase64Url} from './crypto/keys.js';
+import {LATER, OPEN_KEX, openChat, randomBytes, sealChat, toBase64Url} from './crypto/keys.js';
 import {serial} from './cards.js';
 import {MAX_MESSAGES, MESSAGE_ID, trimMessages} from './chat-store.js';
 import {MAX_CHAT_BOX_LENGTH} from './net/protocol.js';
+import {sameBytes} from './room-keys.js';
 
 export const MAX_CHAT_LENGTH = 1000;
 // How long, and how many, boxes wait for a secret this page does not hold yet.
@@ -82,7 +84,8 @@ export class Chat {
 		// A sender -> the last name this page knew them by.
 		this.people = {};
 		this.version = 0;
-		// Sent and not passed back yet, oldest first: {id, text, sent}.
+		// Sent and not passed back yet, oldest first: {id, text, sent, locked}; `locked` is whether
+		// it was written or sealed under a password.
 		this.waiting = [];
 		// The list of secrets the ones sent were sealed under.
 		this.cut = undefined;
@@ -130,6 +133,7 @@ export class Chat {
 
 	// Any welcome: what still waits goes again, under the same id.
 	welcomed() {
+		this.giveBack();
 		for (const item of this.waiting) {
 			item.sent = false;
 			this.seal(item);
@@ -145,10 +149,24 @@ export class Chat {
 		if (!clean) return 'empty';
 		if (chatLength(text) > MAX_CHAT_LENGTH) return 'long';
 		if (!this.ready) return 'offline';
-		const item = {id: newMessageId(), text: clean, sent: false};
+		const item = {id: newMessageId(), text: clean, sent: false, locked: this.locked};
 		this.waiting.push(item);
 		this.seal(item);
 		return '';
+	}
+
+	// Whether the room's keys are under a password now.
+	get locked() {
+		return !sameBytes(this.env.keys.kex, OPEN_KEX);
+	}
+
+	// The password was removed: what waits from under it is never sent without one.
+	giveBack() {
+		if (this.locked) return;
+		const back = this.waiting.filter((item) => item.locked);
+		if (!back.length) return;
+		this.waiting = this.waiting.filter((item) => !item.locked);
+		this.onRefused('password_removed', back.map((item) => item.text).join('\n'));
 	}
 
 	seal(item) {
@@ -156,6 +174,7 @@ export class Chat {
 			const keys = this.env.keys;
 			if (!this.waiting.includes(item) || !keys.ready || !this.env.connected) return;
 			const id = keys.current, cut = keys.cut, kex = keys.kex;
+			item.locked ||= this.locked;
 			const box = await sealChat(id, keys.secrets.get(id), this.code, this.env.me,
 				{id: item.id, text: item.text});
 			// The password changed meanwhile: the new list seals it again.
@@ -251,6 +270,7 @@ export class Chat {
 			this.cut = this.env.keys.cut;
 			for (const item of this.waiting) item.sent = false;
 		}
+		this.giveBack();
 		for (const item of this.waiting) if (!item.sent) this.seal(item);
 	}
 

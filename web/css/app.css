@@ -577,6 +577,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 .empty h2 { color: var(--text); font-size: 20px; margin-top: 8px; }
 /* The question for the room's password, where the stage's empty words are. */
+.stage:focus-visible { outline-offset: -2px; }
 .password-question { pointer-events: auto; overflow-y: auto; justify-content: safe center; }
 .password-question :is(.field, .error) { width: min(360px, 100%); text-align: left; }
 .password-question .error { margin: 0; }
@@ -1141,8 +1142,6 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .legend-line .icon { width: 14px; height: 14px; }
 .legend-codec { margin-top: 2px; color: #7b8394; white-space: normal; }
 
-/* A sharing control this browser cannot use: it looks switched off, but can still be pointed
-   at and focused so its note (ui/tip.js) can say why. */
 /* A microphone or screen that waits for the room's password. */
 .tool.held, .tool.held.muted {
 	border-color: var(--border);
@@ -1151,6 +1150,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	opacity: .45;
 	cursor: default;
 }
+/* A sharing control this browser cannot use: it looks switched off, but can still be pointed
+   at and focused so its note (ui/tip.js) can say why. */
 .tool.unavailable, .tool.unavailable[aria-pressed="true"] {
 	border-color: var(--border);
 	background: var(--raised);

@@ -231,6 +231,7 @@ export class Room {
 			get kex() { return self.keys.kex; },
 			get era() { return self.keys.waiting ? '' : self.keys.era; },
 			get removed() { return self.keys.removed; },
+			get waiting() { return !!self.keys.waiting; },
 			send: (message) => this.net.send(message)});
 		this.cards.onChange = (id, person) => this.personKnown(id, person);
 		this.cards.onStatus = () => this.onChange();

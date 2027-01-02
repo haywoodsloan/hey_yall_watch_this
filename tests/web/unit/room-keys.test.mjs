@@ -968,3 +968,23 @@ test('a server that invents who asks gets nothing from a waiting owner', async (
 	assert.equal(room.sent.length, sent);
 	assert.ok(!server.holds(kex) && !ben.keys.secrets.size);
 });
+
+test('an owner refuses an epoch from someone else that would use the count up', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const held = current(ana), epoch = ana.keys.epoch;
+	for (const huge of [2 ** 52 + 1, Number.MAX_SAFE_INTEGER]) {
+		await give(room, ben, ana, await handMade(ben, ana, {epoch: huge, current: 77, keys: other()}));
+		assert.equal(current(ana), held);
+		assert.equal(ana.keys.epoch, epoch);
+	}
+	// Nor as a password is typed, by an owner that waits for one.
+	const kex = await password('one', room, ana);
+	await give(room, ben, ana, await handMade(ben, ana,
+		{epoch: Number.MAX_SAFE_INTEGER, current: 77, keys: other()}, kex));
+	ana.keys.hold({from: 2, pub: ben.pub, to: 1, room: ROOM,
+		text: await handMade(ben, ana,
+			{epoch: Number.MAX_SAFE_INTEGER, current: 77, keys: other()}, kex)}, false, true);
+	assert.ok(!await ana.keys.unlock(kex, room.others(ana)));
+	assert.ok(ana.keys.waiting);
+});

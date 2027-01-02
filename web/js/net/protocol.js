@@ -83,6 +83,9 @@ export const ERROR_TEXT = {
 	kick_away: 'That person is not here right now, so nobody was kicked.',
 	kick_too_often: 'Too many people kicked. Wait a minute and try again.',
 	chat_too_fast: 'You are sending messages too fast. Wait a moment and try again.',
+	// The page's own (chat.js), not the server's.
+	password_removed: 'The password was removed, so your message wasn\'t sent. Send it again to '
+		+ 'post it without one.',
 	rate: 'The server closed the connection: too many messages.',
 	unreachable: 'The server could not be reached.',
 };

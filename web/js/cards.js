@@ -19,7 +19,9 @@
 // (room-keys.js), which every card carries. An older page's names none and counts without one.
 // Proof is compared when it is read, since a card can arrive before the box that starts its
 // era. Every new era sends the card again (`eraChanged`), and a member whose proof is missing
-// is asked like one whose card is.
+// is asked like one whose card is. A card that names '' has no era to name, and counts like an
+// older page's, except on the page that removed the password. A page that waits for the password
+// sends no card.
 //
 // Sealing, sending, and opening all go through one queue, shared with the chat (chat.js): a card
 // leaves before a message typed after it, and one that arrives is read before the messages
@@ -46,10 +48,10 @@ export const serial = () => {
 };
 
 export class Cards {
-	// `env`: {person, identity, kex, era?, removed?, send, queue?, clock?}. `person` is this
+	// `env`: {person, identity, kex, era?, removed?, waiting?, send, queue?, clock?}. `person` is this
 	// browser's person, `identity` this membership's ECDH identity, `kex` and `era` the room's
 	// (read when sealing; the era is '' while this page waits), `removed` whether this page
-	// removed the password, `send`
+	// removed the password, `waiting` whether it waits for one, `send`
 	// posts a signaling message, `queue` is the queue shared with the chat, and `clock` gives
 	// the time in milliseconds (performance.now unless a test gives another).
 	constructor(env) {
@@ -141,7 +143,8 @@ export class Cards {
 	proves(proof) {
 		if (!proof || !sameBytes(proof.kex, this.env.kex)) return false;
 		const era = this.env.era || '';
-		return !era || proof.named === era || (proof.named === null && proof.held === era);
+		const named = proof.named === '' && !this.env.removed ? null : proof.named;
+		return !era || named === era || (named === null && proof.held === era);
 	}
 
 	// Whether proof is wanted of member `id` and missing. It is wanted with a password, and on
@@ -194,14 +197,16 @@ export class Cards {
 		const room = this.room, me = this.me;
 		this.queue(async () => {
 			const member = this.members.get(id);
-			if (!member || room !== this.room || me !== this.me) return;
+			if (!member || room !== this.room || me !== this.me || this.env.waiting) return;
 			const card = await makeCard(this.env.person, room, me, this.env.identity.pub, want);
+			// The wait may have begun meanwhile.
+			if (this.env.waiting) return;
 			if (this.status !== HERE) card.status = this.status;
 			const {kex} = this.env;
 			const {era} = this.env;
 			if (era !== undefined) card.era = era;
 			const box = await sealCard(this.env.identity, member.pub, room, me, id, kex, card);
-			if (box.length <= MAX_CARD_BOX_LENGTH) this.env.send({type: 'card', to: id, box});
+			if (!this.env.waiting && box.length <= MAX_CARD_BOX_LENGTH) this.env.send({type: 'card', to: id, box});
 		});
 	}
 

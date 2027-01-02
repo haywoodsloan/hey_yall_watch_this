@@ -6,6 +6,7 @@ const {after, before, test} = require('node:test');
 const {
 	create, fakeMic, fakeTabWithSound, join, launch, person, sleep, startServer, watches,
 } = require('./helpers.cjs');
+const {changing} = require('./recorder.cjs');
 
 let server, browser;
 const open = [];
@@ -15,9 +16,6 @@ const visit = async (options = {}) => {
 	open.push(visitor);
 	return visitor;
 };
-// A page that waits for the password shows no screen until it is typed, on purpose: the
-// recorder would take that for a freeze.
-const PAUSED = {rough: ['freeze']};
 const scene = (name, run) => test(name, async () => {
 	try {
 		await run();
@@ -102,11 +100,13 @@ const chat = async (page, words) => {
 scene('a password set with people in the room is typed by each, and everything comes back',
 	async () => {
 		const {pages: [ana, ben, cy]} = await party(['Ana', 'Ben', 'Cy'],
-			[{init: fakeTabWithSound}, {...PAUSED, init: fakeMic}, PAUSED]);
+			[{init: fakeTabWithSound}, {init: fakeMic}]);
 		await ana.click('#tool-screen');
 		await ben.click('#tool-mic');
 		await watches(cy, 'Ana');
 		await watches(cy, 'Ben', 'mic');
+		// Until the pictures are back, they stand still on purpose.
+		await changing([ana, ben, cy], true);
 		await setPassword(ana, 'correct horse');
 		for (const page of [ben, cy]) {
 			await asked(page);
@@ -133,6 +133,8 @@ scene('a password set with people in the room is typed by each, and everything c
 		}
 		await watches(cy, 'Ana');
 		await watches(cy, 'Ben', 'mic');
+		await sleep(1000);
+		await changing([ana, ben, cy], false);
 		await chat(ben, 'still here');
 		await says(cy, 'still here');
 		await says(ana, 'still here');
@@ -140,9 +142,10 @@ scene('a password set with people in the room is typed by each, and everything c
 	});
 
 scene('a removed password has the others leave and join again by a new link', async () => {
-	const {code, pages: [ana, ben]} = await party(['Ana', 'Ben'],
-		[{init: fakeTabWithSound}, PAUSED]);
+	const {code, pages: [ana, ben]} = await party(['Ana', 'Ben'], [{init: fakeTabWithSound}]);
 	await ana.click('#tool-screen');
+	// Ben shows no screen from here until he leaves, on purpose.
+	await changing([ben], true);
 	await setPassword(ana, 'correct horse');
 	await asked(ben);
 	await type(ben, 'correct horse');
@@ -307,4 +310,8 @@ scene('the question works by keyboard alone, and is announced and labelled', asy
 	assert.equal(await ben.evaluate(() => document.activeElement.id), 'question-continue');
 	await ben.keyboard.press('Enter');
 	await answered(ben);
+	// The field is gone: the focus is on the screens, which are back, and it is said.
+	await ben.waitForFunction(() => document.activeElement.id === 'stage');
+	await ben.waitForFunction(() => document.getElementById('toasts').textContent
+		.includes('Password accepted.'));
 });

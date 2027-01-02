@@ -41,6 +41,9 @@ const RETURN_MS = HANDOVER_MS + 5000;
 // An owner that is behind is sent this page's box at most this often.
 const ANSWER_MS = 5000;
 const ERA_BYTES = 16;
+// The highest epoch an owner takes from someone else. Its own go on up from there, and past a
+// safe integer nobody would take them.
+const MOST_EPOCH = 2 ** 52;
 const newEra = () => toBase64(randomBytes(ERA_BYTES));
 
 export const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
@@ -341,6 +344,7 @@ export class RoomKeys {
 				const taken = this.taken.get(sender.pub) || 0;
 				if (read.epoch < taken) return;
 				if (sender.id !== owner && !(owned && read.epoch > this.epoch)) return;
+				if (owned && read.epoch > MOST_EPOCH) return;
 				if (this.waiting) {
 					// A box that needs no password never ends a wait: it is kept as the newest.
 					if (sameBytes(this.kex, OPEN_KEX)) return this.hold(box, true, owned);
@@ -408,6 +412,8 @@ export class RoomKeys {
 				const read = readPayload(payload);
 				if (!read || (read.era && this.left.has(read.era))
 					|| read.epoch < (this.taken.get(box.pub) || 0)) return false;
+				// An owner's box that waits is always someone else's.
+				if ((this.owner === this.me || this.returning) && read.epoch > MOST_EPOCH) return false;
 				const {someoneLeft} = this.waiting;
 				this.earlier.push(this.kex);
 				this.kex = kex;

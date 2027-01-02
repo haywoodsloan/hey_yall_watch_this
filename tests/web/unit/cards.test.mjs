@@ -38,11 +38,12 @@ const hub = () => {
 			const identity = await newIdentity();
 			const person = await loadPerson(new FakeStorage());
 			const page = {id, identity, person, gone: false, away: false, kex, era,
-				removed: false, known: []};
+				removed: false, waiting: false, known: []};
 			page.cards = new Cards({person, identity, clock: () => clock.now,
 				get kex() { return page.kex; },
 				get era() { return older ? undefined : page.era; },
 				get removed() { return page.removed; },
+				get waiting() { return page.waiting; },
 				send(message) {
 					sent.push({from: id, ...message});
 					const to = pages.get(message.to);
@@ -316,4 +317,48 @@ test('the longest card fits the server\'s box', async () => {
 	const box = cards(room).filter((message) => message.from === 1).at(-1).box;
 	assert.ok(box.length <= MAX_CARD_BOX_LENGTH, `${box.length}`);
 	assert.ok(room.pages.get(2).cards.proven(1));
+});
+
+test('a card that names no era counts as an older page\'s does, but not after a removal', async () => {
+	const room = hub();
+	const ana = await room.join(1, inside);
+	// Someone who started the room over was never told an era, and names ''.
+	await room.join(2, {kex: PASSWORD, era: ''});
+	assert.ok(ana.cards.proven(2));
+	ana.era = 'second';
+	assert.ok(!ana.cards.proven(2), 'but not once the era moved on');
+	const removed = hub();
+	const cy = await removed.join(1, {era: 'first'});
+	cy.removed = true;
+	await removed.join(2, {era: ''});
+	assert.ok(cy.cards.lacksProof(2));
+});
+
+test('a page that waits for the password sends nobody its card', async (t) => {
+	const room = hub();
+	const ana = await room.join(1, inside);
+	ana.waiting = true;
+	const from = () => cards(room).filter((message) => message.from === 1).length;
+	const before = from();
+	await room.join(2, inside);
+	ana.cards.setStatus(customStatus('brb'));
+	await room.tick(ASK_MS * 2);
+	assert.equal(from(), before);
+	// A wait that begins while a card is being signed or sealed stops it too.
+	for (const name of ['sign', 'encrypt']) {
+		ana.waiting = false;
+		const real = crypto.subtle[name].bind(crypto.subtle);
+		const mocked = t.mock.method(crypto.subtle, name, async (...args) => {
+			ana.waiting = true;
+			return real(...args);
+		});
+		ana.cards.give(2, false);
+		await room.settle();
+		mocked.mock.restore();
+		assert.equal(from(), before, name);
+	}
+	ana.waiting = false;
+	ana.cards.eraChanged(room.clock.now, true);
+	await room.settle();
+	assert.equal(from(), before + 1);
 });

@@ -509,3 +509,32 @@ test('a message being sealed as the password changes is sealed again under the n
 	assert.notEqual(ana.keys.current, old);
 	assert.deepEqual(texts(ana), ['hi']);
 });
+
+test('what still waits as the password is removed comes back to its writer, never sent without one',
+	async () => {
+		const room = hub();
+		const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+		const {kex} = await passwordKeys('correct horse', ROOM);
+		ana.keys.repassword(kex, others(room, ana));
+		await room.settle();
+		assert.ok(await ben.keys.unlock(kex, others(room, ben)));
+		await room.settle();
+		// Neither reaches the server: the socket drops what it was given.
+		room.rules.lose = (message) => message.type === 'chat';
+		ana.chat.send('a secret');
+		ana.chat.send('and another');
+		await room.settle();
+		room.rules.lose = () => false;
+		const before = chats(room).length;
+		ana.keys.repassword(null, others(room, ana));
+		await room.settle();
+		ana.chat.welcomed();
+		await room.settle();
+		assert.equal(chats(room).length, before, 'nothing was sealed under no password');
+		assert.deepEqual(ana.refused, [['password_removed', 'a secret\nand another']]);
+		assert.equal(ana.chat.waiting.length, 0);
+		// What is written from now on goes as ever.
+		assert.equal(ana.chat.send('in the open'), '');
+		await room.settle();
+		assert.deepEqual(texts(ana), ['in the open']);
+	});
