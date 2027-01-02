@@ -423,7 +423,7 @@ test('a TV with no working WebView is said so, with the way to it in Google Play
 	shell('am', 'force-stop', APP);
 	shell('am', 'force-stop', PLAY);
 	start('--ez', 'no_webview', 'true');
-	await until('said so', () => /no working Android System WebView/.test(screen())
+	await until('said so', () => /is missing the required Android System WebView/.test(screen())
 		&& /Install or update it in Google Play/.test(screen()));
 	// The words of the button the remote is on.
 	const on = () => (screen().match(/<node[^>]*focused="true"[^>]*>/g) || [])
