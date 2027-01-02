@@ -1089,12 +1089,18 @@ export class Streams {
 		for (const watcher of this.watchers.values()) if (!watcher.view) watcher.show();
 	}
 
-	// Ends everything, as when the member leaves or joins again as someone new.
-	stop() {
+	// Ends every link, as when the room comes back after the server restarted. Everyone has the
+	// number they had, so each watch stays, with what the person chose for it.
+	renew() {
 		for (const kind of [...this.shares.keys()]) this.unshare(kind);
 		for (const watcher of this.watchers.values()) watcher.forget();
-		this.watchers.clear();
 		this.on.clear();
 		engine.peers.reset();
+	}
+
+	// Ends everything, as when the member leaves or joins again as someone new.
+	stop() {
+		this.renew();
+		this.watchers.clear();
 	}
 }

@@ -140,6 +140,14 @@ export class Room {
 		this.rebuilding = false;
 		this.joinedPending = [];
 		this.rosterAt = 0;
+		// Whether this page asks for the keys once `rosterAt` has passed.
+		this.askKeys = false;
+		// After the server restarted: until when (performance.now) people may still come back by
+		// ticket, those this page knew who have not (id -> their roster entry), and the screens
+		// that were shared then and are not yet again (stream keys).
+		this.recoverUntil = 0;
+		this.awaited = new Map();
+		this.awaitedScreens = new Set();
 		// Members who asked for keys while this owner waits for its stand-in's.
 		this.asking = new Set();
 		this.told = new Map();
@@ -312,6 +320,11 @@ export class Room {
 		this.welcomed(welcome, secret ? secret.kex : null);
 		if (!room && password) await this.setPassword(password);
 		return welcome;
+	}
+
+	// Whether the server restarted, or is about to, and the room is not back yet.
+	get restarting() {
+		return this.connection !== 'closed' && this.net.restarting;
 	}
 
 	get isOwner() {
@@ -488,7 +501,9 @@ export class Room {
 
 	netState(state, why) {
 		if (state === 'closed') {
-			if (why === 'room_not_found' && this.code) this.store.forget(this.code);
+			if (['room_not_found', 'not_restored'].includes(why) && this.code) {
+				this.store.forget(this.code);
+			}
 			// The page reloads to the version the server wants, and no `leave` runs before that.
 			if (why === 'protocol_version') this.keepPlace();
 			// As for someone who left: a microphone is off when they come back.
@@ -506,10 +521,11 @@ export class Room {
 		this.onChange();
 	}
 
-	// A welcome: the first, a resume of this member's place, or a fresh start as a new member
-	// after the place was lost.
+	// A welcome: the first, a resume of this member's place, that place brought back after the
+	// server restarted, or a fresh start as a new member after the place was lost.
 	welcomed(welcome, kex) {
-		const resumed = !!welcome.resumed && welcome.id === this.me && this.code === welcome.room;
+		const same = welcome.id === this.me && this.code === welcome.room;
+		const resumed = !!welcome.resumed && same, restored = !!welcome.restored && same;
 		const before = new Set(this.members.keys()), old = this.members, owned = this.isOwner;
 		this.code = welcome.room;
 		this.me = welcome.id;
@@ -523,7 +539,12 @@ export class Room {
 		this.maxMembers = welcome.max_members || 0;
 		this.members = new Map(welcome.members.map((member) => [member.id, {...member}]));
 		this.connection = 'open';
-		if (!resumed) {
+		this.recoverUntil = performance.now() + (Number(welcome.recovery) || 0);
+		// Whoever owns the room by now may have changed the keys.
+		this.askKeys = restored || (resumed && this.recovering);
+		if (restored) {
+			this.cameBack(welcome, old, owned);
+		} else if (!resumed) {
 			// A new member: nothing shared or watched under the old id carries over, but what
 			// this page captures is shared again.
 			// The page draws no stage until the new list of streams is in (`ui/room-view.js`), so
@@ -545,6 +566,8 @@ export class Room {
 			this.streams.reset(welcome.streams || []);
 			this.rebuilding = false;
 			this.asking.clear();
+			this.awaited.clear();
+			this.awaitedScreens.clear();
 			this.marks.welcomed(welcome, resumed);
 			for (const [kind, capture] of this.captures) this.shareCapture(kind, capture);
 			this.leftPending = false;
@@ -557,8 +580,10 @@ export class Room {
 				this.streams.memberLeft(id);
 				this.chat.left(old.get(id));
 			}
-			this.places.keep(this.members.keys());
-			this.cleanup.keep(this.members.keys());
+			for (const id of this.members.keys()) this.awaited.delete(id);
+			const kept = [...this.members.keys(), ...this.awaited.keys()];
+			this.places.keep(kept);
+			this.cleanup.keep(kept);
 			for (const id of gone) this.placed.delete(id);
 			this.streams.reset(welcome.streams || []);
 			this.marks.welcomed(welcome, resumed);
@@ -574,8 +599,10 @@ export class Room {
 		const others = this.others();
 		this.sync.welcomed(Date.now(), {polls: noExtras() ? [] : this.chat.askable(ASKED),
 			present: others.filter((member) => !member.away).map((member) => member.id),
-			away: others.filter((member) => member.away).map((member) => member.id)});
-		this.cards.welcomed(others, resumed);
+			// Those still on their way back are asked as they come, as someone away is.
+			away: [...others.filter((member) => member.away).map((member) => member.id),
+				...this.awaited.keys()]});
+		this.cards.welcomed(others, resumed || restored);
 		this.nameTopic();
 		this.chat.welcomed();
 		this.applyPrefs();
@@ -589,6 +616,59 @@ export class Room {
 			this.renaming = null;
 		}
 		this.onChange();
+	}
+
+	// The server restarted and this page has its place again, in a room that fills up as the
+	// others come back. What this person sees and chose stays: the chat, what the cards said,
+	// the keys, and the choices for each person. Every link is made anew, marks start empty, and
+	// what this page captures is shared again. `old` is the roster before, and `owned` whether
+	// this page owned the room.
+	cameBack(welcome, old, owned) {
+		const now = performance.now();
+		const known = new Set([...old.keys(), ...this.awaited.keys()]);
+		for (const [id, member] of old) {
+			if (this.members.has(id)) continue;
+			this.awaited.set(id, member);
+			// While the card is still held: a message of theirs that waits for a key is theirs.
+			this.chat.left(member);
+		}
+		for (const id of this.members.keys()) this.awaited.delete(id);
+		for (const watcher of this.streams.remote('screen')) {
+			this.awaitedScreens.add(streamKey(watcher.sharer, 'screen'));
+		}
+		this.rebuilding = true;
+		this.talking.reset();
+		this.streams.renew();
+		this.streams.reset(welcome.streams || []);
+		this.rebuilding = false;
+		for (const key of this.streams.on) this.awaitedScreens.delete(key);
+		this.marks.welcomed(welcome, false);
+		for (const [kind, capture] of this.captures) this.shareCapture(kind, capture);
+		if (this.isOwner && !owned) this.handToasts.begin(now);
+		this.asking.clear();
+		this.joinedPending.push(...this.others().filter((member) => !known.has(member.id)));
+		// Someone kicked just before the restart holds the secret there was, so the owner makes
+		// a new one: once, after whoever stood in for it has handed over what they hold.
+		this.leftPending = true;
+		this.rosterAt = now + HANDOVER_MS;
+	}
+
+	// Whether people may still come back by ticket after the server restarted.
+	get recovering() {
+		return performance.now() < this.recoverUntil;
+	}
+
+	// Lets go of those who did not come back in time. Nobody is told: they left long ago.
+	forgetAwaited() {
+		for (const id of this.awaited.keys()) {
+			this.streams.memberLeft(id);
+			this.sync.forget(id);
+			this.places.drop(id);
+			this.cleanup.drop(id);
+			this.placed.delete(id);
+		}
+		this.awaited.clear();
+		this.awaitedScreens.clear();
 	}
 
 	// The server's name for this person: the one a rejoin after a lost place uses, and the next
@@ -616,13 +696,22 @@ export class Room {
 		const type = message.type;
 		if (type === 'welcome') {
 			this.welcomed(message, null);
+		} else if (type === 'stopping') {
+			// The server restarts (`restarting`): the page says so at once.
+			this.onChange();
 		} else if (type === 'member_joined' && message.member) {
+			const returned = this.awaited.delete(message.member.id);
 			this.members.set(message.member.id, {...message.member});
 			this.syncKeys([message.member], false);
-			this.sync.forget(message.member.id);
+			// Before the card, which asks about polls.
+			if (returned) this.sync.back(message.member.id, Date.now());
+			else this.sync.forget(message.member.id);
 			this.cards.joined(message.member);
 			this.marks.joined(message.member);
-			this.news(`${message.member.name} joined.`);
+			// Someone back after the server restarted is no news, one by one.
+			if (!returned && !(message.back && this.recovering)) {
+				this.news(`${message.member.name} joined.`);
+			}
 			// Someone whose page reloaded back into the room (`back`) makes no sound.
 			if (!message.back) this.chimeFor('join', message.member.name, true);
 			this.onChange();
@@ -694,13 +783,20 @@ export class Room {
 			// Hands already up as this person takes over say nothing.
 			else if (was !== this.me) this.handToasts.begin(performance.now());
 			this.syncKeys([], false);
+			// While people come back, the owner may return just after this page asked whoever stood
+			// in, whose answer no longer counts.
+			if (this.owner !== was && this.recovering && !this.rosterAt) this.keys.ask();
 			if (message.given === true && this.owner !== was) this.handedOver(was);
 			this.onChange();
 		} else if (type === 'stream') {
 			this.streams.announce(message.sharer, message.kind, !!message.on);
 			this.marks.stream(message.sharer, message.kind, !!message.on);
 			if (message.kind === 'screen' && message.sharer !== this.me) {
-				this.chimeFor('screen', streamKey(message.sharer, message.kind), !!message.on);
+				const key = streamKey(message.sharer, message.kind);
+				// A screen that was shared before the server restarted is not a new one.
+				if (!(message.on && this.awaitedScreens.delete(key))) {
+					this.chimeFor('screen', key, !!message.on);
+				}
 			}
 			this.applyPrefs();
 			this.onChange();
@@ -1152,9 +1248,13 @@ export class Room {
 		if (this.rosterAt && now >= this.rosterAt && this.net.connected) {
 			this.rosterAt = 0;
 			this.syncKeys([], false);
+			// Only now: the keys take an answer from no one but the owner they know.
+			if (this.askKeys) this.keys.ask();
+			this.askKeys = false;
 			for (const id of this.asking) this.keys.requested(this.members.get(id));
 			this.asking.clear();
 		}
+		if ((this.awaited.size || this.awaitedScreens.size) && !this.recovering) this.forgetAwaited();
 		if (this.net.connected) {
 			this.keys.tick(now);
 			this.cards.tick(now);
