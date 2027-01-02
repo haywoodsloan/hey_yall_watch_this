@@ -106,6 +106,9 @@ export class Room {
 		this.redo = null;
 		this.unanswered = null;
 		this.again = 0;
+		// Whether the room became this page's and it has yet to see that the server asks joiners
+		// for its password.
+		this.inherited = false;
 		this.boxesSentAt = -Infinity;
 		this.passwordSentAt = -Infinity;
 		// The microphone while it is off: still open, sending nothing, so the page hears when
@@ -179,6 +182,8 @@ export class Room {
 		this.keys = new RoomKeys(this.identity, (message) => this.net.send(message));
 		this.keys.onCut = () => engine.dropKeys(this.keys.cut);
 		this.keys.onWaiting = (waiting) => this.waitingChanged(waiting);
+		// A refusal (the error below) lets the next request for keys try again.
+		this.keys.onHeir = (member) => this.setOwner(member.id);
 		const self = this;
 		this.streams = new Streams({
 			get me() { return self.me; },
@@ -405,9 +410,12 @@ export class Room {
 	welcomed(welcome, kex) {
 		const resumed = !!welcome.resumed && welcome.id === this.me && this.code === welcome.room;
 		const before = new Set(this.members.keys()), old = this.members;
+		const was = this.owner;
 		this.code = welcome.room;
 		this.me = welcome.id;
 		this.owner = welcome.owner;
+		if (this.owner !== this.me) this.inherited = false;
+		else if (was && was !== this.me) this.inherited = true;
 		this.handsOver = welcome.set_owner === true;
 		this.kicks = welcome.kick === true;
 		this.handing = false;
@@ -492,6 +500,16 @@ export class Room {
 		this.redo = null;
 		this.unanswered = null;
 		this.again = 0;
+	}
+
+	// A new owner whose page has a password, where the server says the room has none, as after
+	// a removal and an old link: once its first seconds are over, it has the server ask for it.
+	assertPassword(now) {
+		const returning = this.keys.returning;
+		if (!this.inherited || !returning || now < returning.until || this.ownedAtDrop !== null
+			|| !this.keys.ready || this.unanswered) return;
+		this.inherited = false;
+		if (!this.locked && this.hasPassword) this.sendPassword(this.currentAuth());
 	}
 
 	get hasPassword() {
@@ -624,7 +642,9 @@ export class Room {
 			const was = this.owner;
 			this.owner = message.owner;
 			this.locked = !!message.locked;
+			if (this.owner === this.me && was !== this.me) this.inherited = true;
 			if (this.owner !== this.me) {
+				this.inherited = false;
 				this.handing = false;
 				// A delay for a stand-in ends: this page is not the one it stood in for.
 				this.rosterAt = 0;
@@ -733,12 +753,15 @@ export class Room {
 	}
 
 	// The owner, `was`, made someone else the owner: everyone is told, each in their own words.
+	// Someone whose card shows no password didn't press anything: their page handed the room
+	// on by itself, so nothing says they did.
 	handedOver(was) {
 		const from = this.nameOf(was), to = this.nameOf(this.owner);
+		const did = was !== this.me && this.cards.proven(was);
 		this.onNotice(this.owner === this.me
-			? `${from} made you the room owner. You can set its password now.`
-			: was === this.me ? `${to} is the room owner now.`
-				: `${from} made ${to} the room owner.`);
+			? did ? `${from} made you the room owner. You can set its password now.`
+				: 'You\'re the room owner now.'
+			: did ? `${from} made ${to} the room owner.` : `${to} is the room owner now.`);
 	}
 
 	// This page starts or stops waiting for its person to type the room's password. While it
@@ -1086,6 +1109,7 @@ export class Room {
 		}
 		if (this.net.connected) {
 			this.sendAgain(now);
+			this.assertPassword(now);
 			this.keys.tick(now);
 			this.cards.tick(now);
 		}

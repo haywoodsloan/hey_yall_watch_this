@@ -113,6 +113,8 @@ export class RoomKeys {
 		this.onCut = () => {};
 		// This page starts (true) or stops (false) waiting for the password.
 		this.onWaiting = () => {};
+		// This page waits for the password, owns the room, and `member` ({id, pub}) can run it.
+		this.onHeir = () => {};
 	}
 
 	// Starts a membership: `kex` from the password the member joined with, if any. One that
@@ -289,6 +291,15 @@ export class RoomKeys {
 	// A member asked the owner for the secrets: it holds none, or none that work.
 	requested(member) {
 		if (this.owner !== this.me || !member) return;
+		if (this.waiting) {
+			// This page has no secrets to give, and mustn't keep others out, so the room goes on
+			// to whoever joined after its wait began: the server checked their password as they
+			// did. Not where the room was this page's then, or a member could make an owner wait
+			// and so pass the room on. A TV can't run a room.
+			const {owned, mark} = this.waiting;
+			if (!owned && member.id > mark && !member.tv) this.onHeir(member);
+			return;
+		}
 		this.queue(() => this.give(member));
 	}
 

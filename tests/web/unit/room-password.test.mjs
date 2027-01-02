@@ -55,7 +55,8 @@ const server = () => {
 			if (from !== owner()) return;
 			if (world.refuse) {
 				world.refuse = false;
-				return deliver(from, {type: 'error', reason: 'owner_too_often'});
+				// As from a server: after the send has returned.
+				return void setTimeout(() => deliver(from, {type: 'error', reason: 'owner_too_often'}));
 			}
 			chosen = message.to;
 			broadcast({...roomMessage(), given: true});
@@ -516,4 +517,104 @@ test('an answer that does not fit is asked for again, no more than every 5 secon
 	const sent = world.from(ana.id, 'set_password').length;
 	await world.pass(12);
 	assert.equal(world.from(ana.id, 'set_password').length, sent);
+});
+
+// Ana sets a password and leaves, and Ben, who hasn't typed it, is the owner.
+const idle = async (words = 'one') => {
+	const {world, ana, ben} = await pair();
+	await setPassword(world, ana, words);
+	await world.leave(ana);
+	assert.equal(world.owner(), ben.id);
+	assert.ok(waits(ben));
+	const notices = [];
+	ben.room.onNotice = (text) => notices.push(text);
+	return {world, ben, notices};
+};
+const noticing = (page) => {
+	const said = [];
+	page.room.onNotice = (text) => said.push(text);
+	return said;
+};
+
+test('a waiting owner hands the room to whoever joins next, who starts it over', async () => {
+	const {world, ben, notices} = await idle();
+	const cy = await world.join('Cy', {password: 'one'});
+	const said = noticing(cy);
+	await world.pass(3);
+	assert.equal(world.from(ben.id, 'set_owner').length, 1);
+	assert.equal(world.owner(), cy.id);
+	assert.ok(cy.room.keys.ready && !waits(cy));
+	assert.ok(said.includes('You\'re the room owner now.'), said.join('|'));
+	assert.ok(notices.includes('Cy is the room owner now.'), notices.join('|'));
+	const dee = await world.join('Dee', {password: 'one'});
+	await world.pass(1);
+	assert.equal(secret(dee), secret(cy));
+});
+
+test('a TV is passed over, and after a refusal the next ask tries again', async () => {
+	const {world, ben} = await idle();
+	await world.join('Telly', {password: 'one', tv: true});
+	await world.pass(5);
+	assert.equal(world.from(ben.id, 'set_owner').length, 0);
+	world.refuse = true;
+	const cy = await world.join('Cy', {password: 'one'});
+	await world.pass(6);
+	assert.equal(world.from(ben.id, 'set_owner').length, 2);
+	assert.equal(world.owner(), cy.id);
+});
+
+test('after a removal the new link\'s joiner takes the room on, and an old link waits', async () => {
+	const {world, ana, ben} = await pair('one');
+	const eve = await world.join('Eve', {password: 'one'});
+	await setPassword(world, ana, '');
+	await world.leave(ana);
+	await world.leave(eve);
+	assert.ok(waits(ben));
+	const cy = await world.join('Cy');
+	await world.pass(9);
+	assert.equal(world.owner(), cy.id);
+	assert.equal(world.from(cy.id, 'set_password').length, 0);
+	const dee = await world.join('Dee', {password: 'one'});
+	await world.pass(1);
+	assert.ok(waits(dee) && dee.room.keys.waiting.removed);
+});
+
+test('a joiner by an old link who takes the room on gives the server their password', async () => {
+	const {world, ana, ben} = await pair('one');
+	await setPassword(world, ana, '');
+	await world.leave(ana);
+	assert.ok(waits(ben));
+	const cy = await world.join('Cy', {password: 'one'});
+	await world.pass(4);
+	assert.equal(world.owner(), cy.id);
+	assert.equal(world.auth, null, 'not inside the new owner\'s window');
+	await world.pass(6);
+	assert.equal(world.auth, await authOf('one'));
+	assert.equal(world.from(cy.id, 'set_password').length, 1);
+});
+
+test('someone in the room who still has the earlier secrets takes the new owner\'s', async () => {
+	const {world, ana, ben} = await pair();
+	const eve = await world.join('Eve');
+	await setPassword(world, ana, 'one');
+	assert.ok(await type(world, eve, 'one'));
+	await world.leave(ana);
+	assert.equal(world.owner(), ben.id);
+	const cy = await world.join('Cy', {password: 'one'});
+	await world.pass(3);
+	assert.equal(world.owner(), cy.id);
+	assert.ok(waits(ben) && !waits(eve));
+	assert.equal(secret(eve), secret(cy));
+});
+
+test('a hand-over by someone who typed it says who did it', async () => {
+	const {world, ana, ben} = await pair('one');
+	const said = noticing(ben);
+	await world.pass(2);
+	assert.ok(await ana.room.setOwner(ben.id));
+	await world.settle();
+	assert.ok(said.includes('Ana made you the room owner. You can set its password now.'),
+		said.join('|'));
+	await world.pass(8);
+	assert.equal(world.from(ben.id, 'set_password').length, 0);
 });

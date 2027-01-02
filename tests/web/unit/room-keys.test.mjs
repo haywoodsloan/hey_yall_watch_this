@@ -908,3 +908,63 @@ for (const [when, after, waiting] of [['inside', 5900, true], ['past', 6100, fal
 		assert.equal(!!ben.keys.waiting, waiting);
 	});
 }
+
+const heirs = (page) => {
+	const named = [];
+	page.keys.onHeir = (member) => named.push(member.id);
+	return named;
+};
+
+test('who owned the room is read as a box arrives, not once it is open', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const named = heirs(ben);
+	const box = await handMade(ana, ben, {epoch: 99, era: newEra()},
+		(await passwordKeys('one', ROOM)).kex);
+	// The box, and right behind it the news that the room is Ben's.
+	ben.keys.received({id: 1, pub: ana.pub}, box, room.others(ben));
+	ben.keys.roster(2, room.others(ben).filter((each) => each.id !== 1), [], true);
+	await room.settle();
+	assert.ok(ben.keys.waiting);
+	assert.equal(ben.keys.waiting.owned, false);
+	ben.keys.requested({id: 2 + 1, pub: ana.pub});
+	assert.deepEqual(named, [3]);
+});
+
+test('a waiting owner names whoever joined after it began to wait, and no TV', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+	await password('one', room, ana);
+	const named = heirs(ben);
+	await room.leave(1);
+	ben.keys.requested({id: cy.id, pub: cy.pub});
+	ben.keys.requested({id: 4, pub: cy.pub, tv: true});
+	assert.deepEqual(named, [], 'nor someone who was there before');
+	ben.keys.requested({id: 4, pub: cy.pub});
+	assert.deepEqual(named, [4]);
+});
+
+test('a page that owned the room as its wait began names nobody', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	await room.hand(2);
+	const named = heirs(ben);
+	await give(room, ana, ben, await handMade(ana, ben, {epoch: 99, era: newEra()},
+		(await passwordKeys('unknown', ROOM)).kex));
+	assert.ok(ben.keys.waiting && ben.keys.waiting.owned);
+	ben.keys.requested({id: 5, pub: ana.pub});
+	assert.deepEqual(named, []);
+});
+
+test('a server that invents who asks gets nothing from a waiting owner', async () => {
+	const {server, room, ana, ben} = await tapped();
+	const kex = await password('correct horse', room, ana);
+	const named = heirs(ben);
+	await room.leave(1);
+	const sent = room.sent.length;
+	ben.keys.requested({id: 9, pub: server.identity.pub});
+	await room.settle();
+	assert.deepEqual(named, [9]);
+	assert.equal(room.sent.length, sent);
+	assert.ok(!server.holds(kex) && !ben.keys.secrets.size);
+});
