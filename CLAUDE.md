@@ -595,6 +595,45 @@ marks a decision that isn't yours to change.
     the sound device in use. Anything that needs the clock outside a room starts it first
     (`resumeAudio`, as the speaker test does).
 
+### The Roku app
+
+`tv/roku/app` is the site's second client, in BrightScript. It can't run the page's code, so
+whatever a page and a Roku must agree on is written twice. These rules aren't Sloan's.
+
+- **A change to the page can break it.** The app speaks the hello, the welcome, key boxes,
+  peer and media signals, and a stream's wire form. To a source it's a viewer from before
+  lanes, reports, and call audio. GitHub's "Roku app" run plays it against any change under
+  `web/` or `server/`. A red one is yours to fix, as the site's tests are.
+- **It only watches**, like any TV ([on a TV](#the-page)). Its hello says `tv`, `no_av1`,
+  `no_hevc`, and `no_1440`, so it only ever gets H.264 at up to 1080p.
+- **The simulator isn't a Roku.** Its player plays nothing and its speed is a guess. Never
+  write that the app plays or keeps up on a Roku because a test passed.
+  `tv/roku/README.md` lists what only a device answers.
+- **Connections.**
+  - Every connection shares one UDP socket (`net.brs`), so one STUN answer and one relay
+    address serve them all.
+  - An answer keeps the offer's audio section, as `inactive`. Chromium can't apply an
+    answer that turns down a bundle's first section.
+  - Every SCTP packet starts with COOKIE_ACK until the other end is known to be up.
+    Without it Chromium showed the page a channel that opened twice.
+  - The site's TURN server passes only between two of its own relay addresses. Bind a
+    channel only to an address the other end named `typ relay`.
+  - Leaving a room rests the relay address (`Rest`) and never releases it. coturn refuses a
+    second address on the same socket until the first lapses.
+  - While a stream is on the relay, the Roku keeps checking the direct ways. Chromium gives
+    its own checks up after about 20 seconds, and the relay counts against the allowance.
+- **The server's socket.** `room.brs` opens it again as `web/js/net/signaling.js` does: the
+  same waits, the resume token, and a fresh join once the place is gone. Change both.
+- **What it prints** never holds a room code, a name, or a password, like the server's logs.
+- **BrightScript** has traps the syntax checker misses
+  ([the list](tv/roku/README.md#brightscript-traps)). `brs-lint.test.cjs` catches three of
+  them, and a new one goes there.
+- **The package.** Raise `build_version` in the manifest for each package handed out: a Roku
+  refuses one identical to what it has.
+- **Tests.** Play a change through the Roku tests that hold it
+  ([testing](docs/testing.md#the-roku-app-testsroku)). Routers and TURN go through the
+  two-homes rig (`tests/roku/net`), which needs root.
+
 ### Tests
 
 - **Recorder.** Every page of every browser test is held to `recorder.cjs`'s rules (a
