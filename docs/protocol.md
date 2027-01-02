@@ -48,10 +48,13 @@ one the server accepts. `tests/names.json` holds names both sides are tested aga
 - A socket that drops without a goodbye keeps its place for 30 seconds (`RESUME_GRACE_MS`).
   The page reconnects with its resume token and carries on with the same member id and
   streams. Meanwhile the others see the member as away.
+- After a resume, a page that isn't the owner sends one `key_request`. A page that is
+  still the owner sends everyone their key boxes again a second later, and its password
+  (`set_password`) 5 seconds after that, in case either was lost with the socket.
 - The server sends nothing to a member that's away. So that a resuming member doesn't miss
-  chat, a room keeps its last messages, still encrypted, for 40 seconds: at most 64
-  messages and 256 KB. A member that resumes gets them after its welcome and drops any it
-  already has. A member that joins fresh gets none.
+  chat, a room keeps its last messages, still encrypted, for 40 seconds: at most 128
+  messages and 256 KB. A member that resumes gets them after its welcome, each marked
+  `again`, and drops any it already has. A member that joins fresh gets none.
 
 ### The owner
 
@@ -64,6 +67,9 @@ One member owns the room. The owner sets the password and hands out the
   in, and the owner gets the room back on return. A stand-in can hand the room on for good.
 - When a chosen owner leaves, reloads, or stays away past the grace, the choice is
   forgotten and the lowest id owns the room again.
+- An owner whose page waits for the [password](#passwords) hands the room with `set_owner`
+  to whoever asks it for keys after joining, if it was waiting before the room became its
+  own. Never to a TV.
 
 ### Kicking
 
@@ -107,8 +113,9 @@ Messages are JSON objects with a `type`. The protocol version is `VERSION` in
 | `set_owner {to}` | Owner only: make another present member the owner. |
 | `kick {to}` | Owner only: kick another present member. |
 | `key {to, box}`, `key_request` | An encrypted key box for one member, and a member asking the owner for one. |
-| `chat {box}` | An encrypted message for the room: base64url, at most 8192 characters. |
-| `card {to, box}` | An encrypted card (identity and status) for one member: base64url, at most 1024 characters. |
+| `chat {box}` | An encrypted [chat box](#chat-boxes) for the room: base64url, at most 32,768 characters. |
+| `card {to, box}` | An encrypted [card or topic box](#cards-and-the-topic) for one member: base64url, at most 1024 characters. |
+| `mark {box, to?}` | An encrypted [mark box](#marks) for everyone else present, or for one member: base64url, at most 2048 characters. |
 | `media_ticket {sharer, kind, role}` | Ask for a one-use relay ticket to share or watch a stream. |
 | `media_signal {sharer, kind, to, signal, …}` | Stream setup between a viewer and a source. The signals are below. |
 | `peer_signal {to, signal, …}` | The WebRTC handshake between two members: `call`, `offer`, `answer`, `candidate`, or `bye`. |
@@ -128,12 +135,13 @@ The media signals:
 
 | Message | Meaning |
 | --- | --- |
-| `welcome` | The roster, the streams being shared, STUN servers, a TURN pass where there is one, a resume token, and flags for what this server supports (`replaces`, `set_owner`, `kick`). |
+| `welcome` | The roster, the streams being shared, STUN servers, a TURN pass where there is one, a resume token, and flags for what this server supports (`replaces`, `set_owner`, `kick`, `marks`, `pictures`). |
 | `member_joined`, `member_left`, `member_away`, `member_renamed` | Roster changes. `member_joined` carries `back: true` for a reload. `member_left` carries `kicked: true` and `by` for a kick. `member_renamed` goes to the sender too. |
 | `room` | The owner and whether the room is locked, with `given: true` when the owner handed the room on. |
 | `stream` | Someone started or stopped sharing. |
-| `chat` | A message, sent to everyone present including the sender, so every page shows the same order. |
+| `chat` | A message, sent to everyone present including the sender, so every page shows the same order. One sent again after a resume has `again: true`. |
 | `key`, `key_request`, `card` | Passed to one member, with who sent it. |
+| `mark` | A box for marks, with who sent it. Never sent back to its sender, and never held for a resume. A `to` that names nobody present is dropped. |
 | `error` | A refusal, with a code. |
 
 Refusals leave everything as it was:
@@ -145,8 +153,123 @@ Refusals leave everything as it was:
 | A change of owner | `not_owner`, `owner_away`, `owner_too_often` |
 | A kick | `not_owner`, `kick_away`, `kick_too_often` |
 | A chat message or card | `chat_too_fast`, `invalid_message` |
+| A mark | `marks_too_fast`, `invalid_message` |
 
 A new refusal for a join or a rename needs its words in `ERROR_TEXT` on the page.
+
+## Chat boxes
+
+A `chat` box is sealed for the room. Its plaintext is one of these. The page takes a box over
+8,192 characters (`MAX_TEXT_BOX_LENGTH`) only if it opens to a picture.
+
+| Box | Holds |
+| --- | --- |
+| Message | `{id, text, note?, pad?}` |
+| Poll | `{id, text, poll: {question, choices, others, ms?}}`. `text` is "Poll: " and the question, for a page from before polls. |
+| Vote | `{id, vote: {poll, n, choice}, pad}` |
+| Close | `{id, close: <poll id>}` |
+| Picture | `[1][id, 12 bytes][type: 1 WebP, 2 JPEG][width u16 LE][height u16 LE][red][green][blue][file]` |
+
+- A JSON box starts with `{`, so the first byte `1` can't be mistaken. An older page ignores
+  a picture, and votes and closes, which have no `text`.
+- `n` is 1 to 2147483647 and rises with each vote a person casts in a poll. The highest
+  counts, and with equal ones the `choice` that sorts first. A vote sent again changes nothing.
+- A poll sent again after a resume takes its own person's vote only as if it had started when
+  the server was last heard.
+- A page numbers every box as it arrives, before it opens it. Votes, added choices, and
+  closes count by that number, whenever they open, since a box under a key the page lacks
+  waits up to 15 seconds while later ones open. A poll closed while an earlier box waits says
+  "Closing…", and its result once that box has opened or its wait is over.
+- Every vote is one length (`pad.js`).
+- A page walks a picture's bytes without decoding them, and takes only a WebP or JPEG of
+  exactly one frame, whose every declared size is the header's, at most 800 pixels a side.
+- The page keeps one picture's copies under 240,000 bytes, so that four fit `CHAT_BURST` at
+  once and `CHAT_PER_SECOND` brings one back within a minute.
+- The server takes the longer boxes where its welcome says `pictures`. With an older one, a
+  pasted picture does nothing, and a replay is told by its time (`REPLAY_MS`).
+
+## Catching up on polls
+
+After a welcome, a page may have missed a vote or a close (`poll-sync.js`). It asks about its
+newest three polls in `askPolls`, a list of ids, in the [cards](#cards-and-the-topic) it sends
+everyone, and, for 10 seconds, in the cards it sends a member that hasn't answered, at most
+every 3 seconds. A member that was away at the welcome is asked once when back.
+
+An answer is a card box of its own, one for each poll: `{poll: {id, n, choice?, at?, closed},
+pad}`, all one length. It holds the answerer's own vote, with that choice's place, and whether
+the poll closed. A page answers a member every 2 seconds, and after three, once a minute.
+
+- A page takes an answer only from a member it asked, about a poll it asked about, inside the
+  10 seconds. The creator's word on `closed` counts alone; without it, anyone's does.
+- Until the creator says a poll is open or the 10 seconds end, its votes aren't sent.
+- In a room much larger than the default 16, a resume on a slow connection can pass the 256
+  messages the server queues for one socket (`MAX_QUEUED_SIGNALS`), which then drops.
+
+## Cards and the topic
+
+What a page says about itself travels in [card boxes](security.md#identity-across-rooms)
+between two members (`cards.js`). The server can't read them. A box is one of two kinds.
+
+| Box | Holds |
+| --- | --- |
+| Card | `{pub, sig, want?, wantTopic?, askPolls?, status?, hand?, mark?, lower?, pad}` |
+| Topic | `{status?, topic: {rev, by, name, text}, pad?}` |
+
+A card with `pub` is its sender's whole state: a field that's absent is off.
+
+- `status` is a code from `status.js`, or `custom:` and the person's own message.
+- `hand: {n, ms}` says which raise this is and how long it's been up. A receiver keeps the
+  first start it works out for a raise. `lower: n` is the owner lowering raise `n`, and only
+  the owner's counts. A page that gets one for another raise answers with its card.
+- `mark: [rev, by]` says which topic the sender holds. The higher `rev` wins, then the
+  higher `by`, so every page agrees. A removed topic is one with empty `text`.
+- A topic box repeats `status`, so a page from before the topic, which reads it as a card,
+  keeps the status.
+
+### Asking
+
+A page sends its card to everyone when it joins or resumes, and to a member who joins or
+comes back from away. A member whose card is missing, or whose box didn't open, is asked
+with `want`, every 3 seconds, up to 3 times. A page that sees a newer `mark` than its own
+waits a second, then asks one holder with `wantTopic`, then the next every 3 seconds, up to 3
+times. A page answers one member at most once every 2 seconds.
+
+### Padding and pacing
+
+The server sees how long each box is, so `pad`, a run of zeros, makes every preset status
+and hand state the same length (`pad.js`). A status of your own isn't padded. A page sends
+at most 32 card and topic boxes a second, and at most one of each kind waits for each
+member, sealed when it goes, so it says the newest state.
+
+## Marks
+
+Points and lines on shared screens travel in mark boxes, [sealed like chat](security.md#chat-cards-and-marks)
+(`marks.js`). A box opens to `{n, top, k, ...}`: `n` rises with every box its sender sends, so
+a replayed one is dropped, `top` is the highest member id the sender has known, so a box from
+before you joined is dropped, and `k` is its kind. `s` is the sharer's id.
+
+| `k` | Fields | Says |
+| --- | --- | --- |
+| `point` | `s, c, m, clears, u, v` | A point at `u`, `v`, shares of the picture from 0 to 65535. |
+| `line` | `s, c, m, clears, keep, at, p, end` | Points of line `m` from index `at`: `p` is base64url of little-endian 16-bit pairs, and `end` is `open`, `done`, or `more` (the next line goes on from this one). |
+| `clear` | `s, upto` | The sender removed its marks on that screen up to number `upto`. |
+| `screen` | `on, clears` | The sharer's word on its own screen: whether marks are on, and how often all were cleared. |
+| `ask` | | Asks for what others have. |
+| `state` | `c, screens: [[s, cleared, drawing]]` | The sender's color, and what it cleared and is drawing. |
+
+`c` is one of 16 colors. A screen takes marks once its sharer has said they're on, and a mark
+counts only under the `clears` its screen has now.
+
+**Sending** (`marks-send.js`). A page counts the server's charge itself and sends no more than
+16 boxes, 5 of them lines and 5 points, a second. After a refusal it sends what it sent in the
+last 2 seconds again. Clears and the screen's state go first, then new marks, then lines told
+again. While a line waits to be told again, new ones take at most 3 of the 5.
+
+**Catching up** (`marks-sync.js`). Nothing is stored on the server. A page that joins, or
+resumes, asks, and others answer with their kept lines and the lines they're drawing. A page
+that resumes also sends its own, and first asks the owner for the room's key, in case it
+changed meanwhile. A box under a key the page doesn't hold waits for it, as chat does, and
+makes the page ask for the key.
 
 ## Passwords
 
@@ -157,6 +280,28 @@ rounds, salted with the room code) and derives two independent values with HKDF:
   After ten wrong tries in a minute, the room refuses more tries until the minute is up.
 - `kex`, which the server never sees. It salts the key exchange, so a server that doesn't
   know the password can't read the room's keys.
+
+An invite link to a room with a password has a dash after the `#` (`#-HYWT22`), which
+browsers never send to a server. A page opened on such a link asks for the password before
+it connects. Pages that don't know the dash drop it.
+
+What a password does between the pages of a room (`room-keys.js`):
+
+- **A set, change, or removal** by the owner starts a new list of secrets, then sends
+  `set_password`. Each key box names the change it belongs to (an `era`), and a page never
+  goes back to an era it left, or to an older box from the same sender.
+- **Waiting.** A page that can't open the owner's box with its `kex` stops sharing and
+  watching until its person types the password. No message takes a password off a page, and
+  only a typed one ends a wait. After a removal, that means leaving and joining again.
+- **Proof.** A [card](security.md#identity-across-rooms) that opens under the present `kex`
+  shows that its sender has the password. A page that waits sends no card.
+- **Epochs.** Every box carries its sender's `epoch` and `seen`, the highest epoch the sender
+  has taken from the receiver. An owner takes a stand-in's box if `seen` is the owner's present
+  epoch, or if the box's epoch is newer than both the owner's own and any taken from that
+  sender. A page counts on from no epoch above 2^51, and an owner takes none above 2^52 from
+  anyone else, so the count can't be used up.
+- **Rekey boxes,** which older pages send, are never opened. The page sends `key_request`
+  instead.
 
 ## The relay (`/media`)
 

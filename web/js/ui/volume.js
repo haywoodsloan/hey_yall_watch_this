@@ -15,7 +15,8 @@ export const readPercent = (text) => {
 };
 
 // `what` names the sound for a label, such as "Ana's screen".
-export const volumeControl = (watcher, what, changed) => {
+export const volumeControl = (watcher, sound, changed) => {
+	let what = sound;
 	const mute = iconButton('sound', '', () => {
 		watcher.muted = !watcher.muted;
 		// Unmuting something turned all the way down would still be silent.
@@ -24,7 +25,6 @@ export const volumeControl = (watcher, what, changed) => {
 	});
 	const slider = el('input', {type: 'range', min: '0', max: String(MAX_PERCENT),
 		step: String(STEP_PERCENT)});
-	slider.setAttribute('aria-label', `Volume of ${what}`);
 	const value = el('input', {type: 'text', className: 'volume-value', inputMode: 'numeric',
 		autocomplete: 'off', maxLength: 6});
 	value.setAttribute('aria-label', `Volume of ${what}, as a percentage`);
@@ -77,12 +77,17 @@ export const volumeControl = (watcher, what, changed) => {
 		queueMicrotask(changed);
 	});
 	const node = el('div', {className: 'volume'}, mute, slider, value);
-	const update = () => {
+	// `renamed` where the sound's name has changed, such as with its sharer's.
+	const update = (renamed = what) => {
+		what = renamed;
+		if (slider.getAttribute('aria-label') !== `Volume of ${what}`) {
+			slider.setAttribute('aria-label', `Volume of ${what}`);
+		}
 		const percent = Math.round(watcher.level * 100);
 		const silent = watcher.muted || percent <= 0;
 		relabel(mute, silent ? 'sound-off' : 'sound', `${watcher.muted ? 'Unmute' : 'Mute'} ${what}`,
 			watcher.muted);
-		if (document.activeElement !== slider || Number(slider.value) !== percent) {
+		if (slider.ownerDocument.activeElement !== slider || Number(slider.value) !== percent) {
 			set(slider, 'value', String(percent));
 		}
 		if (!open) set(value, 'value', watcher.muted ? 'Muted' : `${percent}%`);

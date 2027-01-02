@@ -33,6 +33,10 @@ globalThis.AudioContext = class {
 
 	createBufferSource() { return node(this, 'hum'); }
 
+	createGain() { return Object.assign(node(this, 'gain'), {gain: {value: 1}}); }
+
+	createWaveShaper() { return node(this, 'shaper'); }
+
 	createDynamicsCompressor() {
 		const one = node(this, 'limiter');
 		for (const name of ['threshold', 'knee', 'ratio', 'attack', 'release']) one[name] = {value: 0};

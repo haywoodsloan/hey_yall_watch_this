@@ -746,7 +746,8 @@ scene('a slash lists the commands, letters narrow the list, and Tab, Enter or a 
 		await page.click('#chat-input');
 		await page.keyboard.type('/');
 		await opened();
-		assert.deepEqual(await listed(), ['/tts', '/code-aloud']);
+		assert.deepEqual(await listed(), ['/tts', '/code-aloud', '/poll', '/away', '/bathroom', '/eating',
+			'/busy', '/noisy', '/status', '/here']);
 		assert.equal(await marked(), '/tts');
 		// The list looks as the toolbar's menus do: one's name, and a line on what it does.
 		const look = (selector) => page.$eval(selector, (node) => {
@@ -754,10 +755,13 @@ scene('a slash lists the commands, letters narrow the list, and Tab, Enter or a 
 			return [style.padding, style.borderRadius, style.fontSize, style.fontWeight, style.color,
 				style.lineHeight].join(' ');
 		});
-		assert.equal(await look('.chat-command'), await look('#noise-menu .menu-item'));
-		assert.equal(await look('.chat-command-name'), await look('#noise-menu .menu-item-name'));
-		assert.equal(await look('.chat-command-note'), await look('#noise-menu .menu-item-note'));
-		assert.equal(await look('#chat-commands'), await look('#noise-menu'));
+		await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div id="plain-menu" '
+			+ 'class="menu"><button class="menu-item"><span class="menu-item-name">n</span>'
+			+ '<span class="menu-item-note">n</span></button></div>'));
+		assert.equal(await look('.chat-command'), await look('#plain-menu .menu-item'));
+		assert.equal(await look('.chat-command-name'), await look('#plain-menu .menu-item-name'));
+		assert.equal(await look('.chat-command-note'), await look('#plain-menu .menu-item-note'));
+		assert.equal(await look('#chat-commands'), await look('#plain-menu'));
 		await page.keyboard.press('ArrowDown');
 		assert.equal(await marked(), '/code-aloud');
 		assert.equal(await page.getAttribute('#chat-input', 'aria-activedescendant'),

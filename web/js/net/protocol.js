@@ -20,8 +20,20 @@ export const NAME_UNSEEN = '34f 115f-1160 200c-200d 2800 3164 fe00-fe0f ffa0 e00
 export const PUBLIC_KEY_LENGTH = 87;
 export const AUTH_LENGTH = 43;
 export const MAX_KEY_BOX_LENGTH = 4096;
-export const MAX_CHAT_BOX_LENGTH = 8192;
+export const MAX_CHAT_BOX_LENGTH = 32768;
+// The longest box the page takes that is not a picture.
+export const MAX_TEXT_BOX_LENGTH = 8192;
+// Each visitor's allowance of chat bytes, every copy counted: what it saves up, and what comes
+// back a second. The page's budget for a picture fits within them (chat-picture-file.js).
+export const CHAT_BURST = 1048576;
+export const CHAT_PER_SECOND = 4096;
 export const MAX_CARD_BOX_LENGTH = 1024;
+export const MAX_MEMBER_ID = 2147483647;
+export const MAX_MARK_BOX_LENGTH = 2048;
+// Each visitor's allowance of mark bytes, every copy counted, which the page keeps count of too
+// (marks-send.js): what it saves up, and what comes back a second.
+export const MARKS_BURST = 1048576;
+export const MARKS_PER_SECOND = 1536;
 export const PING_INTERVAL_MS = 2000;
 export const SOCKET_TIMEOUT_MS = 10000;
 export const RESUME_GRACE_MS = 30000;
@@ -32,6 +44,7 @@ export const KICK_ERRORS = ['kick_away', 'kick_too_often'];
 // Said to a member the owner kicks, as its socket closes.
 export const KICKED = 'kicked';
 export const CHAT_ERRORS = ['chat_too_fast'];
+export const MARK_ERRORS = ['marks_too_fast'];
 // Feedback (feedback.js): what a note is, why one was not posted, the repository whose issues
 // hold it, and the most characters of what the person wrote and of their connection details.
 export const FEEDBACK_KINDS = ['problem', 'idea'];
@@ -48,6 +61,12 @@ export const cleanRoomCode = (text) => {
 	const hash = raw.includes('#') ? raw.slice(raw.lastIndexOf('#') + 1) : raw;
 	return hash.replace(/[\s-]/g, '').toUpperCase();
 };
+// Whether an invite link says its room has a password: a dash after the `#`, which browsers
+// never send to a server (`cleanRoomCode` drops it).
+export const linkAsks = (text) => {
+	const raw = String(text || '');
+	return raw.includes('#') && raw.slice(raw.lastIndexOf('#') + 1).trim().startsWith('-');
+};
 export const validRoomCode = (code) => typeof code === 'string'
 	&& code.length >= MIN_ROOM_CODE_LENGTH && code.length <= MAX_ROOM_CODE_LENGTH
 	&& [...code].every((char) => ROOM_CODE_ALPHABET.includes(char));
@@ -56,15 +75,17 @@ const characters = (list) => new RegExp(`[${list.split(' ').map((span) => span.s
 	.map((hex) => `\\u{${hex}}`).join('-')).join('')}]`, 'gu');
 const DROPPED = characters(NAME_DROPPED), SPACES = characters(NAME_SPACES);
 const UNSEEN = characters(NAME_UNSEEN);
-// A display name as the server takes it (`valid_name`): what is typed or pasted without the
-// characters a name may not hold, any other kind of space as a plain one, none at either end,
-// at most MAX_NAME_LENGTH characters; '' when that leaves nothing to see. Emoji keep their
-// joiners. Cut by character, never through the middle of one.
-export const cleanName = (text) => {
-	const name = [...String(text || '').replace(DROPPED, '').replace(SPACES, ' ').trim()]
-		.slice(0, MAX_NAME_LENGTH).join('').trim();
-	return name.replace(UNSEEN, '').trim() ? name : '';
+// Text cleaned as a name is: what is typed or pasted without the characters a name may not
+// hold, any other kind of space as a plain one, none at either end, at most `most` characters;
+// '' when that leaves nothing to see. Emoji keep their joiners. Cut by character, never through
+// the middle of one.
+export const cleanText = (text, most) => {
+	const clean = [...String(text || '').replace(DROPPED, '').replace(SPACES, ' ').trim()]
+		.slice(0, most).join('').trim();
+	return clean.replace(UNSEEN, '').trim() ? clean : '';
 };
+// A display name as the server takes it (`valid_name`).
+export const cleanName = (text) => cleanText(text, MAX_NAME_LENGTH);
 // What a refused join or a server error means, for the person reading it.
 export const ERROR_TEXT = {
 	protocol_version: 'This page is out of date. Reload it to get the current version.',
@@ -86,10 +107,14 @@ export const ERROR_TEXT = {
 	kick_away: 'That person is not here right now, so nobody was kicked.',
 	kick_too_often: 'Too many people kicked. Wait a minute and try again.',
 	chat_too_fast: 'You are sending messages too fast. Wait a moment and try again.',
+	marks_too_fast: 'Too many marks. Wait a moment.',
 	feedback_invalid: 'The server did not take that.',
 	feedback_closed: 'The site cannot post this for you right now.',
 	feedback_too_often: 'A lot was sent already. Try again in a while.',
 	feedback_failed: 'GitHub did not take it just now.',
+	// The page's own (chat.js), not the server's.
+	password_removed: 'The password was removed, so your message may not have been sent. Send '
+		+ 'it again to post it without one.',
 	rate: 'The server closed the connection: too many messages.',
 	unreachable: 'The server could not be reached.',
 };

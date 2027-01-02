@@ -214,6 +214,14 @@ class RelayAllowanceTest(unittest.TestCase):
 
 
 class ChatAllowanceTest(unittest.TestCase):
+    def test_marks_alone_never_close_a_socket(self) -> None:
+        marks, signaling = Policy().marks, Policy().signaling
+        assert marks is not None and signaling is not None
+        self.assertEqual(marks, Allowance(protocol.MARKS_BURST, protocol.MARKS_PER_SECOND))
+        self.assertLess(marks.burst, signaling.burst)
+        self.assertLess(marks.per_second, signaling.per_second)
+        self.assertIsNone(UNLIMITED.marks)
+
     def test_a_full_room_can_talk_and_chat_alone_never_closes_a_socket(self) -> None:
         chat, signaling = Policy().chat, Policy().signaling
         assert chat is not None and signaling is not None
@@ -223,9 +231,15 @@ class ChatAllowanceTest(unittest.TestCase):
         short = len(protocol.encode({**told, "box": "x" * 100})) * room
         self.assertGreaterEqual(chat.per_second, short)
         self.assertGreaterEqual(chat.burst, 300 * short)
-        # Seven at the longest at once.
+        self.assertEqual(chat, Allowance(protocol.CHAT_BURST, protocol.CHAT_PER_SECOND))
+        self.assertEqual(chat, Allowance(1 << 20, 4 << 10))
+        # Seven of the longest text boxes at once, or four pictures at what the page lets one
+        # use, and at least one box of the full length.
+        text = len(protocol.encode({**told, "box": "x" * protocol.MAX_TEXT_BOX_LENGTH}))
+        self.assertGreaterEqual(chat.burst, 7 * text * room)
+        self.assertGreaterEqual(chat.burst, 4 * 240_000)
         longest = len(protocol.encode({**told, "box": "x" * protocol.MAX_CHAT_BOX_LENGTH}))
-        self.assertGreaterEqual(chat.burst, 7 * longest * room)
+        self.assertGreaterEqual(chat.burst, longest * room)
         # The signaling allowance counts every chat too, and comes back twice as fast.
         self.assertEqual(signaling.per_second, 2 * chat.per_second)
         self.assertLess(chat.burst, signaling.burst)

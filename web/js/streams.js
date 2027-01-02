@@ -109,6 +109,14 @@ export class Watcher {
 		this.muted = false;
 		this.videoOff = false;
 		this.full = false;
+		// A voice's place between left and right (room.js's `placeVoices`), a percent, or null
+		// for none; `slide` for one a card moved, which is slid to.
+		this.place = null;
+		this.slide = false;
+		// A voice's cleanup (room.js's `cleanVoices`), {gate, strictness}, or null for none.
+		this.clean = null;
+		// Whether it wants noise cancelling that the limit of four leaves it without.
+		this.limited = false;
 		// Left out for now by a TV (ui/tv-view.js): a screen while another one fills the TV, or
 		// a voice while it plays none. Never one of the person's remembered choices.
 		this.aside = false;
@@ -119,6 +127,9 @@ export class Watcher {
 			this.canvas.width = 16;
 			this.canvas.height = 9;
 		}
+		// The pop-out's view while a window of its own shows the screen (ui/popouts.js), which
+		// then draws it and says whether it is seen; null while the page does.
+		this.view = null;
 		this.link = 0;
 		this.stats = null;
 		this.direct = false;
@@ -231,7 +242,8 @@ export class Watcher {
 			full: this.full && !this.voice, videoOff: this.videoOff || this.aside,
 			tree: !this.voice, leaf: !!probe || !!this.env.bandwidthSaver,
 			no1440: !this.voice && this.env.no1440 ? this.env.no1440() : undefined,
-			spared: now - this.coveredAt < SPARE_MS};
+			spared: now - this.coveredAt < SPARE_MS, view: this.view, place: this.place,
+			slide: this.slide, clean: probe ? null : this.clean};
 	}
 
 	// Keeps the watch in step; call a few times a second.
@@ -240,9 +252,13 @@ export class Watcher {
 		this.ret.stats = this.ret.link ? engine.tick(this.ret.link, this.options(true, now)) : null;
 		if (this.stats && this.stats.quality && this.stats.quality.converted) this.coveredAt = now;
 		this.journal.note(now, Date.now(), {link: this.link, stats: this.stats, route: this.route,
-			seen: !this.voice && !this.videoOff && !this.aside && !document.hidden && this.wanted
+			seen: !this.voice && !this.videoOff && !this.aside && (this.view ? this.view.shown : !document.hidden)
+				&& this.wanted
 				&& this.env.sharing(this.sharer, this.kind)});
-		if (!this.wanted || !this.env.sharing(this.sharer, this.kind)) {
+		// Nor is anything watched while this page waits for the room's password: it could not
+		// open it.
+		const waiting = !!this.env.waiting && this.env.waiting();
+		if (waiting || !this.wanted || !this.env.sharing(this.sharer, this.kind)) {
 			if (this.phase !== NONE || this.link) this.forget();
 			return;
 		}
@@ -324,7 +340,7 @@ export class Watcher {
 		if (this.link && keys) {
 			const stamp = `${this.link}|${keys.version}`, handed = this.keysFor;
 			if (stamp !== handed) {
-				engine.keys(this.link, keys.current, keys.list);
+				engine.keys(this.link, keys.current, keys.list, -Infinity, keys.cut);
 				this.keysFor = stamp;
 				if (handed.startsWith(`${this.link}|`) && !this.started && !this.direct
 					&& this.stats && this.stats.unopened > 0) {
@@ -340,7 +356,7 @@ export class Watcher {
 		if (this.ret.link && keys) {
 			const stamp = `${this.ret.link}|${keys.version}`;
 			if (stamp !== this.ret.keysFor) {
-				engine.keys(this.ret.link, keys.current, keys.list);
+				engine.keys(this.ret.link, keys.current, keys.list, -Infinity, keys.cut);
 				this.ret.keysFor = stamp;
 			}
 		}
@@ -352,7 +368,7 @@ export class Watcher {
 			this.progressAt = now;
 		} else if (keys && now - this.progressAt > UNOPENED_MS) {
 			this.progressAt = now;
-			this.env.repairKeys(now);
+			this.env.repairKeys(now, this.sharer);
 		}
 	}
 
@@ -383,8 +399,8 @@ export class Watcher {
 	// Connects the watch directly to `peer`, a forwarder when `forwarded`.
 	linkDirect(peer, now, forwarded) {
 		if (!engine.supported) return false;
-		this.adopt(engine.direct(peer, forwarded, {voice: this.voice,
-			stream: streamKey(this.sharer, this.kind)}), true, now);
+		this.adopt(engine.direct(peer, forwarded, {voice: this.voice, place: this.place,
+			clean: this.clean, stream: streamKey(this.sharer, this.kind)}), true, now);
 		this.peer = peer;
 		this.forwarded = forwarded;
 		// Whether the last source could be reached says nothing about this one.
@@ -601,7 +617,9 @@ export class Watcher {
 			this.retryAt = now + (reason === 'idle' ? RETRY_MS : FAILED_RETRY_MS);
 			return;
 		}
-		this.adopt(engine.watch(this.env.mediaUrl, ticket, {voice: this.voice}), false, now);
+		this.adopt(engine.watch(this.env.mediaUrl, ticket, {voice: this.voice, place: this.place,
+			clean: this.clean}), false,
+			now);
 	}
 
 	// Routes a direct link's signal: from the watch's source (its sharer, or the forwarder) to
@@ -828,7 +846,7 @@ export class Share {
 		if (keys) {
 			const stamp = `${this.link}|${keys.version}`;
 			if (stamp !== this.keysFor) {
-				engine.keys(this.link, keys.current, keys.list, keys.since);
+				engine.keys(this.link, keys.current, keys.list, keys.since, keys.cut);
 				this.keysFor = stamp;
 			}
 		}
@@ -901,7 +919,7 @@ export class Share {
 }
 
 // Every stream of the room on this page. `env` is the room (room.js): {me, ice, mediaUrl,
-// bandwidthSaver, requestTicket, signal, peerSignal, keysFor, repairKeys}.
+// bandwidthSaver, requestTicket, signal, peerSignal, keysFor, repairKeys, waiting}.
 export class Streams {
 	constructor(env) {
 		this.env = {...env, sharing: (sharer, kind) => this.on.has(streamKey(sharer, kind)),
@@ -1070,9 +1088,10 @@ export class Streams {
 		for (const watcher of this.watchers.values()) watcher.update(now);
 	}
 
-	// Draws every watch's due picture; call once a display frame.
+	// Draws every watch's due picture; call once a display frame. A screen in a window of its
+	// own is drawn from that window's frames instead (ui/popouts.js).
 	show() {
-		for (const watcher of this.watchers.values()) watcher.show();
+		for (const watcher of this.watchers.values()) if (!watcher.view) watcher.show();
 	}
 
 	// Ends everything, as when the member leaves or joins again as someone new.

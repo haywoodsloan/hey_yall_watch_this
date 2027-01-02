@@ -188,8 +188,9 @@ test('a tile keeps its sharer\'s name whole, and cuts a long message short besid
 		const laid = await ben.page.evaluate(() => {
 			const pill = document.querySelector('.tile:not(.mine) .tile-name');
 			const [name, status] = pill.children;
+			const words = status.querySelector('.status-words');
 			return {name: name.textContent, nameCut: name.scrollWidth > name.clientWidth,
-				statusCut: status.scrollWidth > status.clientWidth, status: status.clientWidth,
+				statusCut: words.scrollWidth > words.clientWidth, status: status.clientWidth,
 				inside: pill.getBoundingClientRect().right
 					<= pill.closest('.tile-frame').getBoundingClientRect().right};
 		});

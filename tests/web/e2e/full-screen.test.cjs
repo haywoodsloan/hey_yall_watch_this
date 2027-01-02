@@ -139,6 +139,10 @@ scene('full screen shows only the screens, and the edges bring the controls and 
 	await fades(page, '.tile-name', 1);
 	// The keyboard reaches the controls as well: focus inside a panel shows it, and leaving
 	// full screen from the keyboard keeps the focus where it was.
+	// The tile's own Draw button, in its corner, is a stop on the way.
+	await page.keyboard.press('Tab');
+	assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')),
+		'Draw on Ana\'s screen');
 	await page.keyboard.press('Tab');
 	await page.waitForFunction(() => /show-(tools|people)/.test(
 		document.getElementById('room').className));

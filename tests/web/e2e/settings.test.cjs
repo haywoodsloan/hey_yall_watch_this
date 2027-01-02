@@ -69,10 +69,14 @@ scene('Settings opens from the lobby and the room, and closes every way', async 
 	await page.click('#lobby-settings');
 	assert.ok(await isOpen(page));
 	assert.deepEqual(await page.locator('.settings-title').allTextContents(),
-		['You', 'Sound', 'Streaming']);
+		['You', 'Appearance', 'Sound', 'Focus', 'Streaming']);
 	assert.deepEqual(await page.locator('#settings-dialog .switch-label').allTextContents(),
-		['Always ask for my name before joining', 'Join and stream sounds', 'Chat message sound',
-			'Play /tts messages', 'Bandwidth saver', 'Stronger compression']);
+		['Always ask for my name before joining', 'Post a chat note when I pick a status',
+			'Only send my voice', 'Spread voices left and right', 'Quieter screen sound while someone talks',
+			'Join and stream sounds', 'Chat message sound', 'Play /tts messages', 'Even out loudness',
+			'Gentler sound', 'Clearer speech', 'Voice gate', 'Extra noise cancelling', 'Join and chat chimes',
+			'Pop-up notices', 'Pointing ripples', 'Drawings on screens', 'Reading messages aloud', 'Motion',
+			'Bandwidth saver', 'Stronger compression']);
 	// Each sound's switch says what it does in one line.
 	assert.equal(await page.textContent('#settings-chat-sound-note'),
 		'Play a soft sound when someone else sends a message.');
@@ -429,7 +433,9 @@ scene('settings sit evenly apart, each heading by its own section, and a slider 
 		// names and without it.
 		const spaces = (noted) => page.evaluate((shown) => {
 			document.getElementById('settings-devices-note').hidden = !shown;
-			const parts = [...document.querySelectorAll('.settings-section > *')]
+			// Focus mode's switches are a section inside a section, measured as one part.
+			const parts = [...document.querySelectorAll(
+				'.settings-section:not(.settings-section .settings-section) > :not(.visually-hidden)')]
 				.filter((node) => !node.hidden);
 			return parts.slice(1).map((node, index) => ({
 				kind: node.className,
@@ -442,7 +448,10 @@ scene('settings sit evenly apart, each heading by its own section, and a slider 
 			assert.equal(found.filter(({kind}) => kind.startsWith('notice')).length, noted ? 1 : 0);
 			assert.ok(found.length >= 8, JSON.stringify(found));
 			for (const {kind, after, space} of found) {
-				const wanted = kind === 'settings-title' ? 36 : after === 'settings-title' ? 12 : 20;
+				const wanted = kind === 'settings-title' ? 36
+					// Noise cancelling and Easier listening each sit below a rule, a little further down.
+					: after === 'settings-title' || after === 'settings-note' ? 12
+						: kind === 'noise' || kind === 'comfort' ? 28 : 20;
 				assert.ok(Math.abs(space - wanted) < 0.1, `${kind} after ${after}: ${space}`);
 			}
 		}

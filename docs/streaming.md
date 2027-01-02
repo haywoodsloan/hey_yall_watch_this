@@ -135,6 +135,101 @@ than is sent.
 `AudioContext`, and draws each picture on its tile's canvas when the sound clock says it's
 due.
 
+### The sound's path
+
+Everything the page plays goes through one limiter and the
+[loudness ceiling](features.md#loudness-ceiling) behind it (`audio.js`):
+
+```text
+screen:  decoder -> [presets] -> volume -> duck bus ------------------+
+voice:   decoder -> [noise cancelling] -> [gate] -> meter -> [presets] -> volume -> [place] --+-> limiter
+chimes:  notes -> [presets] ------------------------------------------+      |
+robot:   speech -> [presets] -> Reading volume -----------------------+      |
+test tones -----------------------------------------------------------+      |
+    [ceiling worklet] -> pre (1/c) -> clamp [-1, 1] -> post (c) -> speakers
+```
+
+Everything from a sound's front to its volume is a chain (`engine/comfort.js`): a `head`, a gain
+of 1 that changes no sample, so that sounds already scheduled keep their connection while stages
+come and go, and then only the stages that are on. A rewire disconnects first and connects again
+in one task, reusing the chain's nodes. The sound that covers a gap on the lane enters at the
+head too. Each watch, and each robot voice reading, has a chain of its own, and the chimes share
+one on each sound clock. A chain is taken out with what it played.
+
+The presets run in this order, each only while it's on for that sound:
+
+| Preset | Built from |
+| --- | --- |
+| Gentler sound | A high shelf at 3500 Hz. |
+| Clearer speech | A high pass at 120 Hz, then a peak at 2500 Hz. |
+| Even out loudness | `hywt-even` (`comfort.worklet.js`): a level with a 50 ms release, never under the sample it scales, and a curve from the level in to the level out. It turns down at once and back up over 150 ms, and adds no delay. |
+
+A voice's gate (`hywt-gate` in `comfort.worklet.js`) is its cleanup, so it comes ahead of the
+meter: the mic icon and [quieter screen sound](features.md#quieter-screen-sound) follow the
+cleaned voice. It delays the voice by 10 ms, its look-ahead:
+
+- It opens where the RMS of the last 10 ms reaches the threshold, ramping up over 2 ms, holds
+  0.25 s after the last such moment, and falls to -60 dB over 0.15 s, then to nothing.
+- **Automatic** learns from the voice in stretches of 10 ms, and keeps the last 500. A stretch
+  counts only where it and the five on each side are at -80 dBFS or above, so a stretch that is
+  partly digital silence, which reads far quieter than the noise it starts, never counts.
+
+Extra noise cancelling is the microphone's own suppressor (`denoise.worklet.js`), ahead of the
+gate, with a `mix`: the share of the uncleaned sound, delayed 30 ms so the two line up (0.501 at
+**Light**, 0.251 at **Medium**, none at **Strong**). The cleaned sound is 30 ms behind what went
+in. A chain has at most one suppressor starting, and stops one it no longer wants. A voice that
+was silent (new, or at 0%) and wants one whose files are already loaded stays silent until it's
+in, so it's never heard uncleaned; its sounds play into a gain of 0 meanwhile, because a node
+with nothing connected doesn't run. A switch turned on for a voice that's playing doesn't hold
+it.
+
+The presets add no delay. The comfort worklet loads when a sound first needs it, and until then,
+or if it can't, the sound plays without that stage.
+
+A voice with a [place](features.md#left-and-right-voices) is mixed to mono after its volume, and
+each ear has a gain of its own, with only the far one turned down. It's the same however the
+voice arrives, call audio or the stream. Without a place, the volume goes straight on.
+
+Screens share a bus of their own, which [a talking friend](features.md#quieter-screen-sound)
+turns down.
+
+`c` is the ceiling as an amplitude, 1 at **No limit**. The speakers are the clock's own
+output, or in Firefox a stream that an `<audio>` element plays on the chosen device.
+
+The compressor alone is no ceiling: it adds gain of its own and lets the first few
+milliseconds through. So two things follow it:
+
+| Part | Does |
+| --- | --- |
+| Clamp (`pre`, a `WaveShaper`, and `post`) | Cuts every sample at the ceiling. It loads nothing, so it holds from the first sample, and it's the last resort. |
+| Worklet (`ceiling.worklet.js`) | Below **No limit**, turns both ears down together, to 0.5 dB under the ceiling, before the clamp has to. It acts at once, releases over 150 ms, and adds no delay. At **No limit** it copies its input. |
+
+The worklet loads with the sound clock at every step, so choosing a step fetches nothing.
+Where it can't load, or its processor stops, the clamp holds alone.
+
+### Your own microphone
+
+What your microphone sends goes through noise cancelling and then the stages that are on
+(`engine/mic-chain.js`), before the share, the call, and the level icon:
+
+```text
+mic -> [noise cancelling] -> head -> [gate] -> source -> call, stream, level icon, recorder
+```
+
+A newly opened microphone isn't shared until the stages that are on are in, so nothing goes out
+unfiltered. A stage turned on while the microphone is open replaces the old path once it's made.
+A stage that fails to load within 5 seconds, or stops, is left out, and the microphone sends
+without it.
+
+The gate is the same `hywt-gate` as a friend's (above) with a rule of its own, because it works
+on sound that noise cancelling already cleaned. It opens 2, 3, or 4 dB over the quietest moment
+it has heard (Gentle, Automatic, or Strict), kept between -65 and -42 dBFS, -65 and -40, or -62
+and -38. It holds 0.4, 0.25, or 0.15 seconds. Until it has heard a second of sound, it opens at
+the low end.
+
+The self-check records `source` in a worklet (`record.worklet.js`, `self-check.js`) and plays
+it past the [presets](#the-sounds-path), at the level it was sent.
+
 ### Playing in step
 
 Viewers of one screen play in step with each other (`sync.js`, `timing.js`). Each measures
@@ -198,10 +293,14 @@ Two things keep that judgment honest:
 
 ### Hidden and away pages
 
-A page hidden for ten seconds (`AWAY_MS`) is away. Each of its screen watches asks only
-for the world layer, so a page nobody is looking at neither costs anyone a full copy nor
-holds a share in H.264. It asks as before on the first tick after it shows again, and the
-full picture is back within about a second.
+A screen is away once the window that shows it has been hidden for ten seconds
+(`AWAY_MS`): the page, or the screen's own window if it's
+[popped out](features.md#pop-out). An away watch asks only for the world layer, so a
+screen nobody is looking at neither costs anyone a full copy nor holds a share in H.264.
+It asks as before on the first tick after its window shows again, and the full picture is
+back within about a second. Slow pictures are judged the same way, window by window. The
+person is at the page while any of its windows has focus, so moving between them isn't a
+return.
 
 A hidden page keeps working because everything that must run goes on the upkeep tick,
 which `ticker.worker.js` drives 20 times a second. That includes the signaling

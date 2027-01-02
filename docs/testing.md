@@ -113,8 +113,14 @@ A new planning rule or tie-break gets a row in the matching `*-rules.test.mjs`.
 
 Several Chromium pages in one room, through the real server. They cover the features end
 to end: direct, forwarded, and relayed watching, TURN, passwords, key changes, chat,
-settings, noise cancelling, full screen, stronger compression, converters, and recovery
-from failures. Each file is named for what it covers.
+settings, noise cancelling, full screen, zoom, popped-out windows, overlays at rest, marks,
+stronger compression, converters, Focus mode, and recovery from failures. Each file is named for what it covers.
+`cleaner.test.cjs` covers Only send my voice and the self-check. Its speech tests render phrases
+of the page's robot voice through the microphone's own stages in an `OfflineAudioContext`.
+
+`tools/cough/` holds a cough detector that isn't on the page, since it missed
+[its bar](../specs/006-cleaner-mic/detector-results.md). `cough-eval.test.mjs` checks the terms
+its evaluation counts in.
 
 Each test file starts a server of its own with the limits the real site runs under, and
 each person comes from an address of their own (`person` in `helpers.cjs`). Open pages
@@ -141,7 +147,10 @@ browser back and drops nothing, which isn't what a home connection does.
 What Playwright's Chromium can't show:
 
 - `firefox.test.cjs` has a friend in real Firefox join a room where someone is already
-  talking and sharing, hear and see them, talk back, and chat.
+  talking and sharing, hear and see them, talk back, and chat. It also renders the
+  [loudness ceiling](features.md#loudness-ceiling) there, and, offline,
+  [sound comfort](features.md#sound-comfort)'s gate, evening out, and noise cancelling, and the
+  gate on your own microphone.
 - `hidden.test.cjs` leaves a page behind another tab for over two minutes, in a browser
   started without Playwright's switches (which would keep its timers running). Someone who
   only sits in the room must never be marked away, and a share must keep its pace.
@@ -174,21 +183,27 @@ whatever it was about, when a person would have noticed something:
 A failure here is a finding. Look for the cause first: so far, each one was real.
 
 A test that does harm on purpose takes a rule off for that one page:
-`person(browser, url, {rough: ['freeze']})`. The limits come from many runs on GitHub's
-machines. Change one only on figures from many runs, which `HYWT_SEEN_OUT=<file>` collects.
+`person(browser, url, {rough: ['freeze']})`. Where the harm lasts only while something
+changes, as when a room's password does, the test says so for those moments with
+`changing(pages, ['freeze'])`, and `changing(pages, [])` once it's over. The limits come
+from many runs on GitHub's machines. Change one only on figures from many runs, which `HYWT_SEEN_OUT=<file>` collects.
 
 ## Busy evenings
 
 `evening.test.cjs` plays what friends actually do, not one thing at a time. Up to six
 people in a room join, leave, close the tab, reload, share, talk, chat, and hand the room
-over, often two or three of them within 300 ms, all through the page's own buttons. Each
+over, often two or three of them within 300 ms, all through the page's own buttons. They
+also change the sound settings. Each
 page hears from the server 10 to 150 ms late, so word of a change reaches them at
 different moments.
 
 After each such moment everyone still there must see everyone, get every screen and voice
 again, and have read every message.
 
-What happens comes from the evening's number. Every push plays the same four, and
+Some evenings, number 7 among them, also set, change, and remove the room's password, and
+everyone types it or joins again.
+
+What happens comes from the evening's number. Every push plays the same five, and
 `nightly.yml` plays 40 new ones each night. A failure names the evening, and
 `HYWT_EVENING=<number>` plays it again. An evening that finds a problem joins the ones
 every push plays.
@@ -227,6 +242,9 @@ The page reads these globals. They exist only for the tests.
 | `__hywtMediaRise` | Adds to a watch's measured delay. |
 | `__hywtMediaDecodeQueue` | Makes a decoder look busier than it is. |
 | `__hywtMediaLaneDrop`, `__hywtMediaPicsDrop` | Lose a share of the sound lane's or picture lane's messages. |
+| `__hywtMediaNoSignals` | Makes a page one from before the raised hand, the topic, chat notes, and padding. |
+| `__hywtMediaNoMarks` | Makes a page one from before marks. |
+| `__hywtMediaNoExtras` | Makes a page one from before polls and pictures. |
 | `__hywtMediaNoCheck`, `__hywtMediaNoCall`, `__hywtMediaNoLane`, `__hywtMediaNoApart`, `__hywtMediaNoPics`, `__hywtMediaNoPicsOffer`, `__hywtMediaNoScreens` | Make a page behave like one from before that feature, to test mixed rooms. |
 
 ## Continuous integration

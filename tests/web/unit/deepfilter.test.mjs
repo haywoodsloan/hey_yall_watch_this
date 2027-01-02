@@ -29,9 +29,10 @@ test('Advanced\'s files are the ones the page checks a download against', () => 
 	assert.equal(sha256(program), FILES.wasm.unpacked.sha256);
 	assert.ok(WebAssembly.validate(program));
 	assert.equal(DOWNLOAD_BYTES, FILES.wasm.bytes + FILES.model.bytes);
-	// The menu says how much it downloads.
-	const page = readFileSync(new URL('../../../web/index.html', import.meta.url), 'utf8');
-	assert.match(page, new RegExp(`one-time ${Math.round(DOWNLOAD_BYTES / 1e6)} MB download`));
+	// Settings says how much it downloads.
+	const words = readFileSync(new URL('../../../web/js/ui/settings-dialog.js', import.meta.url),
+		'utf8');
+	assert.match(words, new RegExp(`one-time ${Math.round(DOWNLOAD_BYTES / 1e6)} MB download`));
 });
 
 // deepfilter.js loading Advanced as a page does, in this process, each file answered by

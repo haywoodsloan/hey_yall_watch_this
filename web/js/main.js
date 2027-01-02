@@ -2,8 +2,14 @@
 // room is lost. Settings opens over either.
 
 import {awakeTick, stayAwake} from './awake.js';
+// For its side effect: the loudness ceiling chosen before holds from the first sound.
+import './ceiling.js';
+import {ChatStore} from './chat-store.js';
 import {chime} from './chimes.js';
+// For its side effect: the sound comfort chosen before shapes the first sound.
+import './comfort.js';
 import {resumeAudio} from './engine/audio.js';
+import {NAMES, focusMode} from './focus.js';
 import {KICKED} from './net/protocol.js';
 import {Room, errorText} from './room.js';
 import {settings} from './settings.js';
@@ -59,12 +65,25 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	room = next;
 	// In a room the computer and its screen stay awake, until the room ends (awake.js).
 	stayAwake(true);
+	// Settings closed during the join has rested the clock, with nothing holding it yet.
+	resumeAudio();
 	next.onChange = () => view.render();
+	// The address is the invite link while in the room, and follows it.
+	const address = () => {
+		const {hash} = new URL(next.link);
+		if (location.hash !== hash) history.replaceState(null, '', hash);
+	};
+	next.onChange = () => {
+		address();
+		view.render();
+	};
 	next.onClosed = async (why) => {
 		room = null;
 		stayAwake(false);
 		if (tv) tv.closed();
 		view.close();
+		// Settings may stay open over the lobby: the room's recording goes with the room.
+		settingsDialog.selfCheck.drop();
 		document.title = TITLE;
 		// Leaving on purpose, or being kicked, forgets the room; losing it keeps its code to join
 		// again.
@@ -83,8 +102,7 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 		}
 		lobby.show(message);
 	};
-	// The address is the invite link while in the room.
-	history.replaceState(null, '', `#${next.code}`);
+	address();
 	document.title = `${next.code} · ${TITLE}`;
 	lobby.hide();
 	view.open(next);
@@ -93,6 +111,11 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	else if (straight) toast(`Joined as ${name} (can be changed in Settings).`, false, JOIN_SHOWN_MS);
 	// The microphone as it was in this room before a reload, or a note that it is off.
 	view.greetMic();
+	// The last of the opening messages, so a quiet room doesn't look broken. It shows whatever
+	// Focus quiets.
+	if (NAMES.some((name) => focusMode.value[name])) {
+		toast('Focus is on. You can change it in Settings.', false, JOIN_SHOWN_MS);
+	}
 });
 
 // One Settings dialog for the lobby and the room: it acts on the room while there is one.
@@ -107,12 +130,18 @@ $('lobby-settings').addEventListener('click', () => settingsDialog.open());
 // A worker's timer keeps the room's upkeep running while the tab is hidden, where the page's
 // own timers are slowed to once a second or worse: the sharer is usually looking elsewhere.
 const upkeep = () => {
-	if (!room) return;
 	const now = performance.now();
+	// The windows screens are popped out into, which must close even once the room is left.
+	view.popouts.tick(now);
+	// Settings works in the lobby too.
+	if (settingsDialog.isOpen) settingsDialog.tick();
 	if (tv) tv.tick();
+	if (!room) return;
 	room.tick(now);
+	view.marks();
 	awakeTick(now);
-	if (++ticks % REFRESH_TICKS === 0 && !document.hidden) {
+	// A window with a screen in it is showing while this page may not be.
+	if (++ticks % REFRESH_TICKS === 0 && (!document.hidden || view.popouts.any)) {
 		view.refresh();
 		if (tv) tv.refresh(now);
 	}
@@ -126,7 +155,10 @@ try {
 }
 
 // The end-to-end tests read the room through this; nothing else sets it.
-if (globalThis.__hywtTest) globalThis.__hywtTest.room = () => room;
+if (globalThis.__hywtTest) {
+	globalThis.__hywtTest.room = () => room;
+	globalThis.__hywtTest.selfCheck = () => settingsDialog.selfCheck;
+}
 
 const frame = (now) => {
 	if (room) {
@@ -143,6 +175,8 @@ window.addEventListener('pagehide', () => {
 });
 
 remember();
+// Who voted in polls long over is let go of, in every room this browser keeps.
+new ChatStore().clean();
 // A page opened on an invite link may join it at once; one reloaded with a message from a room
 // it lost or left shows the lobby with that message instead, so a failing room cannot loop.
 const notice = takeNotice();

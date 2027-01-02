@@ -38,8 +38,11 @@ self.onmessage = (event) => {
 	const data = event.data || {};
 	if (data.type !== 'keys' || typeof data.tag !== 'string' || !Array.isArray(data.list)) return;
 	// Only a voice this page sends comes with the key to seal it with (call.js's `callKeys`).
-	if (data.current !== undefined) turnOf(data.tag).take(data.list, data.current, data.fresh);
-	else kitOf(data.tag, false).set(data.list);
+	if (data.current !== undefined) {
+		turnOf(data.tag).take(data.list, data.current, data.fresh, data.cut);
+	} else {
+		kitOf(data.tag, false).set(data.list, data.cut);
+	}
 };
 
 self.onrtctransform = (event) => {

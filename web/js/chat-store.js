@@ -3,13 +3,21 @@
 //
 // One localStorage entry a room, `hywt.chat.v1.<CODE>`: {v: 1, at, people, messages}, where
 // `people` maps a sender (a person ID) to the last name this page knew them by, and a message
-// is {id, who, name, text, at} or the line that marks an absence, {gap: true, at}. A room keeps
-// its newest MAX_MESSAGES and MAX_CHARACTERS of text; the browser keeps MAX_ROOMS rooms, the
+// is {id, who, name, text, at}, with `note: true` for a status note, or the line that marks an
+// absence, {gap: true, at}. A poll's message carries its `poll` too (polls.js), and a picture's
+// `picture: true` only: a picture's bytes are never written. A room keeps
+// its newest MAX_MESSAGES and MAX_CHARACTERS of text, a poll's entry counted with it; the browser keeps MAX_ROOMS rooms, the
 // one written longest ago going first, each for MAX_AGE_MS after it was last written.
+//
+// `clean`, once as the site loads, lets go of who voted in the polls long over and deletes the
+// rooms past their age. Nothing is deleted while the site stays closed.
 //
 // A browser that refuses storage, or is still full once the other rooms are gone, keeps a
 // room's messages in memory for this page load only. Anything stored that is not the right
 // shape is skipped, entry by entry.
+
+import {knownPersonId} from './crypto/person.js';
+import {LET_GO_MS, closePoll, letGo, readStored, storedPoll} from './polls.js';
 
 const PREFIX = 'hywt.chat.v1.';
 export const MAX_MESSAGES = 200, MAX_CHARACTERS = 100000, MAX_ROOMS = 6;
@@ -40,7 +48,19 @@ const message = (entry) => {
 	if (typeof entry.id !== 'string' || !MESSAGE_ID.test(entry.id) || typeof entry.who !== 'string'
 		|| !SENDER.test(entry.who) || !isText(entry.name, 256)
 		|| !isText(entry.text, MAX_TEXT_UNITS) || !entry.text) return null;
-	return {id: entry.id, who: entry.who, name: entry.name, text: entry.text, at: entry.at};
+	const kept = {id: entry.id, who: entry.who, name: entry.name, text: entry.text, at: entry.at};
+	if (entry.note === true) kept.note = true;
+	const poll = entry.poll === undefined ? null : readStored(entry.poll);
+	if (poll) kept.poll = poll;
+	if (entry.picture === true) kept.picture = true;
+	return kept;
+};
+
+// A message as it is written.
+const written = ({again, over, ...entry}) => {
+	if (entry.poll) entry.poll = storedPoll(entry.poll);
+	if (entry.picture) entry.picture = true;
+	return entry;
 };
 
 // The newest messages that fit a room's limits, oldest first, no gap line first.
@@ -49,7 +69,8 @@ export const trimMessages = (messages) => {
 	let characters = 0;
 	for (let i = messages.length - 1; i >= 0 && kept.length < MAX_MESSAGES; i--) {
 		const entry = messages[i];
-		const size = entry.gap ? 0 : entry.text.length;
+		const size = entry.gap ? 0 : entry.text.length
+			+ (entry.poll ? JSON.stringify(storedPoll(entry.poll)).length : 0);
 		if (characters + size > MAX_CHARACTERS) break;
 		characters += size;
 		kept.push(entry);
@@ -103,7 +124,7 @@ export class ChatStore {
 		const names = {};
 		for (const who of senders) if (typeof people[who] === 'string') names[who] = people[who];
 		const at = this.clock();
-		const text = JSON.stringify({v: 1, at, people: names, messages: kept});
+		const text = JSON.stringify({v: 1, at, people: names, messages: kept.map(written)});
 		const others = this.rooms().filter((room) => room.code !== code);
 		// Past the age or the count, a room goes; the oldest go first while storage is full.
 		const fresh = others.filter((room) => at - room.at <= MAX_AGE_MS);
@@ -120,6 +141,36 @@ export class ChatStore {
 			}
 		}
 		this.memory.set(code, {messages: kept, people: names});
+	}
+
+	// Every stored room, once: one past its age goes, and each poll that closed, or whose time
+	// ran out, over LET_GO_MS ago keeps its counts and only this person's own vote. A room
+	// written back keeps the time it was last written.
+	async clean() {
+		const me = await knownPersonId(this.storage);
+		for (const {code, at} of this.rooms()) {
+			const now = this.clock();
+			if (now - at > MAX_AGE_MS) {
+				this.remove(code);
+				continue;
+			}
+			const stored = this.read(code);
+			if (!stored) continue;
+			let changed = false;
+			for (const {poll} of stored.messages) {
+				if (!poll || poll.final) continue;
+				const over = poll.closed ? poll.closedAt : poll.ends;
+				if (!over || now - over <= LET_GO_MS) continue;
+				closePoll(poll, over);
+				letGo(poll, me);
+				changed = true;
+			}
+			if (!changed) continue;
+			try {
+				this.storage.setItem(PREFIX + code, JSON.stringify({v: 1, at: stored.at,
+					people: stored.people, messages: stored.messages.map(written)}));
+			} catch (e) { /* kept as it was */ }
+		}
 	}
 
 	// Forgets room `code`: the room is gone, or new.

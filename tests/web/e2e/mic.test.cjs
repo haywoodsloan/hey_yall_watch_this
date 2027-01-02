@@ -4,7 +4,7 @@
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
-const {create, fakeMic, join, launch, loudness, person, room, sleep, startServer, watches} =
+const { pickLevel,create, fakeMic, join, launch, loudness, person, room, sleep, startServer, watches} =
 	require('./helpers.cjs');
 
 const TALKING = 'Your mic is off, so nobody can hear you.';
@@ -71,7 +71,7 @@ scene('a microphone turned off stays open, sends nothing and says so when talked
 	await join(ben.page, 'Ben');
 	await toasted(ben.page, OFF);
 	// His microphone holds a steady note, which noise cancelling would treat as noise.
-	await ben.page.click('#tool-noise');
+	await pickLevel(ben.page, 'off');
 	await ben.page.click('#tool-mic');
 	await watches(ana.page, 'Ben', 'mic');
 	assert.deepEqual(await micButton(ben.page), {on: true, red: false});
@@ -112,7 +112,7 @@ scene('a reload turns a microphone that was on back on, and closes one that was 
 	const code = await create(ana.page, 'Ana');
 	const ben = await visit({hash: code, init: fakeMic});
 	await join(ben.page, 'Ben');
-	await ben.page.click('#tool-noise');
+	await pickLevel(ben.page, 'off');
 	await ben.page.click('#tool-mic');
 	await watches(ana.page, 'Ben', 'mic');
 	// Reloaded on the room's link with the name remembered, the page joins straight away, and

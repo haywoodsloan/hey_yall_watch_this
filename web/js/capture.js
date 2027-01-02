@@ -13,6 +13,8 @@ import {audioContext, gauge} from './engine/audio.js';
 import {advancedReady} from './engine/deepfilter.js';
 import {canDenoise, denoiser} from './engine/denoise.js';
 import {pickBox} from './engine/ladder.js';
+import {micChain} from './engine/mic-chain.js';
+import {micCleanup} from './mic-cleanup.js';
 
 export const canShareScreen = () => !!navigator.mediaDevices
 	&& typeof navigator.mediaDevices.getDisplayMedia === 'function';
@@ -129,9 +131,10 @@ const openChosen = (browserNoise, deviceId) => openMic(browserNoise, deviceId).c
 });
 
 // A shared microphone. While noise cancelling is on, its sound runs through a suppressor at the
-// level asked for (engine/denoise.js): Standard, RNNoise, or Advanced, DeepFilterNet. It comes
-// out of `source`, which stays the same node whatever is switched behind it, so the share and
-// the gauge hanging off it never notice.
+// level asked for (engine/denoise.js): Standard, RNNoise, or Advanced, DeepFilterNet. Then it
+// goes into `head`, through what mic-cleanup.js asks for (engine/mic-chain.js), and comes out of
+// `source`, which stays the same node whatever is switched behind it, so the share and the gauge
+// hanging off it never notice.
 //
 // Advanced runs only once its files are loaded (engine/deepfilter.js's `loadAdvanced`, which
 // the room starts): until then, or where it breaks or this computer cannot keep up with it,
@@ -148,6 +151,12 @@ class Mic {
 		this.box = null;
 		this.source = ctx.createGain();
 		this.gauge = gaugeOf(this.source);
+		this.head = ctx.createGain();
+		this.chain = micChain(ctx, this.head, this.source, {onFail: noise.onStageFail});
+		this.unfollow = micCleanup.onChange((value) => this.chain.set(value));
+		this.chain.set(micCleanup.value);
+		// What runs when it is stopped (the self-check's recording ends with it).
+		this.stops = new Set();
 		this.label = 'Microphone';
 		this.hasSound = true;
 		this.stream = null;
@@ -204,7 +213,7 @@ class Mic {
 			for (const each of stream.getTracks()) each.stop();
 			throw new Error('no sound');
 		}
-		input.connect(this.suppressor ? this.suppressor.node : this.source);
+		input.connect(this.suppressor ? this.suppressor.node : this.head);
 		this.stream = stream;
 		this.input = input;
 		this.label = String(track.label || 'Microphone').slice(0, 80);
@@ -222,10 +231,10 @@ class Mic {
 		try { this.input.disconnect(); } catch (e) { /* already gone */ }
 	}
 
-	// Puts a suppressor between the microphone and `source`, in place of the one there was.
+	// Puts a suppressor between the microphone and `head`, in place of the one there was.
 	insert(made) {
 		const old = this.suppressor;
-		made.node.connect(this.source);
+		made.node.connect(this.head);
 		try { this.input.disconnect(); } catch (e) { /* already gone */ }
 		this.input.connect(made.node);
 		if (old) old.stop();
@@ -245,13 +254,13 @@ class Mic {
 		this.denoise(this.wanted.on, this.wanted.level);
 	}
 
-	// Takes the suppressor out, the microphone straight into `source`.
+	// Takes the suppressor out, the microphone straight into `head`.
 	remove() {
 		const made = this.suppressor;
 		this.suppressor = null;
 		this.filtering = false;
 		try { this.input.disconnect(); } catch (e) { /* already gone */ }
-		this.input.connect(this.source);
+		this.input.connect(this.head);
 		made.stop();
 	}
 
@@ -308,12 +317,10 @@ class Mic {
 
 	// Resolves once noise cancelling is `on` at `level`, or as near as this page gets, or the
 	// microphone has ended. Switching again while it switches just changes where it ends up.
-	// `chosen` is the person choosing it: Advanced, given up on earlier, is tried again.
+	// `chosen` is the person choosing it: a level given up on earlier is tried again.
 	denoise(on, level = this.wanted.level, chosen = false) {
 		this.wanted = {on: !!on, level: level === 'advanced' ? 'advanced' : 'standard'};
-		if (chosen && this.wanted.on && this.wanted.level === 'advanced') {
-			this.can.advanced = this.canRun;
-		}
+		if (chosen && this.wanted.on) this.can[this.wanted.level] = this.canRun;
 		if (!this.switching) this.queue(Promise.resolve());
 		return this.switching;
 	}
@@ -371,12 +378,17 @@ class Mic {
 		else if (this.stream) for (const each of this.stream.getTracks()) each.stop();
 		if (this.suppressor) this.suppressor.stop();
 		this.suppressor = null;
+		this.unfollow();
+		this.chain.stop();
 		try { this.source.disconnect(); } catch (e) { /* already gone */ }
+		for (const run of [...this.stops]) run();
+		this.stops.clear();
 	}
 }
 
 // Opens the microphone, with noise cancelling while `noise.on`, at `noise.level` (settings.js
-// remembers the person's choice); `noise.onTrouble` hears why Advanced could not run. The
+// remembers the person's choice); `noise.onTrouble` hears why Advanced could not run, and
+// `noise.onStageFail` that a stage of mic-chain.js failed. The
 // suppressor loads alongside the browser's permission prompt: Advanced where its files are
 // already loaded on this page, else Standard, until they are.
 // `deviceId` is the microphone chosen in Settings: '' or a missing one opens the default.
@@ -414,6 +426,8 @@ export const captureMic = async (noise = {on: true, level: 'standard'}, deviceId
 	}
 	// Where the first did not load, the next best takes over.
 	await capture.denoise(noise.on, noise.level);
+	// Nothing is shared before what cleans it up is in.
+	await capture.chain.ready();
 	if (capture.stopped) throw new Error('no sound');
 	return capture;
 };

@@ -1,14 +1,15 @@
-// The amber badge a viewer sees on someone else's screen while this page gets less of it than
-// it could (engine/watch.js's `lowered`): "H.264" while the share goes out to everyone in H.264
-// because of this page, the codec this page gets ("H.264", "HEVC", or "AV1") while another
-// viewer's computer converts the share to it for this page (engine/convert.js), "Half rate" at
-// half the frame rate, and the small picture's height ("720p", or "540p" where the sharer chose
-// a 540p quality) with only the world layer.
-// Its note (hover, focus, or tap) says why: this browser cannot play the stream as sent, or this
-// computer could not keep up, in which case the page tries the better form again by itself, and
-// a "Try again now" button in the note tries it at once (`Watcher.restore`), or the computer that
-// was converting the stream for this browser has stopped for a moment (the small picture while
-// the room finds it a converter again: engine/cover.js's SPARE_MS), with no button.
+// The accent-colored badge a viewer sees on someone else's screen while this page gets less
+// of it than it could (engine/watch.js's `lowered`): "H.264" while the share goes out to
+// everyone in H.264 because of this page, the codec this page gets ("H.264", "HEVC", or
+// "AV1") while another viewer's computer converts the share to it for this page
+// (engine/convert.js), "Half rate" at half the frame rate, and the small picture's height
+// ("720p", or "540p" where the sharer chose a 540p quality) with only the world layer. Its
+// note (hover, focus, or tap) says why: this browser cannot play the stream as sent, or this
+// computer could not keep up, in which case the page tries the better form again by itself,
+// and a "Try again now" button in the note tries it at once (`Watcher.restore`), or the
+// computer that was converting the stream for this browser has stopped for a moment (the
+// small picture while the room finds it a converter again: engine/cover.js's SPARE_MS), with
+// no button.
 //
 // Where the person could do something about a browser that cannot play HEVC (browser.js's
 // `codecFix`), the note says what: Edge on Windows gets a button that opens the Microsoft Store
@@ -91,7 +92,7 @@ const note = (name, lowered, restore) => {
 		const store = el('button', {className: 'button tip-action', type: 'button',
 			text: 'Open the Microsoft Store'});
 		store.addEventListener('click', () => {
-			openHevcStore();
+			openHevcStore(store.ownerDocument);
 			closeTip();
 		});
 		nodes.push(store);

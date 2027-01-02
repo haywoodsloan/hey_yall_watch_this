@@ -28,7 +28,14 @@ MIRRORED = (
     "AUTH_LENGTH",
     "MAX_KEY_BOX_LENGTH",
     "MAX_CHAT_BOX_LENGTH",
+    "MAX_TEXT_BOX_LENGTH",
+    "CHAT_BURST",
+    "CHAT_PER_SECOND",
     "MAX_CARD_BOX_LENGTH",
+    "MAX_MEMBER_ID",
+    "MAX_MARK_BOX_LENGTH",
+    "MARKS_BURST",
+    "MARKS_PER_SECOND",
     "PING_INTERVAL_MS",
     "SOCKET_TIMEOUT_MS",
     "RESUME_GRACE_MS",
@@ -38,6 +45,7 @@ MIRRORED = (
     "KICK_ERRORS",
     "KICKED",
     "CHAT_ERRORS",
+    "MARK_ERRORS",
     "FEEDBACK_KINDS",
     "FEEDBACK_ERRORS",
     "FEEDBACK_REPO",
@@ -76,6 +84,7 @@ def test_every_reason_the_server_can_refuse_someone_for_has_words_for_the_person
     assert set(protocol.OWNER_ERRORS) <= worded
     assert set(protocol.KICK_ERRORS) <= worded
     assert set(protocol.CHAT_ERRORS) <= worded
+    assert set(protocol.MARK_ERRORS) <= worded
     assert set(protocol.FEEDBACK_ERRORS) <= worded
     assert {"rate", "unreachable", protocol.KICKED} <= worded
 
