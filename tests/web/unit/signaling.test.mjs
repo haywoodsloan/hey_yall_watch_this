@@ -106,3 +106,326 @@ test('a tick does nothing before the welcome or after the membership ends', asyn
 	assert.equal(pings(socket), 0);
 	assert.equal(socket.closed, false);
 });
+
+// From here on, a server that restarted: time is the test's own, and only the upkeep tick moves
+// it, as in a hidden tab, whose timers may run once a minute.
+const TICK = 50, LOST = 120000;
+const AUTH = 'a'.repeat(43);
+const welcomeOf = (more = {}) => ({type: 'welcome', id: 1, room: 'ABCDE', resume: 'token',
+	members: [], boot: 'first', ticket: 'signed.one', recovery: 0, ...more});
+const world = (t) => {
+	const clock = {now: 1000};
+	t.mock.method(performance, 'now', () => clock.now);
+	const timers = [];
+	t.mock.method(globalThis, 'setTimeout', (...args) => timers.push(args));
+	t.mock.method(globalThis, 'clearTimeout', () => {});
+	return {
+		clock, timers,
+		pass(net, ms) {
+			for (const end = clock.now + ms; clock.now < end;) {
+				clock.now += TICK;
+				net.tick(clock.now);
+			}
+		},
+	};
+};
+const last = () => FakeSocket.made[FakeSocket.made.length - 1];
+// The server refuses what the newest socket asked, and closes it.
+const refuse = (reason, boot = 'second') => {
+	const socket = last();
+	socket.says({type: 'error', reason, fatal: true, ...(boot ? {boot} : {})});
+	socket.readyState = 3;
+	socket.onclose();
+	return socket;
+};
+const lose = (socket) => {
+	socket.readyState = 3;
+	socket.onclose();
+};
+const member = async (t, more, hello = {}) => {
+	const time = world(t);
+	const net = new Signaling('ws://room.test/ws');
+	const states = [], messages = [];
+	net.onState = (state, why) => states.push(why ? `${state}:${why}` : state);
+	net.onMessage = (message) => messages.push(message);
+	const open = net.open({name: 'Ana', pub: 'key', room: 'ABCDE', ...hello});
+	last().opened();
+	last().says(welcomeOf(more));
+	await open;
+	states.length = 0;
+	time.timers.length = 0;
+	return {...time, net, states, messages};
+};
+// The next try, its socket open; what it asked.
+const nextTry = ({net, pass}, within = 4000) => {
+	const made = FakeSocket.made.length;
+	for (let ms = 0; ms < within && FakeSocket.made.length === made; ms += TICK) pass(net, TICK);
+	assert.equal(FakeSocket.made.length, made + 1, `a try within ${within} ms`);
+	last().opened();
+	return last().sent[0];
+};
+
+test('a server that restarted is sent the ticket once it says so, and not before', async (t) => {
+	const page = await member(t, {}, {auth: AUTH});
+	lose(last());
+	const resume = nextTry(page);
+	assert.equal(resume.resume, 'token');
+	assert.equal('ticket' in resume, false, 'not known to have restarted yet');
+	refuse('resume_expired');
+	// At once, with no wait.
+	last().opened();
+	const join = last().sent[0];
+	assert.equal(join.ticket, 'signed.one');
+	assert.equal(join.auth, AUTH, 'for a room whose password is another by now');
+	assert.equal('resume' in join || 'replaces' in join, false);
+	assert.equal(page.net.restarting, true);
+	last().says(welcomeOf({boot: 'second', ticket: 'signed.two', restored: true}));
+	assert.equal(page.net.restarting, false);
+	assert.equal(page.messages.at(-1).restored, true);
+	// The next drop is of this server: back to a resume.
+	lose(last());
+	const again = nextTry(page);
+	assert.equal('ticket' in again, false);
+	assert.equal(again.resume, 'token');
+});
+
+test('a server that ran on, or one from before tickets, is never sent one', async (t) => {
+	for (const boot of ['first', '']) {
+		await t.test(boot || 'no boot', async (t) => {
+			const page = await member(t);
+			lose(last());
+			nextTry(page);
+			refuse('resume_expired', boot);
+			last().opened();
+			assert.equal('ticket' in last().sent[0], false);
+			assert.equal('resume' in last().sent[0], false);
+			// As it always was: the room is gone.
+			refuse('room_not_found', boot);
+			assert.deepEqual(page.states.at(-1), 'closed:room_not_found');
+		});
+	}
+});
+
+test('a page away long keeps asking for its place while it has a ticket, which needs no password',
+	async (t) => {
+		const page = await member(t);
+		lose(last());
+		for (let ms = 0; ms < 60000; ms += 4000) {
+			if (!last().closed) lose(last());
+			page.pass(page.net, 4000);
+		}
+		lose(last());
+		assert.equal(nextTry(page).resume, 'token');
+		page.net.stop('left');
+	});
+
+test('without a ticket a page away long joins afresh, as it always did', async (t) => {
+	const page = await member(t, {ticket: undefined});
+	lose(last());
+	for (let ms = 0; ms < 48000; ms += 4000) {
+		if (!last().closed) lose(last());
+		page.pass(page.net, 4000);
+	}
+	lose(last());
+	assert.equal('resume' in nextTry(page), false);
+	page.net.stop('left');
+});
+
+test('the newest ticket is the one sent, and a welcome without one takes the old away', async (t) => {
+	const page = await member(t);
+	last().says({type: 'ticket', ticket: 'signed.newer'});
+	assert.equal(page.net.ticket, 'signed.newer');
+	assert.deepEqual(page.messages, [], 'nobody else needs to hear of it');
+	lose(last());
+	nextTry(page);
+	last().says(welcomeOf({resumed: true, ticket: undefined}));
+	assert.equal(page.net.ticket, '', 'its count is not on the disk');
+	last().says({type: 'ticket', ticket: 'signed.later'});
+	assert.equal(page.net.ticket, 'signed.later');
+	for (const bad of [5, null, '', 'x'.repeat(1025), 'no dot', undefined]) {
+		last().says({type: 'ticket', ticket: bad});
+		assert.equal(page.net.ticket, '');
+	}
+	page.net.stop('left');
+});
+
+test('a lost page tries at least every 4 seconds from the tick alone, and drops a try that hangs',
+	async (t) => {
+		const page = await member(t);
+		lose(last());
+		const made = [];
+		let seen = FakeSocket.made.length;
+		const lostAt = page.clock.now;
+		// Some tries are refused at once, some hang without opening, some open and say nothing.
+		while (page.clock.now - lostAt < LOST - 1000) {
+			page.pass(page.net, TICK);
+			if (FakeSocket.made.length === seen) continue;
+			assert.equal(FakeSocket.made.length, ++seen, 'one at a time');
+			made.push(page.clock.now);
+			if (seen % 3 === 0) lose(last());
+			else if (seen % 3 === 1) last().opened();
+		}
+		for (let at = 1; at < made.length; at++) {
+			assert.ok(made[at] - made[at - 1] <= 4000, `${made[at] - made[at - 1]} ms between tries`);
+		}
+		assert.ok(made[0] - lostAt <= 300);
+		assert.ok(FakeSocket.made.slice(0, -1).every((socket) => socket.readyState === 3));
+		assert.equal(page.timers.length, 0, 'no timer of the page\'s own, which a hidden tab slows');
+		assert.equal(intervals, 0);
+		// Nobody ever answered: the page cannot know that it restarted.
+		// The try under way as the time ends is let finish.
+		page.pass(page.net, 1000 + 4000);
+		assert.deepEqual(page.states.at(-1), 'closed:unreachable');
+		assert.equal(last().closed, true);
+	});
+
+for (const reason of ['not_back_yet', 'room_not_found', 'server_full', 'slow_down']) {
+	test(`${reason} is tried again with the ticket for 2 minutes, and no longer`, async (t) => {
+		const page = await member(t);
+		const lostAt = page.clock.now;
+		lose(last());
+		nextTry(page);
+		refuse('resume_expired');
+		let tries = 0;
+		while (page.net.state !== 'closed') {
+			if (last().readyState === 0) {
+				last().opened();
+				assert.equal(last().sent[0].ticket, 'signed.one');
+				tries++;
+				refuse(reason);
+			}
+			if (page.net.state !== 'closed') page.pass(page.net, TICK);
+			assert.ok(page.clock.now - lostAt <= LOST + TICK);
+		}
+		assert.ok(page.clock.now - lostAt >= LOST, 'not sooner');
+		assert.ok(reason === 'slow_down' ? tries >= 12 && tries <= 14 : tries >= 30, `${tries} tries`);
+		assert.deepEqual(page.states.filter((state) => state.startsWith('closed')),
+			['closed:not_restored']);
+	});
+}
+
+test('a ticket the server cannot read is put away, and the page joins by code every 10 seconds',
+	async (t) => {
+		const page = await member(t, {}, {auth: AUTH});
+		lose(last());
+		nextTry(page);
+		refuse('resume_expired');
+		last().opened();
+		const first = page.clock.now;
+		refuse('bad_ticket');
+		const times = [];
+		for (const reason of ['not_back_yet', 'slow_down', 'room_not_found']) {
+			const join = nextTry(page, 10100);
+			times.push(page.clock.now);
+			assert.equal('ticket' in join || 'resume' in join, false);
+			assert.equal(join.auth, AUTH);
+			refuse(reason);
+		}
+		assert.ok(times.every((at, n) => at - (n ? times[n - 1] : first) >= 10000), String(times));
+		assert.equal(page.net.restarting, true);
+		// The room is open: in, as someone new.
+		nextTry(page, 10100);
+		last().says(welcomeOf({id: 1800000000, boot: 'second', ticket: 'signed.two', restored: false}));
+		assert.equal(page.net.state, 'open');
+		page.net.stop('left');
+	});
+
+test('a room that is open and wants another password ends the page at once', async (t) => {
+	for (const reason of ['wrong_password', 'password_required', 'try_later', 'room_full']) {
+		await t.test(reason, async (t) => {
+			const page = await member(t);
+			lose(last());
+			nextTry(page);
+			refuse('resume_expired');
+			last().opened();
+			refuse(reason);
+			assert.deepEqual(page.states.at(-1), `closed:${reason}`);
+			assert.equal(page.net.restarting, false);
+		});
+	}
+});
+
+test('a stop the server announced is a restart at once, and a resume to the same one is none',
+	async (t) => {
+		const page = await member(t);
+		last().says({type: 'stopping'});
+		assert.equal(page.net.restarting, true);
+		assert.deepEqual(page.messages.map((message) => message.type), ['stopping']);
+		lose(last());
+		assert.equal(page.net.restarting, true);
+		nextTry(page);
+		last().says(welcomeOf({resumed: true}));
+		assert.equal(page.net.restarting, false);
+		page.net.stop('left');
+	});
+
+test('a page hears of the restart while it is still on its way back', async (t) => {
+	const page = await member(t);
+	lose(last());
+	nextTry(page);
+	page.states.length = 0;
+	refuse('resume_expired');
+	assert.deepEqual(page.states, ['reconnecting'], 'so that the notice is drawn');
+	assert.equal(page.net.restarting, true);
+	page.net.leave();
+	assert.equal(page.net.restarting, false);
+	const made = FakeSocket.made.length;
+	page.pass(page.net, 20000);
+	assert.equal(FakeSocket.made.length, made, 'Leave ends it');
+});
+
+test('a computer that slept past the 2 minutes tries once more, by its ticket and its code',
+	async (t) => {
+		const page = await member(t);
+		lose(last());
+		page.pass(page.net, 1000);
+		lose(last());
+		page.clock.now += 3600000;
+		assert.equal(nextTry(page, TICK).resume, 'token');
+		refuse('resume_expired');
+		last().opened();
+		assert.equal(last().sent[0].ticket, 'signed.one');
+		refuse('room_not_found');
+		assert.deepEqual(page.states.at(-1), 'closed:not_restored');
+	});
+
+// A page reloaded while the server was down: it holds the last page's ticket, and no welcome.
+const reloaded = (hello = {}) => {
+	const net = new Signaling('ws://room.test/ws');
+	const outcome = net.open({name: 'Ana', pub: 'other', room: 'ABCDE', replaces: 'seat',
+		ticket: 'signed.one', boot: 'first', ...hello})
+		.then((welcome) => welcome.id, (error) => error.message);
+	last().opened();
+	return {net, outcome};
+};
+
+test('a reload joins plainly, then with the ticket where the server restarted', async () => {
+	const {net, outcome} = reloaded({auth: AUTH});
+	assert.equal('ticket' in last().sent[0], false);
+	refuse('not_back_yet');
+	last().opened();
+	const join = last().sent[0];
+	assert.deepEqual([join.ticket, join.replaces, join.auth], ['signed.one', 'seat', AUTH]);
+	last().says(welcomeOf({id: 1800000000, boot: 'second', restored: false}));
+	assert.equal(await outcome, 1800000000);
+	net.stop('left');
+});
+
+test('a reload sends its ticket once, and ends with what the server says', async () => {
+	for (const [boot, first, second] of [['second', 'not_back_yet', 'not_back_yet'],
+		['second', 'not_back_yet', 'password_required'], ['second', 'not_back_yet', 'bad_ticket'],
+		['second', 'not_back_yet', 'slow_down'], ['first', 'not_back_yet', ''],
+		['', 'not_back_yet', ''], ['second', 'room_not_found', ''],
+		['second', 'password_required', ''], ['second', 'slow_down', '']]) {
+		const {outcome} = reloaded();
+		const made = FakeSocket.made.length;
+		refuse(first, boot);
+		if (second) {
+			last().opened();
+			assert.equal(last().sent[0].ticket, 'signed.one');
+			refuse(second, boot);
+		}
+		assert.equal(FakeSocket.made.length, made + (second ? 1 : 0));
+		assert.equal(await outcome, second || first);
+	}
+});

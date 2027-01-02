@@ -32,6 +32,7 @@ MIRRORED = (
     "CHAT_PER_SECOND",
     "MAX_CARD_BOX_LENGTH",
     "MAX_MEMBER_ID",
+    "MAX_TICKET_LENGTH",
     "MAX_MARK_BOX_LENGTH",
     "MARKS_BURST",
     "MARKS_PER_SECOND",
@@ -79,7 +80,7 @@ def test_every_reason_the_server_can_refuse_someone_for_has_words_for_the_person
     assert set(protocol.KICK_ERRORS) <= worded
     assert set(protocol.CHAT_ERRORS) <= worded
     assert set(protocol.MARK_ERRORS) <= worded
-    assert {"rate", "unreachable", protocol.KICKED} <= worded
+    assert {"rate", "unreachable", "not_restored", protocol.KICKED} <= worded
 
 
 def test_the_server_takes_every_name_the_page_would_send_and_no_other() -> None:

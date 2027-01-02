@@ -27,6 +27,8 @@ export const MAX_TEXT_BOX_LENGTH = 8192;
 export const CHAT_BURST = 1048576;
 export const CHAT_PER_SECOND = 4096;
 export const MAX_CARD_BOX_LENGTH = 1024;
+// The longest ticket a join may carry.
+export const MAX_TICKET_LENGTH = 1024;
 export const MAX_MEMBER_ID = 2147483647;
 export const MAX_MARK_BOX_LENGTH = 2048;
 // Each visitor's allowance of mark bytes, every copy counted, which the page keeps count of too
@@ -85,6 +87,7 @@ export const ERROR_TEXT = {
 	slow_down: 'Too many tries from your network. Wait a few minutes and try again.',
 	not_back_yet: 'The server just restarted, and no room with that code is back yet. Try again in a minute.',
 	bad_ticket: 'The server restarted and your room could not be brought back.',
+	not_restored: 'The server restarted and your room could not be brought back. Create a new room and send the new link.',
 	kicked: 'The room owner kicked you from the room.',
 	invalid_name: 'The server did not take that name. Try another.',
 	too_many_renames: 'Too many name changes. Wait a minute and try again.',
