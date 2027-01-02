@@ -448,7 +448,11 @@
 
 		<section id="settings-section-sound" class="settings-section" aria-labelledby="settings-sound">
 			<h3 id="settings-sound" class="settings-title">Sound</h3>
-			<p id="settings-devices-note" class="settings-note" hidden>Devices are listed by name once the browser is allowed to use the microphone. <button type="button" id="settings-devices-allow" class="link">Allow</button></p>
+			<div id="settings-devices-note" class="notice settings-ask" hidden>
+				<svg class="icon"><use href="#i-mic"/></svg>
+				<p>Devices are listed by name once the browser is allowed to use the microphone.</p>
+				<button type="button" id="settings-devices-allow" class="button primary">Allow</button>
+			</div>
 			<div class="field">
 				<label class="field-label" for="settings-mic">Microphone</label>
 				<select id="settings-mic"></select>
