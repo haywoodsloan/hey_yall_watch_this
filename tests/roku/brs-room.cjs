@@ -11,14 +11,18 @@ const {addresses, listen} = require('./brs-peer.cjs');
 // the address it finds this test at. `seek: false` is a Roku that never asks a STUN server
 // what its address is from outside, and `relay: false` one that takes no relay address on
 // the room's TURN server. `hurry` is {renew, rebind}: how often, in milliseconds, it asks
-// for its relay address again and binds a channel again.
+// for its relay address again and binds a channel again. `lost` is {grace, gone}: how long
+// after it lost the server it still asks for its place back, and how long until it gives
+// the room up.
 async function room({url, name, onStream = () => {}, onClosed = () => {}, plays = {},
-	spares = 1, home = null, seek = true, relay = true, hurry = null}) {
+	spares = 1, home = null, seek = true, relay = true, hurry = null, lost = null}) {
 	const link = await listen(home ? '0.0.0.0' : '127.0.0.1');
 	const run = start('room', {control: `ws://${home ? home.here : '127.0.0.1'}:${
 		link.server.address().port}/`, addresses: home ? [home.address] : addresses(), spares,
 	seek, relay, hurry}, home ? home.within : []);
 	const held = {state: 'idle', me: 0, owner: 0, current: 0, members: new Map(), run,
+		// How often the server welcomed it to a new place, and how often it lost the server.
+		welcomes: 0, losses: 0,
 		// Stamps the script read otherwise than their eight bytes say.
 		misread: 0,
 		// As of the last report: how each member is reached ('direct', 'relayed', or 'none'),
@@ -49,10 +53,13 @@ async function room({url, name, onStream = () => {}, onClosed = () => {}, plays 
 		const watch = numbered.get(told.number);
 		if (told.event === 'ready') ready();
 		else if (told.event === 'room') {
+			if (told.state === 'away' && held.state === 'open') held.losses += 1;
 			Object.assign(held, {state: told.state, me: told.me, owner: told.owner,
 				current: Number(told.current)});
 			held.members = new Map(Object.values(told.members).map((member) => [member.id, member]));
 		} else if (told.event === 'welcome') {
+			held.welcomes += 1;
+			held.welcome = told.welcome;
 			if (pending) pending.resolve(told.welcome);
 			pending = null;
 		} else if (told.event === 'refused') {
@@ -96,7 +103,7 @@ async function room({url, name, onStream = () => {}, onClosed = () => {}, plays 
 	// Joins room `code`: the server's welcome, or an error with its reason.
 	held.join = (code, password = '') => new Promise((resolve, reject) => {
 		pending = {resolve, reject};
-		ask({op: 'join', url, name, code, password, plays});
+		ask({op: 'join', url, name, code, password, plays, lost});
 	});
 	// Watches `sharer`'s `kind` stream, with the stand-in's handlers. With `play`, the script
 	// also makes it a stream for a player: `programs` lists each one's address on this machine

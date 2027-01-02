@@ -17,7 +17,7 @@ const {promisify} = require('node:util');
 const {
 	closeAll, create, fakeTabWithSound, join, launch, person, sleep, startServer,
 } = require('../web/e2e/helpers.cjs');
-const {until} = require('./helpers.cjs');
+const {door, until} = require('./helpers.cjs');
 const roku = require('./app.cjs');
 
 const exec = promisify(execFile);
@@ -200,6 +200,38 @@ test('a share that ends leaves the room on the screen, and the next share plays'
 	const [, , , , , again] = await tv.heard(PLAYS, 40000);
 	assert.notEqual(again, address);
 	assert.ok((await read(again, 'after')).pictures > 60);
+});
+
+test('with the server out of reach the app keeps playing, says so, and carries on after', async () => {
+	const ana = await visit();
+	const code = await create(ana.page, 'Ana');
+	await ana.page.click('#tool-screen');
+	// The app finds the site, and through it the server, behind a door that can be shut.
+	const way = await door(Number(new URL(server.url).port));
+	open.push(way);
+	const tv = await roku.launch({site: way.url});
+	open.push(tv);
+	await tv.code(code);
+	await tv.key('Select');
+	const [, , , , , address] = await tv.heard(PLAYS, 40000);
+	await tv.heard(/^play /);
+
+	way.shut(true);
+	const [away] = await tv.heard(/^told view=room .* away$/, 5000);
+	assert.ok(away.includes(` address=${address} `), away);
+	// The share comes from Ana's page, not through the server, so it plays on.
+	const got = await read(address, 'away');
+	assert.ok(got.pictures > 60 && got.sounds > 120, JSON.stringify(got));
+	assert.ok(await tv.quiet(/^told view=(closed|refused|idle)/, 500), 'the room was given up');
+
+	way.shut(false);
+	const [back] = await tv.heard(/^told view=room .*\S(?<! away)$/, 10000);
+	assert.ok(back.endsWith(` address=${address}`), back);
+	// The same place, and the same program: the player was never started again.
+	assert.deepEqual(tv.lines.filter((line) => line.startsWith('play ')), [`play ${address}`]);
+	assert.deepEqual(await others(ana.page), ['Roku']);
+	const after = await read(address, 'back');
+	assert.ok(after.pictures > 60, JSON.stringify(after));
 });
 
 test('kicked by the room\'s owner, the app is back at the code and says why', async () => {

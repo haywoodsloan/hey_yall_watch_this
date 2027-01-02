@@ -300,6 +300,7 @@ sub onTold()
     told = m.work.told
     if told = invalid then return
     line = "told view=" + told.view + " reason=" + told.reason + " shares=" + told.shares.ToStr() + " showing=" + told.showing.ToStr() + " size=" + told.width.ToStr() + "x" + told.height.ToStr() + " address=" + told.address
+    if told.away then line = line + " away"
     if line <> m.noted then note(line)
     m.noted = line
     view = told.view
@@ -373,6 +374,8 @@ sub paintRoom()
     m.top.FindNode("emptyHint").text = hint
     people = "Nobody else is here right now."
     if told.people.Count() > 0 then people = "With " + listed(told.people)
+    ' The site's word for a server it is trying to reach again.
+    if told.away then people = "Reconnecting" + Chr(8230)
     m.top.FindNode("roomLine").text = "Room " + told.code + "  " + Chr(183) + "  " + people
     m.empty.visible = told.address = "" or m.tries > 5
     words = whose(told.name)

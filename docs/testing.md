@@ -177,8 +177,9 @@ real server. The whole run takes over ten minutes. GitHub runs it
 | `connect`, `stream` | The Node stand-in of the app's network code: a data channel with a page, and a room's share taken direct or through a forwarder. |
 | `p256`, `keys` | The curve, key derivation, and AES-GCM in BrightScript, against OpenSSL and the page's own seals. |
 | `brs-connect`, `brs-stream` | The same connection and room tests as the stand-in's, run by the BrightScript. |
+| `brs-return` | The server cut off by a door between it and the Roku (`door` in `helpers.cjs`): the picture goes on, the Roku takes its place back, asks for the keys, joins afresh once the place is gone, and gives up in the end. |
 | `media`, `brs-play` | The stream the app serves its player, read by ffmpeg: every picture decodes, and a share is read as fast as it happens. |
-| `app` | The packed app, worked by remote key presses: the code grid, a password, two screens, a share that ends, a kick, a server that checks `Origin`, and **Test this Roku**. |
+| `app` | The packed app, worked by remote key presses: the code grid, a password, two screens, a share that ends, a kick, a server out of reach, a server that checks `Origin`, and **Test this Roku**. |
 | `brs-lint` | A variable that hides a function, a key named twice, a whole number long enough to turn floating-point, and the syntax checker over the app. |
 
 `npm run test:roku:net` (Linux, root, coturn) puts a page in one home and the Roku in another

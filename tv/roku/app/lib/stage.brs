@@ -15,6 +15,8 @@
 '             "closed" (the place in the room is gone)
 '   reason    the server's word for a refusal or a closing, or "unreachable" or "left"
 '   code      the room's code
+'   away      true while the server can't be reached and the room tries again. What plays
+'             goes on: a stream comes from its sharer, not through the server.
 '   people    the names of the others in the room
 '   shares    how many of them share a screen
 '   showing   which share is shown, from 1, or 0 for none
@@ -202,8 +204,9 @@ sub StageTell(force as boolean)
     m.toldMark = mark
     m.toldAt = now
     m.toldPictures = pictures
-    told = {view: m.view, reason: m.reason, code: m.code, people: [], shares: m.sharers.Count(), showing: 0, name: "", address: m.address, width: m.width, height: m.height, pictures: pictures}
+    told = {view: m.view, reason: m.reason, code: m.code, away: false, people: [], shares: m.sharers.Count(), showing: 0, name: "", address: m.address, width: m.width, height: m.height, pictures: pictures}
     if room <> invalid then
+        told.away = room.state = "away" or room.state = "returning"
         for each id in room.members
             other = room.members[id]
             if id <> room.me.ToStr() and IsText(other.name) then told.people.Push(other.name)

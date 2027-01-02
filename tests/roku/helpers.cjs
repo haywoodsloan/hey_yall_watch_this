@@ -1,5 +1,6 @@
 // What the Roku tests share: a real Chromium page holding one RTCPeerConnection as the site's
 // pages make them (`web/js/engine/peers.js`), and the stand-in for the Roku (`tv/roku/ref`).
+const net = require('node:net');
 const path = require('node:path');
 const {chromium} = require('playwright');
 
@@ -134,4 +135,58 @@ const until = async (check, ms = 10000, what = 'the wait') => {
 	}
 };
 
-module.exports = {launch, load, mark, open, poured, roughen, trickle, until};
+// A door between a Roku and the server on this machine's `port`: what comes to the door's
+// own port goes on to the server's, until a test says otherwise. Gives:
+//   url            the server's address through the door
+//   cut()          ends every connection through it. New ones pass
+//   shut(on)       the same, and refuses new ones until it is opened again
+//   hush()         what passes through it now gets no further, either way, and stays open:
+//                  a network that went silent. New connections pass
+//   aim(port)      new connections go to the server on `port`
+//   close()
+const door = (port) => new Promise((resolve, reject) => {
+	const pairs = new Set();
+	let closed = false;
+	const through = net.createServer((near) => {
+		if (closed) return void near.destroy();
+		const pair = {near, far: net.connect(port, '127.0.0.1'), hushed: false};
+		pairs.add(pair);
+		for (const [from, onward] of [[pair.near, pair.far], [pair.far, pair.near]]) {
+			// A silent network passes on no goodbye either: the other end stays as it is.
+			const end = () => {
+				from.destroy();
+				if (pair.hushed) return;
+				onward.destroy();
+				pairs.delete(pair);
+			};
+			from.on('data', (chunk) => { if (!pair.hushed) onward.write(chunk); });
+			from.on('error', end);
+			from.on('close', end);
+		}
+	});
+	const cut = () => {
+		for (const pair of pairs) {
+			pair.near.destroy();
+			pair.far.destroy();
+		}
+		pairs.clear();
+	};
+	through.once('error', reject);
+	through.listen(0, '127.0.0.1', () => resolve({
+		url: `http://127.0.0.1:${through.address().port}/`,
+		cut,
+		shut: (on) => {
+			closed = on;
+			if (on) cut();
+		},
+		hush: () => { for (const pair of pairs) pair.hushed = true; },
+		aim: (next) => { port = next; },
+		close: () => new Promise((done) => {
+			closed = true;
+			cut();
+			through.close(done);
+		}),
+	}));
+});
+
+module.exports = {door, launch, load, mark, open, poured, roughen, trickle, until};

@@ -40,6 +40,11 @@ BrightScript.
 
 In a room, Left and Right change between shared screens, and Back leaves.
 
+When the app loses the server, the screen that plays carries on, because it comes from its
+sharer and not through the server. The app tries the server again by itself, and the room's
+line says **Reconnecting…** meanwhile. After two minutes without the server it returns to the
+code.
+
 ## Test this Roku
 
 The key beside **Join** measures the Roku and needs no room. It lists the model and what its
@@ -108,6 +113,12 @@ What goes by the relay counts against the Roku's address, as a page's does
 direct ways first, keeps trying them once a second while a stream is on the relay, and moves
 to the first one that works.
 
+A socket to the server that drops or goes silent is opened again, as
+[a page's is](../../docs/protocol.md#staying-connected). The app asks for its place back with
+the token from its last welcome, and keeps its member id, its connections, and its streams.
+Where the server no longer holds the place, it joins again as a new member with the password
+it joined with, and watches the screen again.
+
 ## Test it
 
 ```sh
@@ -145,5 +156,5 @@ The simulator isn't a Roku. Its player plays nothing, and its speed is a guess.
 | Can it connect through any router? | Through every kind the tests have: directly through ordinary home routers, and by the site's TURN server through one that opens for no STUN answer. A network that blocks UDP needs the relay, which the app doesn't have. |
 | Does a relay address last a whole evening? | In a 12-minute run it outlasted the 10 minutes the server gives it. The tests only hold that the server takes the asking again. |
 | Does a stream survive its direct way dying? | No. The app doesn't move a stream back to the relay. The connection is made again. |
-| Does it come back after the connection to the server drops? | No. It returns to the code. |
+| Does it come back after the connection to the server drops? | Yes, in the simulator. Whether a Roku's WebSocket says that it dropped is unknown, so the app also counts 10 seconds of silence as a drop. |
 | Are stream seals checked? | Key boxes and configurations are. Pictures and sounds are opened unchecked, to keep up. |

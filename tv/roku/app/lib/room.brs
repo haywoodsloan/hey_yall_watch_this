@@ -14,6 +14,14 @@
 '     net.Tick()
 '     room.Tick(net.Now())
 '
+' A socket that drops without the server's refusal is opened again, as the page's is
+' (web/js/net/signaling.js): after a quarter of a second, then twice as long each time up to
+' four. The server holds the place for 30 s, and the hello asks for it back with the token
+' from the last welcome, so the Roku keeps its number, its connections, and its streams,
+' which never needed the socket. Later than that, or where the server says the place is
+' gone, it joins afresh as a new member: everything of the old place is let go, and the
+' holder hears each stream end and begin again. After two minutes away the room is closed.
+'
 ' The numbers are the site's. server/hywt/protocol.py's, as web/js/net/protocol.js mirrors
 ' them: version 4, a ping every 2 s, and a socket silent for 10 s is gone. room-keys.js's: a
 ' member without keys asks for them every 2 s, and one whose keys open nothing at most every
@@ -54,6 +62,17 @@ function RoomNew(net as object, holder as object, url as string, name as string,
         serial: 0
         revision: 0
         refused: ""
+        token: ""
+        resuming: false
+        lostAt: -1
+        attempt: 0
+        retryAt: 0
+        ' How long after the socket was lost the place is still asked for (the server's 30 s
+        ' and a little), how long until the room is given up, and how long a socket has to
+        ' open and be welcomed.
+        GRACE_MS: 35000
+        GONE_MS: 120000
+        CONNECT_MS: 8000
         since: 0
         heardAt: 0
         pingedAt: 0
@@ -61,12 +80,17 @@ function RoomNew(net as object, holder as object, url as string, name as string,
         repairedAt: -100000000
         ticked: 0
         Join: RoomJoin
+        Connect: RoomConnect
         Send: RoomSend
         Leave: RoomLeave
         Closed: RoomClosed
+        Ended: RoomEnded
+        Lost: RoomLost
         Heard: RoomHeard
         Receive: RoomReceive
         Welcomed: RoomWelcomed
+        Returned: RoomReturned
+        Gone: RoomGone
         Stream: RoomStream
         Keyed: RoomKeyed
         Repair: RoomRepair
@@ -98,8 +122,17 @@ sub RoomJoin(code as string, password = "" as string)
         m.kex = secret.kex
     end if
     m.code = code
-    m.refused = ""
     m.state = "joining"
+    m.token = ""
+    m.resuming = false
+    m.lostAt = -1
+    m.attempt = 0
+    m.Connect()
+end sub
+
+' Opens a socket to the server. Its hello goes once it is open (RoomHeard).
+sub RoomConnect()
+    m.refused = ""
     m.up = false
     m.since = m.net.Now()
     m.socket = CreateObject("roWebSocket")
@@ -163,7 +196,12 @@ function RoomHeard(event as object) as boolean
         m.pingedAt = now
         ' A Roku plays H.264 alone, unless `plays` says its model does more.
         hello = {"type": "join", v: 4, room: m.code, name: m.name, pub: m.identity.pub, tv: true}
-        if m.auth <> "" then hello.auth = m.auth
+        ' The place held, or a new one, which a room with a password wants its proof for.
+        if m.resuming and m.token <> "" then
+            hello.resume = m.token
+        else if m.auth <> "" then
+            hello.auth = m.auth
+        end if
         if not Yes(m.plays.av1) then hello.no_av1 = true
         if not Yes(m.plays.hevc) then hello.no_hevc = true
         if not Yes(m.plays.large) then hello.no_1440 = true
@@ -176,18 +214,61 @@ function RoomHeard(event as object) as boolean
         if not IsMap(message) then return true
         if IsText(message["type"]) then m.Receive(message, text)
     else if kind = 2 or kind = 3 then
-        reason = m.refused
-        if reason = "" then reason = "unreachable"
-        m.Closed(reason)
+        m.Ended()
     end if
     return true
 end function
+
+' The socket ended. The server's refusal settles it, and anything else is tried again.
+sub RoomEnded()
+    reason = m.refused
+    m.refused = ""
+    if m.state = "joining" then
+        if reason = "" then reason = "unreachable"
+        m.Closed(reason)
+    else if reason = "resume_expired" and m.resuming then
+        ' The place is gone but the room may not be: joined again as a new member.
+        m.resuming = false
+        m.state = "returning"
+        m.Connect()
+    else if reason <> "" then
+        m.Closed(reason)
+    else
+        m.Lost()
+    end if
+end sub
+
+' The socket is gone, with no word from the server on why. Another is opened in a moment.
+sub RoomLost()
+    now = m.net.Now()
+    m.socket = invalid
+    m.socketId = -1
+    m.up = false
+    if m.lostAt < 0 then m.lostAt = now
+    ' Past the server's grace the place is gone, so a later return joins afresh.
+    if now - m.lostAt > m.GRACE_MS then m.resuming = false
+    if now - m.lostAt > m.GONE_MS then
+        m.Closed("unreachable")
+        return
+    end if
+    waits = [250, 500, 1000, 2000, 4000]
+    wait = waits[4]
+    if m.attempt < 4 then wait = waits[m.attempt]
+    m.attempt = m.attempt + 1
+    m.retryAt = now + wait
+    m.state = "away"
+    m.revision = m.revision + 1
+end sub
 
 ' A message from the server. `text` is the message as it came.
 sub RoomReceive(message as object, text as string)
     kind = message["type"]
     if kind = "welcome" then
-        m.Welcomed(message)
+        if m.state = "returning" then
+            m.Returned(message)
+        else
+            m.Welcomed(message)
+        end if
         return
     end if
     if kind = "error" then
@@ -212,15 +293,7 @@ sub RoomReceive(message as object, text as string)
     else if kind = "member_left" then
         id = Whole(message.id)
         if id < 1 then return
-        name = id.ToStr()
-        m.members.Delete(name)
-        m.revision = m.revision + 1
-        pair = m.pairs[name]
-        if pair <> invalid then m.Drop(pair, false, true)
-        for each key in m.streams.Keys()
-            parts = key.Split(":")
-            if parts[0] = name then m.Stream(id, parts[1], false)
-        end for
+        m.Gone(id)
     else if kind = "room" then
         owner = Whole(message.owner)
         ' What the last owner sent a member without keys no longer counts.
@@ -269,11 +342,93 @@ sub RoomReceive(message as object, text as string)
     end if
 end sub
 
+' A member left the room: its connection and its streams go with it.
+sub RoomGone(id as integer)
+    name = id.ToStr()
+    m.members.Delete(name)
+    m.revision = m.revision + 1
+    pair = m.pairs[name]
+    if pair <> invalid then m.Drop(pair, false, true)
+    for each key in m.streams.Keys()
+        parts = key.Split(":")
+        if parts[0] = name then m.Stream(id, parts[1], false)
+    end for
+end sub
+
+' The welcome on a socket opened after one was lost.
+sub RoomReturned(welcome as object)
+    me = Whole(welcome.id)
+    if me < 1 or not IsText(welcome.room) or not IsList(welcome.members) then return
+    if not Yes(welcome.resumed) or me <> m.me then
+        ' A new place. Nothing of the old one holds: the others know this Roku by another
+        ' number, and its keys were sealed for the old one.
+        for each key in m.streams.Keys()
+            parts = key.Split(":")
+            m.Stream(parts[0].ToInt(), parts[1], false)
+        end for
+        for each name in m.pairs.Keys()
+            pair = m.pairs[name]
+            if pair <> invalid then m.Drop(pair, false, true)
+        end for
+        m.pairs = {}
+        m.blocked = {}
+        m.secrets = {}
+        m.current = ""
+        m.state = "joining"
+        m.Welcomed(welcome)
+        return
+    end if
+    ' The same place. What changed while this Roku was away is in the welcome.
+    m.state = "open"
+    m.resuming = true
+    m.lostAt = -1
+    m.attempt = 0
+    if IsText(welcome.resume) then m.token = welcome.resume
+    m.owner = Whole(welcome.owner)
+    if IsList(welcome.ice) then m.ice = welcome.ice
+    m.net.Seek(m.ice)
+    present = {}
+    for each member in welcome.members
+        if IsMap(member) then
+            if Whole(member.id) > 0 then present[Whole(member.id).ToStr()] = member
+        end if
+    end for
+    for each name in m.members.Keys()
+        if not present.DoesExist(name) then m.Gone(name.ToInt())
+    end for
+    m.members = present
+    shared = {}
+    if IsList(welcome.streams) then
+        for each stream in welcome.streams
+            if IsMap(stream) then
+                if Whole(stream.sharer) > 0 and IsText(stream.kind) then shared[Whole(stream.sharer).ToStr() + ":" + stream.kind] = true
+            end if
+        end for
+    end if
+    for each key in m.streams.Keys()
+        parts = key.Split(":")
+        if not shared.DoesExist(key) then m.Stream(parts[0].ToInt(), parts[1], false)
+    end for
+    for each key in shared
+        parts = key.Split(":")
+        m.Stream(parts[0].ToInt(), parts[1], true)
+    end for
+    ' One ask for the keys, in case a new one was sent while nothing reached this Roku.
+    m.requestedAt = m.net.Now()
+    if m.owner > 0 and m.owner <> m.me then m.Send({"type": "key_request"})
+    m.revision = m.revision + 1
+end sub
+
 sub RoomWelcomed(welcome as object)
     if m.state <> "joining" then return
     me = Whole(welcome.id)
     if me < 1 or not IsText(welcome.room) or not IsList(welcome.members) then return
     m.state = "open"
+    m.resuming = true
+    m.lostAt = -1
+    m.attempt = 0
+    m.token = ""
+    if IsText(welcome.resume) then m.token = welcome.resume
     m.me = me
     m.code = welcome.room
     m.owner = Whole(welcome.owner)
@@ -379,21 +534,39 @@ sub RoomTick(now as integer)
         end if
         return
     end if
-    if m.state <> "open" then return
-    if now - m.heardAt > 10000 then
-        socket = m.socket
-        m.Closed("unreachable")
-        socket.Close()
+    if m.state = "away" then
+        if now >= m.retryAt then
+            m.state = "returning"
+            m.Connect()
+        end if
+    else if m.state = "returning" then
+        ' A server that never answers this time.
+        if now - m.since > m.CONNECT_MS then
+            socket = m.socket
+            m.Lost()
+            if socket <> invalid then socket.Close()
+        end if
+    else if m.state = "open" then
+        if now - m.heardAt > 10000 then
+            socket = m.socket
+            m.Lost()
+            socket.Close()
+        end if
+    else
         return
     end if
-    if now - m.pingedAt >= 2000 then
-        m.pingedAt = now
-        m.Send({"type": "ping"})
+    if m.state = "closed" then return
+    if m.state = "open" then
+        if now - m.pingedAt >= 2000 then
+            m.pingedAt = now
+            m.Send({"type": "ping"})
+        end if
+        if m.current = "" and m.owner > 0 and m.owner <> m.me and now - m.requestedAt >= 2000 then
+            m.requestedAt = now
+            m.Send({"type": "key_request"})
+        end if
     end if
-    if m.current = "" and m.owner > 0 and m.owner <> m.me and now - m.requestedAt >= 2000 then
-        m.requestedAt = now
-        m.Send({"type": "key_request"})
-    end if
+    ' The connections and the streams go on while the socket is away.
     for each name in m.pairs.Keys()
         pair = m.pairs[name]
         if pair <> invalid then

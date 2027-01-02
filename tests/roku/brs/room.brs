@@ -1,7 +1,7 @@
 ' Holds a Roku's place in a room for tests/roku/brs-room.cjs, which speaks to it over a
 ' WebSocket: a line of JSON each way.
 '
-' Asked: {op: "join", url, name, code, password, plays}, {op: "watch", number, sharer, kind,
+' Asked: {op: "join", url, name, code, password, plays, lost}, {op: "watch", number, sharer, kind,
 ' full, play}, {op: "report"}, {op: "leave"}, and {op: "quit"}. Told: {event: "ready" |
 ' "welcome" | "refused" | "closed" | "stream" | "room" | "watch" | "config" | "picture" |
 ' "sound" | "program" | "ways" | "reported", ...}. The room and each watch are told again
@@ -103,6 +103,11 @@ sub RigAsked(asked as object)
     op = asked.op
     if op = "join" then
         m.room = RoomNew(m.net, m, asked.url, asked.name, asked.plays)
+        ' One that gives a lost server up sooner.
+        if asked.lost <> invalid then
+            if asked.lost.grace <> invalid then m.room.GRACE_MS = asked.lost.grace
+            if asked.lost.gone <> invalid then m.room.GONE_MS = asked.lost.gone
+        end if
         m.room.Join(asked.code, asked.password)
     else if m.room = invalid then
         return
