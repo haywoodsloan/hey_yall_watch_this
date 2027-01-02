@@ -552,3 +552,134 @@ test('no box a page of these tests sent holds the password\'s key', async () => 
 		if (payload) assert.ok(!('kex' in payload));
 	}
 });
+
+// A box as page `from` would seal it for page `to`, with whatever the test puts in it.
+const handMade = (from, to, fields, kex = from.keys.kex) => {
+	const payload = from.keys.payload();
+	return sealBox(from.identity, to.pub, ROOM, from.id, to.id, {kex},
+		{...payload, ...fields});
+};
+const other = () => [[77, toBase64(new Uint8Array(32).fill(7))]];
+const give = async (room, from, to, text) => {
+	to.keys.received({id: from.id, pub: from.pub}, text, room.others(to));
+	await room.settle();
+};
+const newEra = () => toBase64(crypto.getRandomValues(new Uint8Array(16)));
+
+test('an older epoch from a sender is refused, and so is an epoch that is no count', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const old = await handMade(ana, ben, {});
+	ana.keys.rotate();
+	await ana.keys.give({id: 2, pub: ben.pub});
+	await room.settle();
+	const held = current(ben);
+	await give(room, ana, ben, old);
+	assert.equal(current(ben), held);
+	for (const epoch of [0, -1, 1.5, 2 ** 53, '9', undefined]) {
+		await give(room, ana, ben,
+			await handMade(ana, ben, {epoch, current: 77, keys: other()}));
+		assert.equal(current(ben), held, `epoch ${epoch}`);
+	}
+	// A page's own epoch never goes down.
+	ben.keys.epoch = 40;
+	await give(room, ana, ben, await handMade(ana, ben, {epoch: 30, current: 77, keys: other()}));
+	assert.equal(ben.keys.current, 77);
+	assert.equal(ben.keys.epoch, 40);
+});
+
+test('an owner who started over is followed, and so is the owner from before', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+	for (let turn = 0; turn < 4; turn++) {
+		ana.keys.rotate();
+		await ana.keys.give({id: 3, pub: cy.pub});
+	}
+	await room.settle();
+	// Ben has no secrets as the room becomes his, so his epochs start from nothing.
+	ben.keys.secrets = new Map();
+	ben.keys.current = 0;
+	ben.keys.epoch = 0;
+	// Nor has Ana any left to hand back.
+	await room.hand(2, async (old) => {
+		old.keys.secrets = new Map();
+		old.keys.current = 0;
+	});
+	assert.equal(current(cy), current(ben));
+	assert.ok(ben.keys.epoch < cy.keys.epoch);
+	await room.hand(1);
+	await room.leave(2);
+	assert.equal(current(cy), current(ana));
+});
+
+test('only a page alone starts an era, and every box carries it', async () => {
+	const room = hub();
+	const ana = await room.join(1);
+	assert.equal(fromBase64(ana.keys.era).length, 16);
+	const ben = await room.join(2);
+	assert.equal(ben.keys.era, ana.keys.era);
+	// A page that starts the room over with others there, never told an era, has none to send.
+	const late = hub();
+	const cy = await late.join(1);
+	cy.keys.secrets = new Map();
+	cy.keys.current = 0;
+	cy.keys.era = '';
+	await late.join(2);
+	assert.equal(cy.keys.era, '');
+	assert.ok(!('era' in cy.keys.payload()));
+});
+
+test('a box of an era the page left is ignored, and its owner is told so', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const first = ana.keys.era, kex = await password('one', room, ana);
+	assert.notEqual(ana.keys.era, first);
+	const cy = await room.join(3, kex);
+	const left = cy.keys.era;
+	await password('two', room, ana);
+	await password('one', room, ana);
+	// Cy took the newest; a box of the era before is no news, whoever's epoch it says.
+	await give(room, ana, cy, await handMade(ana, cy, {}, kex));
+	const held = current(cy), sent = room.sent.length;
+	const stale = await handMade(ana, cy, {era: left, epoch: 99, current: 77, keys: other()}, kex);
+	await give(room, ana, cy, stale);
+	await give(room, ana, cy, stale);
+	assert.equal(current(cy), held);
+	const answers = room.sent.slice(sent).filter((message) => message.from === 3);
+	assert.deepEqual(answers.map((message) => [message.type, message.to]), [['key', 1]],
+		'once in 5 seconds');
+	assert.ok(ben);
+});
+
+test('joining again keeps the key, the eras, and the epochs of the first time', async () => {
+	const room = hub();
+	const ana = await room.join(1);
+	const kex = await password('one', room, ana);
+	const ben = await room.join(2, kex);
+	const old = await handMade(ana, ben, {});
+	ana.keys.rotate();
+	await ana.keys.give({id: 2, pub: ben.pub});
+	await room.settle();
+	const {era, epoch} = ben.keys, cut = ben.keys.cut;
+	ben.keys.begin(ROOM, 2, 1, (await passwordKeys('another', ROOM)).kex);
+	assert.deepEqual(ben.keys.kex, kex);
+	assert.equal(ben.keys.era, era);
+	assert.equal(ben.keys.epoch, epoch);
+	assert.equal(ben.keys.secrets.size, 0);
+	assert.ok(ben.keys.cut > cut);
+	await give(room, ana, ben, old);
+	assert.ok(!ben.keys.ready, 'a replayed box from before');
+});
+
+test('a rekey box from an older owner leads to one request and changes nothing', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const held = current(ben), sent = room.sent.length;
+	const [id, secret] = [...ben.keys.secrets][0];
+	await give(room, ana, ben, await sealBox(ana.identity, ben.pub, ROOM, 1, 2, {id, secret},
+		{epoch: 99, current: 77, keys: other()}));
+	assert.deepEqual(room.sent.slice(sent).filter((message) => message.from === 2)
+		.map((message) => message.type), ['key_request']);
+	// The join box that answers it holds what Ana has, so nothing changes.
+	assert.equal(current(ben), held);
+});
