@@ -37,8 +37,9 @@ The sharer's page plans this, as it plans every other move. It applies to screen
 never goes through a friend.
 
 **A viewer is on TURN** when its connection to whoever sends it the screen runs through the
-TURN server. It's first tried once it has been there for 10 seconds, so a connection still
-settling on its route isn't counted. **(choice)**
+TURN server. It's first tried once it has been there for 15 seconds. **(choice)** A page looks
+at a route as it connects and every 10 seconds after, so by then a second look has said so
+too, and a connection that was still settling isn't counted.
 
 **A friend can help** when all of these hold:
 
@@ -54,9 +55,11 @@ settling on its route isn't counted. **(choice)**
 - They don't watch through the viewer being moved, and the tree stays within five levels.
 - The viewer keeps a codec it can play, and nobody loses theirs (`veto`).
 
-So nobody's picture gets smaller, slower, or a lesser codec for the move. Of several friends,
+So the move gives nobody a smaller layer, a lower frame rate, or a lesser codec. Of several friends,
 the one that gives the shallowest tree comes first, then the least loaded. The tree may get a
-level deeper: a direct route is what the move buys. **(choice)**
+level deeper, which can add delay for the room: a direct route is what the move buys.
+**(choice)** The move only ever takes viewers off the sharer, so it never takes the sharer past
+its seats (`MAX_DIRECT`).
 
 If the sharer's own network is the strict one, everyone is on TURN. The same rules apply, and
 friends who can reach each other gather under one of them. At least one person stays on TURN.
@@ -64,21 +67,26 @@ friends who can reach each other gather under one of them. At least one person s
 
 ## Trying a friend
 
-1. The sharer's page picks one viewer and one friend, holds the friend's place, and sends the
-   viewer a new media signal, `try`, naming the friend. It changes nothing by itself.
+The test and the move are apart. The test changes nothing. The move is an ordinary planned
+move.
+
+1. The sharer's page picks one viewer and one friend, and sends the viewer a new media signal,
+   `try`, naming the friend. No place is held.
 2. The viewer connects to the friend, or uses the connection they have. Its stream goes on
-   untouched. No second copy of the stream is sent. **(choice)**
-3. The connection is **proven** when its own statistics say its route is direct. The viewer
-   looks every second, for up to 8 seconds. A route may start on TURN and then change, so one
-   look that says TURN isn't the end. **(choice)**
-4. Once it's proven, the viewer moves as in any planned move, and takes its own viewers along.
-5. If it isn't proven in time, the viewer stays where it is and nothing on the page changes.
+   untouched, and no second copy is sent. **(choice)** An idle connection is kept open at both
+   ends for the length of the test.
+3. The viewer asks the connection for its route at once and then every second, and never goes by
+   what it last saw. A route may start on TURN and then change, so the test runs for up to 8
+   seconds. **(choice)**
+4. If the route is direct, the viewer tells the sharer with a second new signal, `reached`.
+   Otherwise it says nothing.
+5. The sharer's page checks again that the friend can help, and sends an ordinary `forward`.
+   The viewer moves as it does today, with its own viewers.
 
-If the friend turns the viewer away, or sends nothing within 3 seconds, the viewer goes back
-to the source it left. The sharer takes it back even if its seats or upload would say no to a
-newcomer, as it does now for a move that didn't take.
-
-The sharer learns how a try went from the viewer's reports. There's no other answer.
+A try with no `reached` within 10 seconds has failed. So has one whose `forward` couldn't be
+sent in that time, because the friend can no longer help or other moves went first, and one
+whose friend then didn't take the viewer. In that last case the viewer goes back as after any
+planned move.
 
 ### How often
 
@@ -95,11 +103,14 @@ The sharer learns how a try went from the viewer's reports. There's no other ans
 - A try ranks after every move that fixes something wrong, and before those that only even the
   room out. It keeps the 5 seconds between moves. With several screens it gives way to another
   page's move (`agreed`). **(choice)**
-- A needed move, such as a rescue, doesn't wait for a try. It ends the try.
-- A failed try isn't a move, so it starts none of the rests that follow one.
-- A promotion, swap, layer move, peak move, lift, or late cover move never puts a viewer on a
-  seat that the sharer's page reaches only through TURN, if that viewer isn't on TURN now.
-  Otherwise the seat it left would call it straight back. **(choice)**
+- A needed move, such as a rescue, doesn't wait for a try. The sharer's page makes it and
+  forgets the try, and ignores a `reached` that comes later.
+- A try isn't a move, so it starts none of the rests that follow one. The `forward` does, and
+  one that takes a viewer off a seat is noted as such (`kind`, `noted`).
+- A layer move, promotion, swap, peak move, lift, or late cover move never puts a viewer that
+  isn't on TURN now back on it: not on a seat that the sharer's page reaches through TURN, nor
+  under a friend while that pair's wait runs. Otherwise the seat it left would call it straight
+  back. Needed moves stay free. **(choice)**
 - In a room where nobody is on TURN, every choice stays exactly as it is now.
 
 ## When the direct route is lost
@@ -112,11 +123,11 @@ back if the new route runs through the server. Tries then start again.
 
 ### The badge and the icon
 
-- Both go once the stream comes from the friend, and not while a try is under way.
+- Both go once the stream comes from the friend, and not during the test.
 - Both stay for anyone still on TURN or the relay.
-- The icon on the sharer's row also stands for the sharer's microphone. If that still comes
-  through the server, the icon stays and its note names only the mic. See
-  [Owner decisions needed](#owner-decisions-needed).
+- The icon on the sharer's row, unlike the badge on the screen, also stands for the sharer's
+  microphone. If that still comes through the server, the icon stays and its note names only
+  the mic. See [Owner decisions needed](#owner-decisions-needed).
 - For a screen, the last line of the badge's note becomes "The page keeps looking for a direct
   way, from Sam or through a friend, and this badge goes away when it finds one." **(choice)**
   In a browser without WebRTC, and for a mic alone, the note stays as it is.
@@ -125,8 +136,9 @@ back if the new route runs through the server. Tries then start again.
 
 - **Via Jordan** sits at the tile's top right, where **Relayed** was: light text on the dark
   backing that the tile's name has, in every theme, with no icon.
-- It shows while a friend sends you the screen directly and your own connection to the sharer
-  was last seen on TURN. Other viewers served by a friend see no note, as now. **(choice)**
+- It shows while a friend sends you the screen directly, if that screen has come to you
+  through TURN at some time during this share. The watch remembers that until the share stops
+  or you stop watching. Other viewers served by a friend see no note, as now. **(choice)**
 - It never shows together with **Relayed**. The "H.264", "Half rate", or "720p" badge goes to
   its left.
 - It's plain text: no button, focus stop, or opening note. **(choice)**
@@ -139,21 +151,30 @@ back if the new route runs through the server. Tries then start again.
 
 ## Protocol
 
-`try {via}` is a seventh media signal. It has the shape and limits of `forward`, and only the
-sharer may send it. `via` names the friend and then the viewer's current source, if that isn't
-the sharer, so that the server lets the viewer signal both.
+Two new media signals, each with one key of its own, `friend`, a member id:
 
-- It counts against the pair's budget and the sender's signaling allowance, as every media
+| Signal | From | Meaning |
+| --- | --- | --- |
+| `try` | The sharer, to a viewer | See whether you reach this friend directly. |
+| `reached` | The viewer, to the sharer only | I do. |
+
+- The server passes each on only in that direction, and drops a `try` whose friend has left
+  without a word, as it does for anyone who is gone. Neither lets the viewer signal the friend
+  about the stream: the `forward` does that, as now.
+- Both count against the pair's budget and the sender's signaling allowance, as every media
   signal does.
-- An older page ignores it. To the sharer that's a failed try, and the viewer stays as it is.
-- An older server refuses it with an error the page ignores. Nobody is moved.
-- An older friend needs nothing new: to them it's an ordinary viewer asking.
+- An older page ignores `try`, so the try fails and the viewer stays as it is.
+- An older server refuses `try` with an error the page ignores. Nobody is moved.
+- An older friend needs nothing new: to them it's an ordinary connection, then an ordinary
+  viewer asking.
 
 ## Security, privacy, and cost
 
-- A try connects two people in the same room, so their browsers learn each other's network
-  addresses. That's so today for anyone who talks or passes a screen on. The server
-  sees only which member a viewer was pointed to, as with `forward`, and logs none of it.
+- **Addresses.** A try connects two people in the same room, and a connection shows each
+  one's browser the other's public network address. Today that happens between a talker and
+  each listener, and between a viewer and whoever passes the screen on. With this, two people who
+  only watch may learn each other's address too, even when the try fails. Nobody is asked first.
+- The server sees which two members a try names, as with `forward`, and logs none of it.
 - The friend passes on sealed messages, as every forwarder does.
 - A failed try costs the signals of one handshake, and no stream. It may hold an unused TURN
   connection until the page closes it after 30 seconds, as now. Tries cost the server nothing
@@ -165,12 +186,12 @@ the sharer, so that the server lets the viewer signal both.
 | Case | What happens |
 | --- | --- |
 | The friend leaves during a try | The try ends. The viewer stays on TURN. |
-| The friend fills up, or falls behind, during a try | They turn the viewer away, who goes back. |
-| The viewer leaves, or stops watching, during a try | The friend's place is free again. |
+| The friend fills up, or falls behind, during a try | No `forward` is sent. The viewer stays on TURN. |
+| The viewer leaves, or stops watching, during a try | The try is forgotten. |
 | The sharer stops during a try | The watch ends, as now. |
 | The room's connection drops during a try | The try fails. The stream goes on. |
 | The pair already has a direct connection | The try succeeds at once. |
-| The pair is already connected through TURN | The try fails after its 8 seconds. |
+| The pair is already connected through TURN | The try fails, unless the route turns direct during the test. |
 | The friend turns on the bandwidth saver after the move | They let the viewer go, who finds another source, as now. |
 | The viewer has the bandwidth saver on | They can be moved. It costs them no upload. |
 | The viewer is on TURN for two screens | Each sharer's page moves its own. |
@@ -197,7 +218,8 @@ the sharer, so that the server lets the viewer signal both.
 
 Update in the same change: [balancing](../../docs/balancing.md) (planned moves, and viewers
 reached through TURN), [streaming](../../docs/streaming.md#routes), [protocol](../../docs/protocol.md)
-(`try`), [features](../../docs/features.md#badges) (the note), `CLAUDE.md` (the TURN rule),
+(`try` and `reached`), [security](../../docs/security.md) (who learns whose address),
+[features](../../docs/features.md#badges) (the note), `CLAUDE.md` (the TURN rule),
 and the worked rooms in `scenarios.test.mjs` if one changes. Change the simulator with the
 page: it needs pairs of viewers that can or can't reach each other, and a viewer that answers a
 `try`.
@@ -238,7 +260,7 @@ run anywhere.
 
 ### Planning (unit tests and the room simulator)
 
-1. A viewer on TURN for 10 seconds, with a friend who can help, gets a `try` naming that
+1. A viewer on TURN for 15 seconds, with a friend who can help, gets a `try` naming that
    friend. One on TURN for less, or not on TURN, gets none.
 2. One rule test for each line under "A friend can help": with that line alone broken, the
    friend isn't tried.
@@ -248,36 +270,43 @@ run anywhere.
    minutes, and never two at once for one screen.
 5. Someone who joins during a wait, and can help, is tried without waiting for it. A member
    that resumes isn't.
-6. Overload, rescue, surplus, and cover moves go ahead of a try, and one that comes due during
-   a try is made without waiting for it.
-7. After a move, no promotion, swap, layer move, peak move, lift, or late cover move brings the
-   viewer back to a seat reached through TURN in 30 simulated minutes.
+6. Overload, rescue, surplus, and cover moves go ahead of a try. One that comes due during a try
+   is made at once, and a `reached` that comes after it moves nobody.
+7. After a move, no layer move, promotion, swap, peak move, lift, or late cover move brings the
+   viewer back to a seat reached through TURN in 30 simulated minutes. None puts a viewer that
+   isn't on TURN under a friend while that pair's wait runs, one that is on TURN may be put
+   there, and a rescue may do either.
 8. In a room whose sharer reaches everyone through TURN, and whose viewers all reach each
    other, at least one viewer stays with the sharer, there's no loop, and the tree stays within
    five levels.
 9. Random rooms with nobody on TURN play move for move as before, with one screen and with
    several.
-10. Over many random rooms with some viewers on TURN, new against old: fewer streams cross the
-    server (`crossing`), nobody gets a smaller layer or a codec they don't take because of a
-    move, no forwarder's measured upload is filled past 80%, and time spent behind doesn't
-    grow. Report the numbers, with the count of moves and the depth.
+10. Over at least 200 random rooms from fixed seeds, with some viewers on TURN, new against
+    old: fewer streams cross the server (`crossing`), no move gives anyone a smaller layer or a
+    lesser codec, the sharer never serves more than it did, no forwarder's measured upload is
+    filled past 80%, and the total time spent behind grows by no more than 2%. Report the
+    numbers, with the count of moves, the depth, and the room's delay.
 11. `simulator.test.cjs`, `scenarios.test.mjs`, and the `*-rules` tests pass.
 
 ### The try (unit tests)
 
-12. A `try` leaves the watch's source, channel, and stats as they were until the route is seen
-    to be direct. A route seen on TURN and then direct within 8 seconds counts.
-13. One that stays on TURN, never forms, or whose friend leaves ends with the watch untouched.
-14. A friend that refuses or stays silent sends the viewer back to the source it left, and the
-    sharer takes it with all its seats held, even 8 seconds after the `try`.
-15. A `forward` still moves a viewer at once, during a try too.
+12. A `try` leaves the watch's source, channel, and stats as they were, whatever it finds. A
+    route seen on TURN and then direct within 8 seconds sends one `reached`, to the sharer.
+13. One that stays on TURN, never forms, or whose friend leaves sends nothing. A direct route
+    remembered from before, on a connection that now runs through TURN, sends nothing either. An
+    idle connection isn't closed by either page during a test.
+14. On `reached`, the sharer sends a `forward` if the friend can still help, and none if not.
+    With no `reached` in 10 seconds, or one from a viewer or about a friend it isn't trying, it
+    sends none.
+15. A `forward` during a test moves the viewer at once and ends the test.
 
 ### The server
 
-16. `try` reaches the viewer only from the sharer of a stream being shared, with its `via` cut
-    to present members. From anyone else it's dropped, and a malformed one is refused. It
-    spends the pair's budget and the signaling allowance. The viewer and the named friend may
-    then signal each other.
+16. `try` passes only from the sharer of a stream being shared, and `reached` only from another
+    member to that sharer. Each names exactly one member. A malformed one is refused. A `try`
+    whose friend has left is dropped with no answer, and after a `try` alone the viewer and the
+    friend still can't signal each other about the stream. Both spend the pair's budget and the
+    signaling allowance.
 17. The privacy, drift, and limits tests pass, and nothing about a try is logged.
 
 ### In the browser
@@ -308,8 +337,8 @@ run anywhere.
 29. It meets 4.5:1 over a white and a black picture in all eleven themes, with
     `prefers-contrast: more`, and with forced colors. No page logs a content security policy
     error.
-30. The badge's note for a screen has the new last line. For a mic alone, and without WebRTC,
-    it reads as before.
+30. The badge's note for a screen has the new last line, on the tile and on the row. The row
+    icon's note for a mic alone, and either note without WebRTC, reads as before.
 
 ## Checks only a person can do
 
