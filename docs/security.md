@@ -159,6 +159,12 @@ address by its /64), and only the hash is kept. The key is random, lives only in
 process's memory, and is new at every start, so a hash can't be turned back into an
 address or matched to one later.
 
+Members of a room who connect to each other directly learn each other's network addresses,
+as in any WebRTC call. The sharer's page may also ask a viewer on TURN to try a direct
+connection to another viewer ([moving to a friend](balancing.md#moving-to-a-friend)), so
+two viewers who would never have connected can learn each other's. A connection that never
+forms blocks that pair, for voice too, for 15 to 60 seconds.
+
 Behind a proxy, the visitor's address is the last entry of `X-Forwarded-For`, which the
 proxy appends. Anything a client wrote before it is ignored (`HYWT_PROXY_HOPS`).
 

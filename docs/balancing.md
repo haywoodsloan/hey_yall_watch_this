@@ -182,13 +182,14 @@ the first that's due:
 | Surplus | The sharer serves more than three. Idle seat-holders go first. |
 | Relief | A leaf under a healthy source has been late for ten seconds. It moves once, to another forwarder. |
 | Undo | A relief made the room worse. |
+| Friend | A viewer on TURN has reached a friend directly. See [viewers reached through TURN](#viewers-reached-through-turn). |
 | Layer | A viewer's layer changed, for example by going full screen, and another branch carries it. |
 | Promotion, swap | A seat can go to someone who uses it better. |
 | Peak | Someone sends more than 10 Mbit/s over all screens, or the same share of a measured upload. One of their viewers moves. |
 | Lift | The deepest level can be emptied by moving everyone on it two levels up. |
 | Late cover | A viewer gets a conversion it doesn't need, or a converter's GPU is busier than another's. |
 
-The first six fix something that's wrong. The last five wait while a full-screen choice is
+The first seven fix something that's wrong. The last five wait while a full-screen choice is
 still settling. A peak move, a lift, and a late cover move are **calm moves**: nothing is
 wrong, and they only even the room out. Within five seconds of any move, only a surplus
 move is made.
@@ -251,6 +252,24 @@ for good in rooms where everyone was behind TURN.
 The rule applies only when the sharer reaches at least one member directly. If the sharer
 reaches everyone through TURN, the strict network is the sharer's own, and the room plans
 as it would without the rule.
+
+### Moving to a friend
+
+A viewer on TURN may reach another viewer directly. The sharer's page finds out
+(`friend.js`) and moves it there:
+
+1. A viewer is on TURN when its connection to whoever sends it the screen runs through the
+   TURN server. After 15 seconds of that, the sharer's page picks a friend who could take
+   it and sends it `try`. It runs one try at a time.
+2. The viewer connects to the friend beside its stream. If the route is direct within 8
+   seconds, it says `reached`.
+3. The move is an ordinary planned move. The friend must still have a place, by its upload,
+   the depth of the tree, and the codecs.
+
+The friend with the shallowest resulting tree comes first, then the least loaded. A pair
+that fails waits a minute, then twice as long after each further failure, up to eight
+minutes. A move that can't wait ends the try under way. No calm move puts a viewer that
+left TURN back on it.
 
 ## The bandwidth saver
 

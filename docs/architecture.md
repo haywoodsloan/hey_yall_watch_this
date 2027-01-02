@@ -149,7 +149,7 @@ style, which is why it, workers, and audio worklets are separate files.
 | Your own microphone | `mic-chain.js`, `record.worklet.js` |
 | Watching | `watch.js`, `audio.js`, `ceiling.worklet.js`, `sync.js`, `timing.js`, `rise.js` |
 | Connections | `peers.js`, `lane.js`, `pictures.js`, `call.js`, `call.worker.js`, `upload-check.js` |
-| The viewer tree | `direct.js`, `joins.js`, `capacity.js`, `seats.js`, `rescue.js`, `screens.js` |
+| The viewer tree | `direct.js`, `joins.js`, `capacity.js`, `seats.js`, `rescue.js`, `friend.js`, `screens.js` |
 | Converting | `convert.js`, `cover.js`, `codecs.js`, `gpu.js` |
 | Encryption | `seal.js` |
 | Loading worklets | `worklet.js` |

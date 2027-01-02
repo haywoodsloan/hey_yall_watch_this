@@ -122,6 +122,8 @@ The media signals:
 | `forward` | Source | Names up to four members to ask instead. |
 | `relay` | Source | Sends the viewer to the relay. |
 | `end` | Either | Lets the other go. |
+| `try` | Sharer only | Asks a viewer on TURN to see whether it reaches the member in `friend` directly. |
+| `reached` | Viewer, to the sharer only | Says it reaches the member in `friend` directly. |
 | `behind` | Viewer, to the sharer only | Says the viewer's computer can't keep up and it's asking for H.264. Sent every 4 seconds while that lasts. |
 
 ### From the server

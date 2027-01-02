@@ -397,6 +397,10 @@ A viewer that can't get the stream from the sharer or a forwarder within eight s
 falls back to the relay. A stream that arrives through the relay or TURN shows a red
 "Relayed" badge to that viewer only.
 
+A viewer whose screen comes through TURN moves to a friend that reaches it directly, if
+there is one ([moving to a friend](balancing.md#moving-to-a-friend)). Voices stay on their
+own route.
+
 ### Back from the relay
 
 Nobody stays on the relay for good (`return.js`). A viewer there tries the direct route

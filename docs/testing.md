@@ -25,7 +25,7 @@ isn't, and pip refuses to mix them.
 | Python lint | `.venv/bin/ruff check server infra && .venv/bin/ruff format --check server infra` | |
 | JavaScript lint | `npm run lint` | |
 | Page unit tests | `npm run test:unit` | Node.js 22 |
-| Browser tests | `npm run test:e2e` | Playwright's Chromium, and coturn for five of them |
+| Browser tests | `npm run test:e2e` | Playwright's Chromium, and coturn for nine of them |
 | Network tests | `sudo -E env "PATH=$PATH" npm run test:net` | Linux, root, `ip`, `tc`, and `iptables` |
 | Real browsers | `npm run test:browsers` | `npx playwright install firefox`, and a sound device |
 
@@ -34,8 +34,8 @@ devices, so they need no screen, camera, or microphone.
 
 ### The TURN tests
 
-Five browser tests need the same coturn release the virtual machine runs, and fail
-without it. Either build it (Linux only):
+Nine browser tests and one network test need the same coturn release the virtual machine
+runs, and fail without it. Either build it (Linux only):
 
 ```sh
 bash infra/azure-vm/host/setup.sh turn-build ~/.cache/hywt-coturn
@@ -221,6 +221,7 @@ The page reads these globals. They exist only for the tests.
 | `__hywtMediaNoSignals` | Makes a page one from before the raised hand, the topic, chat notes, and padding. |
 | `__hywtMediaNoMarks` | Makes a page one from before marks. |
 | `__hywtMediaNoExtras` | Makes a page one from before polls and pictures. |
+| `__hywtMediaNoFriend` | A sharer's page never asks a viewer to try a friend. |
 | `__hywtMediaNoCheck`, `__hywtMediaNoCall`, `__hywtMediaNoLane`, `__hywtMediaNoApart`, `__hywtMediaNoPics`, `__hywtMediaNoPicsOffer`, `__hywtMediaNoScreens` | Make a page behave like one from before that feature, to test mixed rooms. |
 
 ## Continuous integration
@@ -230,7 +231,7 @@ and takes about six minutes:
 
 - Lint, the server's tests, and the page's unit tests on one machine.
 - The browser tests split by file across five machines, each with the machine's coturn
-  built for the TURN tests. They time things, so they need a machine to themselves.
+  built for the TURN tests, and so does the machine that runs the network tests. They time things, so they need a machine to themselves.
 - The network tests on another.
 - Real Firefox and the hidden page on one more.
 

@@ -30,7 +30,7 @@ Read the guide for an area before changing it, and update it in the same change.
 npm run lint                                    # ESLint over web/ and tests/
 npm run test:unit                               # node --test, pure modules
 npm run test:e2e                                # Chromium pages through the real server
-HYWT_NO_TURN=1 npm run test:e2e                 # the same without the 5 TURN tests, which need coturn
+HYWT_NO_TURN=1 npm run test:e2e                 # the same without the 9 TURN tests, which need coturn
 sudo -E env "PATH=$PATH" npm run test:net       # real outages and slow uploads (Linux, root)
 npm run test:browsers                           # real Firefox (needs a sound device), a hidden page
 HYWT_EVENING=4 node --test tests/web/e2e/evening.test.cjs   # one busy evening again, by its number
@@ -452,6 +452,9 @@ marks a decision that isn't yours to change.
   (`forwarders` with `last`). Never make such a viewer refuse viewers itself
   (`accepting`): a room of TURN-only viewers then leaves people on the relay for good. The
   sharer's own look counts only while it reaches someone directly (`anyDirect`).
+  - A viewer on TURN moves to a friend only after its own try of the route says it's direct
+    (`friend.js`), never on another's word. No calm move puts a viewer back on TURN
+    (`keepOff`).
 - **Upload measure.**
   - What a page sends is read off the wire (`wireRate` in `peers.js`), never off what its
     channels drain, which swings from a third to one and a half times of it on a full

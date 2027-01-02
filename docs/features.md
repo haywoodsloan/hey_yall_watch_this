@@ -141,6 +141,10 @@ their own connection. Nobody else sees it.
 | Accent-colored "H.264", "Half rate", "720p" | The viewer | You're getting less than the full picture, and why ([what viewers get](codecs.md#what-viewers-get)). |
 | Accent-colored "H.264" | The sharer | Your share is going out in H.264 for the people listed. |
 
+A screen that came to you through TURN and now comes directly from a friend says "Via" and
+their name where "Relayed" was. It's words, not a button, and it fades with the tile's
+other labels.
+
 Each badge opens a note on hover, focus, or tap (`ui/tip.js`). A note with a button, like
 **Try again now**, can be reached by pointer, touch, and keyboard.
 
