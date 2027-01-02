@@ -4,9 +4,11 @@
 ' Asked: {op: "join", url, name, code, password, plays}, {op: "watch", number, sharer, kind,
 ' full, play}, {op: "report"}, {op: "leave"}, and {op: "quit"}. Told: {event: "ready" |
 ' "welcome" | "refused" | "closed" | "stream" | "room" | "watch" | "config" | "picture" |
-' "sound" | "program" | "reported", ...}. The room and each watch are told again whenever
-' they changed, a tenth of a second late at most, and all of them when asked to report. A
-' picture goes as base64, and a stamp as its digits beside the eight bytes it was read from.
+' "sound" | "program" | "ways" | "reported", ...}. The room and each watch are told again
+' whenever they changed, a tenth of a second late at most, and all of them when asked to
+' report, with how each member is reached ("direct", "relayed", or "none") and this Roku's
+' own addresses from outside. A picture goes as base64, and a stamp as its digits beside the
+' eight bytes it was read from.
 '
 ' A watch asked to `play` is also made a stream for a player (feed.brs) at an address on
 ' this machine (serve.brs), which each "program" tells. Its pictures are told by their size
@@ -45,6 +47,13 @@ sub main(args as dynamic)
     end for
     ' A Roku from before it asked a STUN server anything.
     if input.seek = false then rig.net.Seek = RigNoSeek
+    ' A Roku from before it took a relay address.
+    if input.relay = false then rig.net.turn.Use = RigNoUse
+    ' One that asks for its relay address and its channels again more often.
+    if input.hurry <> invalid then
+        rig.net.turn.RENEW_MS = input.hurry.renew
+        rig.net.turn.REBIND_MS = input.hurry.rebind
+    end if
     rig.socket.SetMessagePort(port)
     rig.socket.SetUrl(input.control)
     rig.control = rig.socket.GetSocketId()
@@ -116,6 +125,22 @@ sub RigAsked(asked as object)
             m.watches[number].told = ""
         end for
         m.Report(true)
+        ways = {}
+        for each name in m.room.pairs
+            way = "none"
+            pair = m.room.pairs[name]
+            if pair <> invalid then
+                if pair.peer <> invalid then
+                    chosen = pair.peer.ice.selected
+                    if chosen <> invalid then
+                        way = "direct"
+                        if chosen.via then way = "relayed"
+                    end if
+                end if
+            end if
+            ways[name] = way
+        end for
+        m.Tell({event: "ways", ways: ways, relay: m.net.relayed, reflexive: m.net.reflexive})
         m.Tell({event: "reported"})
     else if op = "leave" then
         m.room.Leave()
@@ -195,4 +220,7 @@ sub RigFeedProgram(feed as object, number as integer)
 end sub
 
 sub RigNoSeek(servers as dynamic)
+end sub
+
+sub RigNoUse(name as string, user as string, secret as string)
 end sub

@@ -7,10 +7,18 @@
 // namespace is the internet: it passes packets between the routers and this machine, where
 // the room server and a STUN server run. Nothing outside a home can name the computer in it.
 //
+// `strict(name)` turns a home's router into the kind no STUN answer opens: it gives what
+// the computer sends a new outside port for every place it sends to, so the port a STUN
+// server saw is not the port a page would have to answer. `turn()` runs coturn on this
+// machine with the settings the site's own machine gives it, `cut(name, port)` loses what a
+// home sends to one of this machine's ports until it is called off, and `part()` loses
+// everything the two homes send each other.
+//
 // It needs Linux, root, `ip`, and `iptables`. Without them `build` throws: a run that left
 // these tests out must not look like a whole one.
 
-const {execFileSync} = require('node:child_process');
+const {execFileSync, spawn, spawnSync} = require('node:child_process');
+const crypto = require('node:crypto');
 const dgram = require('node:dgram');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -22,6 +30,7 @@ const FLAGS = [
 	'--use-fake-device-for-media-stream',
 	'--autoplay-policy=no-user-gesture-required',
 ];
+const SETUP = path.join(__dirname, '..', '..', '..', 'infra', 'azure-vm', 'host', 'setup.sh');
 const NET = 'hywt-r-net', LINK = 'hywt-r-up';
 // This machine's address on the internet, and the internet's toward it.
 const HERE = '10.210.0.1', UP = '10.210.0.2';
@@ -164,6 +173,31 @@ const raise = () => {
 		},
 		roku: (name) => ({within: ['ip', 'netns', 'exec', HOMES[name].pc],
 			address: HOMES[name].address, here: HERE}),
+		// A router that gives each place the computer sends to another outside port, or an
+		// ordinary one again. Ways already open stay as they are: change it between tests.
+		strict: (name, on = true) => {
+			const router = inside(HOMES[name].router);
+			router('iptables', '-t', 'nat', '-F', 'POSTROUTING');
+			router('iptables', '-t', 'nat', '-A', 'POSTROUTING', '-o', 'outer', '-j', 'MASQUERADE',
+				...(on ? ['--random-fully'] : []));
+		},
+		// Loses every datagram home `name` sends to this machine's `port`. Returns what ends it.
+		cut: (name, port) => {
+			const rule = ['FORWARD', '-s', HOMES[name].outer, '-d', HERE, '-p', 'udp', '--dport',
+				String(port), '-j', 'DROP'];
+			net('iptables', '-I', ...rule);
+			return () => net('iptables', '-D', ...rule);
+		},
+		// Loses everything the homes send each other's routers, so only what goes by this
+		// machine gets through. Returns what ends it.
+		part: () => {
+			const rules = [[HOMES.a.outer, HOMES.b.outer], [HOMES.b.outer, HOMES.a.outer]]
+				.map(([from, to]) => ['FORWARD', '-s', from, '-d', to, '-j', 'DROP']);
+			for (const rule of rules) net('iptables', '-I', ...rule);
+			return () => {
+				for (const rule of rules) net('iptables', '-D', ...rule);
+			};
+		},
 		// What a router's table of open ways holds for UDP, for a test that fails.
 		ways: (name) => {
 			try {
@@ -179,4 +213,71 @@ const raise = () => {
 	};
 };
 
-module.exports = {build, stun};
+// Whether something answers a STUN binding request at a port of this machine.
+const answers = (port) => new Promise((resolve) => {
+	const socket = dgram.createSocket('udp4');
+	const done = (answer) => {
+		clearTimeout(timer);
+		socket.close();
+		resolve(answer);
+	};
+	const timer = setTimeout(done, 300, false);
+	socket.on('message', () => done(true));
+	socket.on('error', () => done(false));
+	const ask = Buffer.alloc(20);
+	ask.writeUInt16BE(1, 0);
+	ask.writeUInt32BE(0x2112a442, 4);
+	crypto.randomBytes(12).copy(ask, 8);
+	socket.send(ask, port, HERE);
+});
+
+// coturn on this machine's address on the rig's internet, with the settings the site's own
+// machine gives it (`setup.sh turn-config`): it passes only between two of its own relay
+// addresses. `url` and `secretFile` are what the room server needs to hand out passes to it.
+// The program is HYWT_TURNSERVER or `turnserver`, of whatever release: what these tests
+// hold is the Roku's side.
+const turn = async () => {
+	const program = process.env.HYWT_TURNSERVER || 'turnserver';
+	if (spawnSync(program, ['--version']).error) {
+		throw new Error('The Roku\'s TURN tests need coturn: install it, or set HYWT_TURNSERVER');
+	}
+	const port = await new Promise((resolve) => {
+		const socket = dgram.createSocket('udp4');
+		socket.bind(0, HERE, () => {
+			const found = socket.address().port;
+			socket.close(() => resolve(found));
+		});
+	});
+	const secret = crypto.randomBytes(32).toString('hex');
+	const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hywt-roku-turn-'));
+	fs.chmodSync(folder, 0o755);
+	const made = spawnSync('bash', [SETUP, 'turn-config'], {encoding: 'utf8', env: {
+		...process.env, HYWT_HOST: 'turn.test', HYWT_PRIVATE_IP: HERE, HYWT_PUBLIC_IP: '',
+		HYWT_TURN_PORT: String(port), HYWT_TURN_SECRET: secret,
+		HYWT_TURN_MIN_PORT: '49160', HYWT_TURN_MAX_PORT: '49999',
+	}});
+	if (made.status !== 0) throw new Error(`No settings for coturn: ${made.stderr}`);
+	const settings = path.join(folder, 'turnserver.conf');
+	fs.writeFileSync(settings, made.stdout, {mode: 0o644});
+	fs.writeFileSync(path.join(folder, 'turn.secret'), `${secret}\n`);
+	const child = spawn(program, ['-c', settings, '--pidfile='], {cwd: folder, stdio: 'pipe'});
+	let said = '';
+	for (const stream of [child.stdout, child.stderr]) stream.on('data', (text) => { said += text; });
+	const close = () => new Promise((done) => {
+		if (child.exitCode === null) {
+			child.once('exit', done);
+			child.kill('SIGKILL');
+		} else done();
+	}).then(() => fs.rmSync(folder, {recursive: true, force: true}));
+	for (let tries = 0; tries < 50 && !(await answers(port)); tries++) {
+		await new Promise((done) => setTimeout(done, 100));
+	}
+	if (!(await answers(port))) {
+		await close();
+		throw new Error(`coturn did not start: ${said}`);
+	}
+	return {port, url: `turn:${HERE}:${port}?transport=udp`, stun: `stun:${HERE}:${port}`,
+		secretFile: path.join(folder, 'turn.secret'), close};
+};
+
+module.exports = {build, stun, turn};

@@ -9,16 +9,21 @@ const {addresses, listen} = require('./brs-peer.cjs');
 // else, as the app does while it waits for a room. `home` puts it behind a router of its own
 // (tests/roku/net/homes.cjs): the command to run it through, the address it has there, and
 // the address it finds this test at. `seek: false` is a Roku that never asks a STUN server
-// what its address is from outside.
+// what its address is from outside, and `relay: false` one that takes no relay address on
+// the room's TURN server. `hurry` is {renew, rebind}: how often, in milliseconds, it asks
+// for its relay address again and binds a channel again.
 async function room({url, name, onStream = () => {}, onClosed = () => {}, plays = {},
-	spares = 1, home = null, seek = true}) {
+	spares = 1, home = null, seek = true, relay = true, hurry = null}) {
 	const link = await listen(home ? '0.0.0.0' : '127.0.0.1');
 	const run = start('room', {control: `ws://${home ? home.here : '127.0.0.1'}:${
 		link.server.address().port}/`, addresses: home ? [home.address] : addresses(), spares,
-	seek}, home ? home.within : []);
+	seek, relay, hurry}, home ? home.within : []);
 	const held = {state: 'idle', me: 0, owner: 0, current: 0, members: new Map(), run,
 		// Stamps the script read otherwise than their eight bytes say.
-		misread: 0};
+		misread: 0,
+		// As of the last report: how each member is reached ('direct', 'relayed', or 'none'),
+		// and this Roku's candidate lines for its relay address and its address from outside.
+		ways: new Map(), relay: '', reflexive: ''};
 	const watches = new Map(), numbered = new Map();
 	let count = 0, pending = null, ready, reported = () => {};
 	const opened = new Promise((resolve, reject) => {
@@ -69,6 +74,10 @@ async function room({url, name, onStream = () => {}, onClosed = () => {}, plays 
 			if (told.feed) watch.feed = told.feed;
 		} else if (told.event === 'program') {
 			watch.programs.push({program: told.program, address: told.address, at: Date.now()});
+		} else if (told.event === 'ways') {
+			held.ways = new Map(Object.entries(told.ways).map(([id, way]) => [Number(id), way]));
+			held.relay = told.relay;
+			held.reflexive = told.reflexive;
 		} else if (told.event === 'reported') {
 			reported();
 		} else if (told.event === 'config') {
@@ -109,6 +118,14 @@ async function room({url, name, onStream = () => {}, onClosed = () => {}, plays 
 		reported = resolve;
 		ask({op: 'report'});
 	});
+	// Leaves the room and keeps the script, which can join another.
+	held.depart = async () => {
+		ask({op: 'leave'});
+		for (let tries = 0; tries < 100 && held.state !== 'closed'; tries++) {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+		watches.clear();
+	};
 	// Leaves the room and ends the script. A script that crashed fails whoever leaves it.
 	held.leave = async () => {
 		if (!run.ended) {

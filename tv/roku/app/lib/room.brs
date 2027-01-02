@@ -452,7 +452,7 @@ function RoomMake(id as integer, call as boolean) as object
         state: "connecting"
         answered: false
         described: false
-        told: ""
+        told: {}
         sent: false
         early: []
         waiting: []
@@ -467,7 +467,9 @@ function RoomMake(id as integer, call as boolean) as object
         pair.session = (1 + U32(RandomBytes(4), 0) mod 2147483646&).ToStr()
         m.Signal(id, "offer", pair.session, pair.peer.Offer())
         pair.sent = true
-        pair.told = m.net.reflexive
+        for each line in m.net.candidates
+            pair.told[line] = true
+        end for
     else if call then
         m.Signal(id, "call", "", "")
     end if
@@ -546,7 +548,9 @@ sub RoomSignalled(from as integer, kind as string, session as string, sdp as str
         pair.early = []
         m.Signal(from, "answer", pair.session, answer)
         pair.sent = true
-        pair.told = m.net.reflexive
+        for each line in m.net.candidates
+            pair.told[line] = true
+        end for
         return
     end if
     if pair = invalid then return
@@ -580,8 +584,8 @@ sub RoomNetFound(line as string)
     for each name in m.pairs.Keys()
         pair = m.pairs[name]
         if pair <> invalid then
-            if pair.sent and pair.told <> line and pair.session <> "" then
-                pair.told = line
+            if pair.sent and not pair.told.DoesExist(line) and pair.session <> "" then
+                pair.told[line] = true
                 m.Send({"type": "peer_signal", "to": pair.id, signal: "candidate", candidate: {media: pair.peer.mid, index: 0, candidate: line}}, pair.session)
             end if
         end if

@@ -79,6 +79,7 @@ Only a sideloaded app takes that. One from a store always uses the site.
 | `app/lib/stage.brs` | One room's visit: which screen shows, and when to change. |
 | `app/lib/room.brs`, `keys.brs`, `watch.brs` | Signaling, the room's keys, and taking a stream. |
 | `app/lib/net.brs`, `peer.brs`, `ice.brs`, `stun.brs`, `dtls.brs`, `sctp.brs`, `cert.brs` | A WebRTC data channel by hand, all connections on one UDP socket. `net.brs` also asks the room's STUN server which address that socket has from outside the home. |
+| `app/lib/turn.brs` | A relay address on the room's TURN server, for a router that allows nothing else. |
 | `app/lib/p256.brs`, `field.brs`, `crypto.brs`, `bytes.brs` | The P-256 curve, key derivation, and AES-GCM. `tools/field.mjs` writes `field.brs`. |
 | `app/lib/h264.brs`, `mkv.brs`, `feed.brs`, `serve.brs` | The stream as live Matroska, served to Roku's player from the Roku's own `127.0.0.1`. |
 | `app/lib/bench.brs`, `clip.brs`, `app/test/clip.bin` | **Test this Roku**. `tools/clip.mjs` makes the clip (needs ffmpeg). |
@@ -95,13 +96,25 @@ outside, and names that to each member, in its description or by itself when the
 later. Both ends then send to each other's outside address, which opens both routers. One
 answer serves every connection, because they share the socket.
 
+Some routers give a socket another outside port for every place it sends to, so the address
+the STUN server saw is no use to a page. For those the app also holds a relay address on the
+room's TURN server, with the pass from the room's welcome, and names it the same way. The
+site's TURN server only passes between two of its own relay addresses, so a relayed stream
+goes from the page's relay address to the Roku's. The Roku keeps its relay address from one
+room to the next, and lets it lapse ten minutes after the last.
+
+What goes by the relay counts against the Roku's address, as a page's does
+([the relay allowance](../../docs/security.md#the-relay-allowance)). So the app tries the
+direct ways first, keeps trying them once a second while a stream is on the relay, and moves
+to the first one that works.
+
 ## Test it
 
 ```sh
 npm ci --prefix tv/roku        # the simulator and the syntax checker
 npm run test:roku              # every Roku test, over ten minutes
 node --test tests/roku/app.test.cjs   # the whole app, worked by the remote
-sudo -E env "PATH=$PATH" npm run test:roku:net   # two homes with real routers (Linux, root)
+sudo -E env "PATH=$PATH" npm run test:roku:net   # two homes with real routers (Linux, root, coturn)
 ```
 
 The tests run the BrightScript in [brs-node](https://github.com/lvcabral/brs-engine), a
@@ -129,6 +142,8 @@ The simulator isn't a Roku. Its player plays nothing, and its speed is a guess.
 | Does Roku's player take live Matroska from the Roku itself, with Opus sound, and how far behind? | Unknown. ffmpeg reads it. HLS is the fallback, and isn't built. |
 | Is BrightScript fast enough on a small stick? | Unknown. In the simulator a connection takes about 2 seconds and a password about 15. |
 | Does a Roku's WebSocket reach the server? | Unknown. The app states the site as its `Origin`, which the server asks for. |
-| Can it connect through any router? | Through one that gives a socket the same outside address wherever it sends, as most home routers do. The rest need TURN or the relay, and the app has neither. |
+| Can it connect through any router? | Through every kind the tests have: directly through ordinary home routers, and by the site's TURN server through one that opens for no STUN answer. A network that blocks UDP needs the relay, which the app doesn't have. |
+| Does a relay address last a whole evening? | In a 12-minute run it outlasted the 10 minutes the server gives it. The tests only hold that the server takes the asking again. |
+| Does a stream survive its direct way dying? | No. The app doesn't move a stream back to the relay. The connection is made again. |
 | Does it come back after the connection to the server drops? | No. It returns to the code. |
 | Are stream seals checked? | Key boxes and configurations are. Pictures and sounds are opened unchecked, to keep up. |

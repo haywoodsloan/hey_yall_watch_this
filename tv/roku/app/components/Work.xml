@@ -17,6 +17,7 @@
     <script type="text/brightscript" uri="pkg:/lib/cert.brs" />
     <script type="text/brightscript" uri="pkg:/lib/stun.brs" />
     <script type="text/brightscript" uri="pkg:/lib/ice.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/turn.brs" />
     <script type="text/brightscript" uri="pkg:/lib/dtls.brs" />
     <script type="text/brightscript" uri="pkg:/lib/sctp.brs" />
     <script type="text/brightscript" uri="pkg:/lib/peer.brs" />

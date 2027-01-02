@@ -180,10 +180,17 @@ real server. The whole run takes over ten minutes and isn't part of GitHub's.
 | `app` | The packed app, worked by remote key presses: the code grid, a password, two screens, a share that ends, a kick, a server that checks `Origin`, and **Test this Roku**. |
 | `brs-lint` | A variable that hides a function, a key named twice, and a whole number long enough to turn floating-point. |
 
-`npm run test:roku:net` (Linux, root) puts a page in one home and the Roku in another
+`npm run test:roku:net` (Linux, root, coturn) puts a page in one home and the Roku in another
 (`tests/roku/net/homes.cjs`): each a computer behind a router that translates addresses and
-lets in only answers, with the room server and a STUN server between them. The Roku must take
-a share there, and must get nothing when it never asks its address from outside.
+lets in only answers, with the room server between them.
+
+| File | What it holds |
+| --- | --- |
+| `routers` | Ordinary routers and a STUN server. The Roku takes a share, and gets nothing when it never asks its address from outside. |
+| `turn` | A router that gives every destination another port, and coturn with [the machine's settings](../infra/azure-vm/README.md). The Roku takes a share through its relay address, gets nothing without one, keeps the address from one room to the next, goes directly where it can, and moves off the relay when a direct way opens. |
+
+The TURN tests take whichever coturn is installed (`HYWT_TURNSERVER`, or `turnserver`), not only
+the machine's release: what they hold is the Roku's side.
 
 The simulator's player plays nothing and its speed isn't a Roku's, so the player and the speed
 are only ever checked on a real one, with **Test this Roku**.

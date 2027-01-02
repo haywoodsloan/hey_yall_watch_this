@@ -189,16 +189,31 @@ end function
 sub PeerCandidate(line as string)
     if m.ice = invalid then return
     address = IceCandidateAddress(line)
-    if address <> invalid then m.ice.Add(address.ip, address.port)
+    if address = invalid then return
+    m.ice.Add(address.ip, address.port)
+    ' Its relay address is also one to reach through this Roku's relay.
+    if Instr(1, line, " typ relay") > 0 then m.ice.Add(address.ip, address.port, true)
 end sub
 
-sub PeerTransmit(bytes as object, ip as string, port as integer)
-    if m.state <> "closed" then m.net.Send(bytes, ip, port)
+' `via` sends through this Roku's relay.
+sub PeerTransmit(bytes as object, ip as string, port as integer, via = false as boolean)
+    if m.state = "closed" then return
+    if via then
+        m.net.Relay(bytes, ip, port)
+    else
+        m.net.Send(bytes, ip, port)
+    end if
 end sub
 
-' ICE knows a new address of the other end: what comes from it is this connection's.
-sub PeerIceRoute(ip as string, port as integer)
-    m.net.routes[ip + ":" + port.ToStr()] = m
+' ICE knows a new address of the other end: what comes from it is this connection's. One
+' through the relay needs a channel there.
+sub PeerIceRoute(ip as string, port as integer, via = false as boolean)
+    if via then
+        m.net.routes["r" + ip + ":" + port.ToStr()] = m
+        m.net.turn.Bind(ip, port)
+    else
+        m.net.routes[ip + ":" + port.ToStr()] = m
+    end if
 end sub
 
 sub PeerIceReady()
@@ -207,7 +222,7 @@ end sub
 
 sub PeerDtlsOut(bytes as object)
     remote = m.ice.selected
-    if remote <> invalid then m.Transmit(bytes, remote.ip, remote.port)
+    if remote <> invalid then m.Transmit(bytes, remote.ip, remote.port, remote.via)
 end sub
 
 sub PeerDtlsUp()

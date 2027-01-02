@@ -20,7 +20,7 @@
 '     end while
 
 function NetNew(port as object) as object
-    return {
+    net = {
         port: port
         clock: CreateObject("roTimespan")
         curve: P256New()
@@ -33,6 +33,8 @@ function NetNew(port as object) as object
         local: 0
         asking: invalid
         reflexive: ""
+        relayed: ""
+        turn: invalid
         hears: invalid
         routes: {}
         names: {}
@@ -49,9 +51,14 @@ function NetNew(port as object) as object
         Seek: NetSeek
         Ask: NetAsk
         Sought: NetSought
+        Named: NetNamed
+        Relay: NetRelay
+        Inner: NetInner
         Spare: NetSpare
         Letters: NetLetters
     }
+    net.turn = TurnNew(net)
+    return net
 end function
 
 function NetNow() as integer
@@ -104,15 +111,21 @@ end function
 ' Begins asking the first STUN server among `servers`, the room's list as its welcome gives
 ' it (`[{urls: ["stun:host:3478"]}, ...]`), or stops with invalid or none.
 sub NetSeek(servers as dynamic)
+    if m.socket = invalid then return
+    ' The room's TURN server and this visit's pass to it (turn.brs), or none.
+    relay = NetTurnEntry(servers)
+    if relay = invalid then
+        m.turn.Rest()
+    else
+        m.turn.Use(relay.name, relay.user, relay.secret)
+    end if
     name = NetStunName(servers)
     if name <> "" and m.asking <> invalid then
         if m.asking.name = name then return
     end if
     m.asking = invalid
-    m.reflexive = ""
-    m.candidates = []
-    m.candidates.Append(m.hosts)
-    if name = "" or m.socket = invalid then return
+    m.Named("reflexive", "")
+    if name = "" then return
     ' A name is looked up here, once.
     address = CreateObject("roSocketAddress")
     address.SetAddress(name)
@@ -142,6 +155,37 @@ function NetStunName(servers as dynamic) as string
         end if
     end for
     return ""
+end function
+
+' The first TURN server over UDP in a room's list, with the pass beside it, or invalid.
+function NetTurnEntry(servers as dynamic) as dynamic
+    if GetInterface(servers, "ifArray") = invalid then return invalid
+    for each server in servers
+        if GetInterface(server, "ifAssociativeArray") <> invalid then
+            urls = server.urls
+            if GetInterface(urls, "ifString") <> invalid then urls = [urls]
+            user = server.username
+            secret = server.credential
+            known = GetInterface(user, "ifString") <> invalid and GetInterface(secret, "ifString") <> invalid
+            if known and GetInterface(urls, "ifArray") <> invalid then
+                for each url in urls
+                    if GetInterface(url, "ifString") <> invalid then
+                        parts = url.Split("?")
+                        over = "udp"
+                        if parts.Count() > 1 then over = LCase(parts[1].Replace("transport=", ""))
+                        if LCase(Left(url, 5)) = "turn:" and over = "udp" then
+                            name = Mid(parts[0], 6)
+                            if name <> "" and Instr(1, name, "[") = 0 then
+                                if Instr(1, name, ":") = 0 then name = name + ":3478"
+                                return {name: name, user: user, secret: secret}
+                            end if
+                        end if
+                    end if
+                end for
+            end if
+        end if
+    end for
+    return invalid
 end function
 
 ' Asks, asks again while no answer comes (after 0.5, 1, 2, and 4 s), and starts over every
@@ -183,13 +227,55 @@ sub NetSought(message as object)
             if address = found.ip then line = ""
         end for
     end if
-    if line = m.reflexive then return
-    m.reflexive = line
+    m.Named("reflexive", line)
+end sub
+
+' An address of this Roku's beyond its own: the one its router shows ("reflexive") or the
+' one on the TURN server ("relay"), as a candidate line, or "" where it has none now. A new
+' one is told to whoever holds the room, for the members whose descriptions lack it.
+sub NetNamed(kind as string, line as string)
+    if kind = "relay" then
+        if line = m.relayed then return
+        m.relayed = line
+    else
+        if line = m.reflexive then return
+        m.reflexive = line
+    end if
     m.candidates = []
     m.candidates.Append(m.hosts)
-    if line = "" then return
-    m.candidates.Push(line)
-    if m.hears <> invalid then m.hears.NetFound(line)
+    if m.reflexive <> "" then m.candidates.Push(m.reflexive)
+    if m.relayed <> "" then m.candidates.Push(m.relayed)
+    if line <> "" and m.hears <> invalid then m.hears.NetFound(line)
+end sub
+
+' Sends through this Roku's relay address to the other end's.
+sub NetRelay(bytes as object, ip as string, port as integer)
+    if m.socket <> invalid then m.turn.Relay(bytes, ip, port)
+end sub
+
+' A datagram that came through the relay, from the other end's relay address: to its
+' connection, as one from the socket is.
+sub NetInner(inner as dynamic, now as integer)
+    if inner = invalid then return
+    bytes = inner.bytes
+    if bytes.Count() < 1 then return
+    peer = m.routes[inner.route]
+    first = bytes[0]
+    if first >= 20 and first <= 63 then
+        if peer <> invalid then
+            peer.Datagram(bytes, now)
+            m.touched[peer.ufrag] = peer
+        end if
+    else if StunIs(bytes) then
+        message = StunParse(bytes)
+        if message = invalid then return
+        if message.kind = 1 then
+            peer = invalid
+            name = message.attrs["6"]
+            if name <> invalid then peer = m.names[name.value.ToAsciiString().Split(":")[0]]
+        end if
+        if peer <> invalid then peer.ice.Receive(message, inner.ip, inner.port, now, true)
+    end if
 end sub
 
 sub NetSend(bytes as object, ip as string, port as integer)
@@ -229,21 +315,30 @@ function NetRead() as boolean
                 peer.Datagram(buffer.Slice(0, size), now)
                 touched[peer.ufrag] = peer
             end if
+        else if first >= 64 and first <= 127 then
+            ' A channel of the relay, which only the relay may speak on.
+            if from.GetAddress() = m.turn.place then m.Inner(m.turn.Unwrap(buffer, size), now)
         else
             bytes = buffer.Slice(0, size)
             if StunIs(bytes) then
                 message = StunParse(bytes)
                 if message <> invalid then
-                    if message.kind = 1 then
-                        ' A check is for whoever its name says, wherever it comes from.
-                        peer = invalid
-                        name = message.attrs["6"]
-                        if name <> invalid then peer = m.names[name.value.ToAsciiString().Split(":")[0]]
-                    end if
-                    if peer <> invalid then
-                        peer.ice.Receive(message, from.GetHostName(), from.GetPort(), now)
+                    if message.kind = &h0017 then
+                        ' The relay's, where no channel is bound yet.
+                        if from.GetAddress() = m.turn.place then m.Inner(m.turn.Indicated(message), now)
                     else
-                        m.Sought(message)
+                        if message.kind = 1 then
+                            ' A check is for whoever its name says, wherever it comes from.
+                            peer = invalid
+                            name = message.attrs["6"]
+                            if name <> invalid then peer = m.names[name.value.ToAsciiString().Split(":")[0]]
+                        end if
+                        if peer <> invalid then
+                            peer.ice.Receive(message, from.GetHostName(), from.GetPort(), now)
+                        else if not m.turn.Receive(message, now, from.GetAddress()) then
+                            ' An answer from nobody's connection: the STUN server's.
+                            m.Sought(message)
+                        end if
                     end if
                 end if
             end if
@@ -265,6 +360,7 @@ sub NetTick()
     if now - m.ticked < 20 then return
     m.ticked = now
     if m.asking <> invalid then m.Ask(now)
+    m.turn.Tick(now)
     for each name in m.peers
         m.peers[name].Tick(now)
     end for

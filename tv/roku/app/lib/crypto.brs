@@ -7,6 +7,13 @@ function Sha256(data as object) as object
     return Bytes(digest.Process(data))
 end function
 
+' MD5, only because TURN's long-term passes are keyed with it (RFC 8489).
+function Md5(data as object) as object
+    digest = CreateObject("roEVPDigest")
+    digest.Setup("md5")
+    return Bytes(digest.Process(data))
+end function
+
 function Hmac256(key as object, data as object) as object
     hmac = CreateObject("roHMAC")
     hmac.Setup("sha256", key)
