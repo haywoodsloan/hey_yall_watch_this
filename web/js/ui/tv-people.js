@@ -14,9 +14,9 @@
 // A report tells the room's owner, who can remove anyone (reports.js; Sloan, 2027-01-02: "reports
 // go to the room owner so they can kick them if they want to"). It goes to the owner alone,
 // sealed, and Report has a page of its own that says so before it is made. From there, a page
-// for child sexual abuse material also says how to reach the authorities, which is all there is
-// to do about the room's owner. A TV that owns the room, which it does only while nobody but TVs
-// is in it, has nobody to report to.
+// for child abuse material also says how to reach the authorities, which is all there is to do
+// about the room's owner. A TV that owns the room, which it does only while nobody but TVs is
+// in it, has nobody to report to.
 
 import {$, el, set} from './dom.js';
 import {HELP, REASONS, reportWords} from '../report-words.js';
@@ -217,7 +217,7 @@ export class TvPeople extends LeftOut {
 		const name = room.nameOf(id), blocked = this.blocks(id);
 		if (this.page === 'report' || this.page === 'child') {
 			// What a report does, before it is made, and then what came of it. The page for
-			// breaking the rules leads on to the one for child sexual abuse material. The room's
+			// breaking the rules leads on to the one for child abuse material. The room's
 			// owner has one page, which says all there is to do.
 			const why = this.page === 'child' ? CHILD : RULES, owns = id === room.owner;
 			const {text, offers, help} = reportWords(room.reports.state(id, why), name,

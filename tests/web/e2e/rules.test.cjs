@@ -242,7 +242,7 @@ scene('there is nobody to report the room\'s owner to, and whoever owns the room
 		['Cy', 'Reported by Ana for breaking the room rules']]);
 });
 
-scene('child sexual abuse material is reported to the owner too, with how to reach the authorities, '
+scene('child abuse material is reported to the owner too, with how to reach the authorities, '
 	+ 'which is all the page can do about the owner', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
@@ -252,25 +252,25 @@ scene('child sexual abuse material is reported to the owner too, with how to rea
 	await join(cy.page, 'Cy');
 	const page = ben.page;
 	const help = 'If a child is in danger right now, call 911 or your local emergency number. This site '
-		+ 'can\'t see what is shared in a room, so report child sexual abuse material to the authorities '
-		+ 'yourself. In the US, the National Center for Missing & Exploited Children takes reports at '
-		+ 'report.cybertip.org or 1-800-843-5678. Anywhere else, tell your local police. Do not save, '
-		+ 'record, or share what you saw, even to report it: that can be a crime. Instead, write down '
-		+ 'the time and the names people used.';
-	const grave = (from) => from.locator('#report-why label', {hasText: 'Child sexual abuse material'}).click();
+		+ 'can\'t see what is shared in a room, so report child abuse material to the authorities '
+		+ 'yourself. In the US, the National Center for Missing & Exploited Children takes reports of '
+		+ 'sexual abuse at report.cybertip.org or 1-800-843-5678. For other abuse, or anywhere else, '
+		+ 'tell your local police. Do not save, record, or share what you saw, even to report it: that '
+		+ 'can be a crime. Instead, write down the time and the names people used.';
+	const grave = (from) => from.locator('#report-why label', {hasText: 'Child abuse material'}).click();
 	const why = (from) => from.evaluate(() => [...document.querySelectorAll('#report-why input')]
 		.map((input) => input.checked));
 	// The question asks what it is about, with breaking the rules chosen, which says nothing of
 	// the authorities.
 	await page.click('[aria-label="Report Cy"]');
 	assert.deepEqual(await page.locator('#report-why label').allTextContents(),
-		['Breaking the room rules', 'Child sexual abuse material']);
+		['Breaking the room rules', 'Child abuse material']);
 	assert.deepEqual([await why(page), await page.isVisible('#report-help')], [[true, false], false]);
 	// The other choice says what the owner is told, and how to reach the authorities: a link to
 	// the tip line, in a new tab that is told nothing of this one.
 	await grave(page);
 	assert.equal(await page.textContent('#report-text'), 'This tells Ana, the room\'s owner, that you '
-		+ 'reported Cy for child sexual abuse material. The owner can remove Cy from the room.');
+		+ 'reported Cy for child abuse material. The owner can remove Cy from the room.');
 	assert.equal(await page.textContent('#report-help'), help);
 	assert.deepEqual(await page.locator('#report-help a').evaluate((link) =>
 		[link.textContent, link.href, link.target, link.rel]),
@@ -280,13 +280,13 @@ scene('child sexual abuse material is reported to the owner too, with how to rea
 	await sleep(500);
 	assert.deepEqual(await marks(ana.page), []);
 	await page.click('#report-save');
-	await says(ana.page, 'Ben reported Cy for child sexual abuse material. You can kick Cy from the '
+	await says(ana.page, 'Ben reported Cy for child abuse material. You can kick Cy from the '
 		+ `room in People. ${help}`);
-	assert.deepEqual(await marks(ana.page), [['Cy', 'Reported by Ben for child sexual abuse material']]);
+	assert.deepEqual(await marks(ana.page), [['Cy', 'Reported by Ben for child abuse material']]);
 	// The question stays open, with what came of it and what is left to do.
 	await page.waitForFunction(() => /reached/.test(document.getElementById('report-text').textContent));
-	assert.equal(await page.textContent('#report-text'), 'Your report of Cy for child sexual abuse '
-		+ 'material reached Ana, the room\'s owner. To stop seeing it, hide Cy\'s screen or leave the room.');
+	assert.equal(await page.textContent('#report-text'), 'Your report of Cy for child abuse material '
+		+ 'reached Ana, the room\'s owner. To stop seeing it, hide Cy\'s screen or leave the room.');
 	assert.deepEqual([await page.isVisible('#report-help'), await page.isVisible('#report-save'),
 		await page.textContent('#report-cancel')], [true, false, 'Close']);
 	await page.click('#report-cancel');
@@ -303,9 +303,9 @@ scene('child sexual abuse material is reported to the owner too, with how to rea
 	assert.equal(await cy.page.isVisible('#report-save'), true);
 	await cy.page.click('#report-save');
 	await ana.page.waitForFunction(() => [...document.querySelectorAll('#toasts .toast')]
-		.some((node) => node.textContent.startsWith('Cy reported Ben for child sexual abuse material.')));
-	assert.deepEqual(await marks(ana.page), [['Ben', 'Reported by Cy for child sexual abuse material'],
-		['Cy', 'Reported by Ben for child sexual abuse material']]);
+		.some((node) => node.textContent.startsWith('Cy reported Ben for child abuse material.')));
+	assert.deepEqual(await marks(ana.page), [['Ben', 'Reported by Cy for child abuse material'],
+		['Cy', 'Reported by Ben for child abuse material']]);
 
 	// The room's owner: nobody in the room is told, whatever it is about, so nothing is asked.
 	// The page says how to reach the authorities.

@@ -196,12 +196,15 @@ marks a decision that isn't yours to change.
     answers.
   - Nobody stands over the owner, so the page says there is no one to report them to. Don't
     offer a Report that does nothing.
-  - A report for child sexual abuse material also says how to reach the authorities, and that
-    is all the page does about the room's owner (Sloan, 2027-01-02: "the report page can help
+  - A report for child abuse material also says how to reach the authorities, and that is all
+    the page does about the room's owner (Sloan, 2027-01-02: "the report page can help
     them submit it to NCMEC too as well as the rooms owner, they should be able to report the
     room owner too in that case"). The site never captures, keeps, or sends what was shared, not
     even to report it. The address and the number are NCMEC's own (`TIPLINE`): check them there
     before changing them. A TV shows them as words.
+  - The reason's name is "Child abuse material" (Sloan, 2027-01-02: "let's say child abuse
+    material instead of just child sexual abuse material"). NCMEC's line takes sexual abuse
+    alone, so the help never sends all of it there: other abuse is for the police.
   - That help (`HELP`) was checked against the law and the tip lines' own advice (Sloan,
     2027-01-02: "legal text review"). It says the emergency number first, and that telling the
     owner tells no authority. It never asks anyone to look again, to keep, send, or delete

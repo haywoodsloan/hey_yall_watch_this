@@ -189,11 +189,11 @@ const more = (page) => page.evaluate(() => {
 	return node.hidden ? '' : node.textContent;
 });
 const HELP = 'If a child is in danger right now, call 911 or your local emergency number. This site '
-	+ 'can\'t see what is shared in a room, so report child sexual abuse material to the authorities '
-	+ 'yourself. In the US, the National Center for Missing & Exploited Children takes reports at '
-	+ 'report.cybertip.org or 1-800-843-5678. Anywhere else, tell your local police. Do not save, '
-	+ 'record, or share what you saw, even to report it: that can be a crime. Instead, write down the '
-	+ 'time and the names people used.';
+	+ 'can\'t see what is shared in a room, so report child abuse material to the authorities '
+	+ 'yourself. In the US, the National Center for Missing & Exploited Children takes reports of '
+	+ 'sexual abuse at report.cybertip.org or 1-800-843-5678. For other abuse, or anywhere else, '
+	+ 'tell your local police. Do not save, record, or share what you saw, even to report it: that '
+	+ 'can be a crime. Instead, write down the time and the names people used.';
 // Whether the menu is inside the part of the screen that every TV shows.
 const fits = async (page) => {
 	const [box, over] = await page.evaluate(() => {
@@ -374,7 +374,7 @@ scene('a TV reports someone to the room\'s owner, who is told, and nobody stands
 	await press(page, 'Enter');
 	assert.deepEqual(await paged(page), ['Report Ben', 'This tells Ana, the room\'s owner, that you '
 		+ 'reported Ben for breaking the room rules. The owner can remove Ben from the room.',
-	['Report Ben', 'Report child sexual abuse material', 'Back']]);
+	['Report Ben', 'Report child abuse material', 'Back']]);
 	assert.equal(await more(page), '');
 	// Back reports nobody and is one page up, with the arrows finding Report again.
 	await press(page, 'Escape');
@@ -389,7 +389,7 @@ scene('a TV reports someone to the room\'s owner, who is told, and nobody stands
 		'TV reported Ben for breaking the room rules. You can kick Ben from the room in People.');
 	await page.waitForFunction(() => /reached/.test(document.getElementById('tv-panel-text').textContent));
 	assert.deepEqual(await paged(page), ['Report Ben', 'Your report of Ben reached Ana, the room\'s '
-		+ 'owner. You can also block Ben on this TV.', ['Report child sexual abuse material', 'Back']]);
+		+ 'owner. You can also block Ben on this TV.', ['Report child abuse material', 'Back']]);
 	// The remote is on Back, not on the next thing to report.
 	assert.equal(await on(), 'Back');
 	await fits(page);
@@ -411,7 +411,7 @@ scene('a TV reports someone to the room\'s owner, who is told, and nobody stands
 	assert.deepEqual(await paged(page), ['People', '', ['Ana', 'Back']]);
 });
 
-scene('a TV reports child sexual abuse material to the owner too, and is told how to reach the authorities', async () => {
+scene('a TV reports child abuse material to the owner too, and is told how to reach the authorities', async () => {
 	const ana = await visit(), code = await create(ana.page, 'Ana');
 	const ben = await visit(`#${code}`);
 	await ben.page.fill('#lobby-name', 'Ben');
@@ -423,12 +423,12 @@ scene('a TV reports child sexual abuse material to the owner too, and is told ho
 	// OK, People, Ben, Report, and the button under the one that reports him for the rules.
 	await press(page, 'Enter', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter',
 		'ArrowDown');
-	assert.equal(await on(), 'Report child sexual abuse material');
+	assert.equal(await on(), 'Report child abuse material');
 	// It has a page of its own: what the owner is told, and how to reach the authorities, as
 	// words, since a TV's app opens nothing. Nothing is sent yet.
 	await press(page, 'Enter');
 	assert.deepEqual(await paged(page), ['Report Ben', 'This tells Ana, the room\'s owner, that you '
-		+ 'reported Ben for child sexual abuse material. The owner can remove Ben from the room.',
+		+ 'reported Ben for child abuse material. The owner can remove Ben from the room.',
 	['Report Ben', 'Back']]);
 	assert.equal(await more(page), HELP);
 	assert.equal(await page.locator('#tv-panel a').count(), 0);
@@ -438,21 +438,21 @@ scene('a TV reports child sexual abuse material to the owner too, and is told ho
 	// OK: the owner is told why, and how to reach the authorities too.
 	assert.equal(await on(), 'Report Ben');
 	await press(page, 'Enter');
-	await toasted(ana.page, 'TV reported Ben for child sexual abuse material. You can kick Ben from the '
+	await toasted(ana.page, 'TV reported Ben for child abuse material. You can kick Ben from the '
 		+ `room in People. ${HELP}`);
 	await page.waitForFunction(() => /reached/.test(document.getElementById('tv-panel-text').textContent));
-	assert.deepEqual(await paged(page), ['Report Ben', 'Your report of Ben for child sexual abuse material '
+	assert.deepEqual(await paged(page), ['Report Ben', 'Your report of Ben for child abuse material '
 		+ 'reached Ana, the room\'s owner. To stop seeing it, block Ben on this TV or leave the room.',
 	['Back']]);
 	await fits(page);
 	assert.equal(await more(page), HELP);
 	assert.equal(await ana.page.getAttribute('.person-tags .reported', 'title'),
-		'Reported by TV for child sexual abuse material');
+		'Reported by TV for child abuse material');
 	// Back is a page up each time: the page for the rules, which the owner now knows the worst
 	// of, and then Ben's own.
 	await press(page, 'Escape');
 	assert.deepEqual(await paged(page), ['Report Ben', 'Your report of Ben reached Ana, the room\'s '
-		+ 'owner. You can also block Ben on this TV.', ['Report child sexual abuse material', 'Back']]);
+		+ 'owner. You can also block Ben on this TV.', ['Report child abuse material', 'Back']]);
 	await press(page, 'Escape');
 	assert.deepEqual((await paged(page))[0], 'Ben');
 	assert.deepEqual((await toasts(ben.page)).filter((text) => /report/i.test(text)), []);
@@ -474,7 +474,7 @@ scene('a TV shows every word about a report at once, under the longest names', a
 	await press(page, 'Enter', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter');
 	assert.equal(await title(), `Report ${long}`);
 	await fits(page);
-	// The page for child sexual abuse material has the most to read, before and after.
+	// The page for child abuse material has the most to read, before and after.
 	await press(page, 'ArrowDown', 'Enter');
 	assert.equal(await more(page), HELP);
 	await fits(page);

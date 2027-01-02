@@ -219,7 +219,7 @@ test('whoever was reported leaves and the mark goes, and a reporter who leaves s
 	assert.deepEqual(ana.by(2), []);
 });
 
-test('someone reported for breaking the rules can still be reported for child sexual abuse material', () => {
+test('someone reported for breaking the rules can still be reported for child abuse material', () => {
 	const room = roomOf({1: 'Ana', 2: 'Ben', 3: 'Cy'});
 	const [ana, ben] = [1, 2].map((id) => room.pages.get(id));
 	assert.equal(ben.report(3), true);
@@ -254,8 +254,7 @@ test('someone reported for breaking the rules can still be reported for child se
 test('an answer to the lesser report does not say the graver one was heard', () => {
 	const room = roomOf({1: 'Ana', 2: 'Ben', 3: 'Cy'});
 	const [ana, ben] = [1, 2].map((id) => room.pages.get(id));
-	// The owner's answers are lost: Ben reports Cy for the rules, then for child sexual abuse
-	// material.
+	// The owner's answers are lost: Ben reports Cy for the rules, then for child abuse material.
 	room.lose = (message) => 'heard' in message || message.why === CHILD;
 	ben.report(3);
 	assert.equal(ben.report(3, CHILD), true);
@@ -313,11 +312,11 @@ test('the words say what a report does, what came of it, and that nobody stands 
 	}
 });
 
-test('child sexual abuse material is said by name, with how to reach the authorities', () => {
+test('child abuse material is said by name, with how to reach the authorities', () => {
 	for (const tv of [false, true]) {
 		const words = (state, why) => reportWords(state, 'Cy', 'Ana', tv, why);
 		// Breaking the rules says nothing of the authorities, and everything else does: every
-		// page about child sexual abuse material, and the one page the room's owner has.
+		// page about child abuse material, and the one page the room's owner has.
 		for (const state of ['', 'failed', 'sending', 'told']) {
 			assert.equal(words(state, RULES).help, false);
 			assert.equal(words(state, CHILD).help, true);
@@ -327,16 +326,17 @@ test('child sexual abuse material is said by name, with how to reach the authori
 		assert.deepEqual(['', 'failed', 'sending', 'told', 'owner'].map((state) => words(state, CHILD).offers),
 			[true, true, false, false, false]);
 		assert.equal(words('', CHILD).text, 'This tells Ana, the room\'s owner, that you reported Cy for '
-			+ 'child sexual abuse material. The owner can remove Cy from the room.');
+			+ 'child abuse material. The owner can remove Cy from the room.');
 		// Afterwards, the way to stop seeing it, by what this screen has.
-		assert.equal(words('told', CHILD).text, 'Your report of Cy for child sexual abuse material reached '
+		assert.equal(words('told', CHILD).text, 'Your report of Cy for child abuse material reached '
 			+ `Ana, the room's owner. To stop seeing it, ${tv ? 'block Cy on this TV' : 'hide Cy\'s screen'} `
 			+ 'or leave the room.');
 		// Nobody in the room is told about its owner, whatever it is.
 		assert.equal(words('owner', CHILD).text, words('owner', RULES).text);
 	}
 	// The help says the emergency number first, names the US tip line by its own address and
-	// number, says the site can't see the room, and says not to keep or pass on the material.
+	// number and what it takes, sends the rest to the police, says the site can't see the room,
+	// and says not to keep or pass on the material.
 	const help = HELP.join('');
 	assert.match(help, /^If a child is in danger right now, call 911 or your local emergency number\. /);
 	assert.equal(HELP.length, 3);
@@ -344,10 +344,13 @@ test('child sexual abuse material is said by name, with how to reach the authori
 	assert.equal(new URL(TIPLINE.href).host, TIPLINE.address);
 	assert.equal(new URL(TIPLINE.href).protocol, 'https:');
 	assert.match(help, /National Center for Missing & Exploited Children/);
-	assert.match(help, /report\.cybertip\.org or 1-800-843-5678/);
+	assert.match(help, / takes reports of sexual abuse at report\.cybertip\.org or 1-800-843-5678\. /);
+	assert.match(help, / For other abuse, or anywhere else, tell your local police\. /);
 	assert.match(help, / This site can't see what is shared in a room, /);
-	assert.match(help, /local police/);
-	assert.match(help, / so report child sexual abuse material to the authorities yourself\. /);
+	// The reason's name is wider than what the tip line takes, so the help never sends all of
+	// it there.
+	assert.doesNotMatch(help, /takes reports at/);
+	assert.match(help, / so report child abuse material to the authorities yourself\. /);
 	assert.match(help, / Do not save, record, or share what you saw, even to report it: that can be a crime\. /);
 	assert.match(help, / Instead, write down the time and the names people used\.$/);
 	// It never asks anyone to look again, to keep or send anything, or to delete anything (what
@@ -355,8 +358,8 @@ test('child sexual abuse material is said by name, with how to reach the authori
 	// nothing on anyone's behalf.
 	assert.doesNotMatch(help, /delete|destroy|screenshot|upload|attach|send |look again|watch again/i);
 	assert.doesNotMatch(help, /we will|will be|must|anonymous|confidential/i);
-	assert.equal(REASONS[CHILD].label, 'Child sexual abuse material');
-	assert.equal(REASONS[CHILD].named, 'child sexual abuse material');
+	assert.equal(REASONS[CHILD].label, 'Child abuse material');
+	assert.equal(REASONS[CHILD].named, 'child abuse material');
 	assert.deepEqual(Object.keys(REASONS), [String(RULES), String(CHILD)]);
 });
 
@@ -368,10 +371,10 @@ test('the owner is told who reported whom and why, and the person what came of i
 	const grave = ownerWords('Ben', 'Cy', CHILD, false);
 	// The owner gets the same help as the person who reported it, whole. The notice says what
 	// was reported, never that it happened.
-	assert.equal(grave, 'Ben reported Cy for child sexual abuse material. You can kick Cy from the room in '
+	assert.equal(grave, 'Ben reported Cy for child abuse material. You can kick Cy from the room in '
 		+ `People. ${HELP.join('')}`);
 	assert.equal(ownerWords('Ben', 'Cy', CHILD, true),
-		`Ben reported Cy for child sexual abuse material. ${HELP.join('')}`);
+		`Ben reported Cy for child abuse material. ${HELP.join('')}`);
 	// Anything else a card says for `why` reads as breaking the rules.
 	assert.equal(ownerWords('Ben', 'Cy', 7, false), ownerWords('Ben', 'Cy', RULES, false));
 	assert.equal(answerWords(true, 'Cy', 'Ana'), 'Your report of Cy reached Ana, the room\'s owner.');

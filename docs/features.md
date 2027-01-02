@@ -41,25 +41,26 @@ A [TV](#on-a-tv) shows the same words in its front page's place.
 
 Anyone but the room's owner has a flag on everyone else's row in the people panel
 (`ui/report-dialog.js`). It asks what the report is about, breaking the room rules or child
-sexual abuse material, says what a report does, and starts on Cancel.
+abuse material, says what a report does, and starts on Cancel.
 
 - **A report tells the room's owner** who reported whom, and for which of the two. The owner's
   page shows a notice and marks the person's row with a flag, beside the
   [kick button](#owner-controls). Acting on it is the owner's choice.
-- **Child sexual abuse material goes to the authorities too.** The site can't see what is
-  shared in a room, so it can't report anything itself, and telling the owner tells no
-  authority. The question says to call the emergency number if a child is in danger now, how to
-  reach the CyberTipline of the National Center for Missing & Exploited Children in the US, and
-  the local police anywhere else. It says not to save, record, or share what was seen, which
-  can be a crime even to report it, and to write down the time and the names people used
-  instead. The owner's notice carries the same help and stays a minute. Someone already
-  reported for breaking the rules can still be reported for this.
+- **Child abuse material goes to the authorities too.** The site can't see what is shared in
+  a room, so it can't report anything itself, and telling the owner tells no authority. The
+  question says to call the emergency number if a child is in danger now. In the US, sexual
+  abuse goes to the CyberTipline of the National Center for Missing & Exploited Children, which
+  takes nothing else. Other abuse, and everything anywhere else, goes to the local police. It
+  says not to save, record, or share what was seen, which can be a crime even to report it, and
+  to write down the time and the names people used instead. The owner's notice carries the same
+  help and stays a minute. Someone already reported for breaking the rules can still be
+  reported for this.
 - **Nobody else learns of it.** The report is [sealed for the owner alone](security.md#chat-and-cards),
   so the site never sees it, the person reported isn't told, and nothing is kept or made public.
 - **You're told what came of it.** The owner's page answers, and a notice says your report
   reached the owner. With no answer after a few tries, it says the report may not have, and you
-  can report again (`reports.js`). After a report for child sexual abuse material, the question
-  says how to stop seeing it: hide the screen, or leave.
+  can report again (`reports.js`). After a report for child abuse material, the question says
+  how to stop seeing it: hide the screen, or leave.
 - **There's nobody to report the owner to.** The flag on the owner's row says so, and that you
   can hide their screen, mute them, or leave. It asks nothing and tells nobody in the room. It
   says how to reach the authorities, which is all anyone can do about an owner.
@@ -449,8 +450,8 @@ It's a TV when the page runs in the [TV app](../tv/android/README.md), or at the
     under other names. Nothing is sent to anyone, and the person isn't told. While a TV has
     anyone blocked, a newcomer's streams wait until the TV knows who they are.
   - **Report** [tells the room's owner](#reporting-someone), on a page of its own that says so
-    first and then says what came of it. From there, **Report child sexual abuse material**
-    opens a page that also says how to reach the authorities, as words: the app opens nothing.
+    first and then says what came of it. From there, **Report child abuse material** opens a
+    page that also says how to reach the authorities, as words: the app opens nothing.
     These pages are wider than the menu, so all their words show at once under any names. A TV
     that owns the room, which it does only while nobody but TVs is in it, has no Report.
 - **Left and right** go through the screens where several are shared: all together, then each

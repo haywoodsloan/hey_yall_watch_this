@@ -305,11 +305,11 @@ test('People reports someone to the room\'s owner, who is told on their computer
 		assert.deepEqual((await paged()).slice(1), ['Your report of Ben reached Ana, the room\'s owner. '
 			+ 'You can also block Ben on this TV.', 'Back']);
 		shot('5-reported');
-		// The page for child sexual abuse material is one up from Back. It says how to reach the
+		// The page for child abuse material is one up from Back. It says how to reach the
 		// authorities, inside the part of the screen that every TV shows. Nothing more is sent.
 		press(UP);
 		await until('moved to the graver report', async () =>
-			(await paged())[2] === 'Report child sexual abuse material');
+			(await paged())[2] === 'Report child abuse material');
 		press(CENTER);
 		await until('said how to reach the authorities', () => visible('tv-panel-more'));
 		const help = await inApp(() => {
@@ -318,7 +318,7 @@ test('People reports someone to the room\'s owner, who is told on their computer
 				top: top / window.innerHeight, bottom: bottom / window.innerHeight};
 		});
 		assert.match(help.words, /^If a child is in danger right now, call 911 or your local emergency number\. /);
-		assert.match(help.words, /report\.cybertip\.org or 1-800-843-5678/);
+		assert.match(help.words, /report\.cybertip\.org or 1-800-843-5678\. For other abuse, /);
 		assert.ok(help.top >= 0.05 && help.bottom <= 0.95, `the page runs from ${
 			Math.round(help.top * 100)}% to ${Math.round(help.bottom * 100)}% of the screen`);
 		shot('5-child');
