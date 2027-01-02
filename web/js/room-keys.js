@@ -24,7 +24,7 @@
 // the secrets it holds, or starts over if it holds none.
 
 import {
-	KEPT_SECRETS, OPEN_KEX, REKEY_BOX, SECRET_BYTES, boxKind, fromBase64, mediaKey, newKeyId,
+	JOIN_BOX, KEPT_SECRETS, OPEN_KEX, REKEY_BOX, SECRET_BYTES, boxKind, fromBase64, mediaKey, newKeyId,
 	openBox, randomBytes, sealBox, toBase64,
 } from './crypto/keys.js';
 
@@ -78,6 +78,14 @@ export class RoomKeys {
 		this.answeredAt = -Infinity;
 		// The values `kex` had before, in this visit.
 		this.earlier = [];
+		// While this page waits for its person to type the password: {box, mark, removed,
+		// someoneLeft, owned}, else null. `box` is the newest that did not open, as {from, pub,
+		// to, room, text}; `mark` the highest member id there was; `owned` whether the room was
+		// this page's when the wait began.
+		this.waiting = null;
+		this.highest = 0;
+		// Whether this page ever held secrets.
+		this.had = false;
 		// Counts the new lists of secrets. Work begun under the list before is thrown away.
 		this.cut = 0;
 		// id -> 32 bytes, oldest first; `current` seals, and this page has had it since `since`.
@@ -94,6 +102,8 @@ export class RoomKeys {
 		this.onChange = () => {};
 		// `cut` rose: whatever was sealed or opened with the keys before must stop at once.
 		this.onCut = () => {};
+		// This page starts (true) or stops (false) waiting for the password.
+		this.onWaiting = () => {};
 	}
 
 	// Starts a membership: `kex` from the password the member joined with, if any. One that
@@ -152,6 +162,7 @@ export class RoomKeys {
 		}
 		this.current = id;
 		this.since = performance.now();
+		this.had = true;
 		this.epoch++;
 		this.changed();
 	}
@@ -185,6 +196,8 @@ export class RoomKeys {
 		const was = this.owner;
 		this.owner = owner;
 		if (was !== owner) this.before = was;
+		this.see(members);
+		if (this.waiting && left) this.waiting.someoneLeft = true;
 		if (owner !== this.me) {
 			// Whatever the last owner sent a member without secrets no longer counts.
 			if (was !== owner && !this.ready) this.requestedAt = -Infinity;
@@ -196,6 +209,8 @@ export class RoomKeys {
 			return;
 		}
 		this.queue(async () => {
+			// A waiting page never starts the room over: only a password does.
+			if (this.waiting) return;
 			if (!this.ready) {
 				// A room's first owner, or one that inherited a room without ever being handed
 				// its secrets: everyone starts from a join box. With others there, which may
@@ -214,12 +229,19 @@ export class RoomKeys {
 		});
 	}
 
+	see(members) {
+		for (const {id} of members) this.highest = Math.max(this.highest, id);
+	}
+
 	// The owner changed the password: a new `kex`, and a new list of secrets under it. That
 	// happens before anything is queued, so nothing is sealed under an old secret from here on.
+	// A waiting owner starts over so.
 	repassword(kex, members) {
 		if (this.owner !== this.me) return;
 		const next = kex || OPEN_KEX;
 		if (this.ready && sameBytes(next, this.kex)) return;
+		const waited = !!this.waiting;
+		this.waiting = null;
 		this.earlier.push(this.kex);
 		this.kex = next;
 		this.secrets = new Map();
@@ -227,6 +249,12 @@ export class RoomKeys {
 		this.startEra();
 		this.newList();
 		this.rotate();
+		if (waited) this.onWaiting(false);
+		this.resend(members);
+	}
+
+	// Sends everyone their box again, with the secrets, era, and epoch there are.
+	resend(members) {
 		this.queue(async () => {
 			for (const member of members) await this.give(member);
 		});
@@ -242,29 +270,112 @@ export class RoomKeys {
 	received(sender, text, members = []) {
 		if (!sender || sender.id === this.me) return;
 		const owner = this.owner, owned = owner === this.me;
+		this.see(members);
 		this.queue(async () => {
 			// A rekey box, which only an older page sends, is never opened. Its sender answers a
 			// request with a join box.
-			if (boxKind(text) === REKEY_BOX) {
-				if (sender.id === owner && !owned) this.send({type: 'key_request'});
+			const kind = boxKind(text);
+			if (kind === REKEY_BOX) {
+				if (sender.id === owner && !owned && !this.waiting) {
+					this.send({type: 'key_request'});
+				}
 				return;
 			}
+			if (kind !== JOIN_BOX) return;
 			const stale = this.noted();
-			const payload = await openBox(this.identity, sender.pub, this.room, sender.id,
-				this.me, this.kex, new Map(), text);
-			const read = !stale() && readPayload(payload);
-			if (!read) return;
-			if (read.era && this.left.has(read.era)) return this.answer(sender, owner);
-			if (read.epoch < (this.taken.get(sender.pub) || 0)) return;
-			if (sender.id !== owner && !(owned && read.epoch > this.epoch)) return;
-			this.take(sender.pub, read);
-			// The others heard that the room changed hands before this came, and took it from
-			// nobody.
-			if (!owned || sender.id !== this.before) return;
-			const moved = this.noted();
-			for (const member of members) {
-				if (member.id !== sender.id && !moved()) await this.give(member);
+			const open = (kex) => openBox(this.identity, sender.pub, this.room, sender.id, this.me,
+				kex, new Map(), text);
+			const box = {from: sender.id, pub: sender.pub, to: this.me, room: this.room, text};
+			const payload = await open(this.kex);
+			if (stale()) return;
+			if (payload) {
+				const read = readPayload(payload);
+				if (!read) return;
+				if (read.era && this.left.has(read.era)) return this.answer(sender, owner);
+				const taken = this.taken.get(sender.pub) || 0;
+				if (read.epoch < taken) return;
+				if (sender.id !== owner && !(owned && read.epoch > this.epoch)) return;
+				if (this.waiting) {
+					// A box that needs no password never ends a wait: it is kept as the newest.
+					if (sameBytes(this.kex, OPEN_KEX)) return this.hold(box, true, owned);
+					if (read.epoch <= taken) return;
+				}
+				this.take(sender.pub, read);
+				if (this.waiting) {
+					this.waiting = null;
+					this.onWaiting(false);
+				}
+				// The others heard that the room changed hands before this came, and took it
+				// from nobody.
+				if (!owned || sender.id !== this.before) return;
+				const moved = this.noted();
+				for (const member of members) {
+					if (member.id !== sender.id && !moved()) await this.give(member);
+				}
+				return;
 			}
+			// Only to learn why it did not open. Nothing is ever taken from a box that opens so.
+			let old = null, removed = false;
+			for (const kex of [...this.earlier, OPEN_KEX]) {
+				if (sameBytes(kex, this.kex)) continue;
+				const found = await open(kex);
+				if (stale()) return;
+				if (!found) continue;
+				old = readPayload(found);
+				removed = sameBytes(kex, OPEN_KEX);
+				break;
+			}
+			if (old && old.era && this.left.has(old.era)) return this.answer(sender, owner);
+			// An older page that is behind.
+			if (old && !old.era && !sameBytes(this.kex, OPEN_KEX) && this.ready) return;
+			if (sender.id === owner) this.hold(box, removed, owned);
+		});
+	}
+
+	// This page waits for the password, on the newest box that did not open. It drops its
+	// secrets, so that nothing is sealed or opened with them.
+	hold(box, removed, owned) {
+		const mark = Math.max(this.me, this.highest);
+		if (this.waiting) {
+			Object.assign(this.waiting, {box, removed, mark: Math.max(mark, this.waiting.mark)});
+			this.changed();
+			return;
+		}
+		this.waiting = {box, mark, removed, someoneLeft: false, owned};
+		this.secrets = new Map();
+		this.current = 0;
+		this.newList();
+		this.changed();
+		this.onWaiting(true);
+	}
+
+	// A typed password's `kex`, tried on the newest box that did not open: true once it opens
+	// it, which ends the wait. The box is not held against this page's own epoch, since an owner
+	// that lost changes may have gone past the stand-in that made them.
+	unlock(kex, members = []) {
+		return this.queue(async () => {
+			while (this.waiting && this.waiting.box) {
+				const box = this.waiting.box, stale = this.noted();
+				const payload = await openBox(this.identity, box.pub, box.room, box.from, box.to,
+					kex, new Map(), box.text);
+				// A newer box, or a new list, came meanwhile: the newest is tried.
+				if (stale() || !this.waiting || this.waiting.box !== box) continue;
+				const read = readPayload(payload);
+				if (!read || (read.era && this.left.has(read.era))
+					|| read.epoch < (this.taken.get(box.pub) || 0)) return false;
+				const {someoneLeft} = this.waiting;
+				this.earlier.push(this.kex);
+				this.kex = kex;
+				this.waiting = null;
+				this.take(box.pub, read);
+				this.onWaiting(false);
+				if (this.owner !== this.me) return true;
+				if (someoneLeft) this.rotate();
+				const moved = this.noted();
+				for (const member of members) if (!moved()) await this.give(member);
+				return true;
+			}
+			return false;
 		});
 	}
 
@@ -281,6 +392,7 @@ export class RoomKeys {
 		this.secrets = secrets;
 		if (this.current !== current) this.since = performance.now();
 		this.current = current;
+		this.had = true;
 		this.changed();
 	}
 
@@ -295,7 +407,7 @@ export class RoomKeys {
 
 	// Each tick: a member without secrets asks the owner for them, every REQUEST_MS.
 	tick(now) {
-		if (this.ready || !this.owner || this.owner === this.me) return;
+		if (this.ready || this.waiting || !this.owner || this.owner === this.me) return;
 		if (now - this.requestedAt < REQUEST_MS) return;
 		this.requestedAt = now;
 		this.send({type: 'key_request'});

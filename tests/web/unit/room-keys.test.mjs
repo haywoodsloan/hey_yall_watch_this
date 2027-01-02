@@ -189,14 +189,14 @@ test('a password guards the hand-over: the wrong one cannot open the keys', asyn
 	// A page that got past the server without the password (or a server in the middle) holds
 	// the wrong kex: the box does not open, however often it asks.
 	const eve = await room.join(3, (await passwordKeys('guess', ROOM)).kex);
-	assert.ok(!eve.keys.ready);
+	assert.ok(!eve.keys.ready && eve.keys.waiting);
 	eve.keys.requestedAt = -Infinity;
 	eve.keys.tick(performance.now());
 	await room.settle();
-	assert.ok(room.sent.some((message) => message.from === 3 && message.type === 'key_request'));
-	assert.ok(!eve.keys.ready);
+	assert.ok(!room.sent.some((message) => message.from === 3),
+		'it waits for a password, and asks for nothing');
 	const open = await room.join(4);
-	assert.ok(!open.keys.ready, 'nor does no password at all');
+	assert.ok(!open.keys.ready && open.keys.waiting, 'nor does no password at all');
 });
 
 test('changing the password rekeys the room and sends its key to nobody', async () => {
@@ -209,6 +209,7 @@ test('changing the password rekeys the room and sends its key to nobody', async 
 	assert.notEqual(current(ana), before);
 	assert.ok(![...ben.keys.secrets.keys()].includes(ana.keys.current));
 	assert.deepEqual(ben.keys.kex, OPEN_KEX);
+	assert.ok(ben.keys.waiting && !ben.keys.ready, 'Ben waits for it to be typed');
 	const cy = await room.join(3, kex);
 	assert.equal(current(cy), current(ana));
 	// Removing the password opens the exchange again, for whoever joins after.
@@ -275,6 +276,7 @@ test('an owner hands the room on, and the new owner carries it on', async () => 
 	cy.keys.repassword(kex, room.others(cy));
 	await room.settle();
 	assert.deepEqual(ana.keys.kex, OPEN_KEX);
+	assert.ok(ana.keys.waiting);
 	const eli = await room.join(5, kex);
 	assert.equal(current(eli), current(cy));
 	// It can go to someone who joined with the password, and be carried on the same way.
@@ -682,4 +684,166 @@ test('a rekey box from an older owner leads to one request and changes nothing',
 		.map((message) => message.type), ['key_request']);
 	// The join box that answers it holds what Ana has, so nothing changes.
 	assert.equal(current(ben), held);
+});
+
+const typed = async (room, page, words) => {
+	const {kex} = await passwordKeys(words, ROOM);
+	const done = await page.keys.unlock(kex, room.others(page));
+	await room.settle();
+	return done;
+};
+const waits = (page) => !!page.keys.waiting && !page.keys.ready && page.keys.secrets.size === 0;
+
+test('a server in the middle keeps the right password out; an honest one lets it in', async () => {
+	const tampered = await tapped();
+	await password('correct horse', tampered.room, tampered.ana);
+	assert.ok(waits(tampered.ben));
+	assert.ok(!await typed(tampered.room, tampered.ben, 'correct horse'));
+	assert.ok(waits(tampered.ben));
+
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	await password('correct horse', room, ana);
+	assert.ok(waits(ben));
+	assert.ok(!await typed(room, ben, 'wrong'));
+	assert.ok(await typed(room, ben, 'correct horse'));
+	assert.equal(current(ben), current(ana));
+	assert.ok(!ben.keys.waiting);
+	assert.equal(ben.keys.era, ana.keys.era);
+});
+
+for (const earlier of [false, true]) {
+	test(`nothing replayed ends a wait${earlier ? ', nor one with an earlier password' : ''}`,
+		async () => {
+			const room = hub();
+			const ana = await room.join(1);
+			const first = earlier ? await password('one', room, ana) : OPEN_KEX;
+			const ben = await room.join(2, earlier ? first : undefined);
+			const old = await handMade(ana, ben, {}, first);
+			await password('two', room, ana);
+			assert.ok(waits(ben));
+			const server = await newIdentity(), sent = room.sent.length;
+			const own = await sealBox(server, ben.pub, ROOM, 1, 2, {kex: OPEN_KEX},
+				{epoch: 99, current: 77, keys: other(), era: newEra()});
+			const replay = async () => {
+				ben.keys.received({id: 1, pub: server.pub}, own, room.others(ben));
+				await give(room, ana, ben, old);
+			};
+			await replay();
+			ben.keys.begin(ROOM, 2, 1, null);
+			ben.keys.roster(1, room.others(ben), room.others(ben), false);
+			await replay();
+			assert.ok(waits(ben));
+			ben.keys.tick(performance.now() + 60000);
+			ben.keys.repair(performance.now() + 60000, room.others(ben));
+			ben.keys.requested({id: 9, pub: server.pub});
+			await room.settle();
+			assert.equal(room.sent.length, sent);
+			assert.equal(ben.keys.keysFor('screen', 1), null);
+		});
+}
+
+// Nothing Cy is sent below may take the password off, or be what a box with none holds.
+const held = (page, kex) => assert.ok(toBase64(page.keys.kex) === toBase64(kex)
+	&& !page.keys.secrets.has(77));
+
+test('nothing opens a page that has a password, and joining with the new link does', async () => {
+	const room = hub();
+	const ana = await room.join(1);
+	const kex = await password('one', room, ana);
+	const ben = await room.join(2, kex), cy = await room.join(3, kex);
+	// The owner's real removal.
+	ana.keys.repassword(null, room.others(ana));
+	await room.settle();
+	held(ben, kex);
+	assert.ok(waits(ben) && ben.keys.waiting.removed);
+	// A box of the server's own, and then Cy, named the owner.
+	const server = await newIdentity();
+	cy.keys.received({id: 1, pub: server.pub}, await sealBox(server, cy.pub, ROOM, 1, 3,
+		{kex: OPEN_KEX}, {epoch: 99, current: 77, keys: other()}), room.others(cy));
+	await room.settle();
+	held(cy, kex);
+	await password('one', room, ana);
+	await room.hand(3);
+	held(cy, kex);
+	held(ben, kex);
+	await room.leave(2);
+	const again = await room.join(4);
+	assert.ok(waits(again), 'the new owner has no secrets to give, and an open page none to take');
+});
+
+test('a removed password is said while the newest box opens with none', async () => {
+	const room = hub();
+	const ana = await room.join(1);
+	const kex = await password('one', room, ana);
+	const ben = await room.join(2, kex);
+	ana.keys.repassword(null, room.others(ana));
+	await room.settle();
+	assert.equal(ben.keys.waiting.removed, true);
+	await password('two', room, ana);
+	await ana.keys.give({id: 2, pub: ben.pub});
+	await room.settle();
+	assert.equal(ben.keys.waiting.removed, false);
+	// A page that never typed one keeps such a box, and takes nothing from it.
+	const plain = hub();
+	const cy = await plain.join(1), dee = await plain.join(2);
+	await password('one', plain, cy);
+	cy.keys.repassword(null, plain.others(cy));
+	await plain.settle();
+	assert.ok(waits(dee) && dee.keys.waiting.removed);
+});
+
+test('the password typed while a stand-in was behind lets in once the owner is back', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	await room.away(1);
+	// Ana's page has the new password already; Ben, who stands in, never heard.
+	const kex = (await passwordKeys('two', ROOM)).kex;
+	const cy = await room.join(3, kex);
+	assert.ok(waits(cy));
+	ana.keys.repassword(kex, []);
+	await room.settle();
+	await room.back(1);
+	ana.keys.resend(room.others(ana));
+	await room.settle();
+	assert.equal(current(cy), current(ana));
+	assert.ok(!cy.keys.waiting);
+	assert.ok(ben);
+});
+
+test('a waiting owner says so with new keys of nobody\'s, and may set a new password', async () => {
+	const room = hub();
+	const ana = await room.join(1);
+	const ben = await room.join(2), cy = await room.join(3);
+	await password('one', room, ana);
+	await room.leave(1);
+	assert.equal(room.owner(), 2);
+	assert.ok(waits(ben) && waits(cy), 'a waiting page never starts the room over');
+	assert.ok(await typed(room, ben, 'one'));
+	assert.ok(ben.keys.ready && waits(cy));
+	const before = [...ana.keys.secrets.keys()];
+	assert.ok(!before.includes(ben.keys.current), 'someone left meanwhile: a new secret');
+	await password('one', room, ben);
+	assert.ok(await typed(room, cy, 'one'));
+	const dee = await room.join(4);
+	await password('three', room, ben);
+	await room.leave(2);
+	assert.ok(waits(cy) && waits(dee));
+	await password('four', room, cy);
+	assert.ok(cy.keys.ready && !cy.keys.waiting);
+});
+
+test('the lights of a page that waits: when it began, and what a new list stops', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const said = [], cuts = [];
+	ben.keys.onWaiting = (on) => said.push(on);
+	ben.keys.onCut = () => cuts.push(ben.keys.cut);
+	await password('one', room, ana);
+	assert.deepEqual(said, [true]);
+	assert.equal(cuts.length, 1);
+	await password('two', room, ana);
+	assert.equal(cuts.length, 1, 'a later box cuts nothing more');
+	await typed(room, ben, 'two');
+	assert.deepEqual(said, [true, false]);
 });
