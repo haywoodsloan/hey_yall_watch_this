@@ -425,7 +425,7 @@ scene('settings sit evenly apart, each heading by its own section, and a slider 
 	async () => {
 		const {page} = await visit();
 		await page.click('#lobby-settings');
-		// The space above each heading and each setting shown, with the line about the device
+		// The space above each heading and each setting shown, with the notice about the device
 		// names and without it.
 		const spaces = (noted) => page.evaluate((shown) => {
 			document.getElementById('settings-devices-note').hidden = !shown;
@@ -439,11 +439,10 @@ scene('settings sit evenly apart, each heading by its own section, and a slider 
 		}, noted);
 		for (const noted of [false, true]) {
 			const found = await spaces(noted);
-			assert.equal(found.filter(({kind}) => kind === 'settings-note').length, noted ? 1 : 0);
+			assert.equal(found.filter(({kind}) => kind.startsWith('notice')).length, noted ? 1 : 0);
 			assert.ok(found.length >= 8, JSON.stringify(found));
 			for (const {kind, after, space} of found) {
-				const wanted = kind === 'settings-title' ? 36
-					: after === 'settings-title' || after === 'settings-note' ? 12 : 20;
+				const wanted = kind === 'settings-title' ? 36 : after === 'settings-title' ? 12 : 20;
 				assert.ok(Math.abs(space - wanted) < 0.1, `${kind} after ${after}: ${space}`);
 			}
 		}
