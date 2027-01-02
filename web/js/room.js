@@ -576,7 +576,6 @@ export class Room {
 			for (const [kind, capture] of this.captures) this.shareCapture(kind, capture);
 			this.leftPending = false;
 			this.joinedPending = [];
-			this.syncKeys(this.others(), false);
 		} else {
 			if (this.isOwner && !owned) this.handToasts.begin(performance.now());
 			const gone = [...before].filter((id) => !this.members.has(id));
@@ -599,10 +598,16 @@ export class Room {
 			this.rosterAt = performance.now() + HANDOVER_MS;
 		}
 		// The server's word alone never takes a password's key away.
-		if (before.size && !this.locked && !this.keys.open) {
+		if (this.locked) {
+			this.lockHeard();
+		} else if (before.size && !this.keys.open) {
 			this.keys.doubted();
 			this.doubtAt = performance.now();
+			// An owner makes nothing in doubt, not even what it still owed for someone who left.
+			this.leftPending = true;
 		}
+		// Only now, so that the keys know of the doubt.
+		this.syncKeys(resumed || restored ? [] : this.others(), false);
 		// Cards go to everyone here, who may have missed this page's, and messages still
 		// waiting for their echo go again. The cards ask about the newest polls here.
 		const others = this.others();
@@ -689,10 +694,25 @@ export class Room {
 		this.onNamed(name);
 	}
 
-	// Tells the keys who is in the room now, once the server has named a present owner.
+	// The server says the room has a password: a page that was in doubt is no longer, and asks for
+	// what it may have missed meanwhile.
+	lockHeard() {
+		if (!this.keys.doubt) return;
+		this.keys.confirmed();
+		this.askKeys = true;
+		this.rosterAt = this.rosterAt || performance.now();
+	}
+
+	// Tells the keys who is in the room now, once the server has named a present owner. An owner
+	// in doubt hands out nothing (room-keys.js), so what it owes waits until the doubt ends.
 	syncKeys(joined, left) {
 		this.joinedPending.push(...joined);
 		if (left) this.leftPending = true;
+		if (this.isOwner && this.keys.doubt) {
+			this.rosterAt = this.rosterAt || performance.now();
+			// It takes the keys from whoever stood in, also if it did not own the room before.
+			this.keys.owner = this.me;
+		}
 		if (!this.members.has(this.owner) || this.rosterAt) return;
 		const fresh = this.joinedPending.filter((member) => this.members.has(member.id));
 		const anyLeft = this.leftPending;
@@ -788,6 +808,7 @@ export class Room {
 			const was = this.owner;
 			this.owner = message.owner;
 			this.locked = !!message.locked;
+			if (this.locked) this.lockHeard();
 			if (this.owner !== this.me) this.handing = false;
 			// Hands already up as this person takes over say nothing.
 			else if (was !== this.me) this.handToasts.begin(performance.now());
@@ -817,7 +838,7 @@ export class Room {
 		} else if (type === 'card') {
 			this.cards.received(this.members.get(message.from), message.box);
 		} else if (type === 'key_request') {
-			// An owner just back answers once it has what its stand-in handed over.
+			// An owner just back, or in doubt, answers once it has what its stand-in handed over.
 			if (this.rosterAt) this.asking.add(message.from);
 			else this.keys.requested(this.members.get(message.from));
 		} else if (type === 'media_ticket') {
@@ -1254,7 +1275,8 @@ export class Room {
 		if (this.since === null) this.since = now;
 		if (this.wasConnected && !this.net.connected) this.drops++;
 		this.wasConnected = this.net.connected;
-		if (this.rosterAt && now >= this.rosterAt && this.net.connected) {
+		if (this.rosterAt && now >= this.rosterAt && this.net.connected
+			&& !(this.isOwner && this.keys.doubt)) {
 			this.rosterAt = 0;
 			this.syncKeys([], false);
 			// Only now: the keys take an answer from no one but the owner they know.

@@ -253,13 +253,16 @@ test('keys the old owner changed as it handed the room on reach everyone', async
 	});
 	assert.notEqual(current(ana), before);
 	for (const page of [ben, cy, dee]) assert.equal(current(page), current(ana));
-	// Ben passes on only what comes from the owner before.
+	// Ben passes on whatever newer keys he takes, from anyone, and nothing he does not take.
 	const sent = room.sent.length;
 	cy.keys.owner = 3;
-	cy.keys.rotate();
 	await cy.keys.give({id: 2, pub: ben.pub});
 	await room.settle();
 	assert.equal(room.sent.slice(sent).filter((message) => message.from === 2).length, 0);
+	cy.keys.rotate();
+	await cy.keys.give({id: 2, pub: ben.pub});
+	await room.settle();
+	for (const page of [ana, ben, dee]) assert.equal(current(page), current(cy));
 });
 
 test('a box counts by who owned the room when it came', async () => {
@@ -300,12 +303,14 @@ test('a member takes keys only from the owner, and an owner only newer ones', as
 	ben.keys.owner = 2;
 	ben.keys.rotate();
 	await ben.keys.give({id: 3, pub: cy.pub});
-	await ben.keys.give({id: 1, pub: ana.pub});
 	await room.settle();
 	assert.equal(current(cy), before, 'a member ignores a box that is not the owner\'s');
-	// An owner does take a newer epoch from a member: that is how a stand-in hands back. An
-	// older or equal one it ignores.
+	// An owner does take a newer epoch from a member: that is how a stand-in hands back. It
+	// passes it on, and an older or equal one it ignores.
+	await ben.keys.give({id: 1, pub: ana.pub});
+	await room.settle();
 	assert.equal(current(ana), current(ben));
+	assert.equal(current(cy), current(ben));
 	const stale = await room.join(5);
 	stale.keys.owner = 5;
 	stale.keys.epoch = 0;
@@ -528,4 +533,69 @@ test('a password that was replaced, and not removed, opens no box any more', asy
 	await room.settle();
 	assert.equal(current(eve), current(ana));
 	assert.equal(current(await room.join(3, next)), current(ana));
+});
+
+test('an owner in doubt hands out no keys, whatever happens, until someone who knew the password '
+	+ 'says it is gone', async () => {
+	const room = hub();
+	const {kex} = await passwordKeys('several words', ROOM);
+	const ana = await room.join(1, kex), ben = await room.join(2, kex);
+	const cy = await room.join(3, kex);
+	await room.away(1);
+	await removed(room, ben, [10, 11, 12]);
+	const held = current(ana), {epoch} = ana.keys, sent = room.sent.length;
+	const boxes = () => room.sent.slice(sent)
+		.filter((message) => message.from === 1 && message.type === 'key').length;
+	ana.gone = false;
+	ana.keys.doubted();
+	const others = room.others(ana);
+	ana.keys.roster(1, others, others, true);
+	ana.keys.requested(others[0]);
+	ana.keys.repair(performance.now() + 10000, others);
+	ana.keys.repassword(kex, others);
+	ana.keys.roster(2, others, [], false);
+	ana.keys.roster(1, others, [], false);
+	await room.settle();
+	assert.equal(boxes(), 0);
+	assert.equal(current(ana), held, 'nor makes any');
+	assert.equal(ana.keys.epoch, epoch, 'so that a hand-over is still newer');
+	assert.equal(ana.keys.doubt, true);
+	// The stand-in's word, however late.
+	await ben.keys.give({id: 1, pub: ana.pub});
+	await room.settle();
+	assert.equal(ana.keys.doubt, false);
+	assert.ok(boxes() > 0);
+	assert.equal(current(ana), current(ben));
+	assert.equal(current(cy), current(ben));
+});
+
+test('keys made before the doubt are not sent in it', async () => {
+	const room = hub();
+	const {kex} = await passwordKeys('several words', ROOM);
+	const ana = await room.join(1, kex);
+	await room.join(2, kex);
+	const held = current(ana), sent = room.sent.length;
+	// Someone left, and the welcome comes before the page got to it.
+	ana.keys.roster(1, room.others(ana), [], true);
+	ana.keys.doubted();
+	await room.settle();
+	assert.equal(room.sent.length, sent);
+	assert.equal(current(ana), held);
+});
+
+test('another password in a box ends no doubt: the server says there is none', async () => {
+	const room = hub();
+	const {kex} = await passwordKeys('several words', ROOM);
+	const {kex: next} = await passwordKeys('other words', ROOM);
+	const ana = await room.join(1, kex), ben = await room.join(2, kex);
+	ana.keys.doubted();
+	ben.keys.rekex(next);
+	ben.keys.rotate();
+	await ben.keys.give({id: 1, pub: ana.pub}, {id: ana.keys.current,
+		secret: ana.keys.secrets.get(ana.keys.current)});
+	await room.settle();
+	assert.deepEqual(ana.keys.kex, next);
+	assert.equal(ana.keys.doubt, true);
+	ana.keys.confirmed();
+	assert.equal(ana.keys.doubt, false);
 });

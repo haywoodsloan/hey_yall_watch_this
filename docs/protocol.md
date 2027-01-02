@@ -48,6 +48,9 @@ one the server accepts. `tests/names.json` holds names both sides are tested aga
   The page reconnects with its resume token and carries on with the same member id and
   streams. Meanwhile the others see the member as away.
 - After 35 seconds the page joins afresh instead, because a refused resume is a failed join.
+  If it has a [ticket](#after-a-server-restart), it first sends `join {v: 0}`. The server
+  refuses that with `protocol_version` and its `boot` ID, and doesn't count it, so the page
+  learns whether the server restarted.
 - The server sends nothing to a member that's away. So that a resuming member doesn't miss
   chat, a room keeps its last messages, still encrypted, for 40 seconds: at most 128
   messages and 256 KB. A member that resumes gets them after its welcome, each marked
@@ -83,8 +86,9 @@ a folder (`HYWT_ROOMS_DIR`). Without one, there are no tickets and a restart end
 
 Pages keep the room's secrets and choices, and the owner's page rotates the secret once, so
 someone kicked just before the restart can't open what follows. A page told that the room has
-no password now keeps its password key until someone who knew the password says it's gone,
-and leaves with `password_gone` if nobody can in 10 seconds.
+no password now keeps its password key until the owner, or whoever stood in for an owner who
+is back, [says it's gone](security.md#encryption). Until then it hands out no keys, and it
+leaves with `password_gone` if that takes more than 10 seconds.
 
 ### The owner
 
@@ -167,7 +171,7 @@ The media signals:
 
 | Message | Meaning |
 | --- | --- |
-| `welcome` | The roster, the streams being shared, STUN servers, a TURN pass where there is one, a resume token, and flags for what this server supports (`replaces`, `set_owner`, `kick`, `marks`, `pictures`). With tickets it also has `boot`, `ticket`, `restored`, and `recovery` (milliseconds left of the recovery time). |
+| `welcome` | The roster, the streams being shared, STUN servers, a TURN pass where there is one, a resume token, and flags for what this server supports (`replaces`, `set_owner`, `kick`, `marks`, `pictures`). It always has `boot`, `restored`, and `recovery` (milliseconds left of the recovery time, 0 outside it), and `ticket` where the server gives tickets. |
 | `member_joined`, `member_left`, `member_away`, `member_renamed` | Roster changes. `member_joined` carries `back: true` for a reload. `member_left` carries `kicked: true` and `by` for a kick. `member_renamed` goes to the sender too. |
 | `room` | The owner and whether the room is locked, with `given: true` when the owner handed the room on. |
 | `stream` | Someone started or stopped sharing. |

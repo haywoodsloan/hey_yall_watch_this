@@ -11,7 +11,8 @@
 // Every change raises the secrets' `epoch`. A member takes whatever the owner sends, and a box
 // counts by who owned the room when it came. An owner takes a box from someone else only at a
 // newer epoch: from a member that stood in for it while its connection was down, which hands the
-// secrets over when the owner returns (`roster`), or from the owner before.
+// secrets over when the owner returns (`roster`), or from the owner before. It passes that on to
+// everyone, who take keys from nobody else.
 //
 // An owner that hands the room to someone else has the server told only once everything it was
 // still sealing has gone out (`queue`), so everyone holds the same secrets as the room changes
@@ -23,11 +24,12 @@
 // over with a new secret for everyone. When the owner leaves, the next owner carries on with
 // the secrets it holds, or starts over if it holds none.
 //
-// A page keeps its password's key whatever the server says: only a box from someone who knew the
-// password changes it. So while the room has no password, a join box also goes sealed under each
-// of the last ones this page knew (`past`), for whoever was away as the password was removed.
-// Until such a box comes, a page told of a room with no password is in `doubt` (room.js ends it
-// if none does).
+// A page keeps its password's key whatever the server says: only a box sealed under that key, or
+// under a room secret this page still keeps, changes it. So while the room has no password, a join
+// box also goes sealed under each of the last ones this page knew (`past`), for whoever was away as
+// the password was removed. Until such a box comes, a page told of a room with no password is in
+// `doubt` (room.js ends it if none does). In doubt it makes and hands out no keys, also as the
+// owner: the others would take the old password's key back from it.
 //
 // A member that was away may have missed a change, and only a stream that will not open says
 // so. Marks and chat cannot wait for one, so a resumed page asks (`ask`) and is told what the
@@ -53,12 +55,10 @@ export class RoomKeys {
 		this.room = '';
 		this.me = 0;
 		this.owner = 0;
-		// Who owned the room before the owner there is now.
-		this.before = 0;
 		this.kex = OPEN_KEX;
 		// The `kex` of the last passwords this one replaced, oldest first.
 		this.past = [];
-		// Whether the server says the password is gone, and nobody who knew it has.
+		// Whether the server says the password is gone, and no box has said so yet.
 		this.doubt = false;
 		// id -> 32 bytes, oldest first; `current` seals, and this page has had it since `since`.
 		this.secrets = new Map();
@@ -82,7 +82,6 @@ export class RoomKeys {
 		this.room = room;
 		this.me = me;
 		this.owner = owner;
-		this.before = 0;
 		this.kex = kex || OPEN_KEX;
 		this.past = [];
 		this.doubt = false;
@@ -112,12 +111,17 @@ export class RoomKeys {
 		this.requestedAt = -Infinity;
 	}
 
-	// Takes another password's key, or none's.
+	// The server says the room has a password after all.
+	confirmed() {
+		this.doubt = false;
+	}
+
+	// Takes another password's key, or none's, which is what ends a doubt.
 	rekex(kex) {
 		if (same(this.kex, kex)) return;
 		if (!this.open) this.past = [...this.past, this.kex].slice(-PAST_KEXES);
 		this.kex = kex;
-		this.doubt = false;
+		if (this.open) this.doubt = false;
 	}
 
 	// One step at a time: boxes open and seal in the order the room's events arrived.
@@ -154,7 +158,7 @@ export class RoomKeys {
 	// or without one under `kex`, as a join box. With no password there is nothing to keep from
 	// those who knew an earlier one, so it also goes under those.
 	async give(member, salt) {
-		if (!this.ready || !member || member.id === this.me) return;
+		if (!this.ready || this.doubt || !member || member.id === this.me) return;
 		const salts = salt ? [salt] : [this.kex, ...(this.open ? this.past : [])]
 			.map((kex) => ({kex}));
 		for (const each of salts) {
@@ -169,7 +173,6 @@ export class RoomKeys {
 	roster(owner, members, joined, left) {
 		const was = this.owner;
 		this.owner = owner;
-		if (was !== owner) this.before = was;
 		if (owner !== this.me) {
 			// Whatever the last owner sent a member without secrets no longer counts.
 			if (was !== owner && !this.ready) this.requestedAt = -Infinity;
@@ -186,6 +189,7 @@ export class RoomKeys {
 			return;
 		}
 		this.queue(async () => {
+			if (this.doubt) return;
 			if (!this.ready) {
 				// A room's first owner, or one that inherited a room without ever being handed
 				// its secrets: everyone starts from a join box.
@@ -208,7 +212,7 @@ export class RoomKeys {
 
 	// The owner changed the password: a new `kex`, and a new secret under it.
 	repassword(kex, members) {
-		if (this.owner !== this.me) return;
+		if (this.owner !== this.me || this.doubt) return;
 		this.queue(async () => {
 			const salt = this.ready
 				? {id: this.current, secret: this.secrets.get(this.current)} : null;
@@ -268,9 +272,8 @@ export class RoomKeys {
 			this.epoch = epoch;
 			this.changed();
 			this.onAnswer(isNew);
-			// The others heard that the room changed hands before this came, and took it from
-			// nobody.
-			if (!owned || sender.id !== this.before) return;
+			// The others take it from nobody but the owner.
+			if (!owned) return;
 			for (const member of members) {
 				if (member.id !== sender.id) await this.give(member);
 			}
@@ -296,12 +299,14 @@ export class RoomKeys {
 	// owner, whose secrets nobody else follows any more, starts everyone over.
 	repair(now, members) {
 		if (!this.ready || now - this.repairedAt < REPAIR_MS) return;
+		if (this.doubt && this.owner === this.me) return;
 		this.repairedAt = now;
 		if (this.owner !== this.me) {
 			this.send({type: 'key_request'});
 			return;
 		}
 		this.queue(async () => {
+			if (this.doubt) return;
 			this.rotate();
 			for (const member of members) await this.give(member);
 		});

@@ -68,8 +68,10 @@ makes it change them.
 
 A page that was away while the password was removed keeps the password's key, because the server's
 word isn't enough to give it up. While a room has no password, its pages also seal the keys they
-hand out under the last two passwords they knew, so someone who knew the password can tell the
-page. If nobody can within 10 seconds, the page leaves the room and says why.
+hand out under the last two passwords they knew, so the owner, or whoever stood in for an owner
+who is back, can tell the page. Until then the page gives nobody any keys, also if it owns the
+room. Only the owner is asked, so if the owner never knew the password, others there who did
+can't help. If no word comes within 10 seconds, the page leaves the room and says why.
 
 ### Polls and pictures
 
@@ -175,8 +177,10 @@ open then.
   has moved on. Each place is taken once per start.
 - A stolen ticket is worth what a resume token is: its holder can take that one place during
   the recovery time, but can't open the keys sent to that page without its private key.
-- A tampered server gains nothing new. It can't take a page's password key away: only a
-  member who knew that password can.
+- A tampered server gains nothing new. It can't take a page's password key away by itself.
+  Only a box sealed under that key, or under one of the last three room secrets the page
+  holds, can. So it takes someone who knew the password or was in the room recently, also if
+  they have left or been kicked since.
 
 ### Addresses
 
@@ -291,7 +295,7 @@ A few more things worth knowing:
 - **No server-wide relay cap by default.** `HYWT_RELAY_SERVER_MB_PER_DAY` adds one. Without
   it, the hosting's budget alert is what gives notice of an attack from many addresses.
 - **The host's own health check is always answered.** Refusing it would make the host
-  restart the server and end every room.
+  restart the server and interrupt every room.
 - **This bounds cost, not availability.** A flood from many addresses can still keep one
   small server busy. Someone who keeps at it from one address can be
   [blocked at the network](../infra/azure-vm/README.md#blocking-an-address).

@@ -20,8 +20,8 @@ const LOST = 'The server restarted and your room could not be brought back. '
 	+ 'Create a new room and send the new link.';
 const NOT_BACK = 'The server just restarted, and no room with that code is back yet. '
 	+ 'Try again in a minute.';
-const GONE = 'The server says your room has no password now, but nobody there could confirm it. '
-	+ 'Ask them, then join again.';
+const GONE = 'The server says your room has no password now, but its owner, or whoever stood in '
+	+ 'for them, did not confirm it. Ask them, then join again.';
 const PASSWORD = 'a long enough password';
 // A graceful stop is a signal, which Windows does not have.
 const GRACEFUL = {skip: process.platform === 'win32' && 'a graceful stop needs Linux'};

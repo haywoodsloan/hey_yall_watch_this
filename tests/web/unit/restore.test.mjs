@@ -703,3 +703,142 @@ test('a page that nobody can tell the password is gone ends with words, and keep
 			assert.ok(eve.keys.ready);
 		}
 	});
+
+const keysFrom = (page) => server.passed.filter((message) => message.type === 'key'
+	&& message.from === page.me).length;
+
+test('an owner back after a stand-in removed the password waits for its keys, however late',
+	async () => {
+		for (const late of [3000, 9000]) {
+			server = new Server();
+			pages = [];
+			const all = await three({password: 'several words'}), [ann, bo, cy] = all;
+			await restart();
+			await unlocked(bo);
+			await comeBack(cy);
+			await pass(3000, [bo, cy]);
+			const held = agree(bo, cy);
+			server.hold = (to, message) => message.type === 'key' && to === 1;
+			await comeBack(ann);
+			assert.equal(ann.isOwner, true);
+			await pass(late - 500, all);
+			// Someone new comes meanwhile, and waits with her.
+			const eve = await enter('Eve');
+			await pass(500);
+			assert.equal(keysFrom(ann), 0, 'she hands out no keys of the old password');
+			assert.equal(agree(bo, cy), held);
+			assert.equal(bo.keys.open && cy.keys.open, true);
+			assert.equal(eve.keys.ready, false);
+			server.release();
+			await settle();
+			await pass(3000);
+			const now = agree(ann, bo, cy, eve);
+			assert.notEqual(now, held, 'and makes the new one the restart calls for');
+			assert.ok(pages.filter((page) => !page.closed).every((page) => page.keys.open));
+			assert.deepEqual(all.map((page) => page.closed), ['', '', '']);
+			agree(bo, await enter('Fay'));
+		}
+	});
+
+test('an owner whose stand-in\'s keys never come leaves with words, and the room goes on', async () => {
+	const all = await three({password: 'several words'}), [ann, bo, cy] = all;
+	await restart();
+	await unlocked(bo);
+	await comeBack(cy);
+	await pass(3000, [bo, cy]);
+	const held = agree(bo, cy);
+	server.hold = (to, message) => message.type === 'key' && to === 1;
+	await comeBack(ann);
+	const eve = await enter('Eve');
+	await pass(11500, [...all, eve]);
+	assert.equal(ann.closed, 'password_gone');
+	assert.equal(keysFrom(ann), 0);
+	assert.equal(agree(bo, cy), held);
+	server.held = [];
+	server.release();
+	server.remove(ann.me);
+	await settle();
+	await pass(3000, [bo, cy, eve]);
+	agree(bo, cy, eve);
+	assert.deepEqual([bo.closed, cy.closed, eve.closed], ['', '', '']);
+});
+
+test('where everyone who knew the password is in doubt, nobody hands out keys, and each leaves',
+	async () => {
+		const all = await three({password: 'several words'}), [ann, bo, cy] = all;
+		await restart();
+		await unlocked(bo);
+		const eve = await enter('Eve');
+		bo.leave();
+		server.remove(bo.me);
+		await settle();
+		await comeBack(ann);
+		await pass(4000, [ann, eve]);
+		await comeBack(cy);
+		await pass(7000, [ann, cy, eve]);
+		assert.equal(ann.closed, 'password_gone');
+		assert.equal(cy.closed, '');
+		// Cy, in doubt as well, owns the room now.
+		server.remove(ann.me);
+		await settle();
+		assert.equal(cy.isOwner, true);
+		await pass(1500, [cy, eve]);
+		assert.equal(keysFrom(ann) + keysFrom(cy), 0);
+		await pass(4000, [cy, eve]);
+		assert.equal(cy.closed, 'password_gone');
+		server.remove(cy.me);
+		await settle();
+		assert.equal(eve.isOwner, true);
+		agree(eve, await enter('Fay'));
+	});
+
+test('a page that did not own the room before, and does now, takes the stand-in\'s keys too',
+	async () => {
+		const [ann, bo, cy] = await three({password: 'several words'});
+		await ann.setOwner(bo.me);
+		await settle();
+		assert.equal(bo.isOwner, true);
+		// Bo never comes back: Cy stands in, then Ann owns the room.
+		await restart();
+		await unlocked(cy);
+		await comeBack(ann);
+		assert.equal(ann.isOwner, true);
+		await pass(3000, [ann, cy]);
+		agree(ann, cy);
+		assert.equal(ann.keys.doubt, false);
+		await pass(12000, [ann, cy]);
+		assert.equal(ann.closed, '');
+	});
+
+test('a password set again ends the doubt, by the room\'s word or by a welcome', async () => {
+	for (const again of ['room', 'welcome']) {
+		server = new Server();
+		pages = [];
+		const [, bo, cy] = await three({password: 'several words'});
+		await restart();
+		await unlocked(bo);
+		server.hold = (to, message) => message.type === 'key' && to === cy.me;
+		await comeBack(cy);
+		await pass(2000, [bo, cy]);
+		assert.equal(cy.keys.doubt, true);
+		server.held = [];
+		if (again === 'room') server.release();
+		assert.equal(await bo.setPassword('several words'), true);
+		await settle();
+		if (again === 'welcome') {
+			// Nothing but the next welcome says so.
+			cy.keys.doubted();
+			server.held = [];
+			server.release();
+			cy.welcomed({...cy.net.welcome, resumed: true, restored: false, locked: true,
+				members: [...server.members.values()].map(({id, name, pub}) => ({id, name, pub})),
+				owner: bo.me}, null);
+		}
+		assert.equal(cy.locked, true);
+		assert.equal(cy.keys.doubt, false);
+		await pass(15000, [bo, cy]);
+		assert.equal(cy.closed, '');
+		agree(bo, cy);
+		agree(bo, await enter('Eve', {password: 'several words'}));
+	}
+});

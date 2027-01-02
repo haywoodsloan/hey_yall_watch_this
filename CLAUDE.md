@@ -190,6 +190,10 @@ marks a decision that isn't yours to change.
 - **One file a room**, so an outdated entry can be removed from a full disk.
 - **Retries.** A page that lost the server retries from `tick`. Only the first join may use
   `setTimeout`.
+- **Doubt.** A page told by a welcome that its room's password is gone is in `doubt`
+  (`room-keys.js`) until a box says so too or the server says the room has a password. In
+  doubt it makes and sends no keys, whatever its role: everyone would go back to the old
+  password's key. A new way to send keys goes through `give`.
 - **Tiles kept.** A screen whose sharer isn't back yet keeps its tile and popped-out window
   (`awaitedScreens`).
 
@@ -565,7 +569,7 @@ marks a decision that isn't yours to change.
 
 - **The machine is set up by one script.** `infra/azure-vm/host/setup.sh` runs again on
   every deploy, so anything it does must be safe to repeat, and it restarts only what
-  changed (a restart of the room server ends open rooms). The restarts security updates
+  changed (a restart of the room server interrupts open rooms). The restarts security updates
   need (the machine, the room server, coturn, Caddy) are made only by `hywt-updates`,
   while no room is open, or at 3 AM Eastern once one has waited a night (Sloan,
   2026-12-22). Never let needrestart restart those services or unattended-upgrades restart
@@ -581,5 +585,5 @@ marks a decision that isn't yours to change.
   - The log lines stay first in `turn_config`: coturn reads from the top and writes a
     complaint about an earlier line to a file.
   - Changing the pin restarts coturn alone. A change under `server/` in the same commit
-    would restart the room server too and end its rooms.
+    would restart the room server too and interrupt its rooms.
 - **Deploy only when asked.** `infra/azure-vm/deploy.py` creates billable Azure resources.

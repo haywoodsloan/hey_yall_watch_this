@@ -100,9 +100,13 @@ Three more facts matter here:
     `try_later`, the page stops at once with those words.
 
 18. If the server says the room has no password now and the page still has one's key, the page
-    keeps its key until someone who knew that password says it's gone, in a box sealed under it.
-    If nobody does within 10 seconds, the page leaves, and the front page says that the server
-    calls the password gone and nobody there could confirm it. **(choice)**
+    keeps its key until the room's owner, or whoever stood in for an owner who is back, says it's
+    gone, in a box sealed under that key or under one of the last room secrets the page still
+    holds. Until then it gives nobody any keys, also if it owns the room. If no such box comes
+    within 10 seconds, the page leaves, and the front page says that the server calls the password
+    gone and the owner, or whoever stood in, didn't confirm it. Others there may have known the
+    password, but only the owner is asked. If the server says the room has a password after all,
+    the page stays and asks for the keys again. **(choice)**
 
 ### Someone who wasn't in the room
 
@@ -179,7 +183,7 @@ guess.
 | **Two pages restoring at once** | The first opens the room and the second joins it. There's never a second room with that code. Both tickets have the same count, so both say the same password and owner. |
 | **Someone takes the code first** | Only a ticket opens a room under a given code. New rooms get random codes. In the very unlikely case of the same one, the room that is open stays, and the old one can't come back. |
 | **Restart in the middle of a change** | The disk is written first, so an old ticket never wins. If the server dies before the new tickets arrive, that room can't come back. Accepted. |
-| **A tampered server** | It gains nothing new. It can already end rooms and name any owner. A page keeps its password key whatever the server says: only a member who knew that password can tell it that there's none now. |
+| **A tampered server** | It gains nothing new. It can already end rooms and name any owner. A page keeps its password key whatever the server says. Only a box sealed under that key, or under one of the last three room secrets the page holds, can tell it that there's none now. So only someone who knew the password, or was in the room recently, can, also if they have left or been kicked since. |
 
 **If the secret leaks,** its reader already has the server's files. During a recovery time
 they could open a room under a code they know, claim any place or owner, and get past the
