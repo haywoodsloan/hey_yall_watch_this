@@ -2070,6 +2070,44 @@ class TicketsTest(TicketsTestCase):
             + [("member_left", 5), ("ticket", 5)],
         )
 
+    def test_a_sharers_leave_is_on_the_disk_before_anything_shows_it(self) -> None:
+        def reload(member: Member) -> None:
+            self.join("Cy", pub("C"), b"cy", replaces=member.last("welcome")["resume"])
+
+        for go in (
+            lambda member: member.send({"type": "leave"}),
+            lambda member: member.drop(1001),
+            reload,
+        ):
+            self.codes = iter(["HYWT22"])
+            self.restart()
+            ann, _bo, cy = self.three()
+            label = self.read(ann).label
+            cy.send({"type": "media_ticket", "sharer": cy.id, "kind": "screen", "role": "share"})
+            source = FakeSocket()
+            source.inbox.append(cy.last("media_ticket")["ticket"].encode("ascii"))
+            self.rooms.media.accept(source)
+            self.rooms.media.process()
+            self.assertEqual(ann.last("stream")["on"], True)
+            seen: list[tuple[str, int]] = []
+            put, close = ann.socket.put_packet, cy.socket.close
+
+            def told(data: bytes, put: Any = put, seen: Any = seen, label: str = label) -> bool:
+                seen.append((protocol.decode(data)["type"], self.on_disk()[label]))
+                return put(data)
+
+            def closed(
+                code: int = 1000, close: Any = close, seen: Any = seen, label: str = label
+            ) -> None:
+                seen.append(("close", self.on_disk()[label]))
+                close(code)
+
+            ann.socket.put_packet = told  # type: ignore[method-assign]
+            cy.socket.close = closed  # type: ignore[method-assign]
+            go(cy)
+            self.assertIn(("stream", 2), seen)
+            self.assertEqual({count for _kind, count in seen}, {2})
+
     def test_a_password_that_changes_nothing_outdates_nothing(self) -> None:
         ann, bo, _cy = self.three()
         ann.send({"type": "set_password", "auth": None})
@@ -2432,6 +2470,18 @@ class RestoreTest(TicketsTestCase):
         self.assertEqual(self.back(back, PUB).last("welcome")["owner"], 1)
         self.assertEqual(self.back(cy, pub("C")).id, 3)
 
+    def test_a_newcomer_never_gets_the_number_of_a_chosen_owner_still_away(self) -> None:
+        ann, _bo, cy = self.three()
+        ann.send({"type": "set_owner", "to": 3})
+        self.wall = 0.0
+        self.restart()
+        first = self.back(ann, PUB)
+        new = self.join("Eve", pub("E"), b"eve")
+        self.assertEqual(new.id, 4)
+        self.assertEqual(new.last("welcome")["owner"], 1)
+        self.assertEqual(self.back(cy, pub("C")).id, 3)
+        self.assertEqual(first.last("room")["owner"], 3)
+
 
 class RestorePasswordTest(TicketsTestCase):
     """What the ticket says of the password, and what the room says now."""
@@ -2489,18 +2539,6 @@ class RestorePasswordTest(TicketsTestCase):
         ann, bo, _cy = self.three()
         self.restart()
         self.assertEqual(self.back(bo, pub("E")).id, WALL)
-    def test_a_newcomer_never_gets_the_number_of_a_chosen_owner_still_away(self) -> None:
-        ann, _bo, cy = self.three()
-        ann.send({"type": "set_owner", "to": 3})
-        self.wall = 0.0
-        self.restart()
-        first = self.back(ann, PUB)
-        new = self.join("Eve", pub("E"), b"eve")
-        self.assertEqual(new.id, 4)
-        self.assertEqual(new.last("welcome")["owner"], 1)
-        self.assertEqual(self.back(cy, pub("C")).id, 3)
-        self.assertEqual(first.last("room")["owner"], 3)
-
         self.assertEqual(self.back(bo, pub("B")).id, WALL + 1)
         self.assertEqual(self.back(ann, PUB).id, 1)
 

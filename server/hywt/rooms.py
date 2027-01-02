@@ -681,9 +681,9 @@ class Rooms:
         if old is None:
             return room.returned(token, self.clock())
         connection = self._connections.pop(old.connection_id, None)
+        self._remove(room, old)
         if connection is not None:
             connection.socket.close(CLOSE_REPLACED)
-        self._remove(room, old)
         room.returned(old.resume, self.clock())
         return True
 
@@ -1092,9 +1092,9 @@ class Rooms:
 
     def _leave(self, room: Room, member: Member, _message: Message) -> None:
         connection = self._connections.pop(member.connection_id, None)
+        self._remove(room, member)
         if connection is not None:
             connection.socket.close(1000)
-        self._remove(room, member)
 
     # Membership -------------------------------------------------------------------------------
 
@@ -1115,14 +1115,16 @@ class Rooms:
         if room.chosen == member.id:
             room.chosen = 0
         room.went(member.resume, self.clock())
+        # The disk first: a stream that ends, or a socket that closes, says it too.
+        if not room.members and not self.recovery_left_ms():
+            # Its entry goes, but not while pages may still be on their way back with tickets.
+            self._retire(room)
+        elif not by:
+            # A kick has done this already, before the one kicked was told.
+            self._outdate(room, member.visitor)
         self._drop_media(room, member.id)
         if not room.members:
-            # Kept for a while for its people to come back to; nothing in it to relay. Its
-            # entry goes, but not while pages may still be on their way back with tickets.
-            if self.recovery_left_ms():
-                self._outdate(room, member.visitor)
-            else:
-                self._retire(room)
+            # Kept for a while for its people to come back to; nothing in it to relay.
             room.empty_since_ms = self.clock()
             room.chat.clear()
             room.chat_bytes = 0
@@ -1130,9 +1132,6 @@ class Rooms:
             self.signals.close_room(room.code)
             self.peers.close_room(room.code)
             return
-        if not by:
-            # A kick has done this already, before the one kicked was told.
-            self._outdate(room, member.visitor)
         left: Message = {"type": "member_left", "id": member.id}
         if by:
             left |= {"kicked": True, "by": by}
