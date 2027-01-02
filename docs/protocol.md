@@ -6,7 +6,7 @@ The server (`server/hywt`) is one Python process on one port. It answers four th
 | --- | --- |
 | `/ws` | Signaling: a WebSocket that carries JSON messages. |
 | `/media` | The relay: a WebSocket that carries binary media for viewers who can't connect directly. |
-| `/healthz` | Counts only: rooms, people, sockets, bytes relayed, and how often each limit refused someone. |
+| `/healthz` | Counts only: rooms, whether rooms may still come back after a restart, people, sockets, bytes relayed, and how often each limit refused someone. |
 | everything else | The page's files, unless `HYWT_SITE=0`. |
 
 The page keeps its own copy of the protocol's constants in `web/js/net/protocol.js` and

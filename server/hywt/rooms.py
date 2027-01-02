@@ -321,6 +321,9 @@ class Rooms:
             "rooms": len(self._rooms),
             # Those a restart now would not end: their members hold tickets.
             "recoverable": sum(1 for room in self._rooms.values() if room.saved and room.members),
+            # 1 while pages may still bring back rooms from before the start: a restart then
+            # would interrupt them, though no room is open yet.
+            "recovering": int(bool(self._at_start)),
             "members": sum(len(room.members) for room in self._rooms.values()),
             "signal_sockets": len(self._connections),
             "media_sockets": self.media.socket_count(),

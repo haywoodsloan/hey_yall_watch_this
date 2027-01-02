@@ -2830,6 +2830,19 @@ class RecoveryEndTest(TicketsTestCase):
         self.assertEqual(self.join(auth=AUTH).count("welcome"), 1)
         self.assertGreater(self.on_disk()[self.read(first).label], 2)
 
+    def test_the_server_says_while_rooms_may_still_come_back(self) -> None:
+        self.assertEqual(self.rooms.stats()["recovering"], 0)
+        self.create()
+        self.assertEqual(self.rooms.stats()["recovering"], 0)
+        self.restart()
+        self.later(protocol.RECOVERY_MS - 1)
+        self.assertEqual(self.rooms.stats()["recovering"], 1)
+        self.later(1)
+        self.assertEqual(self.rooms.stats()["recovering"], 0)
+        # With no room to wait for, it waits for none.
+        self.restart()
+        self.assertEqual(self.rooms.stats()["recovering"], 0)
+
     def test_the_rooms_that_would_come_back_are_counted(self) -> None:
         self.assertEqual(self.rooms.stats()["recoverable"], 0)
         ann = self.create()

@@ -964,6 +964,8 @@ def test_quiet_reads_the_counts_the_room_server_reports() -> None:
     for key in ("rooms", "signal_sockets", "media_sockets"):
         assert f'"{key}":' in stats
         assert not script or f'held["{key}"]' in script
+    assert '"recovering":' in stats
+    assert not script or 'held.get("recovering")' in script
 
 
 class Machine:
@@ -1005,6 +1007,7 @@ esac""",
         self,
         *,
         rooms: int = 0,
+        recovering: int | None = 0,
         hour: str = "0300",
         waited_hours: float | None = None,
         stale: tuple[str, ...] = (),
@@ -1020,6 +1023,8 @@ esac""",
             self.reboot_required.touch()
         health = {"rooms": rooms, "members": 2 * rooms, "signal_sockets": 2 * rooms,
                   "media_sockets": rooms, "media_bytes_sent": 5}  # fmt: skip
+        if recovering is not None:
+            health["recovering"] = recovering
         self.log.write_text("", "utf-8")
         done = subprocess.run(
             [BASH, str(self.script)],
@@ -1075,6 +1080,15 @@ def test_while_a_room_is_open_the_restart_waits_and_its_wait_is_counted(tmp_path
     assert machine.waiting.stat().st_mtime == first
     # And it is made at the first look with no room open.
     assert machine.run(rooms=0, hour="0545") == ["systemctl reboot"]
+
+
+@needs_bash
+def test_while_rooms_may_still_come_back_the_restart_waits(tmp_path) -> None:
+    machine = Machine(tmp_path)
+    assert machine.run(recovering=1, reboot=True, hour="0200") == []
+    assert machine.waiting.exists()
+    # A server from before tickets says nothing of it, and has none to wait for.
+    assert machine.run(recovering=None, hour="0215") == ["systemctl reboot"]
 
 
 @needs_bash

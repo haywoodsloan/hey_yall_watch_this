@@ -128,7 +128,7 @@ In `setup.sh`, all safe to repeat:
 - `room_environment()` adds `HYWT_ROOMS_DIR=/var/lib/hywt-rooms`.
 - `room_server` reads `recoverable` with `rooms` before the restart.
 - The changed unit restarts the room server once. A rollback to an older release ignores both settings.
-- `quiet()` and the release's wait for no open room stay (row 1).
+- `/healthz` has `recovering`, 1 while rooms may still come back. `quiet()` waits for it to be 0, and the release's wait for no open room stays (row 1).
 
 `deploy.py` needs no change: `bundle()` already takes every `server/hywt/**/*.py`.
 

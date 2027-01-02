@@ -426,14 +426,15 @@ LATE_TIME=${HYWT_UPDATE_LATE_TIME/:/}
 EOF
 	cat <<'EOF'
 
-# Whether no room is open. A room server that is not running holds none; one that does not
-# answer may hold some.
+# Whether no room is open, and none may still come back after a restart. A room server that is
+# not running holds none; one that does not answer may hold some. An older one never recovers.
 quiet() {
 	systemctl is-active --quiet hywt.service || return 0
 	curl --silent --fail --max-time 5 "$HEALTH" | python3 -c '
 import json, sys
 held = json.load(sys.stdin)
-sys.exit(0 if held["rooms"] == held["signal_sockets"] == held["media_sockets"] == 0 else 1)
+open_ = held["rooms"] or held["signal_sockets"] or held["media_sockets"]
+sys.exit(1 if open_ or held.get("recovering") else 0)
 ' 2>/dev/null
 }
 
