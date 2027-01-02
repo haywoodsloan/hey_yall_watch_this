@@ -1,6 +1,6 @@
 // A TV's People menu, which the TV menu's People button opens (ui/tv-view.js): what an app store
 // asks of an app that shows what other people share. For each person in the room it can hide
-// their screen or block them.
+// their screen, block them, or report them to the room's owner.
 //
 // A hidden screen is that one picture and its sound left out, until it is shown again or the
 // room is left.
@@ -11,17 +11,24 @@
 // person is not told. Until a person's card says who they are, a block holds for their place in
 // this room (`here`), which is also what still knows them as they leave.
 //
-// There is nothing to report someone with (Sloan, 2027-01-02): the people in a room can tell its
-// owner, who can remove anyone.
+// A report tells the room's owner, who can remove anyone (reports.js; Sloan, 2027-01-02: "reports
+// go to the room owner so they can kick them if they want to"). It goes to the owner alone,
+// sealed, and Report has a page of its own that says so before it is made. From there, a page
+// for child abuse material also says how to reach the authorities, which is all there is to do
+// about the room's owner. A TV that owns the room, which it does only while nobody but TVs is in
+// it, has nobody to report to.
 
 import {$, el, set} from './dom.js';
+import {HELP, REASONS, reportWords} from '../report-words.js';
+import {CHILD, RULES} from '../reports.js';
 
 // What a person's page offers: [what it does, its words]. `person` is {name, sharing, hidden,
-// blocked}.
-export const choices = ({name, sharing, hidden, blocked}) => [
+// blocked, owns}, and `owns` says this TV owns the room.
+export const choices = ({name, sharing, hidden, blocked, owns}) => [
 	...(sharing && !blocked ? [['hide', hidden ? `Show ${name}'s screen` : `Hide ${name}'s screen`]]
 		: []),
 	['block', blocked ? `Unblock ${name}` : `Block ${name}`],
+	...(owns ? [] : [['report', `Report ${name}`]]),
 ];
 
 // How long a TV that has blocked anyone holds a member's streams back for the card that says who
@@ -118,7 +125,7 @@ export class LeftOut {
 }
 
 // A page's words alone, to tell whether it has to be drawn again.
-const said = ({title, text, buttons}) => JSON.stringify([title, text,
+const said = ({title, text, more, buttons}) => JSON.stringify([title, text, more,
 	buttons.map(([key, words]) => [key, words])]);
 
 export class TvPeople extends LeftOut {
@@ -126,7 +133,8 @@ export class TvPeople extends LeftOut {
 	constructor(changed) {
 		super();
 		this.changed = changed;
-		// The page showing ('people', 'person', or '' for none), and the member it is about.
+		// The page showing ('people', 'person', 'report', 'child', or '' for none), and the member
+		// it is about.
 		this.page = '';
 		this.about = 0;
 		// What the page showing said when it was last drawn (`said`).
@@ -159,7 +167,9 @@ export class TvPeople extends LeftOut {
 	// Back on the remote: one page up. False when no page shows.
 	back() {
 		if (!this.page) return false;
-		this.show(this.page === 'person' ? 'people' : '');
+		if (this.page === 'child') this.show('report', this.about);
+		else if (this.page === 'report') this.show('person', this.about);
+		else this.show(this.page === 'person' ? 'people' : '');
 		return true;
 	}
 
@@ -171,11 +181,19 @@ export class TvPeople extends LeftOut {
 			this.show('people');
 			return;
 		}
+		// A TV that came to own the room has nobody to report anyone to.
+		if (['report', 'child'].includes(this.page) && this.room.isOwner) {
+			this.show('person', this.about);
+			return;
+		}
 		if (said(this.lines()) === this.drawn) return;
 		const on = document.activeElement, key = this.panel.contains(on) ? on.dataset.key : '';
 		this.render();
 		const buttons = [...this.panel.querySelectorAll('button')];
-		const same = buttons.find((button) => button.dataset.key === key) || buttons[0];
+		// A button that went leaves the remote on the first, or where that would be the next
+		// thing to report, on Back.
+		const same = buttons.find((button) => button.dataset.key === key)
+			|| (this.page === 'report' ? buttons.at(-1) : buttons[0]);
 		if (same) same.focus();
 	}
 
@@ -192,19 +210,36 @@ export class TvPeople extends LeftOut {
 					() => this.show('person', member.id)]), back('')]};
 		}
 		const name = room.nameOf(id), blocked = this.blocks(id);
+		if (this.page === 'report' || this.page === 'child') {
+			// What a report does, before it is made, and then what came of it. The page for
+			// breaking the rules leads on to the one for child abuse material. The room's owner
+			// has one page, which says all there is to do.
+			const why = this.page === 'child' ? CHILD : RULES, owns = id === room.owner;
+			const {text, offers, help} = reportWords(room.reports.state(id, why), name,
+				room.nameOf(room.owner), true, why);
+			return {title: `Report ${name}`, text, more: help ? HELP.join('') : '', buttons: [
+				...(offers ? [['report', `Report ${name}`, () => {
+					room.reportPerson(id, why);
+					this.refresh();
+				}]] : []),
+				...(why === RULES && !owns ? [['child', `Report ${REASONS[CHILD].named}`,
+					() => this.show('child', id)]] : []),
+				['back', 'Back', () => this.show(why === CHILD && !owns ? 'report' : 'person', id)]]};
+		}
 		const acts = {
 			hide: () => this.hide(id, !this.hidden.has(id)),
 			block: () => this.block(id, !blocked),
+			report: () => this.show('report', id),
 		};
 		const sharing = room.streams.remote('screen').some((watcher) => watcher.sharer === id);
 		return {title: name, text: blocked ? `${name} is blocked on this TV.` : '',
-			buttons: [...choices({name, sharing, hidden: this.hidden.has(id), blocked})
-				.map(([what, words]) => [what, words, () => {
-					acts[what]();
-					// What the TV shows changed, and this page's own words with it.
-					this.changed();
-					this.refresh();
-				}]), back('people')]};
+			buttons: [...choices({name, sharing, hidden: this.hidden.has(id), blocked,
+				owns: room.isOwner}).map(([what, words]) => [what, words, () => {
+				acts[what]();
+				// What the TV shows changed, and this page's own words with it.
+				this.changed();
+				this.refresh();
+			}]), back('people')]};
 	}
 
 	render() {
@@ -213,6 +248,8 @@ export class TvPeople extends LeftOut {
 		set($('tv-panel-title'), 'textContent', lines.title);
 		set($('tv-panel-text'), 'textContent', lines.text);
 		set($('tv-panel-text'), 'hidden', !lines.text);
+		set($('tv-panel-more'), 'textContent', lines.more || '');
+		set($('tv-panel-more'), 'hidden', !lines.more);
 		$('tv-panel-list').replaceChildren(...lines.buttons.map(([key, text, act]) => {
 			const button = el('button', {type: 'button', className: 'button', text, on: {click: act}});
 			button.dataset.key = key;

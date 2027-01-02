@@ -99,12 +99,25 @@ const evening = async (number) => {
 	tell(`Evening ${number}, again with HYWT_EVENING=${number}:`);
 
 	const distance = () => 10 + Math.floor(next() * 140);
+	let arrivals = 0;
 	const arrive = async (name, late) => {
+		// Every third to come is on a new browser, and says they are 18 or older and agrees to the
+		// room rules on the way in (ui/rules-dialog.js). Counted, not drawn, so that an evening's
+		// number still plays the same moments.
+		const fresh = !!code && arrivals++ % 3 === 1;
 		const {page, close} = await person(browser, code ? `${server.url}#${code}` : server.url,
-			{init: `${init}(${lag})(${late});`});
+			{init: `${init}(${lag})(${late});`, fresh});
 		const one = {name, page, close, screen: false, mic: false, lines: [], turn: Promise.resolve()};
-		if (code) await join(page, name);
-		else code = await create(page, name);
+		if (fresh) {
+			await page.fill('#lobby-name', name);
+			await page.click('#lobby-join');
+			await page.click('#rules-agree');
+			await page.waitForSelector('#room:not([hidden])');
+		} else if (code) {
+			await join(page, name);
+		} else {
+			code = await create(page, name);
+		}
 		// So that a shared screen costs this machine little.
 		await pickQuality(page, '540p · 30 fps');
 		everyone.push(one);
@@ -202,10 +215,8 @@ const evening = async (number) => {
 		everyone[0].screen = true;
 		if (number % 4 === 2) {
 			// A TV that agreed to the room rules on an earlier visit, as every TV but a new one has.
-			const agreed = {cookies: [], origins: [{origin: new URL(server.url).origin,
-				localStorage: [{name: 'hywt.rules.v1', value: '1'}]}]};
 			const {page, close} = await person(browser, `${server.url}?tv#${code}`,
-				{init: `(${lag})(${distance()});`, storage: agreed});
+				{init: `(${lag})(${distance()});`});
 			tv = {name: 'TV', page, close, screen: false, mic: false, lines: []};
 			await page.waitForSelector('#room:not([hidden])');
 		}

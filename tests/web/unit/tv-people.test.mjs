@@ -127,12 +127,15 @@ test('a TV with a block waits for a member\'s card before it shows anything of t
 	assert.equal(left.leavesOut(3, 'screen'), false);
 });
 
-test('a person\'s page offers what fits them, and nothing to report them with', () => {
-	const words = (of) => choices({name: 'Ben', sharing: false, hidden: false, blocked: false, ...of})
-		.map(([, text]) => text);
-	assert.deepEqual(words({}), ['Block Ben']);
-	assert.deepEqual(words({sharing: true}), ['Hide Ben\'s screen', 'Block Ben']);
-	assert.deepEqual(words({sharing: true, hidden: true}), ['Show Ben\'s screen', 'Block Ben']);
-	// A block already hides the screen.
-	assert.deepEqual(words({sharing: true, blocked: true}), ['Unblock Ben']);
+test('a person\'s page offers what fits them, and Report last', () => {
+	const words = (of) => choices({name: 'Ben', sharing: false, hidden: false, blocked: false,
+		owns: false, ...of}).map(([, text]) => text);
+	assert.deepEqual(words({}), ['Block Ben', 'Report Ben']);
+	assert.deepEqual(words({sharing: true}), ['Hide Ben\'s screen', 'Block Ben', 'Report Ben']);
+	assert.deepEqual(words({sharing: true, hidden: true}),
+		['Show Ben\'s screen', 'Block Ben', 'Report Ben']);
+	// A block already hides the screen, and someone blocked can still be reported.
+	assert.deepEqual(words({sharing: true, blocked: true}), ['Unblock Ben', 'Report Ben']);
+	// A TV that owns the room has nobody to report anyone to.
+	assert.deepEqual(words({sharing: true, owns: true}), ['Hide Ben\'s screen', 'Block Ben']);
 });

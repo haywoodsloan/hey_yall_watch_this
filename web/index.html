@@ -40,6 +40,7 @@
 	<symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
 	<!-- Someone, with a cross beside them: kicks them from the room. -->
 	<symbol id="i-kick" viewBox="0 0 24 24"><circle cx="9.5" cy="8" r="3.5"/><path d="M3 20a6.5 6.5 0 0 1 13 0M16.5 9.5l5 5M21.5 9.5l-5 5"/></symbol>
+	<symbol id="i-flag" viewBox="0 0 24 24"><path d="M5.5 21V4M5.5 4.5h13l-3 4.25 3 4.25h-13"/></symbol>
 	<symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></symbol>
 	<symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></symbol>
 	<symbol id="i-settings" viewBox="0 0 24 24"><path d="M10.1 5.1 10.4 2.5h3.2l.3 2.6 1.6.6 2.1-1.5 2.2 2.2-1.5 2.1.6 1.6 2.6.3v3.2l-2.6.3-.6 1.6 1.5 2.1-2.2 2.2-2.1-1.5-1.6.6-.3 2.6h-3.2l-.3-2.6-1.6-.6-2.1 1.5-2.2-2.2 1.5-2.1-.6-1.6-2.6-.3v-3.2l2.6-.3.6-1.6-1.5-2.1 2.2-2.2 2.1 1.5z"/><circle cx="12" cy="12" r="3"/></symbol>
@@ -109,14 +110,15 @@
 				<button type="button" id="lobby-rules" class="button">Room rules</button>
 			</div>
 		</form>
-		<!-- On a TV, the room rules, agreed to before the first room there (ui/tv-rules.js, which
-		     puts the words themselves, `#rules-words`, under the heading). -->
+		<!-- On a TV, the room rules, where a person says they are 18 or older and agrees before the
+		     first room there (ui/tv-rules.js, which puts the words themselves, `#rules-words`, under
+		     the heading). -->
 		<div id="tv-rules" class="tv-rules" hidden>
 			<h2>Room rules</h2>
-			<p class="dialog-text">If someone breaks these rules, press OK in the room, then People, to hide their screen or block them. The room's owner can remove anyone.</p>
+			<p class="dialog-text">If someone breaks these rules, press OK in the room, then People, to hide their screen, block them, or report them to the room's owner. The room's owner can remove anyone.</p>
 			<p id="tv-rules-agreed" class="dialog-text" hidden>You agreed to these rules on this TV.</p>
 			<div class="actions">
-				<button type="button" id="tv-rules-agree" class="button primary">I agree</button>
+				<button type="button" id="tv-rules-agree" class="button primary">I'm 18 or older, and I agree</button>
 				<button type="button" id="tv-rules-back" class="button">Back</button>
 			</div>
 		</div>
@@ -214,6 +216,7 @@
 		<div id="tv-panel" class="tv-panel" hidden>
 			<h2 id="tv-panel-title"></h2>
 			<p id="tv-panel-text" class="dialog-text" hidden></p>
+			<p id="tv-panel-more" class="dialog-text" hidden></p>
 			<div id="tv-panel-list" class="tv-panel-list"></div>
 		</div>
 	</div>
@@ -324,6 +327,23 @@
 	</form>
 </dialog>
 
+<!-- Asked before someone is reported to the room's owner, and says what came of a report
+     (ui/report-dialog.js, which fills it with report-words.js's words). -->
+<dialog id="report-dialog" class="dialog report" aria-labelledby="report-title" aria-describedby="report-text">
+	<form id="report-form" method="dialog" novalidate>
+		<h2 id="report-title"></h2>
+		<div id="report-why" class="choice" role="radiogroup" aria-label="What the report is about"></div>
+		<p id="report-text" class="dialog-text"></p>
+		<p id="report-help" class="dialog-text" hidden></p>
+		<p id="report-error" class="error" role="alert" hidden></p>
+		<div class="dialog-actions">
+			<span class="spacer"></span>
+			<button type="button" id="report-cancel" class="button quiet">Cancel</button>
+			<button type="submit" id="report-save" class="button danger">Report</button>
+		</div>
+	</form>
+</dialog>
+
 <!-- Built on by ui/settings-dialog.js: its switches are added there, each with one call. -->
 <dialog id="settings-dialog" class="dialog settings" aria-labelledby="settings-title">
 	<form id="settings-form" method="dialog" novalidate autocomplete="off">
@@ -371,14 +391,15 @@
 	<div id="settings-toasts" class="toasts" role="status" aria-live="polite"></div>
 </dialog>
 
-<!-- The room rules, to read on a computer: from the front page, and from Settings, over it
-     (main.js). A TV shows `#rules-words` in its front page's place and is asked to agree to them
-     (ui/tv-rules.js). The words speak for Sloan (CLAUDE.md, "On a TV"). -->
+<!-- The room rules. A computer asks them here before its first room, where the person says they
+     are 18 or older and agrees, and shows them here to read, from the front page and from Settings
+     (ui/rules-dialog.js). A TV shows `#rules-words` in its front page's place (ui/tv-rules.js). The
+     words speak for Sloan (CLAUDE.md, "Room rules and reports"). -->
 <dialog id="rules-dialog" class="dialog rules" aria-labelledby="rules-title">
 	<form method="dialog">
-		<h2 id="rules-title">Room rules</h2>
+		<h2 id="rules-title" tabindex="-1">Room rules</h2>
 		<div id="rules-words" class="rules-words">
-			<p class="dialog-text">A room is a private place to share screens and talk with people you invite. Everything shared in a room is encrypted, so this site can't see or hear it. You are responsible for what you share. In a room, do not:</p>
+			<p class="dialog-text">A room is a private place to share screens and talk with people you invite. Everything shared in a room is encrypted, so this site can't see or hear it. You are responsible for what you share. You must be 18 or older to join a room. In a room, do not:</p>
 			<ul class="dialog-text">
 				<li>Share content that exploits or abuses children.</li>
 				<li>Share pornography or other sexually explicit content.</li>
@@ -389,10 +410,13 @@
 				<li>Do anything illegal.</li>
 			</ul>
 		</div>
-		<p class="dialog-text">If someone breaks these rules, hide their screen or mute them. The room's owner can remove anyone.</p>
+		<p class="dialog-text">If someone breaks these rules, you can hide their screen, mute them, or report them to the room's owner in People. The room's owner can remove anyone.</p>
+		<p id="rules-agreed" class="dialog-text" hidden>You agreed to these rules in this browser.</p>
 		<div class="dialog-actions">
 			<span class="spacer"></span>
-			<button type="submit" id="rules-done" class="button primary">Done</button>
+			<button type="submit" id="rules-cancel" class="button quiet" value="cancel" hidden>Cancel</button>
+			<button type="submit" id="rules-agree" class="button primary" value="agree" hidden>I'm 18 or older, and I agree</button>
+			<button type="submit" id="rules-done" class="button primary" value="done">Done</button>
 		</div>
 	</form>
 </dialog>

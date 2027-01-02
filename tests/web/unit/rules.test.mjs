@@ -1,10 +1,11 @@
-// Whether a TV's person agreed to the room rules (ui/tv-rules.js). The screen itself is driven
-// by a remote in tests/web/e2e/tv.test.cjs.
+// Whether the person here said they are 18 or older and agreed to the room rules (rules.js). A
+// TV's screen is driven by a remote in tests/web/e2e/tv.test.cjs, and a computer's dialog in
+// tests/web/e2e/rules.test.cjs.
 
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {Agreement, RULES} from '../../../web/js/ui/tv-rules.js';
+import {Agreement, RULES} from '../../../web/js/rules.js';
 import {FakeStorage} from './fake-storage.mjs';
 
 const KEY = 'hywt.rules.v1';

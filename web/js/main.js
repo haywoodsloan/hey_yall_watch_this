@@ -12,6 +12,7 @@ import {$} from './ui/dom.js';
 import {FeedbackDialog} from './ui/feedback-dialog.js';
 import {Lobby} from './ui/lobby.js';
 import {RoomView} from './ui/room-view.js';
+import {RulesDialog} from './ui/rules-dialog.js';
 import {SettingsDialog} from './ui/settings-dialog.js';
 import {JOIN_SHOWN_MS, toast} from './ui/toast.js';
 import {TvView} from './ui/tv-view.js';
@@ -96,8 +97,10 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	view.greetMic();
 });
 
-// A TV agrees to the room rules before its first room (ui/tv-rules.js).
-if (tv) lobby.gate = () => tv.rules.ask();
+// Before their first room, a person says they are 18 or older and agrees to the room rules: on
+// a TV in the front page's place (ui/tv-rules.js), and on a computer in the Room rules dialog.
+const rules = tv ? tv.rules : new RulesDialog();
+lobby.gate = () => rules.ask();
 
 // One Settings dialog for the lobby and the room: it acts on the room while there is one.
 // It tells the lobby of a name changed outside a room; one changed in a room is the room's to
@@ -105,10 +108,12 @@ if (tv) lobby.gate = () => tv.rules.ask();
 const settingsDialog = new SettingsDialog({room: () => room, renamed: (name) => lobby.rename(name)});
 const feedbackDialog = new FeedbackDialog({room: () => room});
 $('settings-feedback').addEventListener('click', () => feedbackDialog.open());
-// The room rules, to read on a computer: from the front page, and from Settings, over it. Only a
-// TV is asked to agree to them.
-for (const from of ['lobby-rules-link', 'settings-rules']) {
-	$(from).addEventListener('click', () => $('rules-dialog').showModal());
+// The room rules, to read on a computer: from the front page, and from Settings, over it. A TV
+// has a button of its own for them.
+if (!tv) {
+	for (const from of ['lobby-rules-link', 'settings-rules']) {
+		$(from).addEventListener('click', () => rules.view());
+	}
 }
 $('room-settings').addEventListener('click', () => settingsDialog.open());
 $('lobby-settings').addEventListener('click', () => settingsDialog.open());

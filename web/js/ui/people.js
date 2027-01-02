@@ -1,9 +1,11 @@
 // The people panel: everyone in the room, what each one shares, and this person's own controls
 // over it: a screen's picture on or off, and each sound's mute and volume. A row's head ends in
 // its warnings, compact icons with notes (Relayed, the viewer's lowered screen, and the sharer's
-// own H.264), then its tags (sharing a screen, microphone on, and last, at the row's right end,
-// owns the room), and for the room's owner, two buttons on everyone else's: a star that makes
-// them the owner instead, and one that kicks them from the room. A status is a sign by the name
+// own H.264), then its tags (sharing a screen, microphone on, reported to this person, and last,
+// at the row's right end, owns the room), and for the room's owner, two buttons on everyone
+// else's: a star that makes them the owner instead, and one that kicks them from the room.
+// Everyone else has one button there, a flag that reports the person to the room's owner
+// (reports.js). A status is a sign by the name
 // (ui/status-badge.js), and this person's own row has the list to pick theirs from. That row is
 // told apart by its avatar, in the site's amber.
 
@@ -12,13 +14,14 @@ import {loweredBadge} from './lowered-badge.js';
 import {micMeter} from './mic-meter.js';
 import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
+import {REASONS} from '../report-words.js';
 import {statusBadge} from './status-badge.js';
 import {hint} from './tip.js';
 import {CUSTOM, HERE, MAX_STATUS_TEXT, STATUSES, customStatus, statusOf} from '../status.js';
 import {volumeControl} from './volume.js';
 
 class Person {
-	constructor(room, id, changed, handOver, kick) {
+	constructor(room, id, changed, handOver, kick, report) {
 		this.room = room;
 		this.id = id;
 		this.changed = changed;
@@ -49,8 +52,10 @@ class Person {
 		this.hand = this.ownerButton('star', 'person-hand', handOver);
 		// And whether to kick them from the room.
 		this.kick = this.ownerButton('kick', 'person-kick', kick);
+		// Asks anyone else whether to report this member to the room's owner.
+		this.report = this.ownerButton('flag', 'person-report', report);
 		this.end = el('div', {className: 'person-end'}, this.warnings, this.tags, this.hand,
-			this.kick);
+			this.kick, this.report);
 		this.head = el('div', {className: 'person-head'}, this.avatar, this.name, this.status.node,
 			this.end);
 		this.root = el('li', {className: 'person'}, this.head, this.note);
@@ -61,7 +66,8 @@ class Person {
 		this.tagged = '';
 	}
 
-	// A button of the room owner's on this member's row, which opens a question about them.
+	// A button on this member's row which opens a question about them: the room owner's two, and
+	// the one everyone else has.
 	ownerButton(name, className, ask) {
 		const button = iconButton(name, '', () => ask(this.id));
 		button.classList.add(className);
@@ -222,7 +228,10 @@ class Person {
 			this.pick(status);
 		}
 		const owner = this.id === room.owner;
-		const tagged = `${owner}|${screen}|${mic}`;
+		// Who reported this member to this person, while they own the room.
+		const reported = room.reports.by(this.id).join(', ');
+		const why = REASONS[room.reports.worst(this.id)].named;
+		const tagged = `${owner}|${screen}|${mic}|${reported}|${why}`;
 		if (tagged !== this.tagged) {
 			this.tagged = tagged;
 			this.tags.replaceChildren();
@@ -234,6 +243,7 @@ class Person {
 			if (screen) tag('screen', 'live', 'Sharing a screen');
 			// The microphone's icon fills with how loud it is (`People.frame`).
 			this.meter = mic ? micMeter(tag('mic', 'live', 'Microphone on').firstChild) : null;
+			if (reported) tag('flag', 'reported', `Reported by ${reported} for ${why}`);
 			// Last, so it is always the row's right-most icon (Sloan, 2026-12-27).
 			if (owner) tag('star', 'owner', 'Room owner: sets the password and can pick a new owner');
 		}
@@ -242,6 +252,16 @@ class Person {
 			room.canHandOver && here && !member.tv);
 		this.showOwnerButton(this.kick, `Kick ${member.name} from the room`,
 			room.canKick && here);
+		const told = ['sending', 'told'].includes(room.reports.state(this.id));
+		this.showOwnerButton(this.report, told ? `You reported ${member.name} to the room's owner`
+			: `Report ${member.name}`, !me && !room.isOwner);
+		this.report.classList.toggle('on', told);
+		// On the owner's row the flag comes before the tags, so that the star stays the row's
+		// right-most icon there too.
+		if ((this.end.firstChild === this.report) !== owner) {
+			if (owner) this.end.prepend(this.report);
+			else this.end.append(this.report);
+		}
 		if (!me) {
 			this.sync('screen', 'screen', 'Screen', screen);
 			this.sync('mic', 'mic', 'Mic', mic);
@@ -255,13 +275,15 @@ class Person {
 }
 
 export class People {
-	// `handOver(id)` runs when this person, the owner, picks member `id` as the new one, and
-	// `kick(id)` when they pick member `id` to kick.
-	constructor(list, changed, handOver, kick) {
+	// `handOver(id)` runs when this person, the owner, picks member `id` as the new one,
+	// `kick(id)` when they pick member `id` to kick, and `report(id)` when anyone else picks
+	// member `id` to report to the owner.
+	constructor(list, changed, handOver, kick, report) {
 		this.list = list;
 		this.changed = changed;
 		this.handOver = handOver;
 		this.kick = kick;
+		this.report = report;
 		this.room = null;
 		this.rows = new Map();
 	}
@@ -297,7 +319,7 @@ export class People {
 		for (const member of members) {
 			let row = this.rows.get(member.id);
 			if (!row) {
-				row = new Person(room, member.id, this.changed, this.handOver, this.kick);
+				row = new Person(room, member.id, this.changed, this.handOver, this.kick, this.report);
 				this.rows.set(member.id, row);
 			}
 			if (row.root !== before) this.list.insertBefore(row.root, before);

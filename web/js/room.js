@@ -26,6 +26,8 @@ import {RUNGS, codecName} from './engine/ladder.js';
 import {micWasOn, rememberMic} from './mic-memory.js';
 import {HERE, cleanStatus, recallStatus, rememberStatus} from './status.js';
 import {MutedTalk} from './muted-talk.js';
+import {answerWords, ownerWords} from './report-words.js';
+import {CHILD, RULES, Reports} from './reports.js';
 import {
 	CHAT_ERRORS, ERROR_TEXT, KICKED, KICK_ERRORS, OWNER_ERRORS, RENAME_ERRORS, cleanName,
 } from './net/protocol.js';
@@ -53,6 +55,8 @@ const SHARE_TROUBLE = {
 // Said when this person talks with their microphone off (muted-talk.js), and for how long (ms).
 export const MUTED_TALK = 'Your mic is off, so nobody can hear you.';
 const MUTED_TALK_MS = 8000;
+// How long what a report came to stays, for the person who made it and for the owner (ms).
+const REPORT_SHOWN_MS = 15000;
 
 export class Room {
 	constructor() {
@@ -65,6 +69,14 @@ export class Room {
 		this.person = null;
 		this.cards = null;
 		this.chat = null;
+		// Who this person reported to the room's owner, and who was reported to this person
+		// (reports.js).
+		this.reports = new Reports({
+			owner: () => this.owner,
+			has: (id) => this.members.has(id),
+			name: (id) => this.nameOf(id),
+			send: (to, fields) => this.cards.give(to, false, fields)});
+		this.reports.onAnswer = (id, heard) => this.reportAnswered(id, heard);
 		this.store = new ChatStore();
 		this.prefs = new PersonPrefs();
 		// watch -> {person, level, muted, off}: what was last applied to it or saved for it.
@@ -220,6 +232,8 @@ export class Room {
 			send: (message) => this.net.send(message)});
 		this.cards.onChange = (id, person) => this.personKnown(id, person);
 		this.cards.onStatus = () => this.onChange();
+		this.cards.onReport = (from, about, why) => this.reportReceived(from, about, why);
+		this.cards.onHeard = (from, about, why) => this.reports.heard(from, about, why);
 		this.chat = new Chat({person: this.person, keys: this.keys, store: this.store, queue,
 			get me() { return self.me; },
 			get connected() { return self.net.connected; },
@@ -407,6 +421,7 @@ export class Room {
 			this.streams.stop();
 			this.keys.begin(this.code, this.me, this.owner, kex || (before.size ? this.keys.kex : null));
 			this.cards.begin(this.code, this.me);
+			this.reports.begin(this.me);
 			// A reload into this room keeps what this person said they were doing.
 			this.cards.status = recallStatus(this.code);
 			this.chat.begin(this.code, this.creating);
@@ -421,6 +436,7 @@ export class Room {
 			for (const id of gone) {
 				this.streams.memberLeft(id);
 				this.chat.left(old.get(id));
+				this.reports.left(id);
 			}
 			this.streams.reset(welcome.streams || []);
 			this.joinedPending.push(...this.others().filter((member) => !before.has(member.id)));
@@ -487,6 +503,7 @@ export class Room {
 			// While the card is still held: a message of theirs on its way is still theirs.
 			this.chat.left(member);
 			this.cards.left(message.id);
+			this.reports.left(message.id);
 			this.syncKeys([], true);
 			if (member && message.kicked === true) {
 				// Not a coming and going: the same name back makes a sound like anyone's join.
@@ -632,9 +649,35 @@ export class Room {
 		return this.net.send({type: 'kick', to: id});
 	}
 
+	// Reports member `id` to the room's owner, for breaking the room rules or for a graver `why`
+	// (reports.js). False where that cannot be done now; true once the report is on its way.
+	// What comes of it is said with a notice (`reportAnswered`).
+	reportPerson(id, why = RULES) {
+		if (this.connection !== 'open' || !this.cards || !this.reports.report(id, why)) return false;
+		this.onChange();
+		return true;
+	}
+
+	// The owner's page answered this person's report of member `id`, or never did.
+	reportAnswered(id, heard) {
+		this.onNotice(answerWords(heard, this.nameOf(id), this.nameOf(this.owner)), REPORT_SHOWN_MS);
+		this.onChange();
+	}
+
+	// Member `from` reported member `about` to this person, who owns the room, for `why`. A TV's
+	// owner can't kick anyone (ui/tv-view.js), so it is only told.
+	reportReceived(from, about, why) {
+		if (!this.reports.received(from, about, why)) return;
+		// The graver one says more, so it stays longer.
+		this.tell([from, about], ownerWords(this.nameOf(from), this.nameOf(about), why, onTv),
+			why === CHILD ? 2 * REPORT_SHOWN_MS : REPORT_SHOWN_MS);
+		this.onChange();
+	}
+
 	// Gives a notice that names the members `about`, unless this person hears nothing of one.
-	tell(about, text) {
-		if (!about.some((id) => this.muted(id))) this.onNotice(text);
+	// `shown` is how long it stays, where that isn't the usual.
+	tell(about, text, shown) {
+		if (!about.some((id) => this.muted(id))) this.onNotice(text, shown);
 	}
 
 	// The owner, `was`, made someone else the owner: everyone is told, each in their own words.
@@ -929,6 +972,7 @@ export class Room {
 		if (this.net.connected) {
 			this.keys.tick(now);
 			this.cards.tick(now);
+			this.reports.tick(now);
 		}
 		this.chat.tick();
 		this.streams.tick(now);

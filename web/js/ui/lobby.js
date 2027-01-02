@@ -38,8 +38,8 @@ export class Lobby {
 		this.create = $('lobby-create');
 		this.busy = false;
 		this.invited = '';
-		// On a TV, asked before every join: resolves false when the person did not agree to the
-		// room rules (ui/tv-rules.js).
+		// Asked before every join: resolves false when the person did not say they are 18 or older
+		// and agree to the room rules (rules.js; set in main.js).
 		this.gate = null;
 		this.name.value = remembered();
 		this.form.addEventListener('submit', (event) => {

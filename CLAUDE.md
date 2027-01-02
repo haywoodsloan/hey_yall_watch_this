@@ -111,11 +111,6 @@ marks a decision that isn't yours to change.
     While the TV has anyone blocked, a member's streams wait for their card (`unsure`), which
     comes after the first streams are asked for.
   - A block is the TV's alone, by person ID (`person-prefs.js`), and nothing of it is sent.
-    There's no reporting in the TV app (Sloan, 2027-01-02): people in a room can tell its
-    owner, and anyone can be hidden or blocked.
-  - The room rules' words (`#rules-words` in `index.html`, and the line after them for a
-    computer and for a TV) speak for Sloan, so a change to them is his to approve. Raise `RULES`
-    (`tv-rules.js`) with one that people should agree to anew.
   - The app opens one thing outside itself: Google Play's page for the TV's WebView
     (`Store.java`), which is free. The page can ask for it (`update`) but can't say what opens,
     so keep it without arguments.
@@ -179,6 +174,29 @@ marks a decision that isn't yours to change.
   - The connection report goes along, so it never holds a name, a room code, or an address.
     Anything new in `report.js` has to be fit for strangers to read.
   - Its key may write issues in this one repository. Never give the app another permission.
+- **Room rules and reports.** An app store asks an app that shows what other people share for
+  rules a person agrees to, an age check, and a way to report someone. Sloan asked for the age
+  confirmation and reporting on a TV and on a computer (2027-01-02).
+  - The words speak for Sloan, so a change to them is his to approve: the rules
+    (`#rules-words` in `index.html`, and the line after them for a computer and for a TV), the
+    button that says a person's age and agrees, and everything a report says
+    (`report-words.js`). Raise `RULES` (`rules.js`) with a change people should agree to anew.
+  - Nothing joins a room before `Lobby.gate` says yes: not a link that joins by itself, and
+    not a new way in. The ask starts on its heading, so a second Enter doesn't agree.
+  - A report goes to the room's owner, who can kick the person (Sloan, 2027-01-02: "reports go
+    to the room owner so they can kick them if they want to"). It is a field of a card sealed
+    for the owner alone (`reports.js`). Never send one to the server, to the room, to the
+    feedback form (its issues are public), or to the person reported, and never keep one.
+  - Say a report arrived only once the owner's page answered (`heard`). A card can be lost,
+    and an older page never answers.
+  - Nobody stands over the owner, so the page says there is no one to report them to. Don't
+    offer a Report that does nothing.
+  - A report for child abuse material also says how to reach the authorities, and that is all
+    the page does about the room's owner (Sloan, 2027-01-02: "the report page can help them
+    submit it to NCMEC too as well as the rooms owner, they should be able to report the room
+    owner too in that case"). The site never captures, keeps, or sends what was shared, not
+    even to report it. The address and the number are NCMEC's own (`TIPLINE`): check them there
+    before changing them. A TV shows them as words.
 - **Chat box.** `#chat-input` is an editable element, not a textarea (`ui/plain-box.js`),
   so its last line can wrap around Send. Read and set its text through `value`
   (`plainOf`), never `textContent` or `innerText`: a browser keeps a line break as a line

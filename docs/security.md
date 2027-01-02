@@ -47,7 +47,11 @@ the room and the sender's member id, so a message replayed under another member'
 doesn't open. It travels over the signaling socket.
 
 A card, which says [who someone is across rooms](#identity-across-rooms), is sealed for
-one member at a time. It also carries that member's [status](features.md#status).
+one member at a time. It also carries that member's [status](features.md#status), and
+sometimes a [report](features.md#reporting-someone): the card for the room's owner says which
+member is reported and for which of two reasons, and the owner's card back says it was heard.
+None of those fields is signed, as the box itself says who sent it. The server can't tell a
+card with a report from any other.
 
 Text is cleaned on the page on the way out and on the way in (`cleanChat`), because the
 server can't see it to check it.
@@ -149,7 +153,7 @@ The page stores these in the browser and sends them to nobody:
 | `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
 | `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, as plain text. | 200 messages a room, six rooms, seven days. |
 | `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people, and who a TV blocked. | 200 people. A block is the last to go. |
-| `hywt.rules.v1` (`localStorage`) | The number of the room rules a TV agreed to. | One. |
+| `hywt.rules.v1` (`localStorage`) | The number of the room rules the person agreed to, saying they are 18 or older. | One. |
 | `hywt.mic` (`sessionStorage`) | The room this tab's microphone is on in. | One. |
 | `hywt.seat` (`sessionStorage`) | The place this tab held, for a reload. | One, for a minute. |
 | `hywt.status` (`sessionStorage`) | This tab's status in its room, when it isn't Here: a preset, or up to 32 characters you typed. | One. |

@@ -14,6 +14,10 @@
 // at most once every STATUS_GAP_MS (a quicker change waits for the next tick), and a card with
 // no status says Here.
 //
+// A card can also carry a report to the room's owner (`report`, the member reported, and `why`
+// for a graver reason), and the owner's answer to one (`heard`, with that `why`): reports.js.
+// None is signed: the box itself says who sent it. An older page ignores them.
+//
 // Sealing, sending, and opening all go through one queue, shared with the chat (chat.js): a card
 // leaves before a message typed after it, and one that arrives is read before the messages
 // behind it.
@@ -57,6 +61,10 @@ export class Cards {
 		this.onChange = () => {};
 		// A member's status became known, or changed: (id, status).
 		this.onStatus = () => {};
+		// A member's card reports someone to this page, or says it heard this page's report:
+		// (sender, member reported, why).
+		this.onReport = () => {};
+		this.onHeard = () => {};
 	}
 
 	// A new membership: nothing known about anyone yet.
@@ -141,15 +149,17 @@ export class Cards {
 		for (const member of this.members.values()) if (!member.away) this.give(member.id, false);
 	}
 
-	// Seals this page's card for member `id` and sends it, in the queue's order. A box past
-	// what the server takes is never sent.
-	give(id, want) {
+	// Seals this page's card for member `id` and sends it, in the queue's order, with `fields`
+	// added for that one card (a report, or the answer to one). A box past what the server takes
+	// is never sent.
+	give(id, want, fields = null) {
 		const room = this.room, me = this.me;
 		this.queue(async () => {
 			const member = this.members.get(id);
 			if (!member || room !== this.room || me !== this.me) return;
 			const card = await makeCard(this.env.person, room, me, this.env.identity.pub, want);
 			if (this.status !== HERE) card.status = this.status;
+			if (fields) Object.assign(card, fields);
 			const box = await sealCard(this.env.identity, member.pub, room, me, id, this.env.kex,
 				card);
 			if (box.length <= MAX_CARD_BOX_LENGTH) this.env.send({type: 'card', to: id, box});
@@ -176,6 +186,10 @@ export class Cards {
 			if (status !== member.status && this.members.get(sender.id) === member) {
 				member.status = status;
 				this.onStatus(sender.id, status);
+			}
+			if (this.members.get(sender.id) === member) {
+				if (Number.isInteger(card.report)) this.onReport(sender.id, card.report, card.why);
+				if (Number.isInteger(card.heard)) this.onHeard(sender.id, card.heard, card.why);
 			}
 			if (card.want !== true) return;
 			const now = this.clock();

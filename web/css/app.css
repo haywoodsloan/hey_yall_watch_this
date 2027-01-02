@@ -713,11 +713,17 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	background-color: transparent;
 	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235f6878' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
 }
-/* The owner's ways to make this member the owner and to kick them: muted beside the owner's own
-   star, and no taller than the avatar, so a row is as high with them as without. */
-.person-end .person-hand, .person-end .person-kick { width: 28px; height: 28px; margin-right: -6px; }
-.person-hand .icon, .person-kick .icon { width: 15px; height: 15px; }
-.person-end .person-kick:hover { color: var(--danger); }
+/* The owner's ways to make this member the owner and to kick them, and everyone else's way to
+   report them: muted beside the owner's own star, and no taller than the avatar, so a row is as
+   high with them as without. */
+.person-end .person-hand, .person-end .person-kick, .person-end .person-report { width: 28px; height: 28px; margin-right: -6px; }
+/* On the owner's row the flag stands before the tags, which end in the owner's star. */
+.person-end .person-report:first-child { margin-right: 0; }
+.person-hand .icon, .person-kick .icon, .person-report .icon { width: 15px; height: 15px; }
+.person-end .person-kick:hover, .person-end .person-report:hover { color: var(--danger); }
+/* Someone this person reported to the room's owner, and for the owner, someone reported to them. */
+.person-end .person-report.on, .person-tags .reported { color: var(--danger); }
+.person-report.on .icon, .person-tags .reported .icon { fill: currentColor; }
 .person-note { margin: 2px 0 0 40px; color: var(--muted); font-size: 12px; }
 .person-row, .person-status-row {
 	display: flex;
@@ -1393,6 +1399,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 
 /* Feedback (ui/feedback-dialog.js), which opens over Settings */
 
+/* Wide enough for its two reasons side by side. */
+.dialog.report { width: min(460px, calc(100% - 32px)); }
 .dialog.feedback {
 	width: min(460px, calc(100% - 32px));
 	max-height: calc(100% - 32px);
@@ -1460,7 +1468,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tv :is(.lobby-form, .tv-rules) .actions { grid-template-columns: 2fr 1fr; }
 .tv .lobby.ruling .card > :not(.tv-rules), .tv .lobby.ruling .fine { display: none; }
 /* Wider and closer than the front page, so the rules fit a TV in a font wider than most. */
-.tv .lobby.ruling .card { width: calc(var(--u) * 600); padding-block: calc(var(--u) * 16); }
+.tv .lobby.ruling .card { width: calc(var(--u) * 720); padding-block: calc(var(--u) * 16); }
 .tv-rules, .tv-rules .rules-words { display: grid; gap: calc(var(--u) * 10); }
 .tv-rules h2 { font-size: calc(var(--u) * 22); }
 .tv-rules ul { gap: calc(var(--u) * 4); }

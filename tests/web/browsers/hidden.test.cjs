@@ -88,7 +88,9 @@ const plain = async (url) => {
 	return {evaluate,
 		press: (id) => evaluate(`document.getElementById('${id}').click()`),
 		join: async (name) => {
+			// This browser agreed to the room rules on an earlier visit (rules.js).
 			await evaluate(`(() => {
+				localStorage.setItem('hywt.rules.v1', '1');
 				const box = document.getElementById('lobby-name');
 				box.value = '${name}';
 				box.dispatchEvent(new Event('input', {bubbles: true}));

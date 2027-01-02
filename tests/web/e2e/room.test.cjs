@@ -654,7 +654,8 @@ scene('the owner\'s star is the right-most icon on their row, whatever else it s
 			await page.waitForFunction((count) => [...document.querySelectorAll('.person')]
 				.find((row) => row.textContent.includes('Ana'))
 				.querySelectorAll('.person-tags > *').length === count, expected.length);
-			assert.deepEqual(await icons(page), expected);
+			// Ben's page has the flag that reports someone on that row too, left of everything.
+			assert.deepEqual(await icons(page), page === ben.page ? ['flag', ...expected] : expected);
 		}
 	};
 	await shows(['star']);

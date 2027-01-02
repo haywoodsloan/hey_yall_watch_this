@@ -1,5 +1,5 @@
 // The page on a TV, driven with a remote's keys alone: joining by the code, the menu, several
-// screens, the voices, People (a screen hidden, someone blocked), the room rules, and what a stick's
+// screens, the voices, People (a screen hidden, someone blocked or reported), the room rules, and what a stick's
 // chip plays deciding what the room is sent. The app
 // around it is tested on an emulator (tv/android, .github/workflows/tv.yml).
 
@@ -13,10 +13,9 @@ const {
 let server, browser;
 const open = [];
 // A TV's app draws the page as 960 pixels across. `TV` agreed to the room rules on an earlier
-// visit, as every TV but a new one has (its `storage` is set once the server has an address), and
-// `NEW_TV` has not.
-const NEW_TV = {viewport: {width: 960, height: 540}};
-const TV = {...NEW_TV};
+// visit, as every TV but a new one has (helpers.cjs), and `NEW_TV` has not.
+const TV = {viewport: {width: 960, height: 540}};
+const NEW_TV = {...TV, fresh: true};
 const visit = async (where = '', options = {}) => {
 	const visitor = await person(browser, server.url + where, options);
 	open.push(visitor);
@@ -33,8 +32,6 @@ const scene = (name, run) => test(name, async () => {
 before(async () => {
 	server = await startServer();
 	browser = await launch();
-	TV.storage = {cookies: [], origins: [{origin: new URL(server.url).origin,
-		localStorage: [{name: 'hywt.rules.v1', value: '1'}]}]};
 });
 after(() => closeAll(browser, server));
 
@@ -186,6 +183,24 @@ const paged = (page) => page.evaluate(() => {
 	return [document.getElementById('tv-panel-title').textContent, text.hidden ? '' : text.textContent,
 		[...document.querySelectorAll('#tv-panel-list button')].map((node) => node.textContent)];
 });
+// What a page says under that about reaching the authorities, or '' where it says nothing.
+const more = (page) => page.evaluate(() => {
+	const node = document.getElementById('tv-panel-more');
+	return node.hidden ? '' : node.textContent;
+});
+const HELP = 'If it is child abuse material, report it to the authorities yourself, because this site '
+	+ 'can\'t see what is shared in a room. In the US, the National Center for Missing & Exploited '
+	+ 'Children takes reports at report.cybertip.org or 1-800-843-5678. Anywhere else, tell your local '
+	+ 'police. Do not save, record, or share what you saw, even to report it.';
+// Whether the menu is inside the part of the screen that every TV shows.
+const fits = async (page) => {
+	const box = await page.evaluate(() => {
+		const {left, right, top, bottom} = document.getElementById('tv-menu').getBoundingClientRect();
+		return [left / window.innerWidth, right / window.innerWidth, top / window.innerHeight,
+			bottom / window.innerHeight];
+	});
+	assert.ok(box[0] >= 0.05 && box[1] <= 0.95 && box[2] >= 0.05 && box[3] <= 0.95, String(box));
+};
 const toasts = (page) => page.locator('#toasts .toast').allTextContents();
 const toasted = (page, text) => page.waitForFunction((words) =>
 	[...document.querySelectorAll('#toasts .toast')].some((node) => node.textContent === words), text);
@@ -227,7 +242,8 @@ scene('People hides a screen and blocks someone, and a block holds for the perso
 	assert.deepEqual(await paged(page), ['People', '', ['Ana', 'Ben', 'Back']]);
 	assert.equal(await page.isVisible('#tv-stay'), false, 'the page takes the menu\'s place');
 	await press(page, 'ArrowDown', 'Enter');
-	assert.deepEqual(await paged(page), ['Ben', '', ['Hide Ben\'s screen', 'Block Ben', 'Back']]);
+	assert.deepEqual(await paged(page),
+		['Ben', '', ['Hide Ben\'s screen', 'Block Ben', 'Report Ben', 'Back']]);
 
 	// Hidden: the picture goes and the voice stays, and the remote stays on its button.
 	const on = () => page.evaluate(() => document.activeElement.textContent);
@@ -242,7 +258,8 @@ scene('People hides a screen and blocks someone, and a block holds for the perso
 	// Blocked: the screen and the voice go, and only Ben's.
 	await press(page, 'ArrowDown', 'Enter');
 	await shows(page, ['Ana']);
-	assert.deepEqual(await paged(page), ['Ben', 'Ben is blocked on this TV.', ['Unblock Ben', 'Back']]);
+	assert.deepEqual(await paged(page),
+		['Ben', 'Ben is blocked on this TV.', ['Unblock Ben', 'Report Ben', 'Back']]);
 	assert.equal(await on(), 'Unblock Ben');
 	assert.deepEqual([await takes(page, 'Ben'), await takes(page, 'Ana')],
 		[[false, false], [true, false]]);
@@ -267,10 +284,10 @@ scene('People hides a screen and blocks someone, and a block holds for the perso
 	await toasted(page, 'Ana: the second from Ana');
 	assert.deepEqual((await toasts(page)).filter((text) => /Ben/.test(text)), []);
 
-	// The page follows a new name, and nothing there reports anyone.
+	// The page follows a new name.
 	await press(page, 'Enter', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter');
 	assert.deepEqual(await paged(page),
-		['Benny', 'Benny is blocked on this TV.', ['Unblock Benny', 'Back']]);
+		['Benny', 'Benny is blocked on this TV.', ['Unblock Benny', 'Report Benny', 'Back']]);
 	await press(page, 'Escape', 'Escape', 'Escape');
 	assert.equal(await page.isHidden('#tv-menu'), true);
 
@@ -334,6 +351,121 @@ scene('People hides a screen and blocks someone, and a block holds for the perso
 	['All 2 screens being shared are hidden on this TV', 'Press OK, then People, to show one again.']);
 });
 
+scene('a TV reports someone to the room\'s owner, who is told, and nobody stands over the owner', async () => {
+	const ana = await visit(), code = await create(ana.page, 'Ana');
+	const ben = await visit(`#${code}`);
+	await ben.page.fill('#lobby-name', 'Ben');
+	await ben.page.click('#lobby-join');
+	await inRoom(ben.page);
+	const {page} = await visit(`?tv#${code}`, TV);
+	await inRoom(page);
+	const on = () => page.evaluate(() => document.activeElement.textContent);
+	// OK, People, Ben, and Report, which is under Block.
+	await press(page, 'Enter', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter', 'ArrowDown');
+	assert.equal(await on(), 'Report Ben');
+	// Report has a page of its own, which says what it does before anything is sent.
+	await press(page, 'Enter');
+	assert.deepEqual(await paged(page), ['Report Ben', 'This tells Ana, the room\'s owner, that you '
+		+ 'reported Ben for breaking the room rules. The owner can remove Ben from the room.',
+	['Report Ben', 'Report child abuse material', 'Back']]);
+	assert.equal(await more(page), '');
+	// Back reports nobody and is one page up, with the arrows finding Report again.
+	await press(page, 'Escape');
+	assert.deepEqual((await paged(page))[0], 'Ben');
+	await sleep(500);
+	assert.deepEqual((await toasts(ana.page)).filter((text) => /reported/.test(text)), []);
+	await press(page, 'ArrowDown', 'Enter');
+	assert.equal(await on(), 'Report Ben');
+	// OK: the owner is told, on their computer, and the page says so with Back to leave by.
+	await press(page, 'Enter');
+	await toasted(ana.page,
+		'TV reported Ben for breaking the room rules. You can kick Ben from the room in People.');
+	await page.waitForFunction(() => /was told/.test(document.getElementById('tv-panel-text').textContent));
+	assert.deepEqual(await paged(page), ['Report Ben', 'Ana, the room\'s owner, was told that you '
+		+ 'reported Ben. You can also block Ben on this TV.', ['Report child abuse material', 'Back']]);
+	// The remote is on Back, not on the next thing to report.
+	assert.equal(await on(), 'Back');
+	await fits(page);
+	// Ben is told nothing.
+	assert.deepEqual((await toasts(ben.page)).filter((text) => /report/i.test(text)), []);
+	// Nobody stands over the owner: Report on Ana says so, and offers nothing to tell anyone in
+	// the room. All it can do is say how to reach the authorities.
+	await press(page, 'Enter', 'Escape', 'ArrowUp', 'Enter', 'ArrowDown', 'Enter');
+	assert.deepEqual(await paged(page), ['Report Ana', 'Ana owns this room, so there is no one in it to '
+		+ 'report them to. You can block Ana on this TV, or leave the room.', ['Back']]);
+	assert.equal(await more(page), HELP);
+	await fits(page);
+	// The owner removes Ben, and the page about him goes.
+	await press(page, 'Enter', 'Escape', 'ArrowDown', 'Enter');
+	assert.deepEqual((await paged(page))[0], 'Ben');
+	await ana.page.click('[aria-label="Kick Ben from the room"]');
+	await ana.page.click('#kick-save');
+	await page.waitForFunction(() => document.getElementById('tv-panel-title').textContent === 'People');
+	assert.deepEqual(await paged(page), ['People', '', ['Ana', 'Back']]);
+});
+
+scene('a TV reports child abuse material to the owner too, and is told how to reach the authorities', async () => {
+	const ana = await visit(), code = await create(ana.page, 'Ana');
+	const ben = await visit(`#${code}`);
+	await ben.page.fill('#lobby-name', 'Ben');
+	await ben.page.click('#lobby-join');
+	await inRoom(ben.page);
+	const {page} = await visit(`?tv#${code}`, TV);
+	await inRoom(page);
+	const on = () => page.evaluate(() => document.activeElement.textContent);
+	// OK, People, Ben, Report, and the button under the one that reports him for the rules.
+	await press(page, 'Enter', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter',
+		'ArrowDown');
+	assert.equal(await on(), 'Report child abuse material');
+	// It has a page of its own: what the owner is told, and how to reach the authorities, as
+	// words, since a TV's app opens nothing. Nothing is sent yet.
+	await press(page, 'Enter');
+	assert.deepEqual(await paged(page), ['Report Ben', 'This tells Ana, the room\'s owner, that you '
+		+ 'reported Ben for child abuse material. The owner can remove Ben from the room.',
+	['Report Ben', 'Back']]);
+	assert.equal(await more(page), HELP);
+	assert.equal(await page.locator('#tv-panel a').count(), 0);
+	await fits(page);
+	await sleep(500);
+	assert.deepEqual((await toasts(ana.page)).filter((text) => /reported/.test(text)), []);
+	// OK: the owner is told why, and how to reach the authorities too.
+	assert.equal(await on(), 'Report Ben');
+	await press(page, 'Enter');
+	await toasted(ana.page, 'TV reported Ben for child abuse material. You can kick Ben from the room in '
+		+ 'People. To report it to the authorities in the US, go to report.cybertip.org or call '
+		+ '1-800-843-5678. Do not save, record, or share it.');
+	await page.waitForFunction(() => /was told/.test(document.getElementById('tv-panel-text').textContent));
+	assert.deepEqual(await paged(page), ['Report Ben', 'Ana, the room\'s owner, was told that you '
+		+ 'reported Ben for child abuse material. You can also block Ben on this TV.', ['Back']]);
+	assert.equal(await more(page), HELP);
+	assert.equal(await ana.page.getAttribute('.person-tags .reported', 'title'),
+		'Reported by TV for child abuse material');
+	// Back is a page up each time: the page for the rules, which the owner now knows the worst
+	// of, and then Ben's own.
+	await press(page, 'Escape');
+	assert.deepEqual(await paged(page), ['Report Ben', 'Ana, the room\'s owner, was told that you '
+		+ 'reported Ben. You can also block Ben on this TV.', ['Report child abuse material', 'Back']]);
+	await press(page, 'Escape');
+	assert.deepEqual((await paged(page))[0], 'Ben');
+	assert.deepEqual((await toasts(ben.page)).filter((text) => /report/i.test(text)), []);
+});
+
+scene('a TV that owns a room of TVs has nobody to report anyone to', async () => {
+	const ana = await visit(), code = await create(ana.page, 'Ana');
+	const first = await visit(`?tv#${code}`, TV);
+	await inRoom(first.page);
+	const second = await visit(`?tv#${code}`, TV);
+	await inRoom(second.page);
+	await ana.page.click('#room-leave');
+	await first.page.waitForFunction(() => window.__hywtTest.room().isOwner);
+	// The owner's People has Block alone, and the other TV is told why it can't report the owner.
+	await press(first.page, 'Enter', 'ArrowDown', 'ArrowDown', 'Enter', 'Enter');
+	assert.deepEqual((await paged(first.page))[2], ['Block TV', 'Back']);
+	await press(second.page, 'Enter', 'ArrowDown', 'ArrowDown', 'Enter', 'Enter', 'ArrowDown', 'Enter');
+	assert.deepEqual((await paged(second.page)).slice(1), ['TV owns this room, so there is no one in it '
+		+ 'to report them to. You can block TV on this TV, or leave the room.', ['Back']]);
+});
+
 scene('a new TV agrees to the room rules before its first room, and can read them again', async () => {
 	const ana = await visit();
 	assert.equal(await ana.page.isVisible('#lobby-rules'), false, 'a TV\'s alone');
@@ -342,6 +474,9 @@ scene('a new TV agrees to the room rules before its first room, and can read the
 	const {page} = await visit(`?tv#${code}`, NEW_TV);
 	await page.waitForSelector('#tv-rules:not([hidden])');
 	assert.equal(await focused(page), 'tv-rules-agree');
+	// One button says the person's age and that they agree.
+	assert.equal(await page.textContent('#tv-rules-agree'), 'I\'m 18 or older, and I agree');
+	assert.match(await page.textContent('#tv-rules'), /You must be 18 or older to join a room\./);
 	assert.deepEqual([await page.isVisible('#lobby-form'), await page.isVisible('#tv-rules-agreed')],
 		[false, false]);
 	// All of it inside the part of the screen that every TV shows.
@@ -391,12 +526,12 @@ scene('a new TV agrees to the room rules before its first room, and can read the
 	await inRoom(page);
 });
 
-scene('a computer shows the room rules a TV agrees to, from the front page and from Settings', async () => {
+scene('a computer and a TV show the same room rules, each with its own way to act on them', async () => {
 	const words = (page) => page.evaluate(() => [...document.querySelectorAll(
 		'#rules-words > p, #rules-words li')].map((node) => node.textContent.trim()));
 	const {page} = await visit();
 	await page.waitForSelector('#lobby:not([hidden])');
-	// Nobody is asked to agree here: the button that asks is a TV's alone.
+	// A computer asks in a dialog (rules.test.cjs): the front page's button is a TV's alone.
 	assert.deepEqual([await page.isVisible('#lobby-rules'), await page.isVisible('#rules-dialog')],
 		[false, false]);
 	await page.click('#lobby-rules-link');
@@ -404,7 +539,8 @@ scene('a computer shows the room rules a TV agrees to, from the front page and f
 	const read = await words(page);
 	assert.equal(read.length, 8, 'what a room is for, and seven rules');
 	assert.ok(await page.isVisible('#rules-dialog li'));
-	assert.match(await page.textContent('#rules-dialog'), /hide their screen or mute them/);
+	assert.match(await page.textContent('#rules-dialog'),
+		/hide their screen, mute them, or report them to the room's owner in People/);
 	assert.doesNotMatch(await page.textContent('#rules-dialog'), /press OK/);
 	await page.click('#rules-done');
 	assert.equal(await page.isVisible('#rules-dialog'), false);
@@ -426,7 +562,7 @@ scene('a computer shows the room rules a TV agrees to, from the front page and f
 	await tv.waitForSelector('#tv-rules:not([hidden])');
 	assert.deepEqual(await words(tv), read);
 	assert.ok(await tv.isVisible('#tv-rules li'));
-	assert.match(await tv.textContent('#tv-rules'), /press OK in the room, then People/);
+	assert.match(await tv.textContent('#tv-rules'), /press OK in the room, then People, to hide their screen, block them, or report them to the room's owner/);
 });
 
 // The app's bridge alone: the boxes take typing only from OK on them.

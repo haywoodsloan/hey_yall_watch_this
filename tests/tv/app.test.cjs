@@ -15,7 +15,7 @@ const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const {after, before, test} = require('node:test');
-const {closeAll, create, person, pickQuality, sleep, startServer} = require('../web/e2e/helpers.cjs');
+const {closeAll, create, join, person, pickQuality, sleep, startServer} = require('../web/e2e/helpers.cjs');
 const {chromium} = require('playwright');
 
 const APP = 'hywt.tv';
@@ -111,6 +111,22 @@ const watch = () => inApp(() => {
 });
 
 let server, browser, ana, code, port;
+// With the menu open, down to People and into it. An emulated TV falls behind, so Try the best
+// quality again may be on the way there, and may go again while the remote is on it, which puts
+// the remote back on Keep watching.
+const toPeople = async () => {
+	for (let presses = 0; await focused() !== 'tv-who'; presses++) {
+		assert.ok(presses < 8, `Down never reached People: the focus is on ${await focused()}`);
+		const from = await focused();
+		press(DOWN);
+		await until(`moved down from ${from}`, async () => await focused() !== from);
+	}
+	press(CENTER);
+	await until('listed the people', () => visible('tv-panel'));
+};
+// What the People page showing says: its title, its text, and the button the remote is on.
+const paged = () => inApp(() => [document.getElementById('tv-panel-title').textContent,
+	document.getElementById('tv-panel-text').textContent, document.activeElement.textContent]);
 const start = (...extra) => shell('am', 'start', '-W', '-n', `${APP}/.MainActivity`, ...extra);
 const people = () => ana.page.evaluate(() => window.__hywtTest.room().others()
 	.filter((member) => !member.away).map((member) => member.name));
@@ -187,6 +203,13 @@ test('OK brings the keyboard up, and a code typed on it joins the room once the 
 	press(CENTER);
 	await until('showed the rules', () => visible('tv-rules'));
 	assert.equal(await focused(), 'tv-rules-agree');
+	// One button says the person's age and that they agree, and all of it is inside the part of
+	// the screen that every TV shows, in this TV's own font.
+	assert.equal(await inApp(() => document.getElementById('tv-rules-agree').textContent),
+		'I\'m 18 or older, and I agree');
+	const ends = await inApp(() => document.querySelector('#lobby .card').getBoundingClientRect().bottom
+		/ window.innerHeight);
+	assert.ok(ends <= 0.95, `the rules end at ${Math.round(ends * 100)}% of the screen`);
 	shot('2-rules');
 	press(BACK);
 	await until('closed the rules', async () => !(await visible('tv-rules')));
@@ -230,17 +253,8 @@ test('the shared screen plays, edge to edge, and the menu opens and closes', asy
 	console.log(`The menu says ${says}`);
 	shot('3-menu');
 	assert.ok(awake(), 'the TV stays awake while it shows a screen');
-	// Down to People: Ana's page, and Back a page at a time. An emulated TV falls behind, so Try
-	// the best quality again may be on the way there, and may go again while the remote is on it,
-	// which puts the remote back on Keep watching.
-	for (let presses = 0; await focused() !== 'tv-who'; presses++) {
-		assert.ok(presses < 8, `Down never reached People: the focus is on ${await focused()}`);
-		const from = await focused();
-		press(DOWN);
-		await until(`moved down from ${from}`, async () => await focused() !== from);
-	}
-	press(CENTER);
-	await until('listed the people', () => visible('tv-panel'));
+	// Down to People: Ana's page, and Back a page at a time.
+	await toPeople();
 	press(CENTER);
 	await until('showed Ana\'s page', () => inApp(() =>
 		document.getElementById('tv-panel-title').textContent === 'Ana'));
@@ -259,6 +273,67 @@ test('the shared screen plays, edge to edge, and the menu opens and closes', asy
 		const {stats} = window.__hywtTest.room().streams.shares.get('screen');
 		return {viewers: stats.viewers, direct: stats.direct, codec: stats.codec, width: stats.width};
 	}))}`);
+});
+
+test('People reports someone to the room\'s owner, who is told on their computer', async () => {
+	// Ben joins from this computer: someone the TV can report who doesn't own the room.
+	const ben = await person(browser, `${server.url}#${code}`);
+	try {
+		assert.equal(await join(ben.page, 'Ben'), '');
+		await until('saw Ben', async () => (await people()).length === 2);
+		press(CENTER);
+		await until('opened the menu', () => visible('tv-menu'));
+		await toPeople();
+		// Ana, Ben, and Back: Ben is one down. On his page Report is under Block.
+		press(DOWN);
+		await until('moved to Ben', async () => (await paged())[2] === 'Ben');
+		press(CENTER);
+		await until('showed Ben\'s page', async () => (await paged())[0] === 'Ben');
+		press(DOWN);
+		await until('moved to Report', async () => (await paged())[2] === 'Report Ben');
+		press(CENTER);
+		await until('said what a report does', async () =>
+			/^This tells Ana, the room's owner, /.test((await paged())[1]));
+		shot('5-report');
+		press(CENTER);
+		await until('told the owner', () => ana.page.evaluate(() =>
+			[...document.querySelectorAll('#toasts .toast')].some((node) => node.textContent
+				=== 'TV reported Ben for breaking the room rules. You can kick Ben from the room in People.')));
+		await until('said the owner was told', async () => /was told/.test((await paged())[1]));
+		assert.deepEqual((await paged()).slice(1), ['Ana, the room\'s owner, was told that you reported '
+			+ 'Ben. You can also block Ben on this TV.', 'Back']);
+		shot('5-reported');
+		// The page for child abuse material is one up from Back. It says how to reach the
+		// authorities, inside the part of the screen that every TV shows. Nothing more is sent.
+		press(UP);
+		await until('moved to the graver report', async () =>
+			(await paged())[2] === 'Report child abuse material');
+		press(CENTER);
+		await until('said how to reach the authorities', () => visible('tv-panel-more'));
+		const help = await inApp(() => {
+			const {top, bottom} = document.getElementById('tv-menu').getBoundingClientRect();
+			return {words: document.getElementById('tv-panel-more').textContent,
+				top: top / window.innerHeight, bottom: bottom / window.innerHeight};
+		});
+		assert.match(help.words, /report\.cybertip\.org or 1-800-843-5678/);
+		assert.ok(help.top >= 0.05 && help.bottom <= 0.95, `the page runs from ${
+			Math.round(help.top * 100)}% to ${Math.round(help.bottom * 100)}% of the screen`);
+		shot('5-child');
+		press(BACK);
+		await until('went back to the report', async () => !(await visible('tv-panel-more')));
+		// Back a page at a time: Ben's page, the list, the menu, and the screen.
+		for (const title of ['Ben', 'People']) {
+			press(BACK);
+			await until(`went back to ${title}`, async () => (await paged())[0] === title);
+		}
+		press(BACK);
+		await until('went back to the menu', async () => !(await visible('tv-panel')));
+		press(BACK);
+		await until('closed the menu', async () => !(await visible('tv-menu')));
+	} finally {
+		await ben.close();
+	}
+	await until('saw Ben leave', async () => (await people()).join() === 'TV');
 });
 
 test('Home leaves the room, and coming back goes back in', async () => {

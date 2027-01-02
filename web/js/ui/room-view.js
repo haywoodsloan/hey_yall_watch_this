@@ -19,6 +19,7 @@ import {Immersive} from './immersive.js';
 import {micMeter} from './mic-meter.js';
 import {Menu} from './menu.js';
 import {People} from './people.js';
+import {ReportDialog} from './report-dialog.js';
 import {stageEmpty} from './stage-empty.js';
 import {ScreenTile, SelfTile} from './tiles.js';
 import {tip, warn} from './tip.js';
@@ -104,8 +105,10 @@ export class RoomView {
 		this.laidOut = '';
 		this.busy = new Set();
 		this.peopleOver = false;
+		// The question whether to report someone to the room's owner.
+		this.reporting = new ReportDialog();
 		this.people = new People($('people-list'), () => this.render(), (id) => this.askOwner(id),
-			(id) => this.askKick(id));
+			(id) => this.askKick(id), (id) => this.reporting.ask(this.room, id));
 		// The member the owner is asked about making the new owner, while that is open, and the
 		// one they are asked about kicking.
 		this.heir = 0;
@@ -288,6 +291,7 @@ export class RoomView {
 		if ($('password-dialog').open) $('password-dialog').close();
 		if ($('owner-dialog').open) $('owner-dialog').close();
 		if ($('kick-dialog').open) $('kick-dialog').close();
+		this.reporting.close();
 		// Settings acts on the room it was opened in: with the room gone, it closes too.
 		if ($('settings-dialog').open) $('settings-dialog').close();
 		this.immersive.exit();
@@ -311,6 +315,7 @@ export class RoomView {
 		this.renderTop(room);
 		this.renderOwner(room);
 		this.renderKick(room);
+		this.reporting.render(room);
 		this.renderTools(room);
 		this.renderStage(room);
 		this.people.render();
