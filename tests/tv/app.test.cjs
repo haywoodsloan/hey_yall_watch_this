@@ -48,8 +48,11 @@ const until = async (what, ask, most = WAIT_MS) => {
 		if (Date.now() > end) {
 			shot(`failed-${what.replace(/\W+/g, '-')}`);
 			const at = await focused().catch((e) => e.message);
+			// The keys the page heard last, where a test listens for them (`__keys`).
+			const keys = await inApp(() => (window.__keys || []).slice(-6).join(', ')).catch(() => '');
 			throw new Error(`Never ${what}${error ? ` (${error.message})` : ''}: the focus is on ${
-				at || 'nothing'}, and the keyboard is ${typing() ? 'up' : 'down'}`);
+				at || 'nothing'}, and the keyboard is ${typing() ? 'up' : 'down'}${
+				keys ? `. The page heard: ${keys}` : ''}`);
 		}
 		await sleep(300);
 	}
@@ -227,11 +230,15 @@ test('the shared screen plays, edge to edge, and the menu opens and closes', asy
 	console.log(`The menu says ${says}`);
 	shot('3-menu');
 	assert.ok(awake(), 'the TV stays awake while it shows a screen');
-	// People, two down: Ana's page, and Back a page at a time.
-	press(DOWN);
-	await until('moved down', async () => await focused() === 'tv-voices');
-	press(DOWN);
-	await until('moved down', async () => await focused() === 'tv-who');
+	// Down to People: Ana's page, and Back a page at a time. An emulated TV falls behind, so Try
+	// the best quality again may be on the way there, and may go again while the remote is on it,
+	// which puts the remote back on Keep watching.
+	for (let presses = 0; await focused() !== 'tv-who'; presses++) {
+		assert.ok(presses < 8, `Down never reached People: the focus is on ${await focused()}`);
+		const from = await focused();
+		press(DOWN);
+		await until(`moved down from ${from}`, async () => await focused() !== from);
+	}
 	press(CENTER);
 	await until('listed the people', () => visible('tv-panel'));
 	press(CENTER);
