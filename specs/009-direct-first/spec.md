@@ -49,6 +49,8 @@ settling on its route isn't counted. **(choice)**
 - While several screens are shared, one more copy doesn't take them past one upload over all
   of them (`crowds`).
 - They aren't weak or late, or watching through someone who is.
+- They aren't on TURN themselves, unless the sharer reaches everyone that way. This is today's
+  TURN rule (see [Owner decisions needed](#owner-decisions-needed)).
 - They don't watch through the viewer being moved, and the tree stays within five levels.
 - The viewer keeps a codec it can play, and nobody loses theirs (`veto`).
 
@@ -205,8 +207,8 @@ page: it needs pairs of viewers that can or can't reach each other, and a viewer
 - Moving a voice off TURN, or off the relay.
 - Changing how a viewer comes back from the relay, or where a newcomer is first placed.
 - Trying the sharer's own route again once it has settled on TURN.
-- A friend who takes viewers only on a guess, or whose own screen comes
-  [through TURN](#owner-decisions-needed).
+- A friend who takes viewers only on a guess, or whom the TURN rule
+  [leaves out](#owner-decisions-needed).
 - A switch to turn this off, a way to pick or refuse a helper, or telling the friend that
   they're helping. The bandwidth saver already keeps a page from passing anything on.
 - A note for every viewer that a friend serves.
@@ -223,7 +225,8 @@ Neither stops the build. The spec follows the recommendation for both.
    the mic. Hiding it would say something untrue.
 2. **A friend who is on TURN too.** Two people in one office may both be on TURN and still
    reach each other directly. Your first decision would let one help the other. `CLAUDE.md`'s
-   TURN rule says nobody is put under such a viewer except as the last thing before the relay.
+   TURN rule says nobody is put under such a viewer except as the last thing before the relay,
+   unless the sharer reaches everyone through TURN.
    *Recommended:* keep the rule. Both then stay on TURN. Allowing it would save one stream in
    that case, but it changes a rule that holds for the whole planner.
 
@@ -282,7 +285,7 @@ run anywhere.
 18. **[TURN]** Sam shares. You reach Sam only through TURN and Jordan directly. Your screen
     shows **Relayed**, then **Via Jordan**, and the icon on Sam's row goes. The recorder's
     rules hold throughout: no freeze, no missing piece, no error.
-19. **[TURN]** The same with Jordan also reached only through TURN: **Relayed** stays, your
+19. **[TURN]** The same, except that you reach Jordan only through TURN: **Relayed** stays, your
     source never changes, and the recorder sees no break.
 20. **[TURN]** Then Priya joins, whom you reach directly: you move to her without waiting out
     Jordan's wait.
