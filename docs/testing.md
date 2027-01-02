@@ -165,6 +165,24 @@ and installs the signed app and the app a store makes from the bundle. The rest 
 is in the browser tests (`tv.test.cjs`). An emulator has no video chip, so how fast a stick
 plays is only ever checked on a real one: its menu says the size, rate, and codec.
 
+### The Roku app (`tests/roku`)
+
+`npm run test:roku` runs the [Roku app](../tv/roku/README.md)'s BrightScript in a simulator with
+real sockets (`npm ci --prefix tv/roku` installs it), against Chromium pages in rooms on the
+real server. The whole run takes over ten minutes and isn't part of GitHub's.
+
+| Files | What they hold |
+| --- | --- |
+| `connect`, `stream` | The Node stand-in of the app's network code: a data channel with a page, and a room's share taken direct or through a forwarder. |
+| `p256`, `keys` | The curve, key derivation, and AES-GCM in BrightScript, against OpenSSL and the page's own seals. |
+| `brs-connect`, `brs-stream` | The same connection and room tests as the stand-in's, run by the BrightScript. |
+| `media`, `brs-play` | The stream the app serves its player, read by ffmpeg: every picture decodes, and a share is read as fast as it happens. |
+| `app` | The packed app, worked by remote key presses: the code grid, a password, two screens, a share that ends, a kick, a server that checks `Origin`, and **Test this Roku**. |
+| `brs-lint` | A variable that hides a function, a key named twice, and a whole number long enough to turn floating-point. |
+
+The simulator's player plays nothing and its speed isn't a Roku's, so the player and the speed
+are only ever checked on a real one, with **Test this Roku**.
+
 ## What every page is held to
 
 A test asserts what its author thought of, and most of what went wrong for real people

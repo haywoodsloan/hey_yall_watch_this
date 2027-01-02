@@ -135,6 +135,7 @@ suites (the TURN tests, real network outages, real Firefox) and what each one ne
 | `server/hywt/` | The server: rooms, signaling, and the relay. `server/Dockerfile` builds it and the page into one image. |
 | `tests/web/` | The page's tests: `unit/`, `e2e/`, `net/`, and `browsers/`. |
 | `tv/android/` | The app for Google TV and Android TV, which shows the page on a stick. |
+| `tv/roku/` | The app for Roku, a room member of its own in BrightScript. Not released. |
 | `infra/azure-vm/` | Terraform, the machine's setup script, and the deploy script. |
 | `docs/` | Design and reference documentation. |
 
@@ -173,6 +174,7 @@ sharing controls are switched off. A few details:
 | [Security and privacy](docs/security.md) | Encryption, what the server knows, logs, and per-visitor limits. |
 | [Testing](docs/testing.md) | The test suites, what each covers, and how to run them. |
 | [TV app](tv/android/README.md) | Putting the app on a TV, and building and signing it. |
+| [Roku app](tv/roku/README.md) | Putting the app on a Roku, how it works, and what is still unknown. |
 | [Hosting](infra/azure-vm/README.md) | The Azure deployment. |
 
 ## Acknowledgments

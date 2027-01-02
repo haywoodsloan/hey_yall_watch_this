@@ -23,3 +23,6 @@ playwright-report/
 .env
 dynu.key
 .DS_Store
+
+# The Roku app package (node tv/roku/tools/package.mjs)
+tv/roku/out/

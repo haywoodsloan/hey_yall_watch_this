@@ -22,6 +22,7 @@ Read the guide for an area before changing it, and update it in the same change.
 | [docs/testing.md](docs/testing.md) | The test suites, hooks, and CI. |
 | [infra/azure-vm/README.md](infra/azure-vm/README.md) | Hosting and deploying. |
 | [tv/android/README.md](tv/android/README.md) | The TV app: installing, building, and signing. |
+| [tv/roku/README.md](tv/roku/README.md) | The Roku app: installing, how it works, BrightScript traps, and what is unknown. |
 
 ## Commands
 
