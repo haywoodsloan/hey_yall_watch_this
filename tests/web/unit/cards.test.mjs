@@ -8,7 +8,7 @@ import {ASK_MS, ASK_TRIES, STATUS_GAP_MS} from '../../../web/js/cards.js';
 import {customStatus} from '../../../web/js/status.js';
 import {MAX_CARD_BOX_LENGTH} from '../../../web/js/net/protocol.js';
 import {OPEN_KEX} from '../../../web/js/crypto/keys.js';
-import {hub} from './hub.mjs';
+import {ROOM, hub} from './hub.mjs';
 
 const knows = (page, other) => page.cards.personOf(other.id) === other.person.id;
 const cards = (room) => room.sent.filter((message) => message.type === 'card');
@@ -150,4 +150,90 @@ test('a card with the longest status stays inside what the server passes', async
 	await room.settle();
 	const longest = Math.max(...cards(room).map((message) => message.box.length));
 	assert.ok(longest <= MAX_CARD_BOX_LENGTH, `${longest} characters`);
+});
+
+const PASSWORD = new Uint8Array(32).fill(5);
+const inside = {kex: PASSWORD, era: 'first'};
+
+test('with a password, only a card of the present key and era is proof', async () => {
+	const room = hub();
+	const ana = await room.join(1, inside), ben = await room.join(2, inside);
+	assert.ok(ana.cards.proven(2) && !ana.cards.lacksProof(2));
+	// A new era of the same password: what Ben said before proves nothing now.
+	const replayed = cards(room).find((message) => message.from === 2 && message.to === 1);
+	ana.era = 'second';
+	assert.ok(!ana.cards.proven(2) && ana.cards.lacksProof(2));
+	ana.cards.received({id: 2, pub: ben.identity.pub}, replayed.box);
+	await room.settle();
+	assert.ok(!ana.cards.proven(2), 'nor does the same card again');
+	// Ben takes the era, and says so to everyone here.
+	ben.era = 'second';
+	ben.cards.eraChanged(room.clock.now, false);
+	await room.settle();
+	assert.ok(ana.cards.proven(2));
+});
+
+test('a card with a bad signature proves nothing', async () => {
+	const room = hub();
+	const ana = await room.join(1, inside);
+	room.lose((message) => message.from === 2);
+	const ben = await room.join(2, inside);
+	const {makeCard} = await import('../../../web/js/crypto/person.js');
+	const {sealCard} = await import('../../../web/js/crypto/keys.js');
+	const card = await makeCard(ben.person, ROOM, 2, ben.identity.pub, false);
+	// Signed for another member's id: it opens, and does not check out.
+	const forged = await makeCard(ben.person, ROOM, 9, ben.identity.pub, false);
+	for (const value of [{...forged, era: 'first'}]) {
+		ana.cards.received({id: 2, pub: ben.identity.pub}, await sealCard(ben.identity,
+			ana.identity.pub, ROOM, 2, 1, PASSWORD, value));
+	}
+	await room.settle();
+	assert.ok(!ana.cards.proven(2) && ana.cards.lacksProof(2));
+	ana.cards.received({id: 2, pub: ben.identity.pub}, await sealCard(ben.identity,
+		ana.identity.pub, ROOM, 2, 1, PASSWORD, {...card, era: 'first'}));
+	await room.settle();
+	assert.ok(ana.cards.proven(2));
+});
+
+test('an older page\'s card counts without an era, as does any card where the owner has none', async () => {
+	const room = hub();
+	const ana = await room.join(1, inside);
+	await room.join(2, {kex: PASSWORD, older: true});
+	assert.ok(ana.cards.proven(2));
+	ana.era = 'second';
+	assert.ok(!ana.cards.proven(2), 'but not once the era moved on');
+	const plain = hub();
+	const cy = await plain.join(1, {kex: PASSWORD});
+	await plain.join(2, {kex: PASSWORD, era: 'another'});
+	assert.ok(cy.cards.proven(2));
+});
+
+test('who has not typed it is named only once their card is late, and asked for it', async () => {
+	const room = hub();
+	const ana = await room.join(1, inside);
+	await room.join(2);
+	assert.ok(ana.cards.lacksProof(2) && !ana.cards.unproven(2, room.clock.now));
+	assert.ok(ana.cards.unproven(2, room.clock.now + ASK_MS));
+	const sent = cards(room).length;
+	await room.tick(ASK_MS);
+	assert.ok(cards(room).length > sent);
+	// Nobody in a room without a password.
+	const open = hub();
+	const cy = await open.join(1);
+	await open.join(2, {kex: PASSWORD});
+	assert.ok(!cy.cards.unproven(2, open.clock.now + ASK_MS * 4));
+	// After a removal the page that made it still wants proof: a card of the open room's.
+	cy.removed = true;
+	assert.ok(cy.cards.unproven(2, open.clock.now + ASK_MS * 4));
+});
+
+test('the longest card fits the server\'s box', async () => {
+	const room = hub();
+	const ana = await room.join(1, {kex: PASSWORD, era: 'A'.repeat(22) + '=='});
+	ana.cards.setStatus(customStatus('\u{1F4AC}'.repeat(32)));
+	await room.join(2, {kex: PASSWORD, era: 'A'.repeat(22) + '=='});
+	await room.tick(STATUS_GAP_MS);
+	const box = cards(room).filter((message) => message.from === 1).at(-1).box;
+	assert.ok(box.length <= MAX_CARD_BOX_LENGTH, `${box.length}`);
+	assert.ok(room.pages.get(2).cards.proven(1));
 });

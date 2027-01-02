@@ -498,6 +498,8 @@ input[type="text"]:focus, textarea:focus, select:focus {
 }
 .topbar .button { padding: 7px 10px; font-size: 14px; }
 .button.locked { color: var(--on); }
+.button.needed { color: var(--accent); }
+.button.needed:disabled { opacity: 1; }
 .pill {
 	padding: 4px 10px;
 	border-radius: 999px;
@@ -1000,6 +1002,10 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	pointer-events: none;
 }
 .empty h2 { color: var(--text); font-size: 20px; margin-top: 8px; }
+/* The question for the room's password, where the stage's empty words are. */
+.password-question { pointer-events: auto; overflow-y: auto; justify-content: safe center; }
+.password-question :is(.field, .error) { width: min(360px, 100%); text-align: left; }
+.password-question .error { margin: 0; }
 .chip {
 	position: absolute;
 	padding: 6px 12px;
@@ -1758,6 +1764,14 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 
 /* A sharing control this browser cannot use: it looks switched off, but can still be pointed
    at and focused so its note (ui/tip.js) can say why. */
+/* A microphone or screen that waits for the room's password. */
+.tool.held, .tool.held.muted {
+	border-color: var(--border);
+	background: var(--raised);
+	color: var(--text);
+	opacity: .45;
+	cursor: default;
+}
 .tool.unavailable, .tool.unavailable[aria-pressed="true"] {
 	border-color: var(--border);
 	background: var(--raised);

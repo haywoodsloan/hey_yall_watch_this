@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 const {nextIn} = await import('../../../web/js/ui/spatial.js');
-const {heir, listed, playing, turnTo} = await import('../../../web/js/ui/tv-view.js');
+const {TvView, heir, listed, playing, turnTo} = await import('../../../web/js/ui/tv-view.js');
 const {stageEmpty} = await import('../../../web/js/ui/stage-empty.js');
 
 const box = (left, top, width, height) => ({left, top, right: left + width, bottom: top + height});
@@ -54,4 +54,19 @@ test('a TV that is left with the room hands it to whoever else has been there lo
 	assert.equal(heir([ann, {id: 2, name: 'TV', tv: true}]), ann, 'never another TV');
 	assert.equal(heir([{id: 2, name: 'TV', tv: true}]), undefined, 'alone with a TV, it keeps the room');
 	assert.equal(heir([]), undefined);
+});
+
+test('a TV hands the room on only to someone who has shown the password, and not while it waits', () => {
+	const ben = {id: 2, name: 'Ben'}, cy = {id: 3, name: 'Cy'};
+	const handOn = (waiting, lacking) => {
+		const given = [];
+		TvView.prototype.handOn.call({handedAt: -Infinity, room: {canHandOver: true,
+			keys: {waiting}, cards: {lacksProof: (id) => lacking.includes(id)},
+			others: () => [ben, cy], setOwner: (id) => given.push(id)}}, 10000);
+		return given;
+	};
+	assert.deepEqual(handOn(null, []), [2]);
+	assert.deepEqual(handOn(null, [2]), [3]);
+	assert.deepEqual(handOn(null, [2, 3]), []);
+	assert.deepEqual(handOn({}, []), []);
 });

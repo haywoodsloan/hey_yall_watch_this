@@ -1,0 +1,94 @@
+// What the stage asks a page that waits for the room's password (`room.keys.waiting`): to type
+// it. It is part of the page, not a dialog, and never takes the focus, so someone typing a
+// message keeps their place.
+
+import {$, set} from './dom.js';
+
+const WRONG = 'That password didn\'t open the room. Check it with the room owner, outside this '
+	+ 'room.';
+const AGAIN = `${WRONG} If it's right, leave the room. Its connection may not be safe.`;
+
+// The question's words and which of its parts show. `removed` is that the newest box opens with
+// no password, `had` that this page was in the room before it had to ask, `box` that there is
+// something to try a password on, and `tries` how many did not fit.
+export const questionWords = ({owner, tv, removed, had, box, tries}) => {
+	const [title, text] = owner
+		? ['You\'re the room owner now', 'Type the room password to carry on, or set a new one.']
+		: removed ? ['The password may have been removed',
+			'Ask the room owner for a new invite link, outside this room. Then leave and open it.']
+			: [had ? 'This room has a new password' : 'This room has a password',
+				'Type it to keep watching and talking. Your mic and screen are paused until you do.'];
+	return {title, text, field: box, setNew: owner && !tv,
+		error: !tries ? '' : tries === 1 ? WRONG : AGAIN};
+};
+
+export class PasswordQuestion {
+	// `setNew` opens the owner's dialog.
+	constructor({tv, setNew}) {
+		this.tv = tv;
+		this.form = $('password-question');
+		this.input = $('question-input');
+		this.button = $('question-continue');
+		this.room = null;
+		this.asking = false;
+		this.tries = 0;
+		this.checking = false;
+		this.form.addEventListener('submit', (event) => {
+			event.preventDefault();
+			this.submit();
+		});
+		$('question-new').addEventListener('click', setNew);
+	}
+
+	open(room) {
+		this.room = room;
+		this.tries = 0;
+		this.checking = false;
+		this.input.value = '';
+	}
+
+	// Brings it in line with the room; true while it asks.
+	render(room) {
+		const waiting = room && room.keys && room.keys.waiting;
+		this.asking = !!waiting;
+		if (!waiting) {
+			this.tries = 0;
+			if (this.input.value) this.input.value = '';
+		}
+		const words = waiting ? questionWords({owner: room.isOwner, tv: this.tv,
+			removed: waiting.removed, had: room.keys.had, box: !!waiting.box, tries: this.tries})
+			: {title: '', text: '', field: false, setNew: false, error: ''};
+		// The form stays on the page, empty, so that a screen reader hears words put into it.
+		set(this.form, 'className', waiting ? 'empty password-question' : '');
+		set($('question-icon'), 'hidden', !waiting);
+		set($('question-title'), 'textContent', words.title);
+		set($('question-text'), 'textContent', words.text);
+		set($('question-field'), 'hidden', !words.field);
+		set($('question-new'), 'hidden', !words.setNew);
+		set(this.button, 'textContent', this.checking ? 'Checking…' : 'Continue');
+		// Not `disabled`, which would drop the focus of whoever pressed it.
+		this.button.setAttribute('aria-disabled', String(this.checking));
+		const error = $('question-error'), shown = this.checking ? '' : words.error;
+		set(error, 'textContent', shown);
+		set(error, 'hidden', !shown);
+		this.input.setAttribute('aria-invalid', String(!!shown));
+		return this.asking;
+	}
+
+	async submit() {
+		const room = this.room, text = this.input.value;
+		if (!room || !text || this.checking) return;
+		this.checking = true;
+		this.render(room);
+		let opened = false;
+		try {
+			opened = await room.typePassword(text);
+		} finally {
+			if (this.room === room) {
+				this.checking = false;
+				if (!opened) this.tries++;
+				this.render(room);
+			}
+		}
+	}
+}

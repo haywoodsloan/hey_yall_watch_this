@@ -198,7 +198,10 @@ different moments.
 After each such moment everyone still there must see everyone, get every screen and voice
 again, and have read every message.
 
-What happens comes from the evening's number. Every push plays the same four, and
+Some evenings, number 7 among them, also set, change, and remove the room's password, and
+everyone types it or joins again.
+
+What happens comes from the evening's number. Every push plays the same five, and
 `nightly.yml` plays 40 new ones each night. A failure names the evening, and
 `HYWT_EVENING=<number>` plays it again. An evening that finds a problem joins the ones
 every push plays.

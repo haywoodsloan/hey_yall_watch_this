@@ -20,6 +20,7 @@ import {Immersive, TOOLS_EDGE} from './immersive.js';
 import {NOTE_MS, SharerNote, noteWords} from './marks-controls.js';
 import {micMeter} from './mic-meter.js';
 import {Menu} from './menu.js';
+import {PasswordQuestion} from './password-question.js';
 import {People} from './people.js';
 import {stageEmpty} from './stage-empty.js';
 import {ScreenTile, SelfTile} from './tiles.js';
@@ -40,6 +41,8 @@ const HOVERS = window.matchMedia('(hover: hover)');
 // The controls for sharing a screen (with its quality), which a browser that may not share
 // one shows switched off. The microphone is every browser's to use.
 const SCREEN_TOOLS = ['tool-screen', 'tool-quality', 'tool-audio', 'tool-self'];
+// What Mic and Share screen say while they wait for the room's password.
+const HELD_TITLE = 'Type the room password first';
 const QUALITY_TITLE = 'The most your screen is sent at, before or while you share. Viewers get '
 	+ 'less when a connection cannot keep up.';
 const PLACE_WORDS = {gpu: 'GPU', cpu: 'CPU'};
@@ -152,6 +155,9 @@ export class RoomView {
 		this.generated = '';
 		// Whether the microphone waits to be turned back on after a reload (`greetMic`).
 		this.micWaits = false;
+		this.question = new PasswordQuestion({tv: onTv, setNew: () => this.openPassword()});
+		// The titles of the tools held for the password, to put back.
+		this.titles = new Map();
 		this.bind();
 	}
 
@@ -283,6 +289,7 @@ export class RoomView {
 		this.hands.open(room);
 		this.topic.open(room);
 		this.chat.open(room);
+		this.question.open(room);
 		room.chat.onChange = () => this.render();
 		// The sharer's H.264 badge shows on the tile of their own screen and in their own row of
 		// the people panel.
@@ -310,6 +317,9 @@ export class RoomView {
 		this.room = null;
 		this.people.close();
 		this.micWaits = false;
+		this.question.open(null);
+		this.question.render(null);
+		for (const tool of [...this.titles.keys()]) this.holdTool(tool, false);
 		this.clearTiles();
 		this.busy.clear();
 		if ($('password-dialog').open) $('password-dialog').close();
@@ -464,16 +474,27 @@ export class RoomView {
 		$('tool-self').focus();
 	}
 
+	// Whether the room has a password: this page's own secrets say so, or the server does.
+	guarded(room) {
+		return room.hasPassword || room.locked;
+	}
+
 	renderTop(room) {
 		const lock = $('room-lock'), owner = room.isOwner;
 		// The password is no longer this person's to set.
 		if (!owner && $('password-dialog').open) $('password-dialog').close();
-		set(lock, 'hidden', !owner && !room.locked);
+		// Only a password this page is using is called one: the server's word alone says no more
+		// than that it is needed.
+		const guarded = this.guarded(room);
+		const secured = room.hasPassword && !room.keys.waiting;
+		const needed = !secured && (room.locked || !!room.keys.waiting);
+		set(lock, 'hidden', !owner && !guarded);
 		set(lock, 'disabled', !owner);
-		lock.classList.toggle('locked', room.locked);
-		swap($('room-lock-icon'), room.locked ? 'lock' : 'unlock');
-		set($('room-lock-text'), 'textContent', room.locked
-			? (owner ? 'Password on' : 'Password protected') : 'Set a password');
+		lock.classList.toggle('locked', secured);
+		lock.classList.toggle('needed', needed);
+		swap($('room-lock-icon'), secured || needed ? 'lock' : 'unlock');
+		set($('room-lock-text'), 'textContent', needed ? 'Password needed'
+			: !secured ? 'Set a password' : owner ? 'Password on' : 'Password protected');
 		set(lock, 'title', owner ? 'Only people who know the password can join'
 			: 'This room needs a password to join');
 		set($('room-connection'), 'hidden', room.connection !== 'reconnecting');
@@ -519,6 +540,24 @@ export class RoomView {
 			+ 'update the room\'s password to prevent them from joining again.');
 	}
 
+	// A tool that cannot be turned on until the password is typed.
+	holdTool(tool, held) {
+		if (tool.classList.contains('held') === held
+			|| tool.classList.contains('unavailable')) return;
+		tool.classList.toggle('held', held);
+		if (held) {
+			this.titles.set(tool, tool.getAttribute('title'));
+			tool.setAttribute('aria-disabled', 'true');
+			tool.title = HELD_TITLE;
+			return;
+		}
+		tool.removeAttribute('aria-disabled');
+		const title = this.titles.get(tool);
+		this.titles.delete(tool);
+		if (title === null) tool.removeAttribute('title');
+		else tool.title = title;
+	}
+
 	renderTools(room) {
 		const screen = $('tool-screen'), sharing = room.captures.has('screen');
 		screen.classList.toggle('sharing', sharing);
@@ -537,6 +576,9 @@ export class RoomView {
 		$('tool-mic').setAttribute('aria-pressed', String(mic));
 		$('tool-mic').classList.toggle('muted', !mic && canShareMic());
 		swap($('tool-mic-icon'), mic ? 'mic' : 'mic-off');
+		const waiting = !!room.keys.waiting;
+		this.holdTool($('tool-mic'), waiting && !mic);
+		this.holdTool(screen, waiting && !sharing);
 		this.renderQuality(room);
 		this.renderHand(room);
 		const self = settings.get('selfView');
@@ -610,12 +652,14 @@ export class RoomView {
 		if (room.rebuilding) return;
 		const wanted = new Map();
 		let hidden = 0;
-		for (const watcher of room.streams.remote('screen')) {
+		// While the password is asked for, no screen shows, this person's own neither.
+		const asking = this.question.render(room);
+		for (const watcher of asking ? [] : room.streams.remote('screen')) {
 			if (watcher.videoOff) hidden++;
 			else if (!watcher.aside) wanted.set(streamKey(watcher.sharer, 'screen'), watcher);
 		}
 		const capture = room.captures.get('screen');
-		const mine = capture && settings.get('selfView') ? capture : null;
+		const mine = capture && !asking && settings.get('selfView') ? capture : null;
 		// Where the keyboard's focus was on something that goes: a chip, or a tile's control.
 		let lost = null;
 		const again = new Map();
@@ -699,8 +743,8 @@ export class RoomView {
 				else this.grid.insertBefore(node, at);
 			}
 		}
-		set($('stage-empty'), 'hidden', keys.length > 0 || popped.length > 0);
-		if (!keys.length && !popped.length) {
+		set($('stage-empty'), 'hidden', asking || keys.length > 0 || popped.length > 0);
+		if (!asking && !keys.length && !popped.length) {
 			const words = stageEmpty(!!capture, hidden, 0, onTv);
 			set($('stage-empty-title'), 'textContent', words.title);
 			set($('stage-empty-hint'), 'textContent', words.hint);
@@ -886,6 +930,7 @@ export class RoomView {
 		const room = this.room;
 		if (!room || !mayShareScreen || this.busy.has('screen')) return;
 		if (room.captures.has('screen')) return room.stopCapture('screen');
+		if (room.keys.waiting) return;
 		this.busy.add('screen');
 		try {
 			await room.startScreen();
@@ -903,6 +948,7 @@ export class RoomView {
 		// The person decides now, instead of the reload's microphone coming back.
 		this.micWaits = false;
 		if (room.captures.has('mic')) return room.micOff();
+		if (room.keys.waiting) return;
 		this.busy.add('mic');
 		try {
 			await room.startMic();
@@ -918,7 +964,7 @@ export class RoomView {
 		const link = this.room.link;
 		try {
 			await navigator.clipboard.writeText(link);
-			toast(this.room.locked ? 'Invite link copied. Send the password separately.'
+			toast(this.guarded(this.room) ? 'Invite link copied. Send the password separately.'
 				: 'Invite link copied.');
 		} catch (e) {
 			// No clipboard here (an insecure page, or the browser said no): show it to copy.
@@ -985,12 +1031,16 @@ export class RoomView {
 		const dialog = $('password-dialog');
 		$('password-input').value = '';
 		$('password-error').hidden = true;
-		$('password-remove').hidden = !room.locked;
-		$('password-hint').textContent = room.locked
-			? 'This room has a password. Enter a new one to change it, or remove it so the link '
-				+ 'alone lets people in.'
-			: 'Right now anyone with the link can join. Set a password and only people who know '
-				+ 'it can get in. Everyone already here stays.';
+		const guarded = this.guarded(room);
+		$('password-remove').hidden = !guarded;
+		$('password-hint').textContent = guarded
+			? 'This room has a password. Enter a new one to change it, and everyone here types the '
+				+ 'new one to stay connected. Send it outside this room, not in its chat or out loud '
+				+ 'here. If you remove it, everyone here has to leave and join again with a new invite '
+				+ 'link.'
+			: 'Right now anyone with the link can join. Set a password and only people who know it '
+				+ 'can get in. Everyone already here types it too. Send it outside this room, not in '
+				+ 'its chat or out loud here.';
 		dialog.showModal();
 		$('password-input').focus();
 	}
@@ -1015,7 +1065,7 @@ export class RoomView {
 	async savePassword(password) {
 		const room = this.room, error = $('password-error');
 		if (!room) return;
-		if (!password && !room.locked) {
+		if (!password && !this.guarded(room)) {
 			error.textContent = 'Enter a password.';
 			error.hidden = false;
 			return;
@@ -1031,9 +1081,10 @@ export class RoomView {
 		// nothing else holds it.
 		const copied = password && password === this.generated;
 		$('password-dialog').close();
-		toast(copied ? 'Password set. It is on your clipboard, so send it before you copy the '
+		toast(copied ? 'Password set. It\'s on your clipboard, so send it before you copy a new '
 			+ 'invite link.'
-			: password ? 'Password set. Share it separately from the invite link.'
-				: 'Password removed. The link alone lets people in.');
+			: password ? 'Password set. Send people a new invite link, and the password separately.'
+				: 'Password removed. Send everyone a new invite link, so they can leave and join '
+					+ 'again.');
 	}
 }

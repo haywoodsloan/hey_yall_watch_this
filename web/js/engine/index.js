@@ -10,7 +10,7 @@
 
 import {loudness} from './audio.js';
 import {page as uplink} from './capacity.js';
-import {SAY, callKeys, heardFrom} from './call.js';
+import {SAY, callKeys, dropCallKeys, heardFrom} from './call.js';
 import {AV1, HEVC} from './codecs.js';
 import {
 	TRIAL, attach, attachPictures, attachSound, balance, becomeLeaf, closeDirect, direct, inbound,
@@ -391,19 +391,25 @@ export const engine = {
 	no1440: chip.no1440,
 	// The room's keys for this link, derived for its stream, as [[id, base64 key], ...]: a
 	// share seals with `current`, which this page has had since `since` (performance.now()), and a
-	// watch opens whatever it holds, a stashed configuration first.
-	keys(id, current, list, since = -Infinity) {
+	// watch opens whatever it holds, a stashed configuration first. `cut` counts the room's new
+	// lists of secrets (room-keys.js): a key from before one goes at once.
+	keys(id, current, list, since = -Infinity, cut) {
 		const link = links.get(id);
 		if (!link) return;
 		if (link.role === 'share') {
 			const fresh = performance.now() - since < SWITCH_MS;
-			if (link.worker) link.worker.postMessage({type: 'keys', list, current, fresh});
-			if (link.voice) callKeys(SAY, list, current, fresh);
+			if (link.worker) {
+				link.worker.postMessage({type: 'keys', list, current, fresh,
+					...(cut === undefined ? {} : {cut})});
+			}
+			if (link.voice) callKeys(SAY, list, current, fresh, cut);
 			syncKeys(link, list, current);
 			return;
 		}
-		link.kit.set(list);
-		if (link.voice && link.direct) callKeys(heardFrom(link.sharer), list);
+		link.kit.set(list, cut);
+		if (link.voice && link.direct) {
+			callKeys(heardFrom(link.sharer), list, undefined, undefined, cut);
+		}
 		for (const layer of [0, 1]) {
 			const stashed = link.stash[layer];
 			if (stashed && link.kit.has(link.kit.idOf(stashed.body))) {
@@ -411,6 +417,12 @@ export const engine = {
 				opened(link, CONFIG, stashed.flags, stashed.body);
 			}
 		}
+	},
+	// A new list of secrets: every share, watch, return probe, and call drops every key it
+	// has, so nothing is sealed or opened until the new ones are derived.
+	dropKeys(cut) {
+		for (const id of [...links.keys()]) engine.keys(id, 0, [], -Infinity, cut);
+		dropCallKeys(cut);
 	},
 	stop(id) {
 		const link = links.get(id);

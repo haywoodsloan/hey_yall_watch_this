@@ -10,7 +10,7 @@ import {
 	cleanChat, tagLetters,
 } from '../../../web/js/chat.js';
 import {MAX_MESSAGES, ChatStore} from '../../../web/js/chat-store.js';
-import {sealChat} from '../../../web/js/crypto/keys.js';
+import {passwordKeys, sealChat} from '../../../web/js/crypto/keys.js';
 import {STATUSES} from '../../../web/js/status.js';
 import {ROOM, hub} from './chat-room.mjs';
 import {FakeStorage} from './fake-storage.mjs';
@@ -503,4 +503,49 @@ test('a page from before pictures reads nothing of one', async () => {
 		delete globalThis.__hywtMediaNoExtras;
 	}
 	assert.equal(bo.chat.messages.length, 1);
+});
+
+const others = (room, page) => [...room.roster.values()].filter((member) => member.id !== page.id);
+
+test('a message passed back only once its sender waits goes again when the password is typed', async () => {
+	const room = hub();
+	const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+	room.rules.hold = (message) => message.type === 'chat';
+	assert.equal(ben.chat.send('hi'), '');
+	await room.settle();
+	room.rules.hold = () => false;
+	const {kex} = await passwordKeys('correct horse', ROOM);
+	ana.keys.repassword(kex, others(room, ana));
+	await room.settle();
+	assert.ok(ben.keys.waiting);
+	room.release();
+	await room.settle();
+	assert.deepEqual([texts(ana), texts(ben)], [[], []]);
+	assert.ok(await ben.keys.unlock(kex, others(room, ben)));
+	await room.settle();
+	assert.deepEqual([texts(ana), texts(ben)], [['hi'], ['hi']]);
+	assert.equal(ben.chat.waiting.length, 0);
+});
+
+test('a message being sealed as the password changes is sealed again under the new list', async (t) => {
+	const room = hub();
+	const ana = await room.join(1, 'Ana');
+	const old = ana.keys.current;
+	const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+	let open;
+	const gate = new Promise((resolve) => { open = resolve; });
+	t.mock.method(crypto.subtle, 'encrypt', async (...args) => {
+		await gate;
+		return encrypt(...args);
+	});
+	ana.chat.send('hi');
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	ana.keys.repassword((await passwordKeys('correct horse', ROOM)).kex, []);
+	open();
+	await room.settle();
+	const ids = chats(room).map((message) => new DataView(Uint8Array.from(
+		Buffer.from(message.box, 'base64url')).buffer).getUint32(0, true));
+	assert.deepEqual(ids, [ana.keys.current]);
+	assert.notEqual(ana.keys.current, old);
+	assert.deepEqual(texts(ana), ['hi']);
 });

@@ -32,12 +32,19 @@
 // about in `askPolls`, and each answer is a box of its own with only `poll` and `pad`, which
 // says nothing else of its sender.
 //
+// Where the room has a password, a card is also the proof that its sender typed it: one that
+// opens under the present `kex`, passes its signature check, and names the present era
+// (room-keys.js), which every card carries. An older page's names none and counts without one.
+// Proof is compared when it is read, since a card can arrive before the box that starts its
+// era. Every new era sends the card again (`eraChanged`), and a member whose proof is missing
+// is asked like one whose card is.
+//
 // Sealing, sending, and opening all go through one queue, shared with the chat (chat.js): a card
 // leaves before a message typed after it, unless pacing holds it, and one that arrives is read
 // before the messages behind it.
 
 import {MAX_CARD_BOX_LENGTH} from './net/protocol.js';
-import {openCard, sealCard} from './crypto/keys.js';
+import {OPEN_KEX, openCard, sealCard} from './crypto/keys.js';
 import {makeCard, readCard} from './crypto/person.js';
 import {MAX_HAND, nextRaise, orderQueue, readHand, readLower} from './hand.js';
 import {noExtras} from './chat.js';
@@ -47,6 +54,8 @@ import {TopicHold, cleanTopic, newer, readMark, readTopic} from './topic.js';
 
 export const ASK_MS = 3000, ASK_TRIES = 3, ANSWER_MS = 2000, STATUS_GAP_MS = 500;
 export const TOPIC_WAIT_MS = 1000, MOST_A_SECOND = 32;
+
+const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
 // One queue of steps run in order; a step that fails does not stop the ones after it.
 export const serial = () => {
@@ -60,12 +69,13 @@ export const serial = () => {
 };
 
 export class Cards {
-	// `env`: {person, identity, kex, send, owner?, connected?, queue?, clock?}. `person` is this
-	// browser's person, `identity` this membership's ECDH identity and `kex` the room's (read when
-	// sealing), `send` posts a signaling message, `owner` is the member the server names as the
-	// room's owner, nothing is sent while `connected` is false, `queue` is the queue shared with
-	// the chat, and `clock` gives the time in milliseconds (performance.now unless a test gives
-	// another).
+	// `env`: {person, identity, kex, era?, removed?, send, owner?, connected?, queue?, clock?}.
+	// `person` is this browser's person, `identity` this membership's ECDH identity, `kex` and
+	// `era` the room's (read when sealing; the era is '' while this page waits), `removed` whether
+	// this page removed the password, `send` posts a signaling message, `owner` is the member the
+	// server names as the room's owner, nothing is sent while `connected` is false, `queue` is the
+	// queue shared with the chat, and `clock` gives the time in milliseconds (performance.now
+	// unless a test gives another).
 	constructor(env) {
 		this.env = env;
 		this.queue = env.queue || serial();
@@ -84,8 +94,10 @@ export class Cards {
 		this.topics = new TopicHold();
 		// The topic being asked for: {mark, due, tries, last}, or null.
 		this.asking = null;
-		// id -> {id, pub, away, person, status, since, tries, answeredAt, owed, topicAnsweredAt,
+		// id -> {id, pub, away, person, proof, status, since, tries, answeredAt, owed, topicAnsweredAt,
 		// topicOwed, stale, held (a card of theirs was read), hand: {n, at} or null, mark}
+		// `proof` is the last card's {kex, named, held}: the `kex` that opened it, the era it named
+		// (null for an older page), and this page's era then.
 		this.members = new Map();
 		// `${kind}:${id}` -> {id, kind: 'card' or 'topic', queued, want, wantTopic, lower}, and
 		// `poll:${id}:${poll}` -> {id, kind: 'poll', queued, poll}: the boxes not sent yet, and
@@ -146,7 +158,7 @@ export class Cards {
 
 	add(member, now) {
 		this.members.set(member.id, {id: member.id, pub: member.pub, away: !!member.away,
-			person: '', status: HERE, since: now, tries: 0, answeredAt: -Infinity, owed: false,
+			person: '', proof: null, status: HERE, since: now, tries: 0, answeredAt: -Infinity, owed: false,
 			topicAnsweredAt: -Infinity, topicOwed: false, stale: false, held: false, hand: null,
 			mark: null});
 	}
@@ -179,6 +191,40 @@ export class Cards {
 	personOf(id) {
 		const member = this.members.get(id);
 		return member ? member.person : '';
+	}
+
+	// Whether member `id`'s card shows that they typed the password this page uses now.
+	proven(id) {
+		const member = this.members.get(id);
+		return !!member && this.proves(member.proof);
+	}
+
+	proves(proof) {
+		if (!proof || !sameBytes(proof.kex, this.env.kex)) return false;
+		const era = this.env.era || '';
+		return !era || proof.named === era || (proof.named === null && proof.held === era);
+	}
+
+	// Whether proof is wanted of member `id` and missing. It is wanted with a password, and on
+	// the page that removed one, of whoever joins again.
+	lacksProof(id) {
+		return (!sameBytes(this.env.kex, OPEN_KEX) || !!this.env.removed) && !this.proven(id);
+	}
+
+	// Whether member `id` is to be named for it: only once their card is late.
+	unproven(id, now = this.clock()) {
+		const member = this.members.get(id);
+		return !!member && this.lacksProof(id) && now - member.since >= ASK_MS;
+	}
+
+	// A new era, or a password typed: everyone present gets the card again, and is asked for
+	// theirs if `want`.
+	eraChanged(now, want) {
+		for (const member of this.members.values()) {
+			member.since = now;
+			member.tries = 0;
+			if (!member.away) this.give(member.id, want);
+		}
 	}
 
 	// Member `id`'s status, Here while none is known.
@@ -338,6 +384,9 @@ export class Cards {
 	async card({id, want, wantTopic, lower}) {
 		const card = await makeCard(this.env.person, this.room, this.me, this.env.identity.pub,
 			!!want);
+		// Before the padding, so a page that waits sends a box as long as any other.
+		const {era} = this.env;
+		if (era !== undefined) card.era = era;
 		if (wantTopic) card.wantTopic = true;
 		const polls = noExtras() ? [] : this.askPolls(id);
 		if (polls.length) card.askPolls = polls;
@@ -371,8 +420,9 @@ export class Cards {
 		this.queue(async () => {
 			const member = this.members.get(sender.id);
 			if (!member || member.pub !== sender.pub || room !== this.room) return;
-			const card = await openCard(this.env.identity, sender.pub, room, sender.id, me,
-				this.env.kex, box);
+			const {kex} = this.env, held = this.env.era || '';
+			const card = await openCard(this.env.identity, sender.pub, room, sender.id, me, kex,
+				box);
 			if (this.members.get(sender.id) !== member) return;
 			if (!card) {
 				this.stale(member);
@@ -385,6 +435,11 @@ export class Cards {
 			}
 			const person = await readCard(card, room, sender.id, sender.pub);
 			if (this.members.get(sender.id) !== member) return;
+			if (person) {
+				const proof = {kex, named: typeof card.era === 'string' ? card.era : null, held};
+				// A card from before never takes proof away.
+				if (this.proves(proof) || !this.proves(member.proof)) member.proof = proof;
+			}
 			if (person && person !== member.person) {
 				member.person = person;
 				this.onChange(sender.id, person);
@@ -509,7 +564,8 @@ export class Cards {
 			if (member.away) continue;
 			if (member.owed) this.answer(member, now);
 			if (member.topicOwed) this.answerTopic(member, now);
-			if ((member.person && !member.stale) || member.tries >= ASK_TRIES) continue;
+			if ((member.person && !member.stale && !this.lacksProof(member.id))
+				|| member.tries >= ASK_TRIES) continue;
 			if (now - member.since < ASK_MS * (member.tries + 1)) continue;
 			member.tries++;
 			this.give(member.id, {want: true});

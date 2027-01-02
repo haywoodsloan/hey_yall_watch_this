@@ -74,6 +74,7 @@ const KEY_SCROLL_MS = 150;
 // How near the end, in CSS pixels, the list counts as at the newest message.
 const NEAR_END = 16;
 const PLACEHOLDER = 'Message the room', CONNECTING = 'Connecting…';
+const NEEDS_PASSWORD = 'Type the room password to write';
 // A heading is a paragraph with a class, so a message never joins the page's heading outline.
 const HEADINGS = [1, 2, 3, 4, 5, 6].map((level) => `chat-heading chat-heading-${level}`);
 const FORMATS = {strong: 'strong', em: 'em', strike: 's'};
@@ -448,7 +449,8 @@ export class ChatView {
 		const now = Date.now(), calm = still(window);
 		const polls = this.items.filter(({message}) => message.poll).map(({message}) =>
 			`${footWords(message.poll, now, calm)}${chat.canVote(message)}`);
-		const drawn = `${chat.version}|${ready}|${onScreen}|${document.visibilityState}|${polls}`;
+		const waiting = !!(room.keys && room.keys.waiting);
+		const drawn = `${chat.version}|${ready}|${waiting}|${onScreen}|${document.visibilityState}|${polls}`;
 		if (drawn === this.drawn) return;
 		this.drawn = drawn;
 		const shown = onScreen && !this.onScreen;
@@ -463,7 +465,7 @@ export class ChatView {
 			this.fit();
 			if (this.stuck) this.toEnd();
 		}
-		this.box(ready);
+		this.box(ready, waiting);
 		this.form.render(ready);
 		this.seen();
 	}
@@ -656,22 +658,25 @@ export class ChatView {
 
 	// The box and its button: switched off, saying so, while a message cannot be sent. The
 	// box gets the focus back when it is on again, if it had it.
-	box(ready) {
+	box(ready, waiting) {
 		if (!ready && document.activeElement === this.input) this.refocus = true;
 		this.ready = ready;
+		// A box that takes no typing is still reached by Tab, and says why, while it waits for
+		// the password.
+		if (waiting) this.input.setAttribute('tabindex', '0');
+		else this.input.removeAttribute('tabindex');
 		if (this.plain.on !== ready) this.plain.on = ready;
 		this.sendable();
-		const words = ready ? PLACEHOLDER : CONNECTING;
+		const words = ready ? PLACEHOLDER : waiting ? NEEDS_PASSWORD : CONNECTING;
 		if (this.input.getAttribute('aria-placeholder') !== words) {
 			this.input.setAttribute('aria-placeholder', words);
 		}
 		set(this.placeholder, 'textContent', words);
 		if (ready && this.refocus) {
 			this.refocus = false;
-			// Not once the person has gone elsewhere.
-			if ([this.list, this.input, document.body].includes(document.activeElement)) {
-				this.plain.focus();
-			}
+			// Not from wherever the person has gone since.
+			const at = document.activeElement;
+			if (!at || [this.list, this.input, document.body].includes(at)) this.plain.focus();
 		}
 	}
 

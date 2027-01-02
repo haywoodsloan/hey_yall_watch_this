@@ -255,7 +255,10 @@ export class Watcher {
 			seen: !this.voice && !this.videoOff && !this.aside && (this.view ? this.view.shown : !document.hidden)
 				&& this.wanted
 				&& this.env.sharing(this.sharer, this.kind)});
-		if (!this.wanted || !this.env.sharing(this.sharer, this.kind)) {
+		// Nor is anything watched while this page waits for the room's password: it could not
+		// open it.
+		const waiting = !!this.env.waiting && this.env.waiting();
+		if (waiting || !this.wanted || !this.env.sharing(this.sharer, this.kind)) {
 			if (this.phase !== NONE || this.link) this.forget();
 			return;
 		}
@@ -337,7 +340,7 @@ export class Watcher {
 		if (this.link && keys) {
 			const stamp = `${this.link}|${keys.version}`, handed = this.keysFor;
 			if (stamp !== handed) {
-				engine.keys(this.link, keys.current, keys.list);
+				engine.keys(this.link, keys.current, keys.list, -Infinity, keys.cut);
 				this.keysFor = stamp;
 				if (handed.startsWith(`${this.link}|`) && !this.started && !this.direct
 					&& this.stats && this.stats.unopened > 0) {
@@ -353,7 +356,7 @@ export class Watcher {
 		if (this.ret.link && keys) {
 			const stamp = `${this.ret.link}|${keys.version}`;
 			if (stamp !== this.ret.keysFor) {
-				engine.keys(this.ret.link, keys.current, keys.list);
+				engine.keys(this.ret.link, keys.current, keys.list, -Infinity, keys.cut);
 				this.ret.keysFor = stamp;
 			}
 		}
@@ -365,7 +368,7 @@ export class Watcher {
 			this.progressAt = now;
 		} else if (keys && now - this.progressAt > UNOPENED_MS) {
 			this.progressAt = now;
-			this.env.repairKeys(now);
+			this.env.repairKeys(now, this.sharer);
 		}
 	}
 
@@ -843,7 +846,7 @@ export class Share {
 		if (keys) {
 			const stamp = `${this.link}|${keys.version}`;
 			if (stamp !== this.keysFor) {
-				engine.keys(this.link, keys.current, keys.list, keys.since);
+				engine.keys(this.link, keys.current, keys.list, keys.since, keys.cut);
 				this.keysFor = stamp;
 			}
 		}
@@ -916,7 +919,7 @@ export class Share {
 }
 
 // Every stream of the room on this page. `env` is the room (room.js): {me, ice, mediaUrl,
-// bandwidthSaver, requestTicket, signal, peerSignal, keysFor, repairKeys}.
+// bandwidthSaver, requestTicket, signal, peerSignal, keysFor, repairKeys, waiting}.
 export class Streams {
 	constructor(env) {
 		this.env = {...env, sharing: (sharer, kind) => this.on.has(streamKey(sharer, kind)),

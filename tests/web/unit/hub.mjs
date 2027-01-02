@@ -31,12 +31,15 @@ export const hub = () => {
 		lose(filter) {
 			lose = filter;
 		},
-		async join(id, {kex = OPEN_KEX, offset = 0} = {}) {
+		async join(id, {kex = OPEN_KEX, era = '', older = false, offset = 0} = {}) {
 			const identity = await newIdentity();
 			const person = await loadPerson(new FakeStorage());
-			const page = {id, identity, person, gone: false, away: false, kex, known: [], offset};
+			const page = {id, identity, person, gone: false, away: false, kex, era,
+				removed: false, known: [], offset};
 			page.cards = new Cards({person, identity, clock: () => clock.now + page.offset,
 				get kex() { return page.kex; },
+				get era() { return older ? undefined : page.era; },
+				get removed() { return page.removed; },
 				get owner() { return room.owner; },
 				get connected() { return !page.away; },
 				send(message) {

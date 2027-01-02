@@ -9,9 +9,10 @@
 //   derives two independent values from the result: `auth`, the verifier the server checks a
 //   join against, and `kex`, which the server never sees.
 // - Key boxes. The room's owner hands each member the secrets sealed under a key both derive
-//   from an ECDH exchange of the public keys the server passed along, salted with `kex` (a
-//   join box) or with a secret both already hold (a rekey box). A server that swapped the
-//   public keys to sit in the middle could not open either without the password.
+//   from an ECDH exchange of the public keys the server passed along, salted with `kex`: a join
+//   box. `kex` never travels, so a server that swapped the public keys to sit in the middle
+//   could not open one without the password. Older pages also sent rekey boxes, salted with a
+//   secret both held, which this page seals only in tests and never opens (room-keys.js).
 // - Chat. A message is sealed under a key derived from a room secret for its sender: HKDF-SHA256
 //   with an all-zero salt and the info `hywt-chat/1|<room>|<sender id>`, so a box replayed under
 //   another member's id does not open.
@@ -99,7 +100,17 @@ const boxInfo = (room, from, to, kind) => `hywt-box/1|${room}|${from}|${to}|${ki
 // Box layout: [kind u8][salt key id u32 LE][12-byte IV][ciphertext and tag], base64url.
 // Kind 0 is a join box (salted with `kex`), kind 1 a rekey box (salted with the room secret
 // whose id follows).
-const JOIN_BOX = 0, REKEY_BOX = 1;
+export const JOIN_BOX = 0, REKEY_BOX = 1;
+
+// The kind of a key box, or -1 for text that is none.
+export const boxKind = (text) => {
+	try {
+		const box = fromBase64Url(String(text));
+		return box.length ? box[0] : -1;
+	} catch (e) {
+		return -1;
+	}
+};
 
 // Seals `payload` (a JSON value) from member `from` to member `to`. `salt` is {kex} for a
 // member that holds no secret yet, or {id, secret} for one that does.

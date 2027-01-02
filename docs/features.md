@@ -11,9 +11,9 @@ invite link.
 
 - **Straight from a link.** With a name remembered, an invite link joins at once and the
   room opens with a toast saying which name was used. A room with a password still asks
-  for it. This happens only when a link is opened, never on the way back from a room, so a
-  failing room can't loop. "Always ask for my name before joining" in Settings turns it
-  off.
+  for it, and a link to one says so (`#-CODE`), so the page asks before it connects.
+  This happens only when a link is opened, never on the way back from a room, so a failing
+  room can't loop. "Always ask for my name before joining" in Settings turns it off.
 - **Reloading** brings you back into the room as the same person, without a second join
   sound ([how](protocol.md#reloading)).
 - **Empty rooms wait.** A room stays open for 30 seconds after everyone leaves.
@@ -28,6 +28,11 @@ sees an empty star, which makes that person the owner, and a kick button. Both a
 and the question starts on Cancel. A kicked person can rejoin unless the room has a
 password they don't know, and the question says so. A [TV](#on-a-tv) has no star: it can't
 run a room.
+
+Setting or changing the password makes everyone in the room type it. Until they do, their
+stage asks for it, they see and send nothing, and **Mic**, **Share screen**, and the chat box
+wait. The owner sees who hasn't typed it under their name, and can't make them the owner.
+After a removal, everyone else leaves and joins again by a new invite link.
 
 The password dialog can generate a strong password: twenty random letters and digits in
 four groups, copied to the clipboard. The page doesn't keep a password once it's set. The

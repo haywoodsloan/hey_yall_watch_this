@@ -48,6 +48,9 @@ one the server accepts. `tests/names.json` holds names both sides are tested aga
 - A socket that drops without a goodbye keeps its place for 30 seconds (`RESUME_GRACE_MS`).
   The page reconnects with its resume token and carries on with the same member id and
   streams. Meanwhile the others see the member as away.
+- After a resume, a page that isn't the owner sends one `key_request`. A page that is
+  still the owner sends everyone their key boxes again a second later, and its password
+  (`set_password`) 5 seconds after that, in case either was lost with the socket.
 - The server sends nothing to a member that's away. So that a resuming member doesn't miss
   chat, a room keeps its last messages, still encrypted, for 40 seconds: at most 128
   messages and 256 KB. A member that resumes gets them after its welcome, each marked
@@ -64,6 +67,9 @@ One member owns the room. The owner sets the password and hands out the
   in, and the owner gets the room back on return. A stand-in can hand the room on for good.
 - When a chosen owner leaves, reloads, or stays away past the grace, the choice is
   forgotten and the lowest id owns the room again.
+- An owner whose page waits for the [password](#passwords) hands the room with `set_owner`
+  to whoever asks it for keys after joining, if it was waiting before the room became its
+  own. Never to a TV.
 
 ### Kicking
 
@@ -274,6 +280,23 @@ rounds, salted with the room code) and derives two independent values with HKDF:
   After ten wrong tries in a minute, the room refuses more tries until the minute is up.
 - `kex`, which the server never sees. It salts the key exchange, so a server that doesn't
   know the password can't read the room's keys.
+
+An invite link to a room with a password has a dash after the `#` (`#-HYWT22`), which
+browsers never send to a server. A page opened on such a link asks for the password before
+it connects. Pages that don't know the dash drop it.
+
+What a password does between the pages of a room (`room-keys.js`):
+
+- **A set, change, or removal** by the owner starts a new list of secrets, then sends
+  `set_password`. Each key box names the change it belongs to (an `era`), and a page never
+  goes back to an era it left, or to an older box from the same sender.
+- **Waiting.** A page that can't open the owner's box with its `kex` stops sharing and
+  watching until its person types the password. No message takes a password off a page, and
+  only a typed one ends a wait. After a removal, that means leaving and joining again.
+- **Proof.** A [card](security.md#identity-across-rooms) that opens under the present `kex`
+  shows that its sender has the password.
+- **Rekey boxes,** which older pages send, are never opened. The page sends `key_request`
+  instead.
 
 ## The relay (`/media`)
 

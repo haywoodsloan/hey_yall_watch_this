@@ -9,7 +9,9 @@
 // sealed and sent again under the same id, and an id already shown is never shown twice. A
 // message sealed under a secret this page does not hold yet waits up to WAIT_MS for the keys
 // to change. So boxes can open out of the server's order: each is numbered and timed as it
-// arrives (`seq`, `at`), before it waits.
+// arrives (`seq`, `at`), before it waits. A new list of secrets (room-keys.js's `cut`)
+// sends whatever still waits again, also what was sent: the others may not open what was sealed
+// before it.
 //
 // Each message records `who` sent it: the sender's person ID from its card (cards.js), or,
 // until a card arrives, a tag for this visit, `~<4 characters>.<member id>`, which the card
@@ -126,6 +128,9 @@ export class Chat {
 		this.down = false;
 		this.tickedAt = 0;
 		// Boxes waiting for a secret: {from, box, at, seq, sender, again}.
+		// The list of secrets the ones sent were sealed under.
+		this.cut = undefined;
+		// Boxes waiting for a secret: {from, box, at}.
 		this.boxes = [];
 		// How many boxes have arrived, which numbers them in the server's order.
 		this.seq = 0;
@@ -329,10 +334,12 @@ export class Chat {
 				if (!message || message.poll.closed || timeUp(message.poll, this.clock())
 					|| this.held(item.poll)) return;
 			}
-			const id = keys.current;
+			const id = keys.current, cut = keys.cut, kex = keys.kex;
 			const picture = item.kind === 'picture';
 			const box = await (picture ? sealChatBytes : sealChat)(id, keys.secrets.get(id),
 				this.code, this.env.me, this.payload(item));
+			// The password changed meanwhile: the new list seals it again.
+			if (keys.cut !== cut || keys.kex !== kex) return;
 			// Not reached by 1000 characters, nor by a picture shrunk to fit; a box the server
 			// would refuse is never sent.
 			if (box.length > (picture ? MAX_CHAT_BOX_LENGTH : MAX_TEXT_BOX_LENGTH)) {
@@ -686,6 +693,10 @@ export class Chat {
 		this.boxes = [];
 		for (const entry of boxes) {
 			if (now - entry.at <= WAIT_MS) this.queue(() => this.open(entry, membership));
+		}
+		if (this.env.keys.cut !== this.cut) {
+			this.cut = this.env.keys.cut;
+			for (const item of this.waiting) item.sent = false;
 		}
 		for (const item of this.waiting) if (!item.sent && !item.sealing) this.seal(item);
 	}

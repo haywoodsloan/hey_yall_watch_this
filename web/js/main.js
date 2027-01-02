@@ -68,6 +68,15 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	// Settings closed during the join has rested the clock, with nothing holding it yet.
 	resumeAudio();
 	next.onChange = () => view.render();
+	// The address is the invite link while in the room, and follows it.
+	const address = () => {
+		const {hash} = new URL(next.link);
+		if (location.hash !== hash) history.replaceState(null, '', hash);
+	};
+	next.onChange = () => {
+		address();
+		view.render();
+	};
 	next.onClosed = async (why) => {
 		room = null;
 		stayAwake(false);
@@ -93,8 +102,7 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 		}
 		lobby.show(message);
 	};
-	// The address is the invite link while in the room.
-	history.replaceState(null, '', `#${next.code}`);
+	address();
 	document.title = `${next.code} · ${TITLE}`;
 	lobby.hide();
 	view.open(next);

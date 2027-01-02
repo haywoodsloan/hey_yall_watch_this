@@ -15,7 +15,7 @@ import {ChatStore} from './chat-store.js';
 import {Chimes} from './chimes.js';
 import {comfort, tryAgain} from './comfort.js';
 import {MEDIA_URL, SIGNAL_URL} from './config.js';
-import {newIdentity, passwordKeys} from './crypto/keys.js';
+import {OPEN_KEX, newIdentity, passwordKeys} from './crypto/keys.js';
 import {loadPerson} from './crypto/person.js';
 import {Marks} from './marks.js';
 // For its side effect too: the speakers remembered in Settings play the room from the start.
@@ -44,7 +44,7 @@ import {
 } from './net/protocol.js';
 import {Signaling} from './net/signaling.js';
 import {PersonPrefs} from './person-prefs.js';
-import {RoomKeys} from './room-keys.js';
+import {HANDOVER_MS, RoomKeys, sameBytes} from './room-keys.js';
 import {hushed, silence} from './self-check.js';
 import {browserName, reportText, shareLines, watchLines} from './report.js';
 import {keepSeat, seatIn, seatTaken} from './seat-memory.js';
@@ -52,8 +52,8 @@ import {settings, strongOn} from './settings.js';
 import {Streams, streamKey} from './streams.js';
 import {onTv} from './tv.js';
 
-// A returning owner waits this long for whoever stood in to hand the secrets back.
-const HANDOVER_MS = 1000;
+// What a returning owner sends again, or an answer that does not fit, goes at most this often.
+const AGAIN_MS = 5000;
 // With a server from before `again`: after a resume's welcome, messages that come this soon
 // are its replay of the room's last ones, which make no sound.
 const REPLAY_MS = 1000;
@@ -114,6 +114,22 @@ export class Room {
 		this.wasConnected = false;
 		// kind -> the capture being shared.
 		this.captures = new Map();
+		// The era (room-keys.js) the cards last said.
+		this.era = '';
+		// What this page sends about the password by itself. `ownedAtDrop` is whether the room
+		// was this page's when its socket dropped, null once the steps that follow a resume are
+		// done; `redo` when those steps are due, {boxes, password}; `unanswered` is {locked}
+		// from the last `set_password`, until the server's `room` fits it; `again` when one
+		// that did not fit goes out again.
+		this.ownedAtDrop = null;
+		this.redo = null;
+		this.unanswered = null;
+		this.again = 0;
+		// Whether the room became this page's and it has yet to see that the server asks joiners
+		// for its password.
+		this.inherited = false;
+		this.boxesSentAt = -Infinity;
+		this.passwordSentAt = -Infinity;
 		// The microphone while it is off: still open, sending nothing, so the page hears when
 		// this person talks into it anyway (`micOff`). Null while it is on or closed.
 		this.heldMic = null;
@@ -203,6 +219,10 @@ export class Room {
 		// A TV only watches, so nobody makes it the room's owner (ui/tv-view.js, ui/people.js).
 		if (onTv) hello.tv = true;
 		this.keys = new RoomKeys(this.identity, (message) => this.net.send(message));
+		this.keys.onCut = () => engine.dropKeys(this.keys.cut);
+		this.keys.onWaiting = (waiting) => this.waitingChanged(waiting);
+		// A refusal (the error below) lets the next request for keys try again.
+		this.keys.onHeir = (member) => this.setOwner(member.id);
 		const self = this;
 		this.streams = new Streams({
 			get me() { return self.me; },
@@ -239,7 +259,8 @@ export class Room {
 				this.signal(sharer, kind, to, signal, payload),
 			peerSignal: (to, signal, payload) => this.peerSignal(to, signal, payload),
 			keysFor: (kind, sharer) => this.keys.keysFor(kind, sharer),
-			repairKeys: (now) => this.keys.repair(now, this.others()),
+			waiting: () => !!this.keys.waiting,
+			repairKeys: (now, sharer) => this.keys.repair(now, this.others(), this.cards.lacksProof(sharer)),
 		});
 		// One queue seals and opens cards and messages, so a card leaves before a message
 		// written after it, and one that arrives is read before the messages behind it.
@@ -249,6 +270,8 @@ export class Room {
 			get kex() { return self.keys.kex; },
 			get owner() { return self.owner; },
 			get connected() { return self.net.connected; },
+			get era() { return self.keys.waiting ? '' : self.keys.era; },
+			get removed() { return self.keys.removed; },
 			send: (message) => this.net.send(message)});
 		this.cards.onChange = (id, person) => this.personKnown(id, person);
 		this.cards.onStatus = () => this.onChange();
@@ -295,6 +318,10 @@ export class Room {
 		this.keys.onChange = () => {
 			this.chat.keysChanged();
 			this.marks.keysChanged();
+			if (this.keys.era !== this.era) {
+				this.era = this.keys.era;
+				this.cards.eraChanged(performance.now(), false);
+			}
 			const kex = String(this.keys.kex);
 			if (kex === this.kexSeen) return;
 			this.kexSeen = kex;
@@ -499,9 +526,10 @@ export class Room {
 		return capture && share && share.live ? loudness(capture.gauge) : 0;
 	}
 
-	// The link that invites someone to this room.
+	// The link that invites someone to this room. One to a room with a password says so.
 	get link() {
-		return `${location.origin}${location.pathname}#${this.code}`;
+		const dash = this.keys && (this.hasPassword || this.keys.waiting) ? '-' : '';
+		return `${location.origin}${location.pathname}#${dash}${this.code}`;
 	}
 
 	netState(state, why) {
@@ -514,6 +542,7 @@ export class Room {
 			this.onClosed(why);
 			return;
 		}
+		if (state === 'reconnecting' && this.ownedAtDrop === null) this.ownedAtDrop = this.isOwner;
 		this.connection = state;
 		// `heardAt` is on performance.now's clock, and a poll's times on Date.now's.
 		if (state !== 'open' && this.chat) {
@@ -527,9 +556,12 @@ export class Room {
 	welcomed(welcome, kex) {
 		const resumed = !!welcome.resumed && welcome.id === this.me && this.code === welcome.room;
 		const before = new Set(this.members.keys()), old = this.members, owned = this.isOwner;
+		const was = this.owner;
 		this.code = welcome.room;
 		this.me = welcome.id;
 		this.owner = welcome.owner;
+		if (this.owner !== this.me) this.inherited = false;
+		else if (was && was !== this.me) this.inherited = true;
 		this.handsOver = welcome.set_owner === true;
 		this.kicks = welcome.kick === true;
 		this.pictures = welcome.pictures === true && !noExtras();
@@ -551,6 +583,7 @@ export class Room {
 			this.talking.reset();
 			this.streams.stop();
 			this.sync.reset();
+			this.forgetPassword();
 			this.keys.begin(this.code, this.me, this.owner, kex || (before.size ? this.keys.kex : null));
 			this.cards.begin(this.code, this.me);
 			// A reload into this room keeps what this person said they were doing.
@@ -582,8 +615,15 @@ export class Room {
 			// The server sends the room's last messages again right behind this welcome.
 			this.replayUntil = performance.now() + REPLAY_MS;
 			if (gone.length) this.leftPending = true;
-			// Whoever stood in as owner hands the secrets back first.
-			this.rosterAt = performance.now() + HANDOVER_MS;
+			if (this.owner === this.me) this.ownerBack();
+		}
+		if (resumed && this.owner !== this.me) {
+			// Someone else owns the room now: their word is followed at once, and they are asked
+			// for the keys, since the password may have changed while this page was away.
+			this.rosterAt = 0;
+			this.forgetPassword();
+			this.syncKeys([], false);
+			this.net.send({type: 'key_request'});
 		}
 		// Cards go to everyone here, who may have missed this page's, and messages still
 		// waiting for their echo go again. The cards ask about the newest polls here.
@@ -605,6 +645,87 @@ export class Room {
 			this.renaming = null;
 		}
 		this.onChange();
+	}
+
+	// This page took its place back as the room's owner.
+	ownerBack() {
+		const now = performance.now();
+		this.keys.resumed();
+		// Whoever stood in as owner hands the secrets back first.
+		this.rosterAt = now + HANDOVER_MS;
+		// What an owner sent just before its socket dropped may never have arrived. A page that
+		// only became the owner while it was away sends nothing again.
+		if (!this.ownedAtDrop) {
+			this.ownedAtDrop = null;
+			return;
+		}
+		this.redo = {boxes: Math.max(this.rosterAt, this.boxesSentAt + AGAIN_MS),
+			password: Math.max(now + HANDOVER_MS + AGAIN_MS, this.passwordSentAt + AGAIN_MS)};
+	}
+
+	// Nothing about the password is left to send: another is the owner, or this page waits.
+	forgetPassword() {
+		this.ownedAtDrop = null;
+		this.redo = null;
+		this.unanswered = null;
+		this.again = 0;
+	}
+
+	// A new owner whose page has a password, where the server says the room has none, as after
+	// a removal and an old link: once its first seconds are over, it has the server ask for it.
+	assertPassword(now) {
+		const returning = this.keys.returning;
+		if (!this.inherited || !returning || now < returning.until || this.ownedAtDrop !== null
+			|| !this.keys.ready || this.unanswered) return;
+		this.inherited = false;
+		if (!this.locked && this.hasPassword) this.sendPassword(this.currentAuth());
+	}
+
+	get hasPassword() {
+		return !sameBytes(this.keys.kex, OPEN_KEX);
+	}
+
+	// What is due of a returning owner's steps, and of an answer that did not fit.
+	sendAgain(now) {
+		const redo = this.redo;
+		if (redo && redo.boxes && now >= redo.boxes) {
+			redo.boxes = 0;
+			this.boxesSentAt = now;
+			// Behind the boxes that came meanwhile, which may make this page wait.
+			this.keys.queue(() => {
+				if (!this.isOwner || this.keys.waiting) return;
+				const removing = this.unanswered && !this.unanswered.locked;
+				if (this.locked && !this.hasPassword && !removing) this.keys.wait(this.others());
+				else this.keys.resend(this.others());
+			});
+		} else if (redo && !redo.boxes && now >= redo.password) {
+			this.redo = null;
+			this.ownedAtDrop = null;
+			const removing = this.unanswered && !this.unanswered.locked;
+			if (this.hasPassword || removing) this.sendPassword(this.currentAuth());
+		}
+		if (this.again && now >= this.again) {
+			this.again = 0;
+			if (this.unanswered) this.sendPassword(this.currentAuth());
+		}
+	}
+
+	// What the server should ask a joiner for: the password this page uses, or none.
+	currentAuth() {
+		return this.hasPassword ? this.net.hello.auth || '' : null;
+	}
+
+	// The server's `room`, which answers a `set_password` where it fits what was sent.
+	answered(message) {
+		if (!this.unanswered) return;
+		if (!!message.locked === this.unanswered.locked) {
+			this.unanswered = null;
+			this.again = 0;
+		} else if (this.isOwner && !this.keys.waiting) {
+			const returning = this.keys.returning;
+			this.again = Math.max(performance.now(), this.passwordSentAt + AGAIN_MS,
+				returning ? returning.until : 0);
+		}
 	}
 
 	// The server's name for this person: the one a rejoin after a lost place uses, and the next
@@ -706,10 +827,17 @@ export class Room {
 			const was = this.owner;
 			this.owner = message.owner;
 			this.locked = !!message.locked;
-			if (this.owner !== this.me) this.handing = false;
-			// Hands already up as this person takes over say nothing.
-			else if (was !== this.me) this.handToasts.begin(performance.now());
+		if (this.owner === this.me && was !== this.me) this.inherited = true;
+		if (this.owner !== this.me) {
+			this.inherited = false;
+			this.handing = false;
+			// A delay for a stand-in ends: this page is not the one it stood in for.
+			this.rosterAt = 0;
+			this.forgetPassword();
+		// Hands already up as this person takes over say nothing.
+		} else if (was !== this.me) this.handToasts.begin(performance.now());
 			this.syncKeys([], false);
+			this.answered(message);
 			if (message.given === true && this.owner !== was) this.handedOver(was);
 			this.onChange();
 		} else if (type === 'stream') {
@@ -832,12 +960,68 @@ export class Room {
 	}
 
 	// The owner, `was`, made someone else the owner: everyone is told, each in their own words.
+	// Someone whose card shows no password didn't press anything: their page handed the room
+	// on by itself, so nothing says they did.
 	handedOver(was) {
 		const from = this.nameOf(was), to = this.nameOf(this.owner);
+		const did = was !== this.me && this.cards.proven(was);
 		if (this.owner === this.me) {
-			this.onNotice(`${from} made you the room owner. You can set its password now.`);
+			this.onNotice(did ? `${from} made you the room owner. You can set its password now.`
+				: 'You\'re the room owner now.');
 		} else if (was === this.me) this.onNotice(`${to} is the room owner now.`);
-		else this.news(`${from} made ${to} the room owner.`);
+		else this.news(did ? `${from} made ${to} the room owner.` : `${to} is the room owner now.`);
+	}
+
+	// This page starts or stops waiting for its person to type the room's password. While it
+	// waits nothing is shared, and what was captured stays open.
+	waitingChanged(waiting) {
+		if (waiting) {
+			this.unanswered = null;
+			this.again = 0;
+			for (const kind of [...this.captures.keys()]) {
+				this.told.delete(kind);
+				this.streams.unshare(kind);
+				if (kind === 'screen') this.marks.screenStopped();
+			}
+		} else {
+			for (const [kind, capture] of this.captures) this.shareCapture(kind, capture);
+			this.cards.eraChanged(performance.now(), true);
+		}
+		this.onChange();
+	}
+
+	// Tries a password the person typed on what the owner sent: true once it opened, which
+	// ends the wait. Once more without the spaces at its ends, where there are any.
+	async typePassword(text) {
+		const box = this.keys.waiting && this.keys.waiting.box;
+		if (!box) return false;
+		for (const password of new Set([text, text.trim()])) {
+			if (!password) continue;
+			const secret = await passwordKeys(password, box.room);
+			if (await this.keys.unlock(secret.kex, this.others())) {
+				this.net.hello.auth = secret.auth;
+				// The server asks joiners for the same one.
+				if (this.isOwner) this.sendPassword(secret.auth);
+				this.onChange();
+				return true;
+			}
+			if (!this.keys.waiting) return false;
+		}
+		return false;
+	}
+
+	// `auth` is null for none. '' is a password whose `auth` this page lacks: nothing is sent,
+	// as it must never remove one by itself.
+	sendPassword(auth) {
+		if (auth === '' || !this.isOwner || this.keys.waiting) return false;
+		const before = this.unanswered;
+		this.unanswered = {locked: !!auth};
+		if (!this.net.send({type: 'set_password', auth: auth || null})) {
+			this.unanswered = before;
+			return false;
+		}
+		this.passwordSentAt = performance.now();
+		return true;
 	}
 
 	// Sets the room's password, or with null or '' removes it. The owner's to do, and not while
@@ -847,11 +1031,11 @@ export class Room {
 		const may = () => this.isOwner && !this.handing;
 		if (!may()) return false;
 		const secret = password ? await passwordKeys(password, this.code) : null;
-		if (!may()) return false;
-		if (!this.net.send({type: 'set_password', auth: secret ? secret.auth : null})) return false;
-		this.net.hello.auth = secret ? secret.auth : undefined;
+		if (!may() || !this.net.connected) return false;
+		// First, so that nothing is sealed under an old secret once the server knows of it.
 		this.keys.repassword(secret ? secret.kex : null, this.others());
-		return true;
+		this.net.hello.auth = secret ? secret.auth : undefined;
+		return this.sendPassword(secret && secret.auth);
 	}
 
 	// Shares a screen, window or tab: opens the browser's picker. Call it from a click.
@@ -860,6 +1044,11 @@ export class Room {
 		// While the person picks what to share, the page finds out what its uplink carries.
 		if (this.streams) this.streams.checkUplink(true);
 		const capture = await captureScreen(settings.get('quality'));
+		// The wait began while the person picked.
+		if (this.keys && this.keys.waiting) {
+			capture.stop();
+			return null;
+		}
 		this.stopCapture('screen');
 		this.captures.set('screen', capture);
 		capture.onEnded = () => {
@@ -897,10 +1086,17 @@ export class Room {
 			this.claiming = false;
 		}
 		let capture = this.heldMic;
+		const held = !!capture && !capture.stopped;
 		this.heldMic = null;
 		this.lent = null;
-		if (!capture || capture.stopped) capture = await this.openMic();
+		if (!held) capture = await this.openMic();
 		if (!capture) return null;
+		// A microphone is not turned on while this page waits for the password.
+		if (this.keys && this.keys.waiting) {
+			if (held) this.heldMic = capture;
+			else capture.stop();
+			return null;
+		}
 		this.stopCapture('mic');
 		this.captures.set('mic', capture);
 		capture.onEnded = () => {
@@ -990,6 +1186,7 @@ export class Room {
 	}
 
 	shareCapture(kind, capture) {
+		if (this.keys && this.keys.waiting) return;
 		if (kind === 'screen') this.marks.screenStarted();
 		const share = this.streams.share(kind, capture, {quality: settings.get('quality'),
 			muted: kind === 'screen' && !settings.get('streamAudio'),
@@ -1172,6 +1369,8 @@ export class Room {
 			this.asking.clear();
 		}
 		if (this.net.connected) {
+			this.sendAgain(now);
+			this.assertPassword(now);
 			this.keys.tick(now);
 			this.cards.tick(now);
 		}
