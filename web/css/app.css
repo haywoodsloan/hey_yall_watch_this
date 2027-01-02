@@ -1246,6 +1246,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .dialog.rules { width: min(520px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow-y: auto; }
 .rules-words { display: grid; gap: 14px; }
 .rules-words ul { display: grid; gap: 6px; margin: 0; padding-left: 1.2em; }
+/* The age a room asks for is the rules' first line, and the one a person must not miss. */
+.rules-age { color: var(--text); font-weight: 600; }
 
 .toasts {
 	position: fixed;
@@ -1472,8 +1474,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tv :is(.lobby-form, .tv-rules) .actions { grid-template-columns: 2fr 1fr; }
 .tv .lobby.ruling .card > :not(.tv-rules), .tv .lobby.ruling .fine { display: none; }
 /* Wider and closer than the front page, so the rules fit a TV in a font wider than most. */
-.tv .lobby.ruling .card { width: calc(var(--u) * 720); padding-block: calc(var(--u) * 16); }
-.tv-rules, .tv-rules .rules-words { display: grid; gap: calc(var(--u) * 10); }
+.tv .lobby.ruling .card { width: calc(var(--u) * 720); padding-block: calc(var(--u) * 14); }
+.tv-rules, .tv-rules .rules-words { display: grid; gap: calc(var(--u) * 8); }
 .tv-rules h2 { font-size: calc(var(--u) * 22); }
 .tv-rules ul { gap: calc(var(--u) * 4); }
 .tv-rules .actions { margin-top: calc(var(--u) * 4); }

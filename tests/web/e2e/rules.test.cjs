@@ -1,7 +1,7 @@
-// The room rules on a computer: a new browser's person says they are 18 or older and agrees to
-// them before their first room (ui/rules-dialog.js), and anyone in a room can report someone to
-// its owner, who is told and can kick them (reports.js, ui/report-dialog.js). A TV's side of both
-// is in tv.test.cjs. Run with `npm run test:e2e`.
+// The room rules on a computer: a new browser's person agrees to them before their first room
+// (ui/rules-dialog.js), and anyone in a room can report someone to its owner, who is told and
+// can kick them (reports.js, ui/report-dialog.js). A TV's side of both is in tv.test.cjs. Run
+// with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
@@ -54,17 +54,19 @@ const marks = (page) => page.evaluate(() => [...document.querySelectorAll('.pers
 	.map((row) => [row.querySelector('.person-name').textContent,
 		row.querySelector('.person-tags .reported').title]));
 
-scene('a new browser\'s person says they are 18 or older and agrees before their first room', async () => {
+scene('a new browser\'s person agrees to the rules, which say the age, before their first room', async () => {
 	const {page} = await visit({fresh: true});
 	await page.fill('#lobby-name', 'Ana');
 	await page.focus('#lobby-create');
 	await page.keyboard.press('Enter');
 	await asked(page);
-	// The ask holds the rules, the age, and one button that says both. It starts on the heading:
-	// a second Enter must not agree.
+	// The ask holds the rules, whose first line says the age, and a button that agrees to them.
+	// It starts on the heading: a second Enter must not agree.
 	assert.deepEqual(await buttons(page), ['rules-cancel', 'rules-agree']);
-	assert.equal(await page.textContent('#rules-agree'), 'I\'m 18 or older, and I agree');
-	assert.match(await page.textContent('#rules-words'), /You must be 18 or older to join a room\./);
+	assert.deepEqual([await page.textContent('#rules-title'), await page.textContent('#rules-words p'),
+		await page.textContent('#rules-agree'), await page.textContent('#lobby-rules-link'),
+		await page.textContent('#settings-rules')],
+	['Rules', 'You must be 18 or older to join a room.', 'Agree', 'Rules', 'Rules']);
 	assert.equal(await page.locator('#rules-words li').count(), 7);
 	assert.equal(await page.isVisible('#rules-agreed'), false);
 	assert.equal(await focused(page), 'rules-title');

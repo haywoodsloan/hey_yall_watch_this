@@ -1,6 +1,5 @@
-// The room rules on a TV, where a person says they are 18 or older and agrees to them before
-// the first room there (rules.js keeps the answer). The front page's Room rules button shows
-// them at any time.
+// The room rules on a TV, which a person agrees to before the first room there (rules.js keeps
+// the answer). The front page's Rules button shows them at any time.
 //
 // The rules take the front page's place inside its card (`.lobby.ruling` in app.css), so the
 // remote's arrows find their buttons as they find the form's (ui/tv-view.js).

@@ -178,9 +178,10 @@ marks a decision that isn't yours to change.
   rules a person agrees to, an age check, and a way to report someone. Sloan asked for the age
   confirmation and reporting on a TV and on a computer (2027-01-02).
   - The words speak for Sloan, so a change to them is his to approve: the rules
-    (`#rules-words` in `index.html`, and the line after them for a computer and for a TV), the
-    button that says a person's age and agrees, and everything a report says
-    (`report-words.js`). Raise `RULES` (`rules.js`) with a change people should agree to anew.
+    (`#rules-words` in `index.html`, and the line after them for a computer and for a TV), their
+    label, the button that agrees, and everything a report says (`report-words.js`). The age is
+    in the rules, the button says Agree, and the label is Rules (Sloan, 2027-01-02). Raise
+    `RULES` (`rules.js`) with a change people should agree to anew.
   - Nothing joins a room before `Lobby.gate` says yes: not a link that joins by itself, and
     not a new way in. The ask starts on its heading, so a second Enter doesn't agree.
   - A report goes to the room's owner, who can kick the person (Sloan, 2027-01-02: "reports go

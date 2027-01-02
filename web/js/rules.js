@@ -1,6 +1,6 @@
-// Whether the person here said they are 18 or older and agreed to the room rules, which everyone
+// Whether the person here agreed to the room rules, which say they must be 18 or older. Everyone
 // does before their first room: an app store asks both of an app that shows what other people
-// share. A computer asks in the Room rules dialog (ui/rules-dialog.js) and a TV in its front
+// share. A computer asks in the Rules dialog (ui/rules-dialog.js) and a TV in its front
 // page's place (ui/tv-rules.js). The browser keeps the answer (`hywt.rules.v1` holds the number
 // of the rules agreed to), so it asks again only when the rules change (RULES). Nothing of it is
 // sent to anyone.

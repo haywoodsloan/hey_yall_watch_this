@@ -97,8 +97,9 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	view.greetMic();
 });
 
-// Before their first room, a person says they are 18 or older and agrees to the room rules: on
-// a TV in the front page's place (ui/tv-rules.js), and on a computer in the Room rules dialog.
+// Before their first room, a person agrees to the room rules, which say they must be 18 or
+// older: on a TV in the front page's place (ui/tv-rules.js), and on a computer in the Rules
+// dialog.
 const rules = tv ? tv.rules : new RulesDialog();
 lobby.gate = () => rules.ask();
 

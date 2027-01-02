@@ -1,5 +1,5 @@
-// Whether the person here said they are 18 or older and agreed to the room rules (rules.js). A
-// TV's screen is driven by a remote in tests/web/e2e/tv.test.cjs, and a computer's dialog in
+// Whether the person here agreed to the room rules, which say the age (rules.js). A TV's screen
+// is driven by a remote in tests/web/e2e/tv.test.cjs, and a computer's dialog in
 // tests/web/e2e/rules.test.cjs.
 
 import assert from 'node:assert/strict';

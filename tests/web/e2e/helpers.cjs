@@ -133,9 +133,8 @@ const agreed = (url) => ({cookies: [], origins: [{origin: new URL(url).origin,
 // gives the page a touch screen to tap; `options.rough` names what the page is put through on
 // purpose, which would otherwise fail the test (recorder.cjs, which watches every page).
 //
-// Everyone has said they are 18 or older and agreed to the room rules on an earlier visit, as
-// every browser but a new one has (`agreed`), so a join goes straight to its room.
-// `options.fresh` is a browser that has not.
+// Everyone has agreed to the room rules on an earlier visit, as every browser but a new one has
+// (`agreed`), so a join goes straight to its room. `options.fresh` is a browser that has not.
 const person = async (browser, url, options = {}) => {
 	const context = await browser.newContext({
 		viewport: options.viewport || {width: 1280, height: 800},

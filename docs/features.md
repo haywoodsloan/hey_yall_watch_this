@@ -27,13 +27,13 @@ What a room may not be used for, and that it's for people 18 or older (`#rules-d
 `index.html`). An app store asks an app that shows what other people share for rules, an age
 check, and a way to [report someone](#reporting-someone).
 
-- **Before your first room** in a browser, the dialog asks with one button, **I'm 18 or older,
-  and I agree** (`ui/rules-dialog.js`). That includes a room an invite link would join by
-  itself. **Cancel** and Escape join nothing, and the ask starts on the heading, so a second
-  Enter after **Join room** doesn't agree.
+- **Before your first room** in a browser, the dialog asks with **Agree**
+  (`ui/rules-dialog.js`). The rules' first line says you must be 18 or older. That includes a
+  room an invite link would join by itself. **Cancel** and Escape join nothing, and the ask
+  starts on the heading, so a second Enter after **Join room** doesn't agree.
 - **The browser remembers** the answer and sends it to nobody (`rules.js`). It asks again only
   when the rules change.
-- **Room rules**, under the front page and at the foot of Settings, opens the dialog to read.
+- **Rules**, under the front page and at the foot of Settings, opens the dialog to read.
 
 A [TV](#on-a-tv) shows the same words in its front page's place.
 
@@ -427,9 +427,8 @@ It's a TV when the page runs in the [TV app](../tv/android/README.md), or at the
   System WebView. Where the app can show Google Play's page for it
   ([the app](../tv/android/README.md#how-it-works)), **Open Google Play** takes **Join room**'s
   place.
-- **The [room rules](#room-rules)** come before a TV's first room, with **I'm 18 or older,
-  and I agree** and **Back** (`ui/tv-rules.js`). **Room rules**, beside **Join room**, shows
-  them at any time.
+- **The [room rules](#room-rules)** come before a TV's first room, with **Agree** and **Back**
+  (`ui/tv-rules.js`). **Rules**, beside **Join room**, shows them at any time.
 - **The room** is the shared screens alone, edge to edge, as in [full screen](#full-screen).
   A chat message shows for a moment, as it does while the chat is out of sight.
 - **OK** opens a menu: who is there, the size, rate, and codec each screen is playing at,

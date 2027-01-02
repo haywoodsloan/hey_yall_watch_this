@@ -101,9 +101,9 @@ const evening = async (number) => {
 	const distance = () => 10 + Math.floor(next() * 140);
 	let arrivals = 0;
 	const arrive = async (name, late) => {
-		// Every third to come is on a new browser, and says they are 18 or older and agrees to the
-		// room rules on the way in (ui/rules-dialog.js). Counted, not drawn, so that an evening's
-		// number still plays the same moments.
+		// Every third to come is on a new browser, and agrees to the room rules on the way in
+		// (ui/rules-dialog.js). Counted, not drawn, so that an evening's number still plays the
+		// same moments.
 		const fresh = !!code && arrivals++ % 3 === 1;
 		const {page, close} = await person(browser, code ? `${server.url}#${code}` : server.url,
 			{init: `${init}(${lag})(${late});`, fresh});

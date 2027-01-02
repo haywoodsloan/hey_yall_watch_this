@@ -203,10 +203,12 @@ test('OK brings the keyboard up, and a code typed on it joins the room once the 
 	press(CENTER);
 	await until('showed the rules', () => visible('tv-rules'));
 	assert.equal(await focused(), 'tv-rules-agree');
-	// One button says the person's age and that they agree, and all of it is inside the part of
+	// The rules' first line says the age, the button agrees, and all of it is inside the part of
 	// the screen that every TV shows, in this TV's own font.
-	assert.equal(await inApp(() => document.getElementById('tv-rules-agree').textContent),
-		'I\'m 18 or older, and I agree');
+	assert.deepEqual(await inApp(() => [document.querySelector('#tv-rules h2').textContent,
+		document.querySelector('#tv-rules .rules-words p').textContent,
+		document.getElementById('tv-rules-agree').textContent]),
+	['Rules', 'You must be 18 or older to join a room.', 'Agree']);
 	const ends = await inApp(() => document.querySelector('#lobby .card').getBoundingClientRect().bottom
 		/ window.innerHeight);
 	assert.ok(ends <= 0.95, `the rules end at ${Math.round(ends * 100)}% of the screen`);

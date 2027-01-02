@@ -153,7 +153,7 @@ The page stores these in the browser and sends them to nobody:
 | `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
 | `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, as plain text. | 200 messages a room, six rooms, seven days. |
 | `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people, and who a TV blocked. | 200 people. A block is the last to go. |
-| `hywt.rules.v1` (`localStorage`) | The number of the room rules the person agreed to, saying they are 18 or older. | One. |
+| `hywt.rules.v1` (`localStorage`) | The number of the room rules the person agreed to, which say they must be 18 or older. | One. |
 | `hywt.mic` (`sessionStorage`) | The room this tab's microphone is on in. | One. |
 | `hywt.seat` (`sessionStorage`) | The place this tab held, for a reload. | One, for a minute. |
 | `hywt.status` (`sessionStorage`) | This tab's status in its room, when it isn't Here: a preset, or up to 32 characters you typed. | One. |

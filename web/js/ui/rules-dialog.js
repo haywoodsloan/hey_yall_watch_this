@@ -1,7 +1,7 @@
 // The room rules on a computer: a dialog to read them in, opened from the front page and from
 // Settings, and the same dialog asked before the first room in this browser, where the person
-// says they are 18 or older and agrees to them (`ask`, which is the lobby's `gate`; rules.js
-// keeps the answer). A TV has its own (ui/tv-rules.js).
+// agrees to them (`ask`, which is the lobby's `gate`; rules.js keeps the answer). Their first
+// line says a person must be 18 or older. A TV has its own (ui/tv-rules.js).
 
 import {$} from './dom.js';
 import {Agreement} from '../rules.js';

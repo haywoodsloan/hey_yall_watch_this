@@ -474,9 +474,11 @@ scene('a new TV agrees to the room rules before its first room, and can read the
 	const {page} = await visit(`?tv#${code}`, NEW_TV);
 	await page.waitForSelector('#tv-rules:not([hidden])');
 	assert.equal(await focused(page), 'tv-rules-agree');
-	// One button says the person's age and that they agree.
-	assert.equal(await page.textContent('#tv-rules-agree'), 'I\'m 18 or older, and I agree');
-	assert.match(await page.textContent('#tv-rules'), /You must be 18 or older to join a room\./);
+	// The rules' first line says the age, and the button agrees to them.
+	assert.deepEqual([await page.textContent('#tv-rules h2'),
+		await page.textContent('#tv-rules .rules-words p'), await page.textContent('#tv-rules-agree'),
+		await page.textContent('#lobby-rules')],
+	['Rules', 'You must be 18 or older to join a room.', 'Agree', 'Rules']);
 	assert.deepEqual([await page.isVisible('#lobby-form'), await page.isVisible('#tv-rules-agreed')],
 		[false, false]);
 	// All of it inside the part of the screen that every TV shows.
@@ -507,7 +509,7 @@ scene('a new TV agrees to the room rules before its first room, and can read the
 	await press(page, 'Enter');
 	await inRoom(page);
 
-	// The TV remembers: the next room asks nothing, and Room rules shows them without the ask.
+	// The TV remembers: the next room asks nothing, and Rules shows them without the ask.
 	await press(page, 'Enter', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter');
 	await page.waitForSelector('#lobby:not([hidden])');
 	await press(page, 'ArrowDown', 'ArrowDown', 'ArrowRight');
@@ -537,7 +539,8 @@ scene('a computer and a TV show the same room rules, each with its own way to ac
 	await page.click('#lobby-rules-link');
 	await page.waitForSelector('#rules-dialog[open]');
 	const read = await words(page);
-	assert.equal(read.length, 8, 'what a room is for, and seven rules');
+	assert.equal(read.length, 9, 'the age, what a room is for, and seven rules');
+	assert.equal(read[0], 'You must be 18 or older to join a room.');
 	assert.ok(await page.isVisible('#rules-dialog li'));
 	assert.match(await page.textContent('#rules-dialog'),
 		/hide their screen, mute them, or report them to the room's owner in People/);

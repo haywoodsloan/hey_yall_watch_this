@@ -107,23 +107,22 @@
 				<button type="submit" id="lobby-join" class="button primary">Join room</button>
 				<span class="or" id="lobby-or">or</span>
 				<button type="button" id="lobby-create" class="button">Create a new room</button>
-				<button type="button" id="lobby-rules" class="button">Room rules</button>
+				<button type="button" id="lobby-rules" class="button">Rules</button>
 			</div>
 		</form>
-		<!-- On a TV, the room rules, where a person says they are 18 or older and agrees before the
-		     first room there (ui/tv-rules.js, which puts the words themselves, `#rules-words`, under
-		     the heading). -->
+		<!-- On a TV, the room rules, which a person agrees to before the first room there
+		     (ui/tv-rules.js, which puts the words themselves, `#rules-words`, under the heading). -->
 		<div id="tv-rules" class="tv-rules" hidden>
-			<h2>Room rules</h2>
+			<h2>Rules</h2>
 			<p class="dialog-text">If someone breaks these rules, press OK in the room, then People, to hide their screen, block them, or report them to the room's owner. The room's owner can remove anyone.</p>
 			<p id="tv-rules-agreed" class="dialog-text" hidden>You agreed to these rules on this TV.</p>
 			<div class="actions">
-				<button type="button" id="tv-rules-agree" class="button primary">I'm 18 or older, and I agree</button>
+				<button type="button" id="tv-rules-agree" class="button primary">Agree</button>
 				<button type="button" id="tv-rules-back" class="button">Back</button>
 			</div>
 		</div>
 	</div>
-	<p class="fine">Streams are encrypted in your browser. The server passes them along without being able to watch. <button type="button" id="lobby-rules-link" class="link" aria-haspopup="dialog">Room rules</button></p>
+	<p class="fine">Streams are encrypted in your browser. The server passes them along without being able to watch. <button type="button" id="lobby-rules-link" class="link" aria-haspopup="dialog">Rules</button></p>
 </main>
 
 <div id="room" class="room" hidden>
@@ -387,7 +386,7 @@
 
 		<div class="dialog-actions">
 			<button type="button" id="settings-feedback" class="button quiet" aria-haspopup="dialog">Report an issue or feedback</button>
-			<button type="button" id="settings-rules" class="button quiet" aria-haspopup="dialog">Room rules</button>
+			<button type="button" id="settings-rules" class="button quiet" aria-haspopup="dialog">Rules</button>
 			<span class="spacer"></span>
 			<button type="submit" id="settings-done" class="button primary">Done</button>
 		</div>
@@ -395,15 +394,16 @@
 	<div id="settings-toasts" class="toasts" role="status" aria-live="polite"></div>
 </dialog>
 
-<!-- The room rules. A computer asks them here before its first room, where the person says they
-     are 18 or older and agrees, and shows them here to read, from the front page and from Settings
-     (ui/rules-dialog.js). A TV shows `#rules-words` in its front page's place (ui/tv-rules.js). The
-     words speak for Sloan (CLAUDE.md, "Room rules and reports"). -->
+<!-- The room rules, whose first line says a person must be 18 or older. A computer asks a person
+     to agree to them here before its first room, and shows them here to read, from the front page
+     and from Settings (ui/rules-dialog.js). A TV shows `#rules-words` in its front page's place
+     (ui/tv-rules.js). The words speak for Sloan (CLAUDE.md, "Room rules and reports"). -->
 <dialog id="rules-dialog" class="dialog rules" aria-labelledby="rules-title">
 	<form method="dialog">
-		<h2 id="rules-title" tabindex="-1">Room rules</h2>
+		<h2 id="rules-title" tabindex="-1">Rules</h2>
 		<div id="rules-words" class="rules-words">
-			<p class="dialog-text">A room is a private place to share screens and talk with people you invite. Everything shared in a room is encrypted, so this site can't see or hear it. You are responsible for what you share. You must be 18 or older to join a room. In a room, do not:</p>
+			<p class="dialog-text rules-age">You must be 18 or older to join a room.</p>
+			<p class="dialog-text">A room is a private place to share screens and talk with people you invite. Everything shared in a room is encrypted, so this site can't see or hear it. You are responsible for what you share. In a room, do not:</p>
 			<ul class="dialog-text">
 				<li>Share content that exploits or abuses children.</li>
 				<li>Share pornography or other sexually explicit content.</li>
@@ -419,7 +419,7 @@
 		<div class="dialog-actions">
 			<span class="spacer"></span>
 			<button type="submit" id="rules-cancel" class="button quiet" value="cancel" hidden>Cancel</button>
-			<button type="submit" id="rules-agree" class="button primary" value="agree" hidden>I'm 18 or older, and I agree</button>
+			<button type="submit" id="rules-agree" class="button primary" value="agree" hidden>Agree</button>
 			<button type="submit" id="rules-done" class="button primary" value="done">Done</button>
 		</div>
 	</form>
