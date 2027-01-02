@@ -83,6 +83,8 @@ export const ERROR_TEXT = {
 	try_later: 'Too many wrong passwords for this room. Wait a minute and try again.',
 	resume_expired: 'You were away too long and lost your place in the room.',
 	slow_down: 'Too many tries from your network. Wait a few minutes and try again.',
+	not_back_yet: 'The server just restarted, and no room with that code is back yet. Try again in a minute.',
+	bad_ticket: 'The server restarted and your room could not be brought back.',
 	kicked: 'The room owner kicked you from the room.',
 	invalid_name: 'The server did not take that name. Try another.',
 	too_many_renames: 'Too many name changes. Wait a minute and try again.',

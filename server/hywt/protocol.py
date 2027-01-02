@@ -51,6 +51,8 @@ MAX_PEER_SESSION: int = 2147483647
 MAX_MEDIA_FORWARDERS: int = 4
 MEDIA_TICKET_LENGTH: int = 22
 RESUME_TOKEN_LENGTH: int = 22
+# A ticket that brings a room back after the server restarted (`tickets.py`).
+MAX_TICKET_LENGTH: int = 1024
 
 # Why a join or create was refused.
 JOIN_ERRORS: tuple[str, ...] = (
@@ -64,6 +66,8 @@ JOIN_ERRORS: tuple[str, ...] = (
     "try_later",
     "resume_expired",
     "slow_down",
+    "not_back_yet",
+    "bad_ticket",
 )
 # Why a rename was refused. The member stays in the room under the name it had.
 RENAME_ERRORS: tuple[str, ...] = ("invalid_name", "too_many_renames")

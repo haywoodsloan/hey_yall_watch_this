@@ -53,6 +53,11 @@ cannot be written, or whose visitor has no DISK allowance left, takes the room's
 disk instead, until a later try. So no outdated ticket is ever worth anything after a restart.
 Without a folder for the counts there are no tickets, and a restart ends every room.
 
+For RECOVERY_MS after its start the server takes the tickets from before it (``_restore``). The
+first opens the room again and the others join it, each with the number it had, and the room as
+it is then wins over what a ticket says. A ticket counts only with the change count its room
+had at the start, and brings back each place once: one that went since is not brought back.
+
 Each connection belongs to a visitor (``visitors.py``), and what it does is counted against
 that visitor's allowances (``limits.py``): a message costs its own bytes plus every byte the
 server sends on because of it, so nobody can use the room's broadcasts to multiply what they
@@ -195,6 +200,8 @@ class Room:
     tried_ms: int = 0
     # Its entry went as the room emptied: whoever joins it next gives it a new label.
     retired: bool = False
+    # A ticket opened it, in this start of the server.
+    restored: bool = False
 
     def went(self, token: str, now_ms: int) -> None:
         """Notes a place that went, and lets go of those that went too long ago."""
@@ -240,7 +247,8 @@ class Room:
         return min(present or self.members, default=0)
 
     def locked(self) -> bool:
-        return self.auth_digest is not None
+        # A room a ticket brought back knows its password only by its check at first.
+        return self.auth_digest is not None or bool(self.check)
 
 
 def _auth_digest(auth: str) -> bytes:
@@ -285,6 +293,11 @@ class Rooms:
         # When the server stops taking tickets from before it started.
         self._recovery_ends_ms = clock() + (protocol.RECOVERY_MS if self.signer else 0)
         self._tidied_ms = clock()
+        # Until then: each room on the disk at the start, with its count then; by its label, the
+        # places given since; and the wrong passwords sent for it before it was back.
+        self._at_start = dict(self.store.counts)
+        self._taken: dict[str, set[int]] = {}
+        self._wrong: dict[str, deque[int]] = {}
         # While a message is handled: the bytes sent because of it.
         self._sent: int | None = None
         self.generate_code: Callable[[], str] = protocol.generate_room_code
@@ -491,8 +504,9 @@ class Rooms:
         auth = message.get("auth")
         resume = message.get("resume")
         replaces = message.get("replaces")
+        token = message.get("ticket", "")
         if (
-            not self._valid_hello(message, ["room"], ["auth", "resume", "replaces"])
+            not self._valid_hello(message, ["room"], ["auth", "resume", "replaces", "ticket"])
             or not isinstance(code, str)
             or not protocol.valid_room(protocol.normalize_room(code))
             or ("auth" in message and not _valid_auth(auth))
@@ -503,35 +517,132 @@ class Rooms:
                 )
                 for name in ("resume", "replaces")
             )
-            or ("resume" in message and "replaces" in message)
+            or ("resume" in message and ("replaces" in message or "ticket" in message))
+            or not isinstance(token, str)
+            or (token != "") != ("ticket" in message)
+            or len(token) > protocol.MAX_TICKET_LENGTH
         ):
             self._refuse(connection_id, "invalid_join")
             return
-        # Guessing room codes or passwords is a string of failed joins.
-        visitor = self._connections[connection_id].visitor
-        if not self.limits.has(FAILED_JOINS, visitor):
-            self.limits.refuse(FAILED_JOINS, visitor)
-            self._refuse(connection_id, "slow_down")
+        code = protocol.normalize_room(code)
+        recovering = self.recovery_left_ms() > 0
+        if token:
+            ticket = self.signer.read(token) if self.signer else None
+            if ticket is None or ticket.room != code:
+                if self._may_fail(connection_id):
+                    self._fail(connection_id, "bad_ticket")
+                return
+            if self._restore(connection_id, message, ticket):
+                return
+        # Guessing room codes or passwords is a string of failed joins. A genuine ticket is no
+        # guess at a code, nor is a resume while everyone's place is gone with the old server.
+        counted = not token and not (resume and recovering)
+        if counted and not self._may_fail(connection_id):
             return
-        room = self._rooms.get(protocol.normalize_room(code))
+        room = self._rooms.get(code)
         if room is None:
-            self.limits.use(FAILED_JOINS, visitor, 1)
-            self._refuse(connection_id, "resume_expired" if resume else "room_not_found")
+            missing = "not_back_yet" if recovering else "room_not_found"
+            self._fail(connection_id, "resume_expired" if resume else missing, counted)
             return
         if resume:
-            self._resume(connection_id, room, message)
+            self._resume(connection_id, room, message, counted)
+            return
+        if token and room.locked() and not self._may_fail(connection_id):
             return
         refusal = self._check_password(room, auth)
         if refusal:
-            if refusal == "wrong_password":
-                self.limits.use(FAILED_JOINS, visitor, 1)
-            self._refuse(connection_id, refusal)
+            self._fail(connection_id, refusal, refusal == "wrong_password")
             return
         back = bool(replaces) and self._replace(room, str(replaces))
         if len(room.members) >= self.max_members:
             self._refuse(connection_id, "room_full")
             return
         self._admit(connection_id, room, message, back)
+
+    def _may_fail(self, connection_id: int) -> bool:
+        """Whether the visitor has a failed join left; refuses the socket when not."""
+        visitor = self._connections[connection_id].visitor
+        if self.limits.has(FAILED_JOINS, visitor):
+            return True
+        self.limits.refuse(FAILED_JOINS, visitor)
+        self._refuse(connection_id, "slow_down")
+        return False
+
+    def _fail(self, connection_id: int, reason: str, counted: bool = True) -> None:
+        """Refuses a join, as a failed one when `counted`."""
+        if counted:
+            self.limits.use(FAILED_JOINS, self._connections[connection_id].visitor, 1)
+        self._refuse(connection_id, reason)
+
+    def _restore(self, connection_id: int, message: Message, ticket: Ticket) -> bool:
+        """Answers a join with a genuine ticket from before the server started. False when the
+        ticket is worth nothing (any more), so that the join is one like any other."""
+        label = ticket.label
+        if not self.recovery_left_ms() or self._at_start.get(label) != ticket.count:
+            return False
+        room = self._rooms.get(ticket.room)
+        if room is not None and room.label != label:
+            return False
+        # Another key is another page, as after a reload: it has to know the password, and it
+        # takes a new number.
+        same_page = ticket.key == message["pub"]
+        taken = self._taken.setdefault(label, set())
+        if ticket.member in taken:
+            # The welcome may have been lost on the way: the same page has its place still.
+            held = room.members.get(ticket.member) if room is not None else None
+            if room is None or held is None or not same_page or held.public_key != ticket.key:
+                return False
+            self._take_back(connection_id, room, held, restored=True)
+            return True
+        check = ticket.check if room is None else room.check
+        if check and not (same_page and check == ticket.check):
+            if not self._may_fail(connection_id):
+                return True
+            auth = message.get("auth")
+            if room is not None:
+                refusal = self._check_password(room, auth)
+            else:
+                wrong = self._wrong.setdefault(label, deque())
+                refusal = self._try_password(
+                    wrong, auth, lambda digest: self._checks(label, digest, check)
+                )
+            if refusal:
+                self._fail(connection_id, refusal, refusal == "wrong_password")
+                return True
+        if room is None:
+            if len(self._rooms) >= self.max_rooms and not self._end_an_empty_room():
+                self._refuse(connection_id, "server_full")
+                return True
+            room = Room(
+                ticket.room,
+                self._connections[connection_id].visitor,
+                # After the number of anyone still on their way back.
+                next_id=int(self.wall()),
+                chosen=ticket.chosen,
+                wrong_passwords=self._wrong.pop(label, deque()),
+                label=label,
+                count=ticket.count,
+                check=ticket.check,
+                saved=True,
+                restored=True,
+            )
+            self._rooms[room.code] = room
+        if "replaces" in message:
+            self._replace(room, str(message["replaces"]))
+        if len(room.members) >= self.max_members:
+            self._refuse(connection_id, "room_full")
+            return True
+        taken.add(ticket.member)
+        room.next_id = max(room.next_id, ticket.member + 1)
+        number = ticket.member if same_page else 0
+        self._admit(connection_id, room, message, back=True, number=number)
+        return True
+
+    def _checks(self, label: str, digest: bytes, check: str) -> bool:
+        """Whether `check` stands for the password with `digest`."""
+        return self.signer is not None and hmac.compare_digest(
+            self.signer.check(label, digest), check
+        )
 
     def _replace(self, room: Room, token: str) -> bool:
         """A join from the page after the one that held the place `token` names: that place
@@ -552,26 +663,46 @@ class Rooms:
 
     def _check_password(self, room: Room, auth: object) -> str:
         """Why a join with `auth` may not enter `room`, or "" when it may."""
-        if room.auth_digest is None:
+        if not room.locked():
             return ""
+        return self._try_password(
+            room.wrong_passwords, auth, lambda digest: self._is_password(room, digest)
+        )
+
+    def _is_password(self, room: Room, digest: bytes) -> bool:
+        """Whether `digest` is that of the password `room` has."""
+        if room.auth_digest is None and self._checks(room.label, digest, room.check):
+            room.auth_digest = digest
+        return room.auth_digest is not None and hmac.compare_digest(digest, room.auth_digest)
+
+    def _try_password(self, wrong: deque[int], auth: object, right: Callable[[bytes], bool]) -> str:
+        """Why `auth` is refused, or "" when its digest is `right`; `wrong` holds the times of
+        the wrong ones lately."""
         if not isinstance(auth, str):
             return "password_required"
         now_ms = self.clock()
-        wrong = room.wrong_passwords
         while wrong and now_ms - wrong[0] >= protocol.WRONG_PASSWORD_WINDOW_MS:
             wrong.popleft()
         if len(wrong) >= protocol.MAX_WRONG_PASSWORDS:
             return "try_later"
-        if not hmac.compare_digest(_auth_digest(auth), room.auth_digest):
+        if not right(_auth_digest(auth)):
             wrong.append(now_ms)
             return "wrong_password"
         return ""
 
-    def _admit(self, connection_id: int, room: Room, message: Message, back: bool = False) -> None:
+    def _admit(
+        self,
+        connection_id: int,
+        room: Room,
+        message: Message,
+        back: bool = False,
+        number: int = 0,
+    ) -> None:
+        """Lets someone in, under a new number unless `number` is the one a ticket restores."""
         connection = self._connections[connection_id]
         owner_before = room.owner()
         member = Member(
-            room.next_id,
+            number or room.next_id,
             str(message["name"]),
             str(message["pub"]),
             protocol.url_safe_nonce(),
@@ -582,7 +713,10 @@ class Rooms:
         )
         if self.signer and (not room.label or room.retired):
             self._label(room, connection.visitor)
-        room.next_id += 1
+        if not number:
+            room.next_id += 1
+        if room.label in self._taken:
+            self._taken[room.label].add(member.id)
         room.members[member.id] = member
         room.empty_since_ms = -1
         connection.room = room.code
@@ -591,20 +725,27 @@ class Rooms:
         if back:
             joined["back"] = True
         self._broadcast(room, joined, member.id)
-        self._welcome(room, member)
+        self._welcome(room, member, restored=number > 0)
         self._announce_room(room, owner_before, member.id)
 
-    def _resume(self, connection_id: int, room: Room, message: Message) -> None:
-        """Gives a dropped member its place back on a new socket."""
+    def _resume(self, connection_id: int, room: Room, message: Message, counted: bool) -> None:
+        """Gives a dropped member its place back on a new socket; a refusal is a failed join
+        when `counted`."""
         token = str(message["resume"])
         member = next(
             (held for held in room.members.values() if hmac.compare_digest(held.resume, token)),
             None,
         )
         if member is None or member.public_key != message["pub"]:
-            self.limits.use(FAILED_JOINS, self._connections[connection_id].visitor, 1)
-            self._refuse(connection_id, "resume_expired")
+            self._fail(connection_id, "resume_expired", counted)
             return
+        self._take_back(connection_id, room, member)
+
+    def _take_back(
+        self, connection_id: int, room: Room, member: Member, restored: bool = False
+    ) -> None:
+        """Moves a place to a new socket of the same page, by its resume token or, `restored`,
+        by its ticket."""
         owner_before = room.owner()
         old = self._connections.pop(member.connection_id, None)
         if old is not None:
@@ -622,7 +763,7 @@ class Rooms:
             self._broadcast(
                 room, {"type": "member_away", "id": member.id, "away": False}, member.id
             )
-        self._welcome(room, member, resumed=True)
+        self._welcome(room, member, resumed=not restored, restored=restored)
         # What the room said lately, whether or not the server had noticed this member was
         # gone: a socket can be dead well before that, and the page knows again what it had.
         room.age_chat(self.clock())
@@ -635,7 +776,9 @@ class Rooms:
         fresh pass to the host's TURN server, if it runs one, for pairs that have none."""
         return [*self.ice_servers, self.turn.entry()] if self.turn else self.ice_servers
 
-    def _welcome(self, room: Room, member: Member, resumed: bool = False) -> None:
+    def _welcome(
+        self, room: Room, member: Member, resumed: bool = False, restored: bool = False
+    ) -> None:
         self._send_member(
             room,
             member.id,
@@ -646,6 +789,8 @@ class Rooms:
                 "id": member.id,
                 "resume": member.resume,
                 "resumed": resumed,
+                # A ticket brought this place back from before the server restarted.
+                "restored": restored,
                 "owner": room.owner(),
                 "locked": room.locked(),
                 "members": [other.public() for other in room.members.values()],
@@ -685,7 +830,10 @@ class Rooms:
             self._error(member.connection_id, "not_owner")
             return
         digest = None if auth is None else _auth_digest(str(auth))
-        changed = digest != room.auth_digest
+        if digest is not None and room.locked():
+            changed = not self._is_password(room, digest)
+        else:
+            changed = digest is not None or room.locked()
         room.auth_digest = digest
         room.wrong_passwords.clear()
         if changed:
@@ -976,6 +1124,8 @@ class Rooms:
 
     def _end(self, room: Room) -> None:
         del self._rooms[room.code]
+        # No ticket opens it again.
+        self._at_start.pop(room.label, None)
         self._retire(room)
 
     # Tickets ----------------------------------------------------------------------------------

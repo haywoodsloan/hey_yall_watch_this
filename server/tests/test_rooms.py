@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import tempfile
 import unittest
 from dataclasses import replace
@@ -20,6 +21,7 @@ from hywt.limits import (
     UNLIMITED,
     Allowance,
     Limits,
+    Policy,
 )
 from hywt.media_signal import MAX_SIGNALS_PER_PAIR, SIGNAL_REFILL_MS
 from hywt.rooms import Rooms
@@ -1941,6 +1943,14 @@ class TicketsTestCase(unittest.TestCase):
         assert ticket is not None
         return ticket
 
+    def back(self, member: Member, key: str, token: str = "", **extra: Any) -> Member:
+        """`member`'s page comes back with its last ticket, or with `token`."""
+        return self.join(key=key, ticket=token or self.token(member), **extra)
+
+    def reason(self, member: Member) -> str:
+        self.assertEqual(member.count("welcome"), 0)
+        return str(member.last("error")["reason"])
+
     def on_disk(self) -> dict[str, int]:
         """Each room's label and count, as a server starting now would find them."""
         return {
@@ -2162,6 +2172,446 @@ class DiskAllowanceTest(TicketsTestCase):
         self.later(protocol.RESUME_GRACE_MS, ann)
         self.assertTrue(self.limits.has(DISK, b"ann", 5))
         self.assertFalse(self.limits.has(DISK, b"bo", 5))
+
+
+KEYS = (PUB, pub("B"), pub("C"))
+
+
+class RestoreTest(TicketsTestCase):
+    """Members bring their room back after a restart."""
+
+    def test_any_order_of_return_gives_the_same_room(self) -> None:
+        for order in itertools.permutations(range(3)):
+            self.codes = iter(["HYWT22"])
+            self.restart()
+            members = self.three()
+            members[0].send({"type": "set_password", "auth": AUTH})
+            members[0].send({"type": "set_owner", "to": 2})
+            label = self.read(members[0]).label
+            self.restart()
+            back: dict[int, Member] = {}
+            for turn, who in enumerate(order):
+                back[who] = self.back(members[who], KEYS[who])
+                welcome = back[who].last("welcome")
+                self.assertEqual((welcome["id"], welcome["restored"]), (who + 1, True))
+                self.assertEqual((welcome["room"], welcome["locked"]), ("HYWT22", True))
+                self.assertFalse(welcome["resumed"])
+                self.assertEqual(welcome["recovery"], protocol.RECOVERY_MS)
+                self.assertEqual(len(welcome["members"]), turn + 1)
+            room = self.rooms.room("HYWT22")
+            self.assertEqual((room.owner(), room.chosen, room.label), (2, 2, label))
+            self.assertEqual(self.rooms.stats()["rooms"], 1)
+            # Nothing was outdated, and everyone else hears of a return as of a reload.
+            self.assertEqual(self.on_disk()[label], 3)
+            first = back[order[0]]
+            self.assertEqual(
+                [m["back"] for m in first.socket.messages_of("member_joined")], [True] * 2
+            )
+            # The password is the one it was.
+            self.assertEqual(self.reason(self.join(key=pub("D"))), "password_required")
+            self.assertEqual(self.reason(self.join(key=pub("D"), auth=WRONG)), "wrong_password")
+            self.assertEqual(self.join(key=pub("D"), auth=AUTH).count("welcome"), 1)
+
+    def test_a_ticket_got_on_a_resume_brings_the_room_back(self) -> None:
+        ann, bo, cy = self.three()
+        bo.drop()
+        cy.send({"type": "leave"})
+        again = self.join(resume=bo.last("welcome")["resume"])
+        self.restart()
+        self.assertEqual(self.reason(self.back(bo, pub("B"))), "not_back_yet")
+        self.assertEqual(self.back(again, pub("B")).id, 2)
+        self.assertEqual(self.back(ann, PUB).last("welcome")["owner"], 1)
+
+    def test_a_newcomers_number_is_after_everyones(self) -> None:
+        for wall, number in ((WALL + 0.9, WALL), (0.0, 4)):
+            self.codes = iter(["HYWT22"])
+            self.wall = float(WALL)
+            self.restart()
+            ann, _bo, cy = self.three()
+            ann.send({"type": "set_password", "auth": AUTH})
+            self.restart()
+            self.wall = wall
+            self.back(ann, PUB)
+            self.back(cy, pub("C"))
+            self.assertEqual(self.reason(self.join("Dee", pub("D"))), "password_required")
+            dee = self.join("Dee", pub("D"), auth=AUTH)
+            self.assertEqual(dee.id, number)
+            self.assertEqual(dee.last("welcome")["owner"], 1)
+
+    def test_a_ticket_that_is_not_right_opens_nothing(self) -> None:
+        ann, bo, _cy = self.three()
+        token, ticket = self.token(bo), self.read(bo)
+        self.restart()
+        other = self.rooms.signer.sign(replace(ticket, count=2))
+        cases = [
+            (self.back(bo, pub("B"), token[:-5] + "AAAAA"), "bad_ticket"),
+            (
+                self.back(bo, pub("B"), other.partition(".")[0] + "." + token.partition(".")[2]),
+                "bad_ticket",
+            ),
+            (self.back(bo, pub("B"), "é \n"), "bad_ticket"),
+            (self.back(bo, pub("B"), room="HYWT33"), "bad_ticket"),
+            (self.back(bo, pub("B"), other), "not_back_yet"),
+            (self.back(bo, pub("B"), "x" * 1025), "invalid_join"),
+            (self.join(ticket=""), "invalid_join"),
+            (self.join(ticket=5), "invalid_join"),
+            (self.back(bo, pub("B"), resume="x" * 22), "invalid_join"),
+        ]
+        for member, reason in cases:
+            self.assertEqual(self.reason(member), reason)
+        self.assertEqual(self.rooms.stats()["rooms"], 0)
+        # Nobody else brings it back, and a code alone says that it may yet come.
+        self.assertEqual(self.reason(self.join()), "not_back_yet")
+        self.later(protocol.RECOVERY_MS - 1)
+        self.assertEqual(self.reason(self.join()), "not_back_yet")
+        self.clock.now_ms += 1
+        self.assertEqual(self.reason(self.back(ann, PUB)), "room_not_found")
+        self.assertEqual(self.reason(self.join()), "room_not_found")
+
+    def test_a_ticket_for_a_closed_room_or_another_secret_opens_nothing(self) -> None:
+        self.later(protocol.RECOVERY_MS)
+        ann = self.create()
+        ann.send({"type": "leave"})
+        other = self.create("Bo")
+        self.restart()
+        self.assertEqual(self.reason(self.back(ann, PUB)), "not_back_yet")
+        for path in self.folder.iterdir():
+            path.unlink()
+        self.restart()
+        self.assertEqual(self.reason(self.back(other, PUB, room="HYWT33")), "bad_ticket")
+
+    def test_without_a_folder_no_ticket_is_taken(self) -> None:
+        ann = self.create()
+        self.restart()
+        self.rooms = Rooms(self.clock, [])
+        self.assertEqual(self.reason(self.back(ann, PUB)), "bad_ticket")
+        self.assertEqual(self.reason(self.join()), "room_not_found")
+
+    def test_a_ticket_from_before_a_change_is_refused_and_the_new_one_works(self) -> None:
+        for change in (
+            {"type": "kick", "to": 3},
+            {"type": "set_password", "auth": AUTH},
+            {"type": "set_owner", "to": 2},
+            {"type": "leave"},
+        ):
+            self.codes = iter(["HYWT22"])
+            self.restart()
+            ann, bo, cy = self.three()
+            old = self.token(bo)
+            (cy if change["type"] == "leave" else ann).send(change)
+            self.restart()
+            self.assertEqual(self.reason(self.back(bo, pub("B"), old)), "not_back_yet", change)
+            self.assertEqual(self.back(bo, pub("B")).id, 2, change)
+            # Once it is back, the old one is no better than none.
+            self.assertFalse(self.back(ann, PUB).last("welcome")["resumed"])
+        for auth in (WRONG, None):
+            self.codes = iter(["HYWT22"])
+            self.restart()
+            ann, bo, _cy = self.three()
+            ann.send({"type": "set_password", "auth": AUTH})
+            old = self.token(bo)
+            ann.send({"type": "set_password", "auth": auth})
+            self.restart()
+            self.assertEqual(self.reason(self.back(bo, pub("B"), old, auth=AUTH)), "not_back_yet")
+            self.assertEqual(self.back(bo, pub("B")).last("welcome")["locked"], auth is not None)
+
+    def test_someone_kicked_before_the_restart_is_out_until_they_join(self) -> None:
+        ann, bo, _cy = self.three()
+        ann.send({"type": "set_password", "auth": AUTH})
+        ann.send({"type": "kick", "to": 2})
+        self.restart()
+        self.assertEqual(self.reason(self.back(bo, pub("B"), auth=AUTH)), "not_back_yet")
+        self.back(ann, PUB)
+        self.assertEqual(self.reason(self.back(bo, pub("B"))), "password_required")
+        again = self.back(bo, pub("B"), auth=AUTH)
+        self.assertEqual((again.id, again.last("welcome")["restored"]), (WALL, False))
+
+    def test_the_same_ticket_takes_its_own_place_again_while_it_is_held(self) -> None:
+        ann, bo, _cy = self.three()
+        token = self.token(bo)
+        self.restart()
+        first = self.back(ann, PUB)
+        lost = self.back(bo, pub("B"))
+        first.send({"type": "set_password", "auth": AUTH})
+        first.clear()
+        again = self.back(bo, pub("B"), token)
+        self.assertEqual((again.id, again.last("welcome")["restored"]), (2, True))
+        self.assertEqual(lost.socket.sent_close_code, rooms.CLOSE_REPLACED)
+        self.assertEqual(sorted(self.rooms.room("HYWT22").members), [1, 2])
+        self.assertEqual(first.socket.messages(), [])
+        # And while its socket is lost.
+        again.drop()
+        self.assertEqual(self.back(bo, pub("B"), token).id, 2)
+        self.assertEqual(first.last("member_away")["away"], False)
+        # From another page it is worth nothing while the place is held.
+        self.assertEqual(self.reason(self.back(bo, pub("E"), token)), "password_required")
+
+    def test_a_place_that_went_is_spent(self) -> None:
+        ann, bo, cy = self.three()
+        old = self.token(bo), self.token(cy)
+        self.restart()
+        first = self.back(ann, PUB)
+        first.send({"type": "set_password", "auth": AUTH})
+        given = self.back(bo, pub("B"), auth=AUTH)
+        gone = self.back(cy, pub("C"), auth=AUTH)
+        new = self.token(given), self.token(gone)
+        given.send({"type": "leave"})
+        first.send({"type": "kick", "to": 3})
+        for token, key in zip((*old, *new), (pub("B"), pub("C")) * 2, strict=True):
+            self.assertEqual(self.reason(self.join(key=key, ticket=token)), "password_required")
+
+    def test_a_number_given_in_this_start_cannot_be_brought_back(self) -> None:
+        ann, _bo, _cy = self.three()
+        self.restart()
+        first = self.back(ann, PUB)
+        dee = self.join("Dee", pub("D"))
+        token = self.token(dee)
+        first.send({"type": "set_password", "auth": AUTH})
+        first.send({"type": "kick", "to": dee.id})
+        self.assertEqual(self.reason(self.back(dee, pub("D"), token)), "password_required")
+
+    def test_a_reload_before_the_restart_outdates_the_ticket_from_before_it(self) -> None:
+        self.later(protocol.RECOVERY_MS)
+        ann = self.create()
+        again = self.join("Ann", replaces=ann.last("welcome")["resume"])
+        self.restart()
+        self.assertEqual(self.reason(self.back(ann, PUB)), "not_back_yet")
+        self.assertEqual(self.back(again, pub("B")).id, 2)
+
+    def test_a_connection_lost_to_a_server_that_ran_on_uses_no_ticket(self) -> None:
+        self.later(protocol.RECOVERY_MS)
+        ann, bo, _cy = self.three()
+        ann.send({"type": "set_password", "auth": AUTH})
+        bo.drop()
+        self.assertEqual(self.reason(self.back(bo, pub("B"))), "password_required")
+        back = self.join(resume=bo.last("welcome")["resume"])
+        welcome = back.last("welcome")
+        self.assertEqual(
+            (welcome["resumed"], welcome["restored"], welcome["recovery"]), (True, False, 0)
+        )
+
+    def test_someone_who_has_the_code_first_keeps_it(self) -> None:
+        ann, _bo, _cy = self.three()
+        self.restart()
+        self.codes = iter(["HYWT22"])
+        new = self.create("Eve", pub("E"))
+        joined = self.back(ann, PUB)
+        self.assertEqual((joined.id, joined.last("welcome")["restored"]), (2, False))
+        self.assertEqual(new.last("member_joined")["member"]["id"], 2)
+
+    def test_a_full_server_makes_space_with_an_empty_room_or_says_so(self) -> None:
+        self.max_rooms = 1
+        self.restart()
+        ann = self.create()
+        label = self.read(ann).label
+        self.restart()
+        self.codes = iter(["HYWT33"])
+        other = self.create("Eve", pub("E"))
+        self.assertEqual(self.reason(self.back(ann, PUB)), "server_full")
+        other.send({"type": "leave"})
+        self.assertEqual(self.back(ann, PUB).id, 1)
+        self.assertEqual(list(self.on_disk()), [label])
+
+    def test_a_restored_room_ended_to_make_space_stays_ended(self) -> None:
+        self.max_rooms = 1
+        self.restart()
+        ann, bo, _cy = self.three()
+        self.restart()
+        self.back(ann, PUB).send({"type": "leave"})
+        eve = self.create("Eve", pub("E"))
+        eve.send({"type": "leave"})
+        self.assertEqual(self.reason(self.back(bo, pub("B"))), "not_back_yet")
+        self.assertEqual(self.rooms.room("HYWT22"), None)
+
+    def test_a_second_restart_during_recovery_works_the_same(self) -> None:
+        ann, bo, cy = self.three()
+        self.restart()
+        back = self.back(ann, PUB)
+        self.restart()
+        self.assertEqual(self.back(bo, pub("B")).id, 2)
+        self.assertEqual(self.back(back, PUB).last("welcome")["owner"], 1)
+        self.assertEqual(self.back(cy, pub("C")).id, 3)
+
+
+class RestorePasswordTest(TicketsTestCase):
+    """What the ticket says of the password, and what the room says now."""
+
+    def test_an_unused_ticket_does_not_stand_for_a_newer_password(self) -> None:
+        ann, bo, cy = self.three()
+        self.restart()
+        first = self.back(ann, PUB)
+        first.send({"type": "set_password", "auth": AUTH})
+        self.assertEqual(self.reason(self.back(bo, pub("B"))), "password_required")
+        self.assertEqual(self.reason(self.back(bo, pub("B"), auth=WRONG)), "wrong_password")
+        back = self.back(bo, pub("B"), auth=AUTH)
+        self.assertEqual((back.id, back.last("welcome")["restored"]), (2, True))
+        first.send({"type": "set_password", "auth": None})
+        self.assertEqual(self.back(cy, pub("C")).id, 3)
+
+    def test_an_unused_ticket_outlasts_the_other_changes(self) -> None:
+        ann, bo, cy = self.three()
+        dee = self.join("Dee", pub("D"), b"dee")
+        ann.send({"type": "set_password", "auth": AUTH})
+        label = self.read(ann).label
+        self.restart()
+        first, second = self.back(ann, PUB), self.back(bo, pub("B"))
+        # The password the room has already, which the server knows only by its check.
+        first.send({"type": "set_password", "auth": AUTH})
+        self.assertEqual(self.on_disk(), {label: 2})
+        self.assertEqual(first.count("ticket"), 0)
+        self.assertEqual(self.back(cy, pub("C")).id, 3)
+        second.send({"type": "leave"})
+        first.send({"type": "kick", "to": 3})
+        self.assertEqual(self.on_disk(), {label: 4})
+        self.assertEqual(self.back(dee, pub("D")).id, 4)
+
+    def test_removing_a_password_where_there_is_none_outdates_nothing(self) -> None:
+        ann, bo, _cy = self.three()
+        label = self.read(ann).label
+        self.restart()
+        self.back(ann, PUB).send({"type": "set_password", "auth": None})
+        self.assertEqual(self.on_disk(), {label: 1})
+        self.assertEqual(self.back(bo, pub("B")).id, 2)
+
+    def test_a_reloaded_page_needs_the_password_and_spends_the_old_place(self) -> None:
+        ann, bo, _cy = self.three()
+        ann.send({"type": "set_password", "auth": AUTH})
+        self.restart()
+        self.assertEqual(self.reason(self.back(bo, pub("E"))), "password_required")
+        self.assertIsNone(self.rooms.room("HYWT22"))
+        again = self.back(bo, pub("E"), auth=AUTH)
+        welcome = again.last("welcome")
+        self.assertEqual((again.id, welcome["restored"], welcome["locked"]), (WALL, False, True))
+        self.assertEqual(self.reason(self.back(bo, pub("B"))), "password_required")
+        self.assertEqual(self.back(ann, PUB).last("welcome")["owner"], 1)
+
+    def test_a_reloaded_page_enters_an_open_room_under_a_new_number(self) -> None:
+        ann, bo, _cy = self.three()
+        self.restart()
+        self.assertEqual(self.back(bo, pub("E")).id, WALL)
+        self.assertEqual(self.back(bo, pub("B")).id, WALL + 1)
+        self.assertEqual(self.back(ann, PUB).id, 1)
+
+    def test_wrong_passwords_count_before_the_room_is_back_and_after(self) -> None:
+        ann, bo, _cy = self.three()
+        ann.send({"type": "set_password", "auth": AUTH})
+        self.restart()
+        for _ in range(protocol.MAX_WRONG_PASSWORDS):
+            self.assertEqual(self.reason(self.back(bo, pub("E"), auth=WRONG)), "wrong_password")
+        self.assertEqual(self.reason(self.back(bo, pub("E"), auth=AUTH)), "try_later")
+        # Who needs no password is not held up.
+        first = self.back(ann, PUB)
+        self.assertEqual(self.reason(self.back(bo, pub("E"), auth=AUTH)), "try_later")
+        self.assertEqual(self.reason(self.join("Dee", pub("D"), auth=AUTH)), "try_later")
+        self.later(protocol.WRONG_PASSWORD_WINDOW_MS, first)
+        self.assertEqual(self.back(bo, pub("E"), auth=AUTH).count("welcome"), 1)
+
+    def test_a_restored_password_outlasts_the_rooms_entry(self) -> None:
+        ann = self.create()
+        ann.send({"type": "set_password", "auth": AUTH})
+        self.restart()
+        back = self.back(ann, PUB)
+        self.later(protocol.RECOVERY_MS, back)
+        back.send({"type": "leave"})
+        self.assertEqual(self.reason(self.join(auth=WRONG)), "wrong_password")
+        again = self.join(auth=AUTH)
+        self.assertTrue(again.last("welcome")["locked"])
+        self.restart()
+        self.assertTrue(self.back(again, pub("B")).last("welcome")["locked"])
+        self.assertEqual(self.reason(self.join("Dee", pub("D"), auth=WRONG)), "wrong_password")
+        self.assertEqual(self.join("Dee", pub("D"), auth=AUTH).count("welcome"), 1)
+
+
+class RestoreLimitsTest(TicketsTestCase):
+    """A full room behind one address gets back in, and guessing is still held back."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.policy = Policy()
+        self.restart()
+
+    def spend(self, visitor: bytes, left: int = 0) -> None:
+        while self.limits.has(FAILED_JOINS, visitor, left + 1):
+            self.limits.use(FAILED_JOINS, visitor, 1)
+
+    def test_a_full_room_behind_one_address_comes_back(self) -> None:
+        keys = [pub(letter) for letter in "ABCDEFGHIJKLMNOP"]
+        members = [self.create(key=keys[0], visitor=b"home")]
+        members += [self.join(key=key, visitor=b"home") for key in keys[1:]]
+        members[0].send({"type": "set_password", "auth": AUTH})
+        self.restart()
+        # Nobody's ticket is used before everyone tried twice to resume, and once by ticket
+        # while the server is full.
+        for member, key in zip(members, keys, strict=True):
+            token = member.last("welcome")["resume"]
+            for _ in range(2):
+                refused = self.join(key=key, visitor=b"home", resume=token)
+                self.assertEqual(self.reason(refused), "resume_expired")
+        for number, (member, key) in enumerate(zip(members, keys, strict=True), 1):
+            self.assertEqual(self.back(member, key, visitor=b"home").id, number)
+        self.assertTrue(self.limits.has(FAILED_JOINS, b"home", 20))
+        # A refused resume tells nothing of a room that is back.
+        refused = self.join(key=pub("Q"), visitor=b"home", resume="x" * 22)
+        self.assertEqual(self.reason(refused), "resume_expired")
+        self.assertTrue(self.limits.has(FAILED_JOINS, b"home", 20))
+
+    def test_a_refused_resume_counts_again_after_the_recovery_time(self) -> None:
+        self.later(protocol.RECOVERY_MS)
+        self.assertEqual(self.reason(self.join(resume="x" * 22)), "resume_expired")
+        self.assertFalse(self.limits.has(FAILED_JOINS, b"bo", 20))
+
+    def test_forged_tickets_are_failed_joins(self) -> None:
+        ann = self.create()
+        self.restart()
+        for _ in range(20):
+            self.assertEqual(self.reason(self.back(ann, PUB, "forged")), "bad_ticket")
+        self.assertEqual(self.reason(self.back(ann, PUB, "forged")), "slow_down")
+        # A good one still works, from the same address.
+        self.assertEqual(self.back(ann, PUB).id, 1)
+
+    def test_codes_cannot_be_guessed_during_the_recovery_time(self) -> None:
+        for _ in range(20):
+            self.assertEqual(self.reason(self.join()), "not_back_yet")
+        self.assertEqual(self.reason(self.join()), "slow_down")
+
+    def test_a_genuine_ticket_with_no_room_open_is_no_failed_join(self) -> None:
+        ann, bo, _cy = self.three()
+        old = self.token(bo)
+        ann.send({"type": "set_owner", "to": 2})
+        self.restart()
+        self.spend(b"bo")
+        for _ in range(3):
+            self.assertEqual(self.reason(self.back(bo, pub("B"), old)), "not_back_yet")
+        self.later(protocol.RECOVERY_MS)
+        self.spend(b"bo")
+        self.assertEqual(self.reason(self.back(bo, pub("B"), old)), "room_not_found")
+
+    def test_a_ticket_join_that_needs_a_password_is_held_to_the_failed_joins(self) -> None:
+        ann, bo, cy = self.three()
+        old = self.token(cy)
+        ann.send({"type": "set_password", "auth": AUTH})
+        self.restart()
+        self.spend(b"bo", 1)
+        self.assertEqual(self.reason(self.back(bo, pub("E"), auth=WRONG)), "wrong_password")
+        self.assertEqual(self.reason(self.back(bo, pub("E"), auth=AUTH)), "slow_down")
+        self.back(ann, PUB)
+        self.assertEqual(self.reason(self.back(bo, pub("E"), auth=AUTH)), "slow_down")
+        self.assertEqual(
+            self.reason(self.back(cy, pub("C"), old, auth=AUTH, visitor=b"bo")), "slow_down"
+        )
+        self.assertEqual(self.back(bo, pub("B")).id, 2)
+
+    def test_a_restored_room_is_never_refused_for_its_visitors_rooms(self) -> None:
+        self.policy = replace(UNLIMITED, rooms=1, new_rooms=Allowance(1, 0))
+        self.restart()
+        ann, _bo, _cy = self.three()
+        self.restart()
+        other = self.create("Ann", pub("E"))
+        self.assertEqual(other.count("welcome"), 1)
+        self.assertEqual(self.back(ann, PUB, visitor=b"ann").id, 1)
+        # And then it counts as one of theirs.
+        other.send({"type": "leave"})
+        self.assertEqual(self.reason(self.create("Ann", pub("E"))), "slow_down")
 
 
 if __name__ == "__main__":
