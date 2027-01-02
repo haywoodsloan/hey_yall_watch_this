@@ -48,7 +48,7 @@ New state:
 | `left` | Set of eras left (rule 8). |
 | `taken` | Sender's public key to the highest epoch taken from it (rule 9). |
 | `earlier` | Earlier `kex` values of this visit. |
-| `waiting` | `null`, or `{box, mark, removed, someoneLeft}`. `box` is `{from, pub, to, room, text}` or `null`. |
+| `waiting` | `null`, or `{box, mark, removed, someoneLeft, owned}`. `owned` says this page owned the room when the wait began. `box` is `{from, pub, to, room, text}` or `null`. |
 | `cut` | Counts new lists, so queued work, kits, and chat know to forget at once. It rises in `begin`, on a new list, and on entering a wait, not for a later box while waiting or for a rotation. |
 | `returning` | `{me, until}`, the window after this page becomes owner. |
 | `had` | Whether this page ever held secrets (the question's title). |
@@ -108,10 +108,14 @@ and call `onWaiting(true)`. `tick`, `repair`, and `requested` send no keys and a
 
 - `wait(members)` is the spec's one wait on the server's word: a returning owner with no
   password, told the room is locked.
-- `unlock(kex)` tries the kept box, with the era and epoch checks of step 2. On success it
+- `unlock(kex)` tries the kept box. It keeps step 2's left-era check and the `taken` check
+  for the sender, and skips only the comparison with the page's own epoch. A kept `kex` that
+  opens a box by itself goes through all of step 2. On success `unlock`
   takes the secrets, ends the wait, and, for an owner, rotates if someone left and sends
   everyone a box.
-- `requested(member)` while waiting and owner: call `onHeir(member)` when `member.id > mark`
+- `owned` is set as the wait begins: `owner` was this page when the box arrived, or
+  `returning` was open for it, or the wait is the locked one.
+- `requested(member)` while waiting and owner, and not `owned`: call `onHeir(member)` when `member.id > mark`
   and `!member.tv`.
 - `returning` opens for `HANDOVER_MS + 5000` whenever the page becomes owner: in `roster`
   when `owner` changes to this page, and in `resumed(me)` for a resume whose welcome names
@@ -170,15 +174,14 @@ every caller checks. `keyTurn` and `timing.js` need no change.
   came are read first: if `locked`, no password, and no unanswered removal, `keys.wait`.
   Otherwise `keys.resend`.
 - When the window ends, for the same page: unless waiting or no longer owner, send
-  `set_password` again if it has a password or an unanswered removal, and set `resent`.
+  `set_password` again if it has a password or an unanswered removal.
   At most once every 5 seconds. A later one is put off, not dropped.
 - `unanswered` is `{locked}` from each `set_password` sent. A `room` message that fits
   clears it. One that doesn't sends again, after 5 seconds and never inside the window.
   Waiting or losing the room clears it. These timers run from `Room.tick`, never from a page
   timer.
 - `onHeir(member)`: `setOwner(member.id)`, which refuses while one is pending. The server's
-  refusal clears that, so the next `key_request` tries again. It does nothing while `resent`,
-  which the next resume, `typePassword`, or `setPassword` clears.
+  refusal clears that, so the next `key_request` tries again.
 - A new owner whose `kex` isn't open, told `locked: false` once it holds secrets, sends
   `set_password` (after a removal and an old link). It waits for the window to end, and does
   nothing while waiting.
@@ -261,7 +264,7 @@ only as one merge.
 | 7 | `Cards`: `era`, proof, `unproven`, and the `repair` gate. | 14, 20 |
 | 8 | `Room`: waiting pauses and restarts, `typePassword`, rule 10 through welcomes. | 16, 18 |
 | 9 | `RoomKeys` and `Room`: the window, resume, returning owner, resend, `unanswered`, the locked wait. | 13, 17, the missed second change, a resume under a new owner, a 2 s box then a joiner with the old password |
-| 10 | `Room`: automatic hand-over, neutral notice, `set_password` from a new owner. | 13, 19 |
+| 10 | `Room`: automatic hand-over (only for a wait that began before the room was the page's), neutral notice, `set_password` from a new owner. | 13, 19 |
 | 11 | `linkAsks`, `room.link`, address, lobby field, trim. | 21, 24, 26 |
 | 12 | The question, its words, tools, chat box, lock, dialog and toast words. | 22, 23, 25, 27, 28, 30 |
 | 13 | Owner's line and star, TV heir and arrows. | 22, 29, 30 |
@@ -311,7 +314,11 @@ Also add `password.test.cjs` to `docs/testing.md` only if it lists files.
 
 - A stand-in's box that arrives after the window is ignored, and the owner sends its old
   password. That takes a box more than 6 seconds late.
-- A member can make a new owner wait by sending it a box it can't open inside the window.
+- A member can make a new owner wait by sending it a box it can't open inside the window. It
+  can't take the room that way.
+- A page that began waiting while it owned the room hands nothing on. While it sits idle,
+  whoever joins waits. That includes a page that became owner while away and missed a
+  change.
 - An owner that's behind learns it only inside a window.
 - `room.js` tests need stubs for the engine. If they grow past a page, move the resume and
   hand-over logic into a small class that takes `send` and a clock.

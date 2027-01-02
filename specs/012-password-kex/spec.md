@@ -174,6 +174,9 @@ While a page waits:
 When the person types a password:
 
 1. The page derives `kex` and `auth` as the lobby does, and tries the box it kept.
+   A typed password skips one check: an owner needn't find the box's epoch newer than its
+   own. The box must still name no era the page left, and be no older than any the page took
+   from that sender. A box that the kept `kex` opens by itself gets every check.
 2. **It opens:** the page takes the secrets, keeps `auth` for a rejoin, and sends everyone
    its card, asking for theirs. If it owns the room, it also sends `set_password`, so the
    server asks for the same one. What was shared starts again. Every message the server
@@ -191,12 +194,16 @@ type the password, which their kept box proves, and take the room on, with a new
 anyone left meanwhile. Or they set a new password, which starts the room over. With no kept
 box there's nothing to test a password against, so only the second is offered.
 
-**A waiting owner mustn't keep others out.** They have no secrets to hand to someone who
+**A waiting owner mustn't keep others out,** where the wait began before the room was theirs.
+They have no secrets to hand to someone who
 joins. So the waiting owner's page keeps a mark: the highest id in the room when the wait
 began, raised the same way at each new box that doesn't open. When a `key_request` comes from
 a person whose id is higher than the mark, the page sends `set_owner` to that person by
 itself. The new owner starts the room over with the password they joined with.
 
+- A page that already owned the room when its wait began never does this, or a member could
+  make an owner wait with a box it can't open and so pass the room on. That owner types the
+  password or sets a new one.
 - Only newer people count, because the server checked the password as they joined. Someone
   who was there before may ask after a resume, which checks nothing.
 - A TV is passed over, since it can't run a room. It gets its keys once someone else is the
@@ -233,8 +240,6 @@ now. A page that only became the owner while it was away does neither.
    epoch it has.
 2. When the window ends, it **sends `set_password` again** if it has a password and hasn't
    started to wait. If it has none, it does so only for a removal the server hasn't answered.
-   A page that did this doesn't [hand the room on by itself](#someone-who-hasnt-typed-it)
-   until it resumes again or someone types or sets a password on it.
 
 It does this at most once every 5 seconds, however many welcomes come.
 
@@ -299,12 +304,12 @@ seconds and never before the window ends. A page that starts waiting or stops be
 | **Joining with the password as it's removed** | The same as an old link. |
 | **Lost place, joined again** | The page joins with the last `auth` that worked. If the password changed since, the lobby asks, as today. |
 | **Reload** | A new page with no password. It asks, as today. |
-| **Owner returns after a stand-in changed or removed the password** | For as long as it waits for the secrets on return, and for 5 seconds after, a join box it can't open from a member makes it wait like anyone else. Later ones are ignored, so a member can't silence the owner. |
-| **Becomes the owner while away, having missed a change** | A box it can't open in the window makes it wait, as for a returning owner. It sends no password of its own. |
+| **Owner returns after a stand-in changed or removed the password** | For as long as it waits for the secrets on return, and for 5 seconds after, a join box it can't open from a member makes it wait like anyone else. Later ones are ignored, so a member can't silence the owner. It doesn't hand the room on by itself. |
+| **Becomes the owner while away, having missed a change** | A box it can't open in the window makes it wait, as for a returning owner. It sends no password of its own, and doesn't hand the room on by itself. |
 | **Owner returns, and the stand-in missed the last change** | The owner ignores the stand-in's boxes and sends theirs, and the password, to everyone again. The stand-in then waits like anyone who hasn't typed it. |
 | **Someone joins while a stand-in is behind** | They typed the new password, but the stand-in's box is under the last one, so they wait. When the owner is back, their box opens by itself. |
 | **Owner restores an earlier password after a stand-in changed it** | The owner, who is waiting, sets it with **Set a new password**. Whoever still waits with it gets in by itself, and whoever typed the stand-in's types it again. |
-| **Owner leaves while others wait** | If the server names someone who is waiting, [they type it or set a new one](#someone-who-hasnt-typed-it), or the room passes to the next person who joins. Those who have the keys carry on with them until then. |
+| **Owner leaves while others wait** | If the server names someone who was waiting already, [they type it or set a new one](#someone-who-hasnt-typed-it), or the room passes to the next person who joins. Those who have the keys carry on with them until then. |
 | **Room handed on** | The secrets and `kex` stay as they are. Nobody types anything. |
 | **Two changes close together** | Only the newest box counts. |
 | **Someone kicked or leaving** | A new secret, as today, with no typing. |
@@ -435,7 +440,9 @@ Write the first test before any fix, and see it fail on today's code.
     removal, and her key boxes alone with the `set_password` having arrived. When she's back
     she isn't asked for anything, the server has her password or none as she left it, and Ben
     gets her boxes. If Ben changed or removed the password meanwhile, she waits and sends
-    nothing. If he changed it and left, and only Cy has typed it, Cy's box makes her wait too,
+    nothing. Also both at once, Ana's change lost and Ben's made meanwhile: she waits, sends
+    no `set_password`, the server keeps Ben's, and typing Ben's password lets her in although
+    her own epoch is no lower than his box's. If he changed it and left, and only Cy has typed it, Cy's box makes her wait too,
     and typing it brings all of them back together.
 18. **Welcomes, through `Room`.** A page with a password, and one that is waiting, each get a
     second welcome that isn't a resume: with the same roster, with an empty one and then
@@ -445,7 +452,7 @@ Write the first test before any fix, and see it fail on today's code.
     typed it, owns the room. Cy joins with it and asks for the keys: Ben's page sends one
     `set_owner` to Cy, Cy starts the room over, and Dee, who joins next, gets in. Ben's page
     sends none for a TV, for someone who was there before he began to wait, or for a page that
-    is waiting. After a refusal it tries again at the next ask. Someone in the room who still
+    is waiting, and none where his wait began while he owned the room. After a refusal it tries again at the next ask. Someone in the room who still
     has the earlier secrets takes Cy's. The same after a removal, with Cy joining by the
     new link. With Cy joining by an old one, the server ends up with Cy's password.
     After the removal and the hand-over to Cy, Dee joins by an old link with the old password,
