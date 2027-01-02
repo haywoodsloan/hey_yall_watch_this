@@ -6,12 +6,16 @@ const {start} = require('./brs.cjs');
 const {addresses, listen} = require('./brs-peer.cjs');
 
 // A Roku for a room at `url`. `spares` is how many handshakes' keys it makes before anything
-// else, as the app does while it waits for a room.
+// else, as the app does while it waits for a room. `home` puts it behind a router of its own
+// (tests/roku/net/homes.cjs): the command to run it through, the address it has there, and
+// the address it finds this test at. `seek: false` is a Roku that never asks a STUN server
+// what its address is from outside.
 async function room({url, name, onStream = () => {}, onClosed = () => {}, plays = {},
-	spares = 1}) {
-	const link = await listen();
-	const run = start('room', {control: `ws://127.0.0.1:${link.server.address().port}/`,
-		addresses: addresses(), spares});
+	spares = 1, home = null, seek = true}) {
+	const link = await listen(home ? '0.0.0.0' : '127.0.0.1');
+	const run = start('room', {control: `ws://${home ? home.here : '127.0.0.1'}:${
+		link.server.address().port}/`, addresses: home ? [home.address] : addresses(), spares,
+	seek}, home ? home.within : []);
 	const held = {state: 'idle', me: 0, owner: 0, current: 0, members: new Map(), run,
 		// Stamps the script read otherwise than their eight bytes say.
 		misread: 0};

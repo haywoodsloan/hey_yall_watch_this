@@ -82,6 +82,7 @@ function RoomNew(net as object, holder as object, url as string, name as string,
         Signalled: RoomSignalled
         PeerState: RoomPeerState
         PeerChannel: RoomPeerChannel
+        NetFound: RoomNetFound
     }
 end function
 
@@ -133,6 +134,8 @@ sub RoomClosed(reason as string)
     m.socket = invalid
     m.socketId = -1
     m.up = false
+    m.net.hears = invalid
+    m.net.Seek(invalid)
     for each key in m.watches.Keys()
         m.Unwatch(key)
     end for
@@ -276,6 +279,9 @@ sub RoomWelcomed(welcome as object)
     m.owner = Whole(welcome.owner)
     m.ice = []
     if IsList(welcome.ice) then m.ice = welcome.ice
+    ' The room's STUN server says what address this Roku has from outside its home.
+    m.net.hears = m
+    m.net.Seek(m.ice)
     m.members = {}
     for each member in welcome.members
         if IsMap(member) then
@@ -446,6 +452,8 @@ function RoomMake(id as integer, call as boolean) as object
         state: "connecting"
         answered: false
         described: false
+        told: ""
+        sent: false
         early: []
         waiting: []
         since: m.net.Now()
@@ -458,6 +466,8 @@ function RoomMake(id as integer, call as boolean) as object
     if pair.offers then
         pair.session = (1 + U32(RandomBytes(4), 0) mod 2147483646&).ToStr()
         m.Signal(id, "offer", pair.session, pair.peer.Offer())
+        pair.sent = true
+        pair.told = m.net.reflexive
     else if call then
         m.Signal(id, "call", "", "")
     end if
@@ -535,6 +545,8 @@ sub RoomSignalled(from as integer, kind as string, session as string, sdp as str
         end for
         pair.early = []
         m.Signal(from, "answer", pair.session, answer)
+        pair.sent = true
+        pair.told = m.net.reflexive
         return
     end if
     if pair = invalid then return
@@ -560,6 +572,20 @@ sub RoomSignalled(from as integer, kind as string, session as string, sdp as str
             pair.early.Push(line)
         end if
     end if
+end sub
+
+' This Roku's address from outside is known, or is another now. A description that went
+' out before says nothing of it, so those members are told it by itself.
+sub RoomNetFound(line as string)
+    for each name in m.pairs.Keys()
+        pair = m.pairs[name]
+        if pair <> invalid then
+            if pair.sent and pair.told <> line and pair.session <> "" then
+                pair.told = line
+                m.Send({"type": "peer_signal", "to": pair.id, signal: "candidate", candidate: {media: pair.peer.mid, index: 0, candidate: line}}, pair.session)
+            end if
+        end if
+    end for
 end sub
 
 ' A connection came up or ended.

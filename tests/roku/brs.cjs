@@ -22,8 +22,9 @@ const NOISE = /^Unable to get the Network Gateway|^spawnSync ip ENOENT/;
 
 // Starts a script. `answers` fills as it prints them, `next()` waits for the one after the
 // last it gave out, `done` settles when the script ends (and fails if it crashed), and
-// `stop()` ends it.
-function start(name, input = {}) {
+// `stop()` ends it. `within` is a command to run the simulator through, which is how a test
+// puts a Roku in a home of its own (tests/roku/net/homes.cjs).
+function start(name, input = {}, within = []) {
   if (!fs.existsSync(CLI)) throw new Error('No simulator: run `npm ci --prefix tv/roku`.');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hywt-roku-'));
   fs.cpSync(LIB, path.join(root, 'lib'), { recursive: true });
@@ -33,7 +34,8 @@ function start(name, input = {}) {
     .readdirSync(LIB)
     .filter((file) => file.endsWith('.brs'))
     .map((file) => `lib/${file}`);
-  const child = spawn(process.execPath, [CLI, '-r', root, 'main.brs', ...files], {
+  const words = [...within, process.execPath, CLI, '-r', root, 'main.brs', ...files];
+  const child = spawn(words[0], words.slice(1), {
     cwd: root,
     stdio: ['ignore', 'pipe', 'pipe'],
   });

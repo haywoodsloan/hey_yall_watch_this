@@ -43,6 +43,8 @@ sub main(args as dynamic)
     for i = 1 to input.spares
         rig.net.spares.Push(CertSpare(rig.net.curve))
     end for
+    ' A Roku from before it asked a STUN server anything.
+    if input.seek = false then rig.net.Seek = RigNoSeek
     rig.socket.SetMessagePort(port)
     rig.socket.SetUrl(input.control)
     rig.control = rig.socket.GetSocketId()
@@ -190,4 +192,7 @@ end sub
 
 sub RigFeedProgram(feed as object, number as integer)
     m.Tell({event: "program", number: feed.number, program: number, address: m.serve.address + "/live-" + number.ToStr() + ".mkv"})
+end sub
+
+sub RigNoSeek(servers as dynamic)
 end sub

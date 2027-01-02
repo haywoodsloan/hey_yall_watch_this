@@ -28,6 +28,12 @@ function NetNew(port as object) as object
         spares: []
         socket: invalid
         candidates: []
+        hosts: []
+        own: []
+        local: 0
+        asking: invalid
+        reflexive: ""
+        hears: invalid
         routes: {}
         names: {}
         peers: {}
@@ -40,6 +46,9 @@ function NetNew(port as object) as object
         Send: NetSend
         Read: NetRead
         Tick: NetTick
+        Seek: NetSeek
+        Ask: NetAsk
+        Sought: NetSought
         Spare: NetSpare
         Letters: NetLetters
     }
@@ -69,14 +78,119 @@ function NetListen(addresses = invalid as dynamic) as boolean
             addresses.Push(found[name])
         end for
     end if
-    m.candidates = []
+    m.own = addresses
+    m.local = local.ToInt()
+    m.hosts = []
     for each address in addresses
-        count = m.candidates.Count()
-        m.candidates.Push("candidate:" + (count + 1).ToStr() + " 1 udp " + (&h7EFFFFFF - count).ToStr() + " " + address + " " + local + " typ host")
+        count = m.hosts.Count()
+        m.hosts.Push("candidate:" + (count + 1).ToStr() + " 1 udp " + (&h7EFFFFFF - count).ToStr() + " " + address + " " + local + " typ host")
     end for
+    m.candidates = []
+    m.candidates.Append(m.hosts)
     m.identity = CertNew(m.curve)
     return true
 end function
+
+' --- This Roku's address from outside -----------------------------------------------------
+'
+' Behind a home router the Roku's own address means nothing to a page in another home. A
+' STUN server says which address and port the router gave this socket, and the page is told
+' that one too (a "srflx" candidate). Both ends then send to each other's outside address,
+' which is what opens both routers. One socket carries every connection, so one answer
+' serves them all, as long as the router gives the socket one outside address wherever it
+' sends: most home routers do. The asking goes on every 20 s, which keeps the router's
+' entry and notices a new address.
+
+' Begins asking the first STUN server among `servers`, the room's list as its welcome gives
+' it (`[{urls: ["stun:host:3478"]}, ...]`), or stops with invalid or none.
+sub NetSeek(servers as dynamic)
+    name = NetStunName(servers)
+    if name <> "" and m.asking <> invalid then
+        if m.asking.name = name then return
+    end if
+    m.asking = invalid
+    m.reflexive = ""
+    m.candidates = []
+    m.candidates.Append(m.hosts)
+    if name = "" or m.socket = invalid then return
+    ' A name is looked up here, once.
+    address = CreateObject("roSocketAddress")
+    address.SetAddress(name)
+    m.asking = {name: name, address: address, id: invalid, tries: 0, at: -100000, wait: 0, heard: false}
+end sub
+
+' The host and port of the first STUN server in a room's list, or "".
+function NetStunName(servers as dynamic) as string
+    if GetInterface(servers, "ifArray") = invalid then return ""
+    for each server in servers
+        urls = invalid
+        if GetInterface(server, "ifAssociativeArray") <> invalid then urls = server.urls
+        if GetInterface(urls, "ifString") <> invalid then urls = [urls]
+        if GetInterface(urls, "ifArray") <> invalid then
+            for each url in urls
+                if GetInterface(url, "ifString") <> invalid then
+                    if LCase(Left(url, 5)) = "stun:" then
+                        name = Mid(url, 6).Split("?")[0]
+                        ' An IPv6 address is not one this end can use.
+                        if name <> "" and Instr(1, name, "[") = 0 then
+                            if Instr(1, name, ":") = 0 then name = name + ":3478"
+                            return name
+                        end if
+                    end if
+                end if
+            end for
+        end if
+    end for
+    return ""
+end function
+
+' Asks, asks again while no answer comes (after 0.5, 1, 2, and 4 s), and starts over every
+' 20 s, heard or not.
+sub NetAsk(now as integer)
+    seek = m.asking
+    if now - seek.at < seek.wait then return
+    if seek.heard or seek.tries >= 5 then
+        seek.heard = false
+        seek.tries = 0
+    end if
+    if seek.tries = 0 then seek.id = RandomBytes(12)
+    waits = [500, 1000, 2000, 4000, 20000]
+    seek.wait = waits[seek.tries]
+    seek.tries = seek.tries + 1
+    seek.at = now
+    request = StunBuild(1, seek.id, [], invalid)
+    m.socket.SetSendToAddress(seek.address)
+    m.socket.Send(request, 0, request.Count())
+end sub
+
+' An answer from nobody's connection: the STUN server's, if it is to what was last asked.
+sub NetSought(message as object)
+    seek = m.asking
+    if seek = invalid or message.kind <> &h0101 then return
+    if seek.id = invalid then return
+    if not Same(message.id, seek.id) then return
+    entry = message.attrs["32"]
+    if entry = invalid then return
+    found = StunReadXorAddress(entry.value)
+    if found = invalid then return
+    seek.heard = true
+    seek.at = m.Now()
+    seek.wait = 20000
+    ' An address that is this Roku's own is no news: nothing stands between.
+    line = "candidate:" + (m.hosts.Count() + 1).ToStr() + " 1 udp 1694498815 " + found.ip + " " + found.port.ToStr() + " typ srflx raddr 0.0.0.0 rport 0"
+    if found.port = m.local then
+        for each address in m.own
+            if address = found.ip then line = ""
+        end for
+    end if
+    if line = m.reflexive then return
+    m.reflexive = line
+    m.candidates = []
+    m.candidates.Append(m.hosts)
+    if line = "" then return
+    m.candidates.Push(line)
+    if m.hears <> invalid then m.hears.NetFound(line)
+end sub
 
 sub NetSend(bytes as object, ip as string, port as integer)
     if m.socket = invalid then return
@@ -126,7 +240,11 @@ function NetRead() as boolean
                         name = message.attrs["6"]
                         if name <> invalid then peer = m.names[name.value.ToAsciiString().Split(":")[0]]
                     end if
-                    if peer <> invalid then peer.ice.Receive(message, from.GetHostName(), from.GetPort(), now)
+                    if peer <> invalid then
+                        peer.ice.Receive(message, from.GetHostName(), from.GetPort(), now)
+                    else
+                        m.Sought(message)
+                    end if
                 end if
             end if
         end if
@@ -146,6 +264,7 @@ sub NetTick()
     now = m.Now()
     if now - m.ticked < 20 then return
     m.ticked = now
+    if m.asking <> invalid then m.Ask(now)
     for each name in m.peers
         m.peers[name].Tick(now)
     end for

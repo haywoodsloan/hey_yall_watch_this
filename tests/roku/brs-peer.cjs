@@ -8,7 +8,7 @@ const os = require('node:os');
 const { start } = require('./brs.cjs');
 
 // A WebSocket server for one client, just enough for lines of text each way.
-const listen = () =>
+const listen = (host = '127.0.0.1') =>
   new Promise((resolve) => {
     const server = http.createServer();
     const link = { server, socket: null, onText: () => {}, onOpen: () => {} };
@@ -71,7 +71,7 @@ const listen = () =>
       socket.on('error', () => {});
       link.onOpen();
     });
-    server.listen(0, '127.0.0.1', () => resolve(link));
+    server.listen(0, host, () => resolve(link));
   });
 
 // This machine's IPv4 addresses, as the stand-in offers them.

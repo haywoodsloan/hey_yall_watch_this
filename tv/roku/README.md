@@ -78,7 +78,7 @@ Only a sideloaded app takes that. One from a store always uses the site.
 | `app/components/Work` | The network thread. It runs the stage and the test, and catches an error so the screen can say it. |
 | `app/lib/stage.brs` | One room's visit: which screen shows, and when to change. |
 | `app/lib/room.brs`, `keys.brs`, `watch.brs` | Signaling, the room's keys, and taking a stream. |
-| `app/lib/net.brs`, `peer.brs`, `ice.brs`, `stun.brs`, `dtls.brs`, `sctp.brs`, `cert.brs` | A WebRTC data channel by hand, all connections on one UDP socket. |
+| `app/lib/net.brs`, `peer.brs`, `ice.brs`, `stun.brs`, `dtls.brs`, `sctp.brs`, `cert.brs` | A WebRTC data channel by hand, all connections on one UDP socket. `net.brs` also asks the room's STUN server which address that socket has from outside the home. |
 | `app/lib/p256.brs`, `field.brs`, `crypto.brs`, `bytes.brs` | The P-256 curve, key derivation, and AES-GCM. `tools/field.mjs` writes `field.brs`. |
 | `app/lib/h264.brs`, `mkv.brs`, `feed.brs`, `serve.brs` | The stream as live Matroska, served to Roku's player from the Roku's own `127.0.0.1`. |
 | `app/lib/bench.brs`, `clip.brs`, `app/test/clip.bin` | **Test this Roku**. `tools/clip.mjs` makes the clip (needs ffmpeg). |
@@ -89,12 +89,19 @@ Only a sideloaded app takes that. One from a store always uses the site.
 To a sharer's page the app is a viewer from before lanes, reports, and call audio. Its hello
 says `tv`, `no_av1`, `no_hevc`, and `no_1440`, so it only ever gets H.264.
 
+Behind a home router, the Roku's own address means nothing to a page in another home. The app
+asks the room's STUN server (the site's own) which address and port its socket has from
+outside, and names that to each member, in its description or by itself when the answer comes
+later. Both ends then send to each other's outside address, which opens both routers. One
+answer serves every connection, because they share the socket.
+
 ## Test it
 
 ```sh
 npm ci --prefix tv/roku        # the simulator and the syntax checker
 npm run test:roku              # every Roku test, over ten minutes
 node --test tests/roku/app.test.cjs   # the whole app, worked by the remote
+sudo -E env "PATH=$PATH" npm run test:roku:net   # two homes with real routers (Linux, root)
 ```
 
 The tests run the BrightScript in [brs-node](https://github.com/lvcabral/brs-engine), a
@@ -122,6 +129,6 @@ The simulator isn't a Roku. Its player plays nothing, and its speed is a guess.
 | Does Roku's player take live Matroska from the Roku itself, with Opus sound, and how far behind? | Unknown. ffmpeg reads it. HLS is the fallback, and isn't built. |
 | Is BrightScript fast enough on a small stick? | Unknown. In the simulator a connection takes about 2 seconds and a password about 15. |
 | Does a Roku's WebSocket reach the server? | Unknown. The app states the site as its `Origin`, which the server asks for. |
-| Can it connect through any router? | No. It has no STUN lookup, TURN, or relay, so it connects where a page can reach the Roku, as on the same network. |
+| Can it connect through any router? | Through one that gives a socket the same outside address wherever it sends, as most home routers do. The rest need TURN or the relay, and the app has neither. |
 | Does it come back after the connection to the server drops? | No. It returns to the code. |
 | Are stream seals checked? | Key boxes and configurations are. Pictures and sounds are opened unchecked, to keep up. |

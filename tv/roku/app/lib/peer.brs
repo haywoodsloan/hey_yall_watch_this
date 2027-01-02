@@ -11,6 +11,7 @@ function PeerNew(net as object, owner as object) as object
         owner: owner
         ufrag: net.Letters(4)
         pwd: net.Letters(24)
+        mid: "0"
         state: "new"
         ice: invalid
         dtls: invalid
@@ -145,6 +146,7 @@ end sub
 ' This end's offer: one section, for data.
 function PeerOffer() as string
     m.Build(true)
+    m.mid = "0"
     return m.Describe(m.Section("0", true), ["0"])
 end function
 
@@ -179,6 +181,7 @@ function PeerAnswer(sdp as string) as string
         mids.Push(section.mid)
     end for
     m.Heard(remote)
+    m.mid = mids[0]
     return m.Describe(lines, mids)
 end function
 
