@@ -57,6 +57,11 @@ For RECOVERY_MS after its start the server takes the tickets from before it (``_
 first opens the room again and the others join it, each with the number it had, and the room as
 it is then wins over what a ticket says. A ticket counts only with the change count its room
 had at the start, and brings back each place once: one that went since is not brought back.
+When that time ends, every ticket from before it is outdated, and the rooms nobody came back to
+are forgotten (``_end_recovery``).
+
+A server that stops says so first (``stopping``), and from then on nobody leaves and nothing
+changes: its sockets closing are no goodbyes, and the tickets everyone holds stay good.
 
 Each connection belongs to a visitor (``visitors.py``), and what it does is counted against
 that visitor's allowances (``limits.py``): a message costs its own bytes plus every byte the
@@ -298,6 +303,8 @@ class Rooms:
         self._at_start = dict(self.store.counts)
         self._taken: dict[str, set[int]] = {}
         self._wrong: dict[str, deque[int]] = {}
+        self._recovered = self.signer is None
+        self._stopping = False
         # While a message is handled: the bytes sent because of it.
         self._sent: int | None = None
         self.generate_code: Callable[[], str] = protocol.generate_room_code
@@ -310,6 +317,8 @@ class Rooms:
     def stats(self) -> dict[str, int]:
         return {
             "rooms": len(self._rooms),
+            # Those a restart now would not end: their members hold tickets.
+            "recoverable": sum(1 for room in self._rooms.values() if room.saved and room.members),
             "members": sum(len(room.members) for room in self._rooms.values()),
             "signal_sockets": len(self._connections),
             "media_sockets": self.media.socket_count(),
@@ -323,12 +332,24 @@ class Rooms:
 
     def needs_ticking(self) -> bool:
         return bool(
-            self._connections or self._rooms or self.media.socket_count() or self.store.leftover
+            self._connections
+            or self._rooms
+            or self.media.socket_count()
+            or self.store.leftover
+            or not self._recovered
         )
 
     def recovery_left_ms(self) -> int:
         """How much longer the server takes tickets from before it started."""
         return max(0, self._recovery_ends_ms - self.clock())
+
+    def stopping(self) -> None:
+        """Tells everyone in a room that the server stops. Call it before any socket closes:
+        nobody who goes after this has left."""
+        self._stopping = True
+        for connection_id, connection in list(self._connections.items()):
+            if connection.room:
+                self._send(connection_id, {"type": "stopping"})
 
     def stop(self) -> None:
         for connection in self._connections.values():
@@ -353,7 +374,7 @@ class Rooms:
     def closed(self, connection_id: int, code: int | None = None) -> None:
         """The transport saw the socket end; `code` is the close code the client sent, if any."""
         connection = self._connections.pop(connection_id, None)
-        if connection is None or not connection.room:
+        if connection is None or not connection.room or self._stopping:
             return
         room = self._rooms.get(connection.room)
         member = room.members.get(connection.member_id) if room is not None else None
@@ -366,7 +387,7 @@ class Rooms:
 
     def receive(self, connection_id: int, data: bytes | str) -> None:
         connection = self._connections.get(connection_id)
-        if connection is None:
+        if connection is None or self._stopping:
             return
         if not self.limits.take(SIGNALING, connection.visitor, len(data)):
             self._refuse(connection_id, "rate", CLOSE_INVALID)
@@ -417,7 +438,9 @@ class Rooms:
 
     def tick(self) -> None:
         """Runs the deadlines: silent sockets, held members and their media, held chat
-        messages, empty rooms."""
+        messages, empty rooms, the recovery time, and changes of the disk to try again."""
+        if self._stopping:
+            return
         self.limits.tick()
         now_ms = self.clock()
         for connection_id, connection in list(self._connections.items()):
@@ -449,6 +472,8 @@ class Rooms:
                 elif member.media_held and waited >= self.media_hold_ms:
                     member.media_held = False
                     self._drop_media(room, member.id)
+        if not self._recovered and now_ms >= self._recovery_ends_ms:
+            self._end_recovery()
 
     # Joining ----------------------------------------------------------------------------------
 
@@ -1147,16 +1172,33 @@ class Rooms:
             else ""
         )
 
-    def _outdate(self, room: Room, visitor: bytes) -> None:
+    def _end_recovery(self) -> None:
+        """Ends the time in which rooms come back: each that did gets new tickets, and the
+        entries of the others go, so that no ticket from before the start works after it."""
+        self._recovered = True
+        for room in list(self._rooms.values()):
+            self._at_start.pop(room.label, None)
+            if room.restored:
+                if room.chosen not in room.members:
+                    room.chosen = 0
+                self._outdate(room)
+                self._send_tickets(room)
+        for label in self._at_start:
+            self.store.drop(label)
+        self._at_start.clear()
+        self._taken.clear()
+        self._wrong.clear()
+
+    def _outdate(self, room: Room, visitor: bytes | None = None) -> None:
         """Raises the change count, which outdates every ticket given so far. It is on the disk
         when this returns, so call it before anyone is told of the change, and `_send_tickets`
-        after. `visitor` is whose allowance pays."""
+        after. `visitor` is whose allowance pays; the server's own changes cost nobody."""
         if not self.signer:
             return
         room.count += 1
-        room.changer = visitor
+        room.changer = visitor or b""
         room.tried_ms = self.clock()
-        if self.limits.take(DISK, visitor):
+        if visitor is None or self.limits.take(DISK, visitor):
             room.saved = self.store.write(room.label, room.count)
         elif room.saved:
             # Once for each write, so this costs the disk no more than the allowance does.

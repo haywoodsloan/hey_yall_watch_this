@@ -15,8 +15,9 @@ import warnings
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
-from hywt import logs, media_relay, protocol, rooms
+from hywt import logs, media_relay, protocol, rooms, tickets
 from hywt.limits import UNLIMITED, Allowance
 from websockets.asyncio.client import connect
 
@@ -332,6 +333,71 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
         for secret in seen:
             self.assertNotIn(secret, log)
             self.assertNotIn(secret.lower(), log.lower())
+
+
+class RecoveryPrivacyTest(ListenerCase, ConfiguredCase):
+    """The rooms folder, and the log while its disk fails, say nothing about anyone."""
+
+    NAME = ServedPrivacyTest.NAME
+    PUB = ServedPrivacyTest.PUB
+    AUTH = ServedPrivacyTest.AUTH
+    ADDRESS = ServedPrivacyTest.ADDRESS
+
+    async def test_neither_the_folder_nor_the_log_says_who_was_in_a_room(self) -> None:
+        folder = self.root / "rooms"
+        self.values |= {
+            "HYWT_SITE": "0",
+            "HYWT_PROXY_HOPS": "1",
+            "HYWT_ROOMS_DIR": str(folder),
+        }
+        out = self.configure()
+        service = await self.start()
+        seen = [self.NAME, self.PUB, self.AUTH, self.ADDRESS, "127.0.0.1", service.rooms.boot]
+
+        def fail(path: Any, *_told: Any, **_named: Any) -> Any:
+            raise OSError(28, f"No space left on device: {path} {self.NAME}")
+
+        async with connect(
+            self.ws + protocol.SIGNAL_PATH, additional_headers={"X-Forwarded-For": self.ADDRESS}
+        ) as ann:
+            hello = {"type": "create", "v": protocol.VERSION, "name": self.NAME, "pub": self.PUB}
+            await ann.send(json.dumps(hello))
+            welcome = await receive(ann, "welcome")
+            await ann.send(json.dumps({"type": "set_password", "auth": self.AUTH}))
+            ticket = (await receive(ann, "ticket"))["ticket"]
+            room = service.rooms.room(welcome["room"])
+            assert room is not None
+            secret = (folder / "secret").read_bytes()
+            seen += [welcome["room"], welcome["resume"], welcome["ticket"], ticket, room.check]
+            self.assertEqual({path.name for path in folder.iterdir()}, {"secret", room.label})
+            self.assertEqual(len(secret), 32)
+            self.assertEqual((folder / room.label).read_bytes(), b"2")
+            for text in seen:
+                self.assertNotIn(text, room.label)
+                self.assertNotIn(text.encode(), secret)
+            with (
+                mock.patch.object(tickets.os, "replace", fail),
+                mock.patch.object(tickets.os, "unlink", fail),
+            ):
+                await ann.send(json.dumps({"type": "set_password", "auth": None}))
+                await receive(ann, "room")
+                await ann.send(json.dumps({"type": "ping"}))
+                await receive(ann, "pong")
+            seen += [room.label, secret.hex(), str(folder)]
+            # And as the server starts on a folder it cannot use.
+            with mock.patch.object(tickets.os, "replace", fail):
+                service = await self.start()
+            seen.append(service.rooms.boot)
+        log = out.getvalue()
+        self.assertEqual(
+            log.splitlines(),
+            [
+                "WARNING: a room's change count could not be written or deleted",
+                "WARNING: the rooms folder cannot be used, so a restart will end every room",
+            ],
+        )
+        for text in seen:
+            self.assertNotIn(text, log)
 
 
 class SourceTest(unittest.TestCase):

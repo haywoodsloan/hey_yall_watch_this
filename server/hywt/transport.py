@@ -255,13 +255,15 @@ class Transport:
         return int(self._server.sockets[0].getsockname()[1])
 
     async def close(self, deadline_seconds: float = 1.8) -> None:
-        """Stops accepting, closes open sockets with 1001, then aborts stragglers."""
+        """Says so, stops accepting, closes open sockets with 1001, then aborts stragglers."""
         if self._closed:
             return
         self._closed = True
         if self._ticker is not None:
             self._ticker.cancel()
             self._ticker = None
+        # Before any socket closes, or everyone in a room would count as having left it.
+        self.rooms.stopping()
         server = self._server
         if server is not None:
             server.close(close_connections=True)

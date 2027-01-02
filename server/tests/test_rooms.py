@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from hywt import media_relay, peer_signal, protocol, rooms
+from hywt import media_relay, peer_signal, protocol, rooms, tickets
 from hywt.limits import (
     CHAT,
     DISK,
@@ -2612,6 +2612,219 @@ class RestoreLimitsTest(TicketsTestCase):
         # And then it counts as one of theirs.
         other.send({"type": "leave"})
         self.assertEqual(self.reason(self.create("Ann", pub("E"))), "slow_down")
+
+
+class RecoveryEndTest(TicketsTestCase):
+    """The server's stop, the end of the recovery time, and the rooms nobody is in."""
+
+    def test_a_stop_says_so_and_outdates_nothing(self) -> None:
+        ann, bo, _cy = self.three()
+        ann.send({"type": "set_owner", "to": 2})
+        before = self.on_disk()
+        for member in (ann, bo):
+            member.clear()
+        self.rooms.stopping()
+        self.assertEqual(ann.socket.messages(), [{"type": "stopping"}])
+        # What is still on its way changes nothing, nor do the sockets closing one by one.
+        ann.send({"type": "leave"})
+        bo.send({"type": "set_password", "auth": AUTH})
+        bo.send({"type": "kick", "to": 1})
+        for member in (ann, bo, _cy):
+            member.drop(1001)
+        self.clock.now_ms += protocol.RECOVERY_MS
+        self.rooms.tick()
+        self.rooms.stop()
+        self.assertEqual(self.on_disk(), before)
+        self.assertEqual(bo.socket.messages(), [{"type": "stopping"}])
+        self.restart()
+        self.assertEqual(self.rooms.store.counts, before)
+
+    def test_a_stop_reaches_people_whose_socket_fails_without_a_change(self) -> None:
+        ann, bo, _cy = self.three()
+        bo.socket.accept_sends = False
+        self.rooms.stopping()
+        self.assertEqual(ann.count("member_away"), 0)
+        self.assertEqual(ann.count("stopping"), 1)
+
+    def test_the_end_of_the_recovery_time_outdates_every_ticket_from_before(self) -> None:
+        ann, bo, cy = self.three()
+        ann.send({"type": "set_password", "auth": AUTH})
+        ann.send({"type": "set_owner", "to": 3})
+        label = self.read(ann).label
+        self.restart()
+        first, second = self.back(ann, PUB), self.back(bo, pub("B"))
+        new = self.create("Eve", pub("E"))
+        self.later(protocol.RECOVERY_MS - 1, first, second, new)
+        self.assertEqual(first.count("ticket"), 0)
+        self.later(1, first, second, new)
+        self.assertEqual(self.on_disk(), {label: 4, self.read(new).label: 1})
+        # Cy, whom the owner chose, did not come back.
+        self.assertEqual((self.read(first).count, self.read(first).chosen), (4, 0))
+        self.assertEqual(self.read(second).count, 4)
+        self.assertEqual(new.count("ticket"), 0)
+        self.assertEqual(self.reason(self.back(cy, pub("C"))), "password_required")
+        # Once.
+        self.later(protocol.RECOVERY_MS, first, second, new)
+        self.assertEqual(self.on_disk()[label], 4)
+        self.restart()
+        for member, key in ((ann, PUB), (bo, pub("B")), (cy, pub("C"))):
+            self.assertEqual(self.reason(self.back(member, key)), "not_back_yet")
+        self.assertEqual(self.back(second, pub("B")).id, 2)
+        self.assertEqual(self.back(first, PUB).last("welcome")["owner"], 1)
+
+    def test_a_chosen_owner_who_is_back_stays_the_owner(self) -> None:
+        ann, bo, _cy = self.three()
+        ann.send({"type": "set_owner", "to": 2})
+        self.restart()
+        first, second = self.back(ann, PUB), self.back(bo, pub("B"))
+        self.later(protocol.RECOVERY_MS, first, second)
+        self.assertEqual(self.read(first).chosen, 2)
+
+    def test_entries_nobody_came_back_for_go_with_nobody_connected(self) -> None:
+        ann = self.create()
+        self.restart()
+        self.assertTrue(self.rooms.needs_ticking())
+        self.later(protocol.RECOVERY_MS - 1)
+        self.assertEqual(len(self.on_disk()), 1)
+        self.later(1)
+        self.assertEqual(self.on_disk(), {})
+        self.assertFalse(self.rooms.needs_ticking())
+        self.restart()
+        self.assertEqual(self.reason(self.back(ann, PUB)), "bad_ticket")
+
+    def test_a_room_emptied_during_recovery_waits_for_the_others(self) -> None:
+        for auth, outcome in ((None, ""), (AUTH, "password_required")):
+            self.codes = iter(["HYWT22"])
+            self.restart()
+            ann, bo, _cy = self.three()
+            self.restart()
+            first = self.back(ann, PUB)
+            if auth:
+                first.send({"type": "set_password", "auth": auth})
+            first.send({"type": "leave"})
+            self.later(40_000)
+            if outcome:
+                self.assertEqual(self.reason(self.back(bo, pub("B"))), outcome)
+            back = self.back(bo, pub("B"), **({"auth": auth} if auth else {}))
+            self.assertEqual((back.id, back.last("welcome")["restored"]), (2, True))
+
+    def test_a_room_emptied_as_the_recovery_time_ends_still_waits_its_while(self) -> None:
+        ann = self.create()
+        ann.send({"type": "set_password", "auth": AUTH})
+        label = self.read(ann).label
+        self.restart()
+        first = self.back(ann, PUB)
+        self.later(protocol.RECOVERY_MS - 2000, first)
+        first.send({"type": "leave"})
+        self.later(5000)
+        self.assertEqual(self.reason(self.join()), "password_required")
+        again = self.join(auth=AUTH)
+        self.assertEqual(self.read(again).label, label)
+        self.assertEqual(self.on_disk(), {label: self.read(again).count})
+        again.send({"type": "leave"})
+        self.assertEqual(self.on_disk(), {})
+
+    def test_a_room_emptied_as_the_recovery_time_ends_goes_when_nobody_comes(self) -> None:
+        ann = self.create()
+        self.restart()
+        first = self.back(ann, PUB)
+        self.later(protocol.RECOVERY_MS - 2000, first)
+        first.send({"type": "leave"})
+        self.later(protocol.EMPTY_ROOM_MS - 1)
+        self.assertEqual(len(self.on_disk()), 1)
+        self.later(1)
+        self.assertEqual(self.on_disk(), {})
+        self.assertIsNone(self.rooms.room("HYWT22"))
+
+    def test_the_rooms_that_would_come_back_are_counted(self) -> None:
+        self.assertEqual(self.rooms.stats()["recoverable"], 0)
+        ann = self.create()
+        self.create("Eve", pub("E")).send({"type": "leave"})
+        self.assertEqual((self.rooms.stats()["rooms"], self.rooms.stats()["recoverable"]), (2, 1))
+        ann.drop()
+        self.assertEqual(self.rooms.stats()["recoverable"], 1)
+
+
+class FailedWriteTest(TicketsTestCase):
+    """A disk that takes no writes."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.later(protocol.RECOVERY_MS)
+
+    def failing(self, *names: str) -> Any:
+        """Makes each `os` function in `names` fail until the returned function is called."""
+
+        def fail(*_told: Any, **_named: Any) -> Any:
+            raise OSError(28, "No space left on device")
+
+        patches = [mock.patch.object(tickets.os, name, fail) for name in names]
+        for patch in patches:
+            patch.start()
+
+        def mend() -> None:
+            while patches:
+                patches.pop().stop()
+
+        self.addCleanup(mend)
+        return mend
+
+    def test_a_kick_that_cannot_be_written_takes_the_rooms_entry(self) -> None:
+        ann, bo, cy = self.three()
+        ann.send({"type": "set_password", "auth": AUTH})
+        label = self.read(ann).label
+        mend = self.failing("replace")
+        with self.assertLogs("hywt", "WARNING") as log:
+            ann.send({"type": "kick", "to": 2})
+            self.assertEqual(self.on_disk(), {})
+            self.assertEqual(ann.count("ticket"), 1)
+            self.assertEqual(self.rooms.stats()["recoverable"], 0)
+            self.assertNotIn("ticket", self.join("Dee", pub("D"), auth=AUTH).last("welcome"))
+            self.later(3 * rooms.SAVE_RETRY_MS, ann, cy)
+        # Said once, however often it is tried.
+        self.assertEqual(len(log.records), 1)
+        mend()
+        self.later(rooms.SAVE_RETRY_MS, ann, cy)
+        self.assertGreater(self.on_disk()[label], 2)
+        self.assertEqual(self.read(cy).count, self.on_disk()[label])
+        self.restart()
+        self.assertEqual(self.reason(self.back(bo, pub("B"))), "not_back_yet")
+        self.assertEqual(self.back(cy, pub("C")).id, 3)
+
+    def test_with_the_entry_gone_a_kicked_members_ticket_is_worthless(self) -> None:
+        ann, bo, _cy = self.three()
+        mend = self.failing("replace")
+        with self.assertLogs("hywt", "WARNING"):
+            ann.send({"type": "kick", "to": 2})
+        mend()
+        self.restart()
+        self.assertEqual(self.reason(self.back(bo, pub("B"))), "bad_ticket")
+        self.assertEqual(self.rooms.stats()["rooms"], 0)
+
+    def test_an_entry_that_cannot_be_deleted_is_tried_until_it_is(self) -> None:
+        ann = self.create()
+        mend = self.failing("unlink")
+        with self.assertLogs("hywt", "WARNING"):
+            ann.send({"type": "leave"})
+            self.later(protocol.EMPTY_ROOM_MS)
+        self.assertEqual(self.rooms.stats()["rooms"], 0)
+        self.assertTrue(self.rooms.needs_ticking())
+        mend()
+        self.later(rooms.SAVE_RETRY_MS)
+        self.assertEqual(self.on_disk(), {})
+        self.assertFalse(self.rooms.needs_ticking())
+
+    def test_without_a_folder_nothing_is_tried_again(self) -> None:
+        self.rooms = Rooms(self.clock, [])
+        self.rooms.generate_code = lambda: "HYWT22"
+        ann = self.create()
+        with mock.patch.object(Store, "write") as write, mock.patch.object(Store, "drop") as drop:
+            ann.send({"type": "set_password", "auth": AUTH})
+            ann.send({"type": "leave"})
+            self.later(2 * protocol.EMPTY_ROOM_MS)
+        write.assert_not_called()
+        drop.assert_not_called()
+        self.assertFalse(self.rooms.needs_ticking())
 
 
 if __name__ == "__main__":

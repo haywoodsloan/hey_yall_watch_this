@@ -257,6 +257,66 @@ class TransportTest(ListenerCase):
             self.assertEqual(json.loads(await asyncio.wait_for(ok.recv(), 5)), {"type": "pong"})
 
 
+class RecoveryTransportTest(ListenerCase):
+    """Rooms that come back after the real server stops and starts."""
+
+    PUBS = tuple(letter * protocol.PUBLIC_KEY_LENGTH for letter in "AB")
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.rooms_dir = self.root / "rooms"
+        self.values |= {"HYWT_SITE": "0", "HYWT_ROOMS_DIR": str(self.rooms_dir)}
+
+    def counts(self) -> dict[str, str]:
+        return {
+            path.name: path.read_text("ascii")
+            for path in self.rooms_dir.iterdir()
+            if path.name != "secret"
+        }
+
+    async def enter(self, socket: ClientConnection, pub: str, **extra: str) -> dict[str, Any]:
+        hello = {"v": protocol.VERSION, "name": "Ann", "pub": pub, **extra}
+        kind = "join" if "room" in extra else "create"
+        await socket.send(json.dumps({"type": kind, **hello}))
+        return await receive(socket, "welcome")
+
+    async def test_a_stop_is_said_and_two_restarts_in_a_row_bring_the_room_back(self) -> None:
+        service = await self.start()
+        told: list[dict[str, Any]] = [{}, {}]
+        room, counts = "", {}
+        for turn in range(3):
+            self.assertEqual(service.rooms.store.counts, counts)
+            url = self.ws + protocol.SIGNAL_PATH
+            async with connect(url) as ann, connect(url) as bo:
+                for number, socket in enumerate((ann, bo)):
+                    extra = {"room": room} if room else {}
+                    if turn:
+                        extra["ticket"] = told[number]["ticket"]
+                    told[number] = await self.enter(socket, self.PUBS[number], **extra)
+                    self.assertEqual(told[number]["id"], number + 1)
+                    self.assertEqual(told[number]["restored"], turn > 0)
+                    room = told[number]["room"]
+                counts = {label: int(count) for label, count in self.counts().items()}
+                self.assertEqual(list(counts.values()), [1])
+                service = await self.start()
+                for socket in (ann, bo):
+                    await receive(socket, "stopping")
+                    with self.assertRaises(ConnectionClosed) as closed:
+                        await asyncio.wait_for(socket.recv(), 5)
+                    self.assertEqual(closed.exception.rcvd.code, rooms.CLOSE_STOPPING)
+
+    async def test_entries_go_after_the_recovery_time_with_nobody_connected(self) -> None:
+        await self.start()
+        async with connect(self.ws + protocol.SIGNAL_PATH) as ann:
+            await self.enter(ann, PUB)
+            service = await self.start()
+        self.assertEqual(len(self.counts()), 1)
+        clock = service.rooms.clock
+        service.rooms.clock = lambda: clock() + protocol.RECOVERY_MS
+        await self.eventually(lambda: not self.counts())
+        self.assertFalse(service.rooms.needs_ticking())
+
+
 class LimitedTransportTest(ListenerCase):
     """One visitor is held to its allowances over real sockets, and the rest carry on."""
 
