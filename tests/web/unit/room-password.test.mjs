@@ -1,0 +1,278 @@
+// What a Room does about a password: pausing while its person hasn't typed it, what it sends
+// the server by itself, and what welcomes may not change (room.js). The rooms share a pretend
+// server; the engine runs with no links, and the captures are stood in for.
+
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import {OPEN_KEX, newIdentity, passwordKeys, sealBox, toBase64} from
+	'../../../web/js/crypto/keys.js';
+import {FakeStorage} from './fake-storage.mjs';
+
+const CODE = 'HYWT22';
+let clock = 100000;
+performance.now = () => clock;
+globalThis.location = {protocol: 'http:', host: 'test', origin: 'http://test', pathname: '/',
+	search: '', hash: ''};
+globalThis.document = {hidden: false, visibilityState: 'visible', querySelector: () => null,
+	createElement: () => ({width: 0, height: 0, getContext: () => null}),
+	addEventListener() {}, removeEventListener() {}};
+globalThis.window = {addEventListener() {}, removeEventListener() {}};
+globalThis.localStorage = new FakeStorage();
+globalThis.sessionStorage = new FakeStorage();
+
+const {Room} = await import('../../../web/js/room.js');
+
+// A capture as a Room holds one.
+const capture = () => ({stopped: false, gauge: null, stop() { this.stopped = true; }});
+
+// The server, as far as a Room knows it.
+const server = () => {
+	const members = new Map(), pages = new Map(), sent = [];
+	let next = 1, chosen = 0, auth = null;
+	const owner = () => {
+		const here = [...members.values()].filter((member) => !member.away)
+			.map((member) => member.id);
+		return here.includes(chosen) ? chosen : Math.min(...here);
+	};
+	const roomMessage = () => ({type: 'room', owner: owner(), locked: !!auth});
+	const deliver = (id, message) => {
+		const page = pages.get(id);
+		if (page && page.up) page.room.receive(structuredClone(message));
+	};
+	const broadcast = (message, except = 0) => {
+		for (const id of members.keys()) if (id !== except) deliver(id, message);
+	};
+	const welcome = (id, resumed) => ({type: 'welcome', room: CODE, id, resumed, owner: owner(),
+		locked: !!auth, members: [...members.values()].map((member) => ({...member})), streams: [],
+		ice: [], set_owner: true, kick: true});
+	const handle = (from, message) => {
+		if (message.type === 'set_password') {
+			if (from !== owner()) return;
+			auth = message.auth;
+			broadcast(roomMessage());
+		} else if (message.type === 'set_owner') {
+			if (from !== owner()) return;
+			if (world.refuse) {
+				world.refuse = false;
+				return deliver(from, {type: 'error', reason: 'owner_too_often'});
+			}
+			chosen = message.to;
+			broadcast({...roomMessage(), given: true});
+		} else if (message.type === 'key' || message.type === 'card') {
+			deliver(message.to, {type: message.type, from, box: message.box});
+		} else if (message.type === 'key_request') {
+			deliver(owner(), {type: 'key_request', from});
+		} else if (message.type === 'chat') {
+			broadcast({type: 'chat', from, box: message.box});
+		}
+	};
+	const settle = async () => {
+		for (let round = 0; round < 12; round++) {
+			for (const {room} of pages.values()) {
+				if (room.keys) await room.keys.chain;
+				if (room.cards) await room.cards.queue.idle();
+			}
+			await new Promise((resolve) => setTimeout(resolve, 1));
+		}
+	};
+	const world = {
+		sent, pages, members, settle, owner,
+		// Set to lose a message on its way, as one sent just before a socket drops is.
+		lose: () => false,
+		refuse: false,
+		get auth() { return auth; },
+		set auth(value) { auth = value; },
+		from: (id, type) => sent.filter((message) => message.from === id && message.type === type),
+		async join(name, {password, tv = false} = {}) {
+			const room = new Room();
+			const id = next++;
+			const page = {id, room, up: true};
+			room.net = {
+				get connected() { return page.up; },
+				async open(hello) {
+					this.hello = hello;
+					if (auth && hello.auth !== auth) throw new Error('wrong_password');
+					members.set(id, {id, name, pub: hello.pub, away: false, tv});
+					pages.set(id, page);
+					this.welcome = welcome(id, false);
+					return structuredClone(this.welcome);
+				},
+				send(message) {
+					if (!page.up) return false;
+					const copy = {from: id, ...structuredClone(message)};
+					sent.push(copy);
+					if (!world.lose(copy)) handle(id, message);
+					return true;
+				},
+				tick() {}, leave() {},
+			};
+			globalThis.localStorage = new FakeStorage();
+			await room.join({name, room: CODE, password});
+			broadcast({type: 'member_joined', member: {...members.get(id)}}, id);
+			await settle();
+			return page;
+		},
+		async leave(page) {
+			page.up = false;
+			members.delete(page.id);
+			pages.delete(page.id);
+			broadcast({type: 'member_left', id: page.id});
+			broadcast(roomMessage());
+			await settle();
+		},
+		// A page's socket drops, and its place is held.
+		async drop(page) {
+			const was = owner();
+			page.up = false;
+			page.room.netState('reconnecting', '');
+			members.get(page.id).away = true;
+			broadcast({type: 'member_away', id: page.id, away: true});
+			if (owner() !== was) broadcast(roomMessage());
+			await settle();
+		},
+		// It takes its place back.
+		resume(page) {
+			const was = owner();
+			page.up = true;
+			members.get(page.id).away = false;
+			broadcast({type: 'member_away', id: page.id, away: false}, page.id);
+			page.room.receive(welcome(page.id, true));
+			page.room.netState('open', '');
+			if (owner() !== was) broadcast(roomMessage(), page.id);
+		},
+		async tick(ms) {
+			clock += ms;
+			for (const page of pages.values()) if (page.up) page.room.tick(clock);
+			await settle();
+		},
+		// Time passing, a second at a time.
+		async pass(seconds) {
+			for (let second = 0; second < seconds; second++) await world.tick(1000);
+		},
+	};
+	return world;
+};
+const secret = (page) => page.room.keys.ready
+	&& toBase64(page.room.keys.secrets.get(page.room.keys.current));
+const setPassword = async (world, page, words) => {
+	assert.ok(await page.room.setPassword(words));
+	await world.settle();
+};
+const type = async (world, page, words) => {
+	const done = await page.room.typePassword(words);
+	await world.settle();
+	return done;
+};
+const waits = (page) => !!page.room.keys.waiting;
+
+test('a page that waits shares nothing, and shares again once the password is typed', async () => {
+	const world = server();
+	const ana = await world.join('Ana'), ben = await world.join('Ben');
+	const mic = capture();
+	ben.room.captures.set('mic', mic);
+	ben.room.shareCapture('mic', mic);
+	await setPassword(world, ana, 'correct horse');
+	assert.ok(waits(ben));
+	assert.equal(ben.room.streams.shares.size, 0);
+	assert.ok(!mic.stopped && ben.room.captures.get('mic') === mic, 'the microphone stays open');
+	ben.room.shareCapture('mic', mic);
+	assert.equal(ben.room.streams.shares.size, 0);
+	assert.ok(!ana.room.cards.unproven(ben.id, clock));
+	assert.ok(ana.room.cards.unproven(ben.id, clock + 3000));
+	assert.equal(await type(world, ben, 'wrong'), false);
+	assert.ok(waits(ben));
+	// Spaces a paste brought along don't count.
+	assert.equal(await type(world, ben, ' correct horse '), true);
+	assert.equal(secret(ben), secret(ana));
+	assert.ok(ben.room.streams.shares.has('mic'));
+	assert.equal(ben.room.net.hello.auth, world.auth);
+	assert.ok(ana.room.cards.proven(ben.id));
+	assert.equal(world.from(ben.id, 'set_password').length, 0);
+});
+
+test('a waiting page asks for no stream', async () => {
+	const world = server();
+	const ana = await world.join('Ana'), ben = await world.join('Ben');
+	await setPassword(world, ana, 'correct horse');
+	ben.room.receive({type: 'stream', sharer: ana.id, kind: 'screen', on: true});
+	await world.pass(8);
+	assert.equal(world.from(ben.id, 'media_ticket').length, 0);
+	await type(world, ben, 'correct horse');
+	await world.pass(2);
+	assert.ok(world.from(ben.id, 'media_ticket').length);
+});
+
+test('the password goes to the server only once nothing is sealed under what came before', async () => {
+	const world = server();
+	const ana = await world.join('Ana');
+	const before = secret(ana);
+	let held;
+	world.lose = (message) => {
+		if (message.type === 'set_password') held = secret(ana);
+		return false;
+	};
+	await setPassword(world, ana, 'correct horse');
+	assert.notEqual(held, before);
+	// Nothing changes where the server can't be told.
+	ana.up = false;
+	const now = secret(ana);
+	assert.equal(await ana.room.setPassword('another'), false);
+	assert.equal(secret(ana), now);
+});
+
+test('a microphone opened as the wait began is closed again', async () => {
+	const world = server();
+	const ana = await world.join('Ana'), ben = await world.join('Ben');
+	const mic = capture();
+	ben.room.openMic = async () => {
+		await setPassword(world, ana, 'correct horse');
+		return mic;
+	};
+	assert.equal(await ben.room.startMic(), null);
+	assert.ok(mic.stopped);
+	assert.ok(!ben.room.captures.has('mic') && !ben.room.mic);
+});
+
+for (const waiting of [false, true]) {
+	test(`no later welcome changes the key of a page ${
+		waiting ? 'that is waiting' : 'with a password'}`, async () => {
+		const world = server();
+		const ana = await world.join('Ana');
+		await setPassword(world, ana, 'correct horse');
+		const ben = await world.join('Ben', {password: 'correct horse'});
+		if (waiting) await setPassword(world, ana, 'battery staple');
+		assert.equal(waits(ben), waiting);
+		const {kex} = ben.room.keys, identity = await newIdentity();
+		const me = {id: ben.id, name: 'Ben', pub: ben.room.identity.pub};
+		const ghost = {id: 1, name: 'Ana', pub: identity.pub};
+		for (const welcome of [
+			{members: [ghost, me]}, {members: []}, {members: [ghost, me]},
+			{members: [ghost, {...me, id: 9}], id: 9}, {members: [ghost, me], room: 'ABCDE'},
+		]) {
+			ben.room.receive({type: 'welcome', room: CODE, id: ben.id, owner: 1, locked: false,
+				streams: [], resumed: false, ...welcome});
+			const box = await sealBox(identity, ben.room.identity.pub, ben.room.code, 1,
+				ben.room.me, {kex: OPEN_KEX},
+				{epoch: 99, current: 77, keys: [[77, toBase64(new Uint8Array(32))]]});
+			ben.room.receive({type: 'key', from: 1, box});
+			await world.settle();
+			assert.deepEqual(ben.room.keys.kex, kex);
+			assert.ok(!ben.room.keys.secrets.has(77));
+			if (waiting) assert.ok(waits(ben));
+		}
+	});
+}
+
+test('a waiting owner who types the password tells the server to ask for it', async () => {
+	const world = server();
+	const ana = await world.join('Ana'), ben = await world.join('Ben');
+	await setPassword(world, ana, 'correct horse');
+	await world.leave(ana);
+	assert.equal(world.owner(), ben.id);
+	assert.ok(waits(ben));
+	assert.ok(await type(world, ben, 'correct horse'));
+	assert.equal(world.from(ben.id, 'set_password').length, 1);
+	const {auth} = await passwordKeys('correct horse', CODE);
+	assert.equal(world.auth, auth);
+});

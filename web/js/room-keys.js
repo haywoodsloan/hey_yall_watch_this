@@ -303,11 +303,10 @@ export class RoomKeys {
 					if (sameBytes(this.kex, OPEN_KEX)) return this.hold(box, true, owned);
 					if (read.epoch <= taken) return;
 				}
+				const waited = !!this.waiting;
+				this.waiting = null;
 				this.take(sender.pub, read);
-				if (this.waiting) {
-					this.waiting = null;
-					this.onWaiting(false);
-				}
+				if (waited) this.onWaiting(false);
 				// The others heard that the room changed hands before this came, and took it
 				// from nobody.
 				if (!owned || sender.id !== this.before) return;

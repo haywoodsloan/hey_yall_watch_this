@@ -242,7 +242,10 @@ export class Watcher {
 		this.journal.note(now, Date.now(), {link: this.link, stats: this.stats, route: this.route,
 			seen: !this.voice && !this.videoOff && !this.aside && !document.hidden && this.wanted
 				&& this.env.sharing(this.sharer, this.kind)});
-		if (!this.wanted || !this.env.sharing(this.sharer, this.kind)) {
+		// Nor is anything watched while this page waits for the room's password: it could not
+		// open it.
+		const waiting = !!this.env.waiting && this.env.waiting();
+		if (waiting || !this.wanted || !this.env.sharing(this.sharer, this.kind)) {
 			if (this.phase !== NONE || this.link) this.forget();
 			return;
 		}
@@ -901,7 +904,7 @@ export class Share {
 }
 
 // Every stream of the room on this page. `env` is the room (room.js): {me, ice, mediaUrl,
-// bandwidthSaver, requestTicket, signal, peerSignal, keysFor, repairKeys}.
+// bandwidthSaver, requestTicket, signal, peerSignal, keysFor, repairKeys, waiting}.
 export class Streams {
 	constructor(env) {
 		this.env = {...env, sharing: (sharer, kind) => this.on.has(streamKey(sharer, kind)),

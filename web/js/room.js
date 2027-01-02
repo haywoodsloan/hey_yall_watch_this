@@ -95,6 +95,8 @@ export class Room {
 		this.wasConnected = false;
 		// kind -> the capture being shared.
 		this.captures = new Map();
+		// The era (room-keys.js) the cards last said.
+		this.era = '';
 		// The microphone while it is off: still open, sending nothing, so the page hears when
 		// this person talks into it anyway (`micOff`). Null while it is on or closed.
 		this.heldMic = null;
@@ -164,6 +166,8 @@ export class Room {
 		// A TV only watches, so nobody makes it the room's owner (ui/tv-view.js, ui/people.js).
 		if (onTv) hello.tv = true;
 		this.keys = new RoomKeys(this.identity, (message) => this.net.send(message));
+		this.keys.onCut = () => engine.dropKeys(this.keys.cut);
+		this.keys.onWaiting = (waiting) => this.waitingChanged(waiting);
 		const self = this;
 		this.streams = new Streams({
 			get me() { return self.me; },
@@ -200,6 +204,7 @@ export class Room {
 				this.signal(sharer, kind, to, signal, payload),
 			peerSignal: (to, signal, payload) => this.peerSignal(to, signal, payload),
 			keysFor: (kind, sharer) => this.keys.keysFor(kind, sharer),
+			waiting: () => !!this.keys.waiting,
 			repairKeys: (now, sharer) => this.keys.repair(now, this.others(), this.cards.lacksProof(sharer)),
 		});
 		// One queue seals and opens cards and messages, so a card leaves before a message
@@ -208,6 +213,8 @@ export class Room {
 		this.cards = new Cards({person: this.person, queue,
 			get identity() { return self.identity; },
 			get kex() { return self.keys.kex; },
+			get era() { return self.keys.waiting ? '' : self.keys.era; },
+			get removed() { return self.keys.removed; },
 			send: (message) => this.net.send(message)});
 		this.cards.onChange = (id, person) => this.personKnown(id, person);
 		this.cards.onStatus = () => this.onChange();
@@ -218,7 +225,12 @@ export class Room {
 			member: (id) => this.members.get(id),
 			members: () => [...this.members.values()],
 			personOf: (id) => this.cards.personOf(id)});
-		this.keys.onChange = () => this.chat.keysChanged();
+		this.keys.onChange = () => {
+			this.chat.keysChanged();
+			if (this.keys.era === this.era) return;
+			this.era = this.keys.era;
+			this.cards.eraChanged(performance.now(), false);
+		};
 		this.chat.onHeard = () => {
 			if (settings.get('chatSound')) this.chimeFor('chat', '', true);
 		};
@@ -632,6 +644,45 @@ export class Room {
 				: `${from} made ${to} the room owner.`);
 	}
 
+	// This page starts or stops waiting for its person to type the room's password. While it
+	// waits nothing is shared, and what was captured stays open.
+	waitingChanged(waiting) {
+		if (waiting) {
+			for (const kind of [...this.captures.keys()]) {
+				this.told.delete(kind);
+				this.streams.unshare(kind);
+			}
+		} else {
+			for (const [kind, capture] of this.captures) this.shareCapture(kind, capture);
+			this.cards.eraChanged(performance.now(), true);
+		}
+		this.onChange();
+	}
+
+	// Tries a password the person typed on what the owner sent: true once it opened, which
+	// ends the wait. Once more without the spaces at its ends, where there are any.
+	async typePassword(text) {
+		const box = this.keys.waiting && this.keys.waiting.box;
+		if (!box) return false;
+		for (const password of new Set([text, text.trim()])) {
+			if (!password) continue;
+			const secret = await passwordKeys(password, box.room);
+			if (await this.keys.unlock(secret.kex, this.others())) {
+				this.net.hello.auth = secret.auth;
+				// The server asks joiners for the same one.
+				if (this.isOwner) this.sendPassword(secret.auth);
+				this.onChange();
+				return true;
+			}
+			if (!this.keys.waiting) return false;
+		}
+		return false;
+	}
+
+	sendPassword(auth) {
+		return this.net.send({type: 'set_password', auth: auth || null});
+	}
+
 	// Sets the room's password, or with null or '' removes it. The owner's to do, and not while
 	// the room is changing hands: a password the server no longer takes from this page would
 	// change the keys all the same.
@@ -639,11 +690,11 @@ export class Room {
 		const may = () => this.isOwner && !this.handing;
 		if (!may()) return false;
 		const secret = password ? await passwordKeys(password, this.code) : null;
-		if (!may()) return false;
-		if (!this.net.send({type: 'set_password', auth: secret ? secret.auth : null})) return false;
-		this.net.hello.auth = secret ? secret.auth : undefined;
+		if (!may() || !this.net.connected) return false;
+		// First, so that nothing is sealed under an old secret once the server knows of it.
 		this.keys.repassword(secret ? secret.kex : null, this.others());
-		return true;
+		this.net.hello.auth = secret ? secret.auth : undefined;
+		return this.sendPassword(secret && secret.auth);
 	}
 
 	// Shares a screen, window or tab: opens the browser's picker. Call it from a click.
@@ -652,6 +703,11 @@ export class Room {
 		// While the person picks what to share, the page finds out what its uplink carries.
 		if (this.streams) this.streams.checkUplink(true);
 		const capture = await captureScreen(settings.get('quality'));
+		// The wait began while the person picked.
+		if (this.keys && this.keys.waiting) {
+			capture.stop();
+			return null;
+		}
 		this.stopCapture('screen');
 		this.captures.set('screen', capture);
 		capture.onEnded = () => {
@@ -680,9 +736,16 @@ export class Room {
 	async startMic() {
 		await resumeAudio();
 		let capture = this.heldMic;
+		const held = !!capture && !capture.stopped;
 		this.heldMic = null;
-		if (!capture || capture.stopped) capture = await this.openMic();
+		if (!held) capture = await this.openMic();
 		if (!capture) return null;
+		// A microphone is not turned on while this page waits for the password.
+		if (this.keys && this.keys.waiting) {
+			if (held) this.heldMic = capture;
+			else capture.stop();
+			return null;
+		}
 		this.stopCapture('mic');
 		this.captures.set('mic', capture);
 		capture.onEnded = () => {
@@ -742,6 +805,7 @@ export class Room {
 	}
 
 	shareCapture(kind, capture) {
+		if (this.keys && this.keys.waiting) return;
 		const share = this.streams.share(kind, capture, {quality: settings.get('quality'),
 			muted: kind === 'screen' && !settings.get('streamAudio'),
 			strong: kind === 'screen' && this.strongWanted()});
