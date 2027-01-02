@@ -11,7 +11,7 @@ on:
   push:
     branches: ['**']
     paths:
-      - 'tv/**'
+      - 'tv/android/**'
       - 'tests/tv/**'
       - 'web/js/tv.js'
       - 'web/js/ui/tv-view.js'

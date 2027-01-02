@@ -169,7 +169,8 @@ plays is only ever checked on a real one: its menu says the size, rate, and code
 
 `npm run test:roku` runs the [Roku app](../tv/roku/README.md)'s BrightScript in a simulator with
 real sockets (`npm ci --prefix tv/roku` installs it), against Chromium pages in rooms on the
-real server. The whole run takes over ten minutes and isn't part of GitHub's.
+real server. The whole run takes over ten minutes. GitHub runs it
+[apart from the site's tests](#the-roku-apps-run).
 
 | Files | What they hold |
 | --- | --- |
@@ -178,7 +179,7 @@ real server. The whole run takes over ten minutes and isn't part of GitHub's.
 | `brs-connect`, `brs-stream` | The same connection and room tests as the stand-in's, run by the BrightScript. |
 | `media`, `brs-play` | The stream the app serves its player, read by ffmpeg: every picture decodes, and a share is read as fast as it happens. |
 | `app` | The packed app, worked by remote key presses: the code grid, a password, two screens, a share that ends, a kick, a server that checks `Origin`, and **Test this Roku**. |
-| `brs-lint` | A variable that hides a function, a key named twice, and a whole number long enough to turn floating-point. |
+| `brs-lint` | A variable that hides a function, a key named twice, a whole number long enough to turn floating-point, and the syntax checker over the app. |
 
 `npm run test:roku:net` (Linux, root, coturn) puts a page in one home and the Roku in another
 (`tests/roku/net/homes.cjs`): each a computer behind a router that translates addresses and
@@ -313,6 +314,15 @@ After a push to `main`, look at both runs. A red one is yours to fix.
 the app, or the page's side of it, changes. It's apart from the other tests, so a deployment
 never waits for an emulator. The run keeps pictures of the TV's screen (`shots`), and prints
 them in its log for a computer that can't fetch a run's files.
+
+### The Roku app's run
+
+`.github/workflows/roku.yml` runs the [Roku app's tests](#the-roku-app-testsroku) when the app
+changes, and when the page or the server does: the app speaks their protocol, so a change
+there can leave it behind. The simulator's tests are split by file across three machines, and
+the tests between two homes run on a fourth, with the machine's coturn built for them. It's
+apart from the other tests, so a deployment never waits for it. After a change to the page or
+the server, look at this run too.
 
 ### Nightly tests
 

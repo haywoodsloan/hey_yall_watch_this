@@ -120,7 +120,7 @@ sudo -E env "PATH=$PATH" npm run test:roku:net   # two homes with real routers (
 The tests run the BrightScript in [brs-node](https://github.com/lvcabral/brs-engine), a
 simulator with real sockets, against real Chromium pages in real rooms on the real server, and
 read what the app serves with ffmpeg. `tests/roku/brs-lint.test.cjs` catches the mistakes
-BrightScript makes easy.
+BrightScript makes easy, and runs the syntax checker over the app (`bsconfig.json`).
 
 ### BrightScript traps
 

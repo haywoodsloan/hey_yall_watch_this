@@ -1,8 +1,10 @@
 // Mistakes BrightScript makes easy and says nothing about until the line runs, looked for in
 // the app's source (tv/roku/app) and the tests' scripts (tests/roku/brs). Names have no case
-// in BrightScript, which is behind the first two.
+// in BrightScript, which is behind the first two. The last test runs the syntax checker
+// (BrighterScript's `bsc`, with tv/roku/bsconfig.json) over the app as a Roku would load it.
 // Run with `node --test tests/roku/brs-lint.test.cjs`.
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -107,4 +109,20 @@ test('no whole number is long enough to turn into a floating-point one', () => {
   assert.deepEqual(scripts().flatMap(long), []);
   assert.equal(long({ file: 'x.brs', lines: ['x = 2130706431 - n'] }).length, 1);
   assert.equal(long({ file: 'x.brs', lines: ['x = 4294967296& - n'] }).length, 0);
+});
+
+// The checker reads each component with the scripts its XML lists, so it also finds a
+// function a component calls and never loads. Its own warning about a variable named as a
+// function is left out (bsconfig.json): it counts every such name, and the first test here
+// counts the ones that do harm.
+test('the syntax checker finds nothing in the app', () => {
+  const checker = path.join(ROOT, 'tv', 'roku', 'node_modules', '.bin', 'bsc');
+  assert.ok(fs.existsSync(checker), 'No syntax checker: run `npm ci --prefix tv/roku`.');
+  const done = spawnSync(checker, ['--project', 'bsconfig.json'], {
+    cwd: path.join(ROOT, 'tv', 'roku'),
+    encoding: 'utf8',
+  });
+  const said = `${done.stdout}${done.stderr}`.replace(/\x1b\[[0-9;]*m/g, '');
+  assert.equal(done.status, 0, said);
+  assert.doesNotMatch(said, /error BS\d+/);
 });

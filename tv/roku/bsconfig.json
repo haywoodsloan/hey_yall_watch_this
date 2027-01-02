@@ -1,0 +1,7 @@
+{
+	"rootDir": "app",
+	"files": ["manifest", "source/**/*.brs", "components/**/*", "lib/**/*.brs"],
+	"createPackage": false,
+	"copyToStaging": false,
+	"diagnosticFilters": [1104]
+}

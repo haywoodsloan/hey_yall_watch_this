@@ -1,0 +1,108 @@
+# Runs the Roku app's tests (tests/roku): its BrightScript in a simulator against Chromium pages
+# in real rooms, the packed app worked by remote keys, and a page and the Roku in two homes with
+# a real router each and the machine's TURN server between them.
+#
+# Apart from tests.yml, so that it never holds up a deployment: the site is live without the
+# app. It runs when the app changes, and when the page or the server does, because the app
+# speaks their protocol and a change there can leave it behind.
+name: Roku app
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'tv/roku/**'
+      - 'tests/roku/**'
+      - 'tests/web/e2e/helpers.cjs'
+      - 'tests/web/e2e/recorder.cjs'
+      - 'web/**'
+      - 'server/**'
+      - 'infra/azure-vm/host/setup.sh'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/roku.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: roku-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: '3.12'
+  NODE_VERSION: '22'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  simulator:
+    # These time things too, so the files are dealt out to machines of their own.
+    name: In the simulator (${{ matrix.part }} of 3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r server/requirements.txt
+          npm ci
+          npm ci --prefix tv/roku
+          npx playwright install --with-deps chromium
+          # What reads the stream the app serves its player.
+          sudo apt-get install -y -q ffmpeg
+      - name: Roku tests
+        run: |
+          node --test --test-concurrency=1 --test-shard=${{ matrix.part }}/3 \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=tap --test-reporter-destination=roku.tap "tests/roku/*.test.cjs"
+          grep -qx '# skipped 0' roku.tap || { echo '::error::Some tests were skipped.'; exit 1; }
+
+  homes:
+    # Two homes at a time (tests/roku/net/homes.cjs), which take root to build.
+    name: Between two homes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r server/requirements.txt
+          npm ci
+          npm ci --prefix tv/roku
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y -q iproute2 iptables
+      - name: Build the machine's TURN server
+        run: |
+          sudo apt-get install -y -q libssl-dev libevent-dev libsystemd-dev
+          bash infra/azure-vm/host/setup.sh turn-build "$RUNNER_TEMP/coturn"
+          echo "HYWT_TURNSERVER=$RUNNER_TEMP/coturn/bin/turnserver" >> "$GITHUB_ENV"
+      - name: Roku tests between two homes
+        run: |
+          sudo -E env "PATH=$PATH" node --test --test-concurrency=1 \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=tap --test-reporter-destination=homes.tap "tests/roku/net/*.test.cjs"
+          grep -qx '# skipped 0' homes.tap || { echo '::error::Some tests were skipped.'; exit 1; }
