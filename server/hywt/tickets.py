@@ -121,6 +121,8 @@ class Store:
         self.signer: Signer | None = None
         # Each label on the disk as the server started, with its count then.
         self.counts: dict[str, int] = {}
+        # Rooms that are gone or outdated and may still have an entry, for `tidy`.
+        self.leftover: set[str] = set()
         self._folder = folder
         # Whether a change failed since the last good write: logged once, not at each new try.
         self._failing = False
@@ -154,7 +156,7 @@ class Store:
         if not counts:
             secret = secrets.token_bytes(SECRET_BYTES)
         # A kept secret is written again too, which shows that the folder takes writes.
-        self._put(folder, "secret", secret, True)
+        self._put(folder, "secret", secret)
         self.signer, self.counts = Signer(secret), counts
 
     def _abandon(self, folder: Path) -> None:
@@ -164,54 +166,68 @@ class Store:
         with contextlib.suppress(OSError):
             for path in list(folder.iterdir()):
                 if _LABEL.fullmatch(path.name):
-                    path.unlink()
+                    with contextlib.suppress(OSError):
+                        path.unlink()
+            self._sync_folder(folder)
 
-    def write(self, label: str, count: int, sync: bool = True) -> bool:
-        """Puts a room's count on the disk. When that fails, the room's entry goes instead, so
-        that no outdated ticket works after a restart, and the caller tries again later.
-
-        Without `sync` the count may be lost if the machine itself stops within seconds."""
+    def write(self, label: str, count: int) -> bool:
+        """Puts a room's count on the disk, where a power cut cannot undo it. When that fails,
+        the room's entry goes instead, so that no outdated ticket works after a restart, and
+        the caller tries again later. True without a folder: there is nothing to try again."""
         if self._folder is None:
-            return False
+            return True
         try:
-            self._put(self._folder, label, b"%d" % count, sync)
+            self._put(self._folder, label, b"%d" % count)
         except OSError:
             self._failed()
             self.drop(label)
             return False
         self._failing = False
+        self.leftover.discard(label)
         return True
 
     def drop(self, label: str) -> bool:
-        """Takes a room that is gone off the disk. False when it may still be there."""
+        """Takes a room that is gone, or outdated, off the disk. False when it may still be
+        there, and `tidy` then tries again. True without a folder."""
         if self._folder is None:
-            return False
+            return True
+        dropped = True
+        # The temporary file first: on a full disk, it may be what fills it.
+        for name in (f"{label}.tmp", label):
+            try:
+                (self._folder / name).unlink(missing_ok=True)
+            except OSError:
+                dropped = False
         try:
-            # The temporary file first: on a full disk, it may be what fills it.
-            (self._folder / f"{label}.tmp").unlink(missing_ok=True)
-            (self._folder / label).unlink(missing_ok=True)
             self._sync_folder(self._folder)
         except OSError:
+            dropped = False
+        if dropped:
+            self.leftover.discard(label)
+        else:
+            self.leftover.add(label)
             self._failed()
-            return False
-        return True
+        return dropped
+
+    def tidy(self) -> None:
+        """Tries again to delete what `drop` could not."""
+        for label in list(self.leftover):
+            self.drop(label)
 
     def _failed(self) -> None:
         if not self._failing:
             _log.warning("a room's change count could not be written or deleted")
         self._failing = True
 
-    def _put(self, folder: Path, name: str, data: bytes, sync: bool) -> None:
+    def _put(self, folder: Path, name: str, data: bytes) -> None:
         """Replaces a file whole: a crash leaves the old one or the new one."""
         temporary = folder / f"{name}.tmp"
         with open(temporary, "wb", opener=_private) as file:
             file.write(data)
-            if sync:
-                file.flush()
-                os.fsync(file.fileno())
+            file.flush()
+            os.fsync(file.fileno())
         os.replace(temporary, folder / name)
-        if sync:
-            self._sync_folder(folder)
+        self._sync_folder(folder)
 
     def _sync_folder(self, folder: Path) -> None:
         """Puts the folder's own list of files on the disk, which Windows has no way to do."""

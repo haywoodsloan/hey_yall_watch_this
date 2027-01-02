@@ -18,7 +18,7 @@ left out for that reason. This plan merges nothing.
 | 2 | Limits: the refused resume before a ticket isn't a failed join | The server can't know that a ticket will follow a resume. | During the recovery time, no refused resume is counted or gated, for anyone. It tells nothing: `resume_expired` reads the same whether the room exists. Plain joins stay counted, or `not_back_yet` would let codes be guessed. |
 | 3 | Ticket rule 3: a stop doesn't raise the count | Today it would. `Transport.close` closes every socket with 1001 before `Rooms.stop`, and 1001 is in `_GOODBYES`, so each member is removed as having left. | `Rooms.stopping()` runs first and turns removals off. |
 | 4 | Notice: "the server said it was stopping" | It says nothing. A 1001 close is not proof: the proxy in front closes that way too when it restarts (Caddy's behavior, not checked here). | A new `stopping` message. |
-| 5 | Limits | Nothing covers disk writes. A password or join and leave loop would force thousands of `fsync` calls. `CLAUDE.md` wants everything a visitor causes counted. | A `DISK` allowance per visitor. When it's spent the file is still written and renamed, only without `fsync`. No new refusal. |
+| 5 | Limits | Nothing covers disk writes. A password or join and leave loop would force thousands of `fsync` calls. `CLAUDE.md` wants everything a visitor causes counted. | A `DISK` allowance per visitor. Every write and deletion is `fsync`ed, or a power cut could bring an old count back. When it's spent, the entry is deleted once, as after a failed write, and written again once the allowance is back. So no outdated ticket works, a loop costs at most two disk changes a token, and no password change is refused: the page has already changed its keys by then. |
 | 6 | Ticket rule 6: after a password change, holders need the new one. Behavior 17: captures stop after 2 minutes, not before | A page in the room has no place to type a password without 012, and retrying a stale `auth` would bring `try_later` on everyone. | An open room that answers the ticket join with `wrong_password`, `password_required`, or `try_later` ends the page at once with that reason. The spec now says so. |
 | 7 | Old pages | An unknown refusal such as `not_back_yet` reads as "could not be reached". | Accept. Old pages end their room today too. |
 | 8 | AC33: "the deploy's last line" | It's printed by `setup.sh` (`HYWT_OK ... rooms_ended=`), not `deploy.py`. | `/healthz` gets `recoverable`. `rooms_ended` is rooms minus that. The first deployment of this feature still ends rooms. |
@@ -36,7 +36,7 @@ New `server/hywt/tickets.py`, with no knowledge of sockets:
 
 | Part | Does |
 | --- | --- |
-| `Store(folder)` | Reads `secret` (32 bytes) and one file per open room, named by its label and holding its count. Probes that it can write. Folder 0700, files 0600. Writes a temporary file, `fsync`, `os.replace`, then `fsync` of the folder (skipped on Windows). No folder, unreadable, or unwritable: tickets are off. |
+| `Store(folder)` | Reads `secret` (32 bytes) and one file per open room, named by its label and holding its count. Probes that it can write. Folder 0700, files 0600. Writes a temporary file, `fsync`, `os.replace`, then `fsync` of the folder (skipped on Windows). `write` and `drop` return False only when trying again may help, so never without a folder. `leftover` and `tidy` are for entries that couldn't be deleted. No folder, unreadable, or unwritable: tickets are off. |
 | `sign` and `read` | A ticket is `base64url(payload).base64url(HMAC-SHA256)`. The payload is compact JSON of a fixed list: code, label, count, member number, chosen, public key, password check (or `""`). `read` re-encodes and compares, so one spelling is valid. Signatures are compared with `hmac.compare_digest`. |
 | `check(label, auth_digest)` | `HMAC(secret, "pw" + label + auth_digest)`. The two HMAC uses have different prefixes. |
 
@@ -62,9 +62,10 @@ Also: `config.py` reads `HYWT_ROOMS_DIR` (default empty, which turns tickets off
 the `Store`. `transport.py` calls `rooms.stopping()` before `server.close`, and adds `recoverable`
 to `/healthz`. With tickets off, an unknown code is `room_not_found`, never `not_back_yet`.
 
-`limits.py` adds `DISK` (burst 60, 1 a second), counted against the visitor who caused the
-change. `Member` keeps that visitor, for a removal made from `tick`. Kicks and hand-overs are
-always `fsync`ed.
+`limits.py` adds `DISK` (burst 60, 1 a second), one for each entry made, raised, or written
+again, counted against the visitor who caused the change. `Member` keeps that visitor, for a
+removal made from `tick`. Deleting an entry costs nothing, since making it did. What the server
+does by itself when the recovery time ends isn't counted.
 
 ### Page
 

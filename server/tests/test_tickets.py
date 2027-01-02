@@ -247,9 +247,8 @@ class StoreTest(StoreCase):
             folder = [] if os.name == "nt" else ["fsync"]
             self.assertEqual(done, ["fsync", "replace", *folder])
             done.clear()
-            store.write(self.label, 2, sync=False)
-            self.assertEqual(done, ["replace"])
-        self.assertEqual(self.on_disk()[self.label], b"2")
+            store.drop(self.label)
+            self.assertEqual(done, folder)
 
 
 class StoreFailureTest(StoreCase):
@@ -274,14 +273,42 @@ class StoreFailureTest(StoreCase):
         store.write(self.label, 1)
         with self.assertLogs("hywt", "WARNING"), self.failing("unlink"):
             self.assertFalse(store.drop(self.label))
-        self.assertTrue(store.drop(self.label))
+            # It is remembered, and tried again.
+            self.assertEqual(store.leftover, {self.label})
+            store.tidy()
+            self.assertEqual(store.leftover, {self.label})
+        store.tidy()
+        self.assertEqual(store.leftover, set())
+        self.assertEqual(list(self.on_disk()), ["secret"])
+
+    def test_a_count_written_after_all_is_no_leftover(self) -> None:
+        store = Store(self.folder)
+        store.write(self.label, 1)
+        with self.assertLogs("hywt", "WARNING"), self.failing("unlink"), self.failing("replace"):
+            self.assertFalse(store.write(self.label, 2))
+        self.assertEqual(store.leftover, {self.label})
+        self.assertTrue(store.write(self.label, 2))
+        store.tidy()
+        self.assertEqual(self.on_disk()[self.label], b"2")
+
+    def test_an_entry_goes_although_its_temporary_file_stays(self) -> None:
+        for stays, goes in ((".tmp", self.label), (self.label, f"{self.label}.tmp")):
+            store = Store(self.folder)
+            store.write(self.label, 1)
+            (self.folder / f"{self.label}.tmp").write_bytes(b"2")
+            with self.assertLogs("hywt", "WARNING"), self.failing("unlink", stays):
+                self.assertFalse(store.drop(self.label))
+            self.assertNotIn(goes, self.on_disk())
+            self.assertTrue(store.drop(self.label))
 
     def off(self, folder: Path | None) -> None:
         store = Store(folder)
         self.assertIsNone(store.signer)
         self.assertEqual(store.counts, {})
-        self.assertFalse(store.write(self.label, 1))
-        self.assertFalse(store.drop(self.label))
+        # There is nothing to keep, so nothing is ever left to try again.
+        self.assertTrue(store.write(self.label, 1))
+        self.assertTrue(store.drop(self.label))
+        self.assertEqual(store.leftover, set())
 
     def test_without_a_folder_there_are_no_tickets(self) -> None:
         with self.assertNoLogs("hywt"):
@@ -299,6 +326,21 @@ class StoreFailureTest(StoreCase):
         with self.assertLogs("hywt", "WARNING"), self.failing("open", ".tmp"):
             self.off(self.folder)
         self.assertEqual(list(self.on_disk()), ["secret"])
+
+    def test_giving_the_folder_up_deletes_every_entry_it_can_and_syncs(self) -> None:
+        store = Store(self.folder)
+        store.write(self.label, 1)
+        store.write(self.other, 1)
+        first = next(path.name for path in self.folder.iterdir() if path.name != "secret")
+        with (
+            self.assertLogs("hywt", "WARNING"),
+            self.failing("open", ".tmp"),
+            self.failing("unlink", first),
+            mock.patch.object(Store, "_sync_folder") as synced,
+        ):
+            self.off(self.folder)
+        self.assertEqual(set(self.on_disk()), {"secret", first})
+        synced.assert_called_once()
 
     @unittest.skipIf(os.name == "nt", "needs POSIX file modes")
     def test_a_folder_closed_to_the_server_gives_no_tickets(self) -> None:

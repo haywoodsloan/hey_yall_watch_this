@@ -145,8 +145,10 @@ Three more facts matter here:
 | One random secret of 32 bytes. It signs the tickets. | The server starts with no open room on its disk. It then makes a new one. **(choice)** |
 | For each open room, a random label and its change count. | The room's last member goes. For a room emptied during the recovery time, until that time ends or 30 seconds after its last member left, whichever is later. An entry whose room nobody brought back goes when the recovery time ends. |
 
-Nothing else is ever written: no code, name, address, password, password check, member, or
-time. The label is random and not made from the code, because codes are short enough to guess.
+The server writes nothing else there: no code, name, address, password, password check, or
+member. The system keeps each file's modified time, which says when the room's count last
+changed. The label is random and not made from the code, because codes are short enough to
+guess.
 
 - Someone who joins an empty room whose entry is gone, as after a reload alone, gives it a new
   random label. That's on the disk before their welcome. Tickets with the old label are
@@ -189,7 +191,8 @@ ticket. Accepted.
 ## Privacy
 
 - The server never learns a password, as today.
-- The disk shows how many rooms were open and how often each changed, and nothing about whose.
+- The disk shows how many rooms were open, how often each changed, and when it last did (the
+  files' own modified times), and nothing about whose.
 - The server's ID is random and says only that it restarted.
 - Log lines stay fixed sentences with numbers. No ticket, label, secret, or ID is logged.
 - The saved ticket gets a place in the `hywt.seat` row of "What the browser keeps".
@@ -212,6 +215,10 @@ ticket. Accepted.
   its last member left, whichever is later. It keeps its password and the places taken, so a
   latecomer doesn't bring back an older state. A full server may still end it to make space,
   and its entry then goes too.
+- Every change on the disk is there before anyone is told, also through a power cut. So each
+  one counts against an allowance of the visitor who caused it. Past it nothing is refused:
+  the room's entry goes, as when a count can't be written, and comes back with new tickets
+  once the allowance does, within seconds. **(choice)**
 
 ## Edge cases
 
