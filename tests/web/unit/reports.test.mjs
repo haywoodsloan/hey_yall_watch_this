@@ -360,6 +360,9 @@ test('child abuse material is said by name, with how to reach the authorities', 
 	assert.doesNotMatch(help, /we will|will be|must|anonymous|confidential/i);
 	assert.equal(REASONS[CHILD].label, 'Child abuse material');
 	assert.equal(REASONS[CHILD].named, 'child abuse material');
+	// A TV's buttons say what is reported. Whom is the page's heading.
+	assert.equal(REASONS[RULES].button, 'Report rule break');
+	assert.equal(REASONS[CHILD].button, 'Report child abuse material');
 	assert.deepEqual(Object.keys(REASONS), [String(RULES), String(CHILD)]);
 });
 

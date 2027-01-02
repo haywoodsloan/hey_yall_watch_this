@@ -374,7 +374,7 @@ scene('a TV reports someone to the room\'s owner, who is told, and nobody stands
 	await press(page, 'Enter');
 	assert.deepEqual(await paged(page), ['Report Ben', 'This tells Ana, the room\'s owner, that you '
 		+ 'reported Ben for breaking the room rules. The owner can remove Ben from the room.',
-	['Report Ben', 'Report child abuse material', 'Back']]);
+	['Report rule break', 'Report child abuse material', 'Back']]);
 	assert.equal(await more(page), '');
 	// Back reports nobody and is one page up, with the arrows finding Report again.
 	await press(page, 'Escape');
@@ -382,7 +382,7 @@ scene('a TV reports someone to the room\'s owner, who is told, and nobody stands
 	await sleep(500);
 	assert.deepEqual((await toasts(ana.page)).filter((text) => /reported/.test(text)), []);
 	await press(page, 'ArrowDown', 'Enter');
-	assert.equal(await on(), 'Report Ben');
+	assert.equal(await on(), 'Report rule break');
 	// OK: the owner is told, on their computer, and the page says so with Back to leave by.
 	await press(page, 'Enter');
 	await toasted(ana.page,
@@ -429,14 +429,15 @@ scene('a TV reports child abuse material to the owner too, and is told how to re
 	await press(page, 'Enter');
 	assert.deepEqual(await paged(page), ['Report Ben', 'This tells Ana, the room\'s owner, that you '
 		+ 'reported Ben for child abuse material. The owner can remove Ben from the room.',
-	['Report Ben', 'Back']]);
+	['Report child abuse material', 'Back']]);
 	assert.equal(await more(page), HELP);
 	assert.equal(await page.locator('#tv-panel a').count(), 0);
 	await fits(page);
 	await sleep(500);
 	assert.deepEqual((await toasts(ana.page)).filter((text) => /reported/.test(text)), []);
-	// OK: the owner is told why, and how to reach the authorities too.
-	assert.equal(await on(), 'Report Ben');
+	// OK: the owner is told why, and how to reach the authorities too. The button says what
+	// is reported, as the one that led here did.
+	assert.equal(await on(), 'Report child abuse material');
 	await press(page, 'Enter');
 	await toasted(ana.page, 'TV reported Ben for child abuse material. You can kick Ben from the '
 		+ `room in People. ${HELP}`);

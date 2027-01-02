@@ -205,6 +205,8 @@ marks a decision that isn't yours to change.
   - The reason's name is "Child abuse material" (Sloan, 2027-01-02: "let's say child abuse
     material instead of just child sexual abuse material"). NCMEC's line takes sexual abuse
     alone, so the help never sends all of it there: other abuse is for the police.
+  - A TV's buttons that make a report say what is reported, "Report rule break" and "Report
+    child abuse material" (Sloan, 2027-01-02), never whom. The page's heading says that.
   - That help (`HELP`) was checked against the law and the tip lines' own advice (Sloan,
     2027-01-02: "legal text review"). It says the emergency number first, and that telling the
     owner tells no authority. It never asks anyone to look again, to keep, send, or delete

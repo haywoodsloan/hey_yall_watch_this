@@ -450,8 +450,10 @@ It's a TV when the page runs in the [TV app](../tv/android/README.md), or at the
     under other names. Nothing is sent to anyone, and the person isn't told. While a TV has
     anyone blocked, a newcomer's streams wait until the TV knows who they are.
   - **Report** [tells the room's owner](#reporting-someone), on a page of its own that says so
-    first and then says what came of it. From there, **Report child abuse material** opens a
-    page that also says how to reach the authorities, as words: the app opens nothing.
+    first. **Report rule break** there makes the report, and the page then says what came of
+    it. **Report child abuse material** opens a page that also says how to reach the
+    authorities, as words, since the app opens nothing. The button of the same name there
+    makes that report.
     These pages are wider than the menu, so all their words show at once under any names. A TV
     that owns the room, which it does only while nobody but TVs is in it, has no Report.
 - **Left and right** go through the screens where several are shared: all together, then each

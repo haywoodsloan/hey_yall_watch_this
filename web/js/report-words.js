@@ -5,12 +5,16 @@
 
 import {CHILD, RULES} from './reports.js';
 
-// What a report is about: as a choice reads, and as a sentence names it.
+// What a report is about: as a choice reads on a computer, as a sentence names it, and as a
+// TV's button that makes the report reads. A TV's buttons say what is reported, never whom,
+// which the page's heading says (Sloan, 2027-01-02).
 export const REASONS = {
-	[RULES]: {label: 'Breaking the room rules', named: 'breaking the room rules'},
+	[RULES]: {label: 'Breaking the room rules', named: 'breaking the room rules',
+		button: 'Report rule break'},
 	// Sloan's name for it (2027-01-02). It is wider than what the tip line takes, which is the
 	// sexual exploitation of children, so HELP says which report goes where.
-	[CHILD]: {label: 'Child abuse material', named: 'child abuse material'},
+	[CHILD]: {label: 'Child abuse material', named: 'child abuse material',
+		button: 'Report child abuse material'},
 };
 
 // Where the sexual abuse of a child is reported in the US: the CyberTipline of the National

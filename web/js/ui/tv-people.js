@@ -217,17 +217,18 @@ export class TvPeople extends LeftOut {
 		const name = room.nameOf(id), blocked = this.blocks(id);
 		if (this.page === 'report' || this.page === 'child') {
 			// What a report does, before it is made, and then what came of it. The page for
-			// breaking the rules leads on to the one for child abuse material. The room's
-			// owner has one page, which says all there is to do.
+			// breaking the rules leads on to the one for child abuse material. Each page's
+			// heading says whom, and its button what. The room's owner has one page, which
+			// says all there is to do.
 			const why = this.page === 'child' ? CHILD : RULES, owns = id === room.owner;
 			const {text, offers, help} = reportWords(room.reports.state(id, why), name,
 				room.nameOf(room.owner), true, why);
 			return {title: `Report ${name}`, text, more: help ? HELP.join('') : '', buttons: [
-				...(offers ? [['report', `Report ${name}`, () => {
+				...(offers ? [['report', REASONS[why].button, () => {
 					room.reportPerson(id, why);
 					this.refresh();
 				}]] : []),
-				...(why === RULES && !owns ? [['child', `Report ${REASONS[CHILD].named}`,
+				...(why === RULES && !owns ? [['child', REASONS[CHILD].button,
 					() => this.show('child', id)]] : []),
 				['back', 'Back', () => this.show(why === CHILD && !owns ? 'report' : 'person', id)]]};
 		}
