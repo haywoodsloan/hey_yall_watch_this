@@ -200,16 +200,16 @@ Copy the repo into the container. The Windows `.venv` and `node_modules` don't w
 docker run --rm -v "$PWD:/src:ro" python:3.12 bash -c '
   useradd -m t && cp -r /src /home/t/app && rm -rf /home/t/app/.venv /home/t/app/node_modules &&
   chown -R t /home/t/app && su t -c "cd ~/app && python -m venv .venv &&
-  .venv/bin/pip install -q -r server/requirements.txt -r server/requirements-dev.txt && .venv/bin/python -m pytest"'
+  .venv/bin/pip install -q -r server/requirements.txt && .venv/bin/pip install -q -r server/requirements-dev.txt && .venv/bin/python -m pytest"'
 
 # Browser tests without TURN
 docker run --rm --ipc=host -v "$PWD:/src:ro" mcr.microsoft.com/playwright:v1.65.2-noble bash -c '
   apt-get update -q && apt-get install -yq python3-venv && cp -r /src /app && cd /app &&
   rm -rf .venv node_modules && python3 -m venv .venv &&
-  .venv/bin/pip install -q -r server/requirements.txt -r server/requirements-dev.txt && npm ci && HYWT_NO_TURN=1 npm run test:e2e'
+  .venv/bin/pip install -q -r server/requirements.txt && .venv/bin/pip install -q -r server/requirements-dev.txt && npm ci && HYWT_NO_TURN=1 npm run test:e2e'
 ```
 
-The image matches Playwright 1.65.2 in `package-lock.json`. These commands are not yet tried. The
+The image matches Playwright 1.65.2 in `package-lock.json`. The browser command is not yet tried. The
 TURN tests run in CI.
 
 ## Docs
