@@ -57,7 +57,8 @@ end function
 '
 ' A box holds {epoch, current, kex, keys}: `kex` in base64, and `keys` as a list of key ids
 ' and base64 secrets. A key id goes up to 2^32 - 1, so every id here is its decimal digits,
-' read off the box's text, and never a number that JSON parsing may have rounded.
+' read off the box's text, and never a number that JSON parsing may have rounded. `order`
+' lists the ids as the box does, oldest first.
 function OpenBox(curve as object, identity as object, theirs as string, room as string, sender as string, receiver as string, kex as object, secrets as object, text as string) as dynamic
     sealed = FromBase64Url(text)
     if sealed.Count() < 34 then return invalid
@@ -74,7 +75,7 @@ function OpenBox(curve as object, identity as object, theirs as string, room as 
     text = plain.ToAsciiString()
     payload = ParseJson(text)
     if type(payload) <> "roAssociativeArray" then return invalid
-    out = {epoch: payload.epoch, kex: invalid, current: "", keys: {}}
+    out = {epoch: payload.epoch, kex: invalid, current: "", keys: {}, order: []}
     if type(payload.kex) = "roString" or type(payload.kex) = "String" then
         out.kex = CreateObject("roByteArray")
         out.kex.FromBase64String(payload.kex)
@@ -85,7 +86,10 @@ function OpenBox(curve as object, identity as object, theirs as string, room as 
     for each pair in pairs
         secret = CreateObject("roByteArray")
         secret.FromBase64String(pair[2])
-        if secret.Count() = 32 then out.keys[pair[1]] = secret
+        if secret.Count() = 32 then
+            if not out.keys.DoesExist(pair[1]) then out.order.Push(pair[1])
+            out.keys[pair[1]] = secret
+        end if
     end for
     return out
 end function

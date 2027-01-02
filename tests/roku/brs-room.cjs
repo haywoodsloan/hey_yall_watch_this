@@ -1,0 +1,112 @@
+// The Roku app's own place in a room (tv/roku/app/lib/room.brs and watch.brs, BrightScript)
+// in the simulator, held from a test as the stand-in's `Room` is (tv/roku/ref/room.mjs). One
+// script is one Roku. The test speaks to it over a WebSocket, so what this says of the room
+// and its watches is a tenth of a second old at most.
+const {start} = require('./brs.cjs');
+const {addresses, listen} = require('./brs-peer.cjs');
+
+// A Roku for a room at `url`. `spares` is how many handshakes' keys it makes before anything
+// else, as the app does while it waits for a room.
+async function room({url, name, onStream = () => {}, onClosed = () => {}, plays = {},
+	spares = 1}) {
+	const link = await listen();
+	const run = start('room', {control: `ws://127.0.0.1:${link.server.address().port}/`,
+		addresses: addresses(), spares});
+	const held = {state: 'idle', me: 0, owner: 0, current: 0, members: new Map(), run,
+		// Stamps the script read otherwise than their eight bytes say.
+		misread: 0};
+	const watches = new Map(), numbered = new Map();
+	let count = 0, pending = null, ready;
+	const opened = new Promise((resolve, reject) => {
+		ready = resolve;
+		run.done.then(() => reject(new Error('the script ended')), reject);
+	});
+	opened.catch(() => {});
+	// A crash ends whatever waits on the script.
+	run.done.catch((error) => {
+		if (pending) pending.reject(error);
+		pending = null;
+	});
+	const ask = (asked) => link.send(JSON.stringify(asked));
+	// A stamp as the script read it, held to the bytes it read it from.
+	const stamp = (told) => {
+		const value = Number(told.stamp);
+		if (Math.abs(Buffer.from(told.raw, 'hex').readDoubleLE(0) - value) >= 1) held.misread += 1;
+		return value;
+	};
+
+	link.onText = (text) => {
+		const told = JSON.parse(text);
+		const watch = numbered.get(told.number);
+		if (told.event === 'ready') ready();
+		else if (told.event === 'room') {
+			Object.assign(held, {state: told.state, me: told.me, owner: told.owner,
+				current: Number(told.current)});
+			held.members = new Map(Object.values(told.members).map((member) => [member.id, member]));
+		} else if (told.event === 'welcome') {
+			if (pending) pending.resolve(told.welcome);
+			pending = null;
+		} else if (told.event === 'refused') {
+			held.state = 'closed';
+			if (pending) pending.reject(new Error(told.reason));
+			pending = null;
+		} else if (told.event === 'closed') {
+			held.state = 'closed';
+			onClosed(told.reason);
+		} else if (told.event === 'stream') {
+			// The room lets go of a watch whose stream ended.
+			if (!told.on) watches.delete(`${told.sharer}:${told.kind}`);
+			onStream(told.sharer, told.kind, told.on);
+		} else if (told.event === 'watch') {
+			watch.state = told.state;
+			watch.source = told.source;
+			watch.counts.unopened = told.unopened;
+			watch.counts.bytes = told.bytes;
+		} else if (told.event === 'config') {
+			watch.onConfig(told.layer, JSON.parse(told.text));
+		} else if (told.event === 'picture') {
+			watch.counts.pictures += 1;
+			watch.onPicture({layer: told.layer, key: told.key, stamp: stamp(told),
+				data: Buffer.from(told.data, 'base64')});
+		} else if (told.event === 'sound') {
+			watch.counts.sounds += 1;
+			watch.onSound({stamp: stamp(told), size: told.size});
+		}
+	};
+	await opened;
+
+	// Joins room `code`: the server's welcome, or an error with its reason.
+	held.join = (code, password = '') => new Promise((resolve, reject) => {
+		pending = {resolve, reject};
+		ask({op: 'join', url, name, code, password, plays});
+	});
+	// Watches `sharer`'s `kind` stream, with the stand-in's handlers.
+	held.watch = (sharer, kind, {onConfig = () => {}, onPicture = () => {}, onSound = () => {},
+		full = true} = {}) => {
+		const key = `${sharer}:${kind}`;
+		if (!watches.has(key)) {
+			const watch = {state: 'idle', source: 0, onConfig, onPicture, onSound,
+				counts: {pictures: 0, sounds: 0, unopened: 0, bytes: 0}};
+			watches.set(key, watch);
+			numbered.set(++count, watch);
+			ask({op: 'watch', number: count, sharer, kind, full});
+		}
+		return watches.get(key);
+	};
+	// Leaves the room and ends the script. A script that crashed fails whoever leaves it.
+	held.leave = async () => {
+		if (!run.ended) {
+			ask({op: 'leave'});
+			ask({op: 'quit'});
+		}
+		const crashed = await Promise.race([run.done.then(() => null, (error) => error),
+			new Promise((resolve) => setTimeout(resolve, 2000, null))]);
+		await run.stop();
+		link.server.close();
+		if (link.socket) link.socket.destroy();
+		if (crashed) throw crashed;
+	};
+	return held;
+}
+
+module.exports = {room};

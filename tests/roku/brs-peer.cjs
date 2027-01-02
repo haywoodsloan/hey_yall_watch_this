@@ -258,4 +258,4 @@ async function rig({ spares = 1 } = {}) {
   return { peer, candidates, fingerprint, port, run, stop };
 }
 
-module.exports = { rig, rough };
+module.exports = { addresses, listen, rig, rough };

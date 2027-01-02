@@ -79,6 +79,34 @@ function Word(b as object, at as integer) as integer
     return high * 16777216 + b[at + 1] * 65536 + b[at + 2] * 256 + b[at + 3]
 end function
 
+' Eight bytes that hold a double, least significant first, as the whole number it holds or
+' the one next nearer to zero (1.9 is 1, and -1.9 is -1). A stream's stamps are such: whole
+' microseconds, far below the 2^62 this reads up to.
+function Float64LE(b as object, at as integer) as longinteger
+    high = b[at + 7]
+    negative = high >= 128
+    if negative then high = high - 128
+    exponent = high * 16 + (b[at + 6] \ 16)
+    ' Below one, or no number at all.
+    if exponent < 1023 or exponent > 1085 then return 0&
+    value& = 4503599627370496& + (b[at + 6] mod 16) * 281474976710656& + b[at + 5] * 1099511627776& + b[at + 4] * 4294967296& + b[at + 3] * 16777216& + b[at + 2] * 65536& + b[at + 1] * 256& + b[at]
+    shift = 1075 - exponent
+    while shift >= 16
+        value& = value& \ 65536&
+        shift = shift - 16
+    end while
+    while shift > 0
+        value& = value& \ 2&
+        shift = shift - 1
+    end while
+    while shift < 0
+        value& = value& * 2&
+        shift = shift + 1
+    end while
+    if negative then value& = -value&
+    return value&
+end function
+
 ' --- Writing ------------------------------------------------------------------------------
 
 sub PutU16(out as object, value as integer)
