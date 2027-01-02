@@ -24,6 +24,7 @@ a month would draw about 240 GB, some $21 at $0.087 a GB, most of it relayed vid
 | | and members the owner kicked, told likewise | `kick_too_often` |
 | CHAT | A chat message's bytes times everyone it is sent to | `chat_too_fast` |
 | MARKS | A mark message's bytes plus every copy sent on | `marks_too_fast` |
+| DISK | Changes of a room's entry on the disk (`tickets.py`) | the room has no entry for a while |
 | RELAY | Stream bytes the relay sends the visitor | not relayed until some comes back |
 | RELAY_ALL | Stream bytes the relay sends anyone (off unless configured) | nobody is relayed |
 
@@ -48,6 +49,7 @@ NEW_ROOMS: str = "new_rooms"
 RENAMES: str = "renames"
 CHAT: str = "chat"
 MARKS: str = "marks"
+DISK: str = "disk"
 RELAY: str = "relay"
 RELAY_ALL: str = "relay_all"
 SIGNAL_SOCKETS: str = "signal_sockets"
@@ -61,6 +63,7 @@ KINDS: tuple[str, ...] = (
     RENAMES,
     CHAT,
     MARKS,
+    DISK,
     RELAY,
     SIGNAL_SOCKETS,
     MEDIA_SOCKETS,
@@ -137,6 +140,9 @@ class Policy:
     # limit that closes the socket. The page keeps the same count and slows down before it runs
     # out (`web/js/marks-send.js`).
     marks: Allowance | None = Allowance(protocol.MARKS_BURST, protocol.MARKS_PER_SECOND)
+    # Each one is a file the disk takes at once, which the server waits for. Everyone in a full
+    # room, or three of them, may come and go together behind one address.
+    disk: Allowance | None = Allowance(60, 1)
     relay: Allowance | None = _DEFAULT_RELAY
     relay_all: Allowance | None = None
     signal_sockets: int = 32
@@ -146,7 +152,7 @@ class Policy:
     rooms: int = 6
 
 
-UNLIMITED = Policy(None, None, None, None, None, None, None, None, None, None, 0, 0, 0)
+UNLIMITED = Policy(None, None, None, None, None, None, None, None, None, None, None, 0, 0, 0)
 
 
 def relay_policy(mb_per_visitor_day: int, mb_per_day: int, base: Policy | None = None) -> Policy:

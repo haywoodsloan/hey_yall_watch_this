@@ -20,6 +20,7 @@ from .config import ServerConfig, from_environment
 from .limits import UNLIMITED, Limits, Policy, relay_policy
 from .rooms import Clock, Rooms
 from .static import StaticSite
+from .tickets import Store
 from .transport import Transport
 from .turn import Turn
 from .visitors import Visitors
@@ -52,7 +53,13 @@ class Service:
         self.limits = Limits(clock, policy)
         turn = Turn(config.turn_urls, config.turn_secret) if config.turn_urls else None
         self.rooms = Rooms(
-            clock, config.ice_servers, config.max_rooms, config.max_members, self.limits, turn
+            clock,
+            config.ice_servers,
+            config.max_rooms,
+            config.max_members,
+            self.limits,
+            turn,
+            Store(config.rooms_dir),
         )
         self.transport = Transport(
             self.rooms,

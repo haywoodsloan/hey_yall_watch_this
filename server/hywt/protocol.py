@@ -144,6 +144,8 @@ RESUME_GRACE_MS: int = 30_000
 MEDIA_HOLD_MS: int = 15_000
 # How long a room stays once nobody is in it, password and all, for its people to come back to.
 EMPTY_ROOM_MS: int = 30_000
+# How long after its start the server takes tickets from before it (`tickets.py`).
+RECOVERY_MS: int = 120_000
 # How long a room keeps its last sealed chat messages for a member whose socket dropped to be
 # sent on its resume (the grace and the time a dead socket takes to be noticed), and the most
 # it keeps.

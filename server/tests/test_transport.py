@@ -328,7 +328,15 @@ class LimitedTransportTest(ListenerCase):
         ):
             async with connect(url, additional_headers=ann) as third:
                 refusal = json.loads(await asyncio.wait_for(third.recv(), 5))
-                self.assertEqual(refusal, {"type": "error", "reason": "slow_down", "fatal": True})
+                self.assertEqual(
+                    refusal,
+                    {
+                        "type": "error",
+                        "reason": "slow_down",
+                        "fatal": True,
+                        "boot": service.rooms.boot,
+                    },
+                )
                 with self.assertRaises(ConnectionClosed) as closed:
                     await asyncio.wait_for(third.recv(), 5)
                 self.assertEqual(closed.exception.rcvd.code, rooms.CLOSE_REFUSED)

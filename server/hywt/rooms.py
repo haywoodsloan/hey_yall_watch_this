@@ -45,6 +45,14 @@ server has not yet seen die, goes at once, as if it had left, rather than linger
 grace; and the join, or one within RETURN_MS of that place going, is announced as ``back``, so
 the others make no join sound for it.
 
+Each member holds a ticket (``tickets.py``), which lets its page bring the room back after the
+server restarts. It is worth something only with the room's change count, which goes up when
+someone goes for good, and when the password or the chosen owner changes (``_outdate``): on the
+disk first, then the others are told, then everyone present gets a new ticket. A count that
+cannot be written, or whose visitor has no DISK allowance left, takes the room's entry off the
+disk instead, until a later try. So no outdated ticket is ever worth anything after a restart.
+Without a folder for the counts there are no tickets, and a restart ends every room.
+
 Each connection belongs to a visitor (``visitors.py``), and what it does is counted against
 that visitor's allowances (``limits.py``): a message costs its own bytes plus every byte the
 server sends on because of it, so nobody can use the room's broadcasts to multiply what they
@@ -56,16 +64,18 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from . import protocol
-from .limits import CHAT, FAILED_JOINS, MARKS, NEW_ROOMS, RENAMES, SIGNALING, Limits
+from .limits import CHAT, DISK, FAILED_JOINS, MARKS, NEW_ROOMS, RENAMES, SIGNALING, Limits
 from .media_relay import MediaRelay
 from .media_signal import MediaSignals
 from .peer_signal import PeerSignals
+from .tickets import Store, Ticket, new_label
 from .turn import Turn
 
 Clock = Callable[[], int]
@@ -89,6 +99,8 @@ SPARE_SOCKETS: int = 64
 # a room with a password, typed again); a room remembers at most RETURNS_KEPT places that went.
 RETURN_MS: int = 60_000
 RETURNS_KEPT: int = 32
+# How often a change of the disk that failed, or that nobody's allowance covered, is tried again.
+SAVE_RETRY_MS: int = 5_000
 
 
 class SignalSocket(Protocol):
@@ -124,6 +136,8 @@ class Member:
     # The hello said this browser cannot decode AV1, or HEVC; a resume keeps what the join said.
     no_av1: bool = False
     no_hevc: bool = False
+    # Whose allowance pays for what the server does as this member goes, away or not.
+    visitor: bytes = b""
 
     @property
     def away(self) -> bool:
@@ -169,6 +183,18 @@ class Room:
     # The resume tokens of places that went lately, oldest first, with when (ms): a join naming
     # one within RETURN_MS is someone back.
     gone: dict[str, int] = field(default_factory=dict)
+    # With tickets: the room's random name on the disk, its change count, and what stands for
+    # its password in its tickets ("" for none).
+    label: str = ""
+    count: int = 0
+    check: str = ""
+    # Whether the disk has that count. Until it does, the room gives no tickets.
+    saved: bool = False
+    # Who caused the change not saved yet, and when it was last tried.
+    changer: bytes = b""
+    tried_ms: int = 0
+    # Its entry went as the room emptied: whoever joins it next gives it a new label.
+    retired: bool = False
 
     def went(self, token: str, now_ms: int) -> None:
         """Notes a place that went, and lets go of those that went too long ago."""
@@ -230,7 +256,10 @@ class Rooms:
         max_members: int = protocol.DEFAULT_MAX_MEMBERS,
         limits: Limits | None = None,
         turn: Turn | None = None,
+        store: Store | None = None,
+        wall: Callable[[], float] = time.time,
     ) -> None:
+        """`wall` tells the time in Unix seconds."""
         self.clock = clock
         self.ice_servers = ice_servers or []
         self.turn = turn
@@ -247,6 +276,15 @@ class Rooms:
         self._rooms: dict[str, Room] = {}
         self._connections: dict[int, _Connection] = {}
         self._next_connection_id = 1
+        self.store = store or Store(None)
+        # None without a folder: the server then gives no tickets.
+        self.signer = self.store.signer
+        self.wall = wall
+        # Tells this start of the server from any other.
+        self.boot = protocol.url_safe_nonce()
+        # When the server stops taking tickets from before it started.
+        self._recovery_ends_ms = clock() + (protocol.RECOVERY_MS if self.signer else 0)
+        self._tidied_ms = clock()
         # While a message is handled: the bytes sent because of it.
         self._sent: int | None = None
         self.generate_code: Callable[[], str] = protocol.generate_room_code
@@ -271,7 +309,13 @@ class Rooms:
         return len(self._connections) >= self.max_sockets
 
     def needs_ticking(self) -> bool:
-        return bool(self._connections or self._rooms or self.media.socket_count())
+        return bool(
+            self._connections or self._rooms or self.media.socket_count() or self.store.leftover
+        )
+
+    def recovery_left_ms(self) -> int:
+        """How much longer the server takes tickets from before it started."""
+        return max(0, self._recovery_ends_ms - self.clock())
 
     def stop(self) -> None:
         for connection in self._connections.values():
@@ -369,10 +413,18 @@ class Rooms:
             ):
                 connection.socket.close(CLOSE_TIMEOUT)
                 self.closed(connection_id)
+        if self.store.leftover and now_ms - self._tidied_ms >= SAVE_RETRY_MS:
+            self._tidied_ms = now_ms
+            self.store.tidy()
         for room in list(self._rooms.values()):
+            self._save_again(room, now_ms)
             if not room.members:
-                if now_ms - room.empty_since_ms >= self.empty_room_ms:
-                    del self._rooms[room.code]
+                # While pages may still be on their way back, the room waits for them.
+                if (
+                    now_ms - room.empty_since_ms >= self.empty_room_ms
+                    and now_ms >= self._recovery_ends_ms
+                ):
+                    self._end(room)
                 continue
             room.age_chat(now_ms)
             for member in list(room.members.values()):
@@ -526,7 +578,10 @@ class Rooms:
             connection_id,
             no_av1="no_av1" in message,
             no_hevc="no_hevc" in message,
+            visitor=connection.visitor,
         )
+        if self.signer and (not room.label or room.retired):
+            self._label(room, connection.visitor)
         room.next_id += 1
         room.members[member.id] = member
         room.empty_since_ms = -1
@@ -561,6 +616,7 @@ class Rooms:
         member.connection_id = connection_id
         member.away_since_ms = -1
         member.media_held = False
+        member.visitor = connection.visitor
         member.resume = protocol.url_safe_nonce()
         if was_away:
             self._broadcast(
@@ -609,6 +665,10 @@ class Rooms:
                 "marks": True,
                 # It takes the longer chat boxes a pasted picture needs.
                 "pictures": True,
+                # A page that lost the server knows by this that it restarted.
+                "boot": self.boot,
+                "recovery": self.recovery_left_ms(),
+                **self._ticket(room, member),
             },
         )
 
@@ -624,9 +684,16 @@ class Rooms:
         if member.id != room.owner():
             self._error(member.connection_id, "not_owner")
             return
-        room.auth_digest = None if auth is None else _auth_digest(str(auth))
+        digest = None if auth is None else _auth_digest(str(auth))
+        changed = digest != room.auth_digest
+        room.auth_digest = digest
         room.wrong_passwords.clear()
+        if changed:
+            self._set_check(room)
+            self._outdate(room, member.visitor)
         self._broadcast(room, self._room_message(room))
+        if changed:
+            self._send_tickets(room)
 
     def _set_owner(self, room: Room, member: Member, message: Message) -> None:
         """The owner makes another present member the owner; everyone, the two of them too, is
@@ -652,7 +719,9 @@ class Rooms:
             self._error(member.connection_id, "owner_too_often")
             return
         room.chosen = chosen.id
+        self._outdate(room, member.visitor)
         self._broadcast(room, {**self._room_message(room), "given": True})
+        self._send_tickets(room)
 
     def _kick(self, room: Room, member: Member, message: Message) -> None:
         """The owner kicks another present member: it is told why its socket closes, so its page
@@ -679,9 +748,8 @@ class Rooms:
         if connection is None or not self.limits.take(RENAMES, connection.visitor):
             self._error(member.connection_id, "kick_too_often")
             return
-        self._send(
-            kicked.connection_id, {"type": "error", "reason": protocol.KICKED, "fatal": True}
-        )
+        self._outdate(room, member.visitor)
+        self._send(kicked.connection_id, self._fatal(protocol.KICKED))
         if self._connections.pop(kicked.connection_id, None) is not None:
             target.socket.close(CLOSE_KICKED)
         self._remove(room, kicked, by=member.id)
@@ -875,7 +943,12 @@ class Rooms:
         room.went(member.resume, self.clock())
         self._drop_media(room, member.id)
         if not room.members:
-            # Kept for a while for its people to come back to; nothing in it to relay.
+            # Kept for a while for its people to come back to; nothing in it to relay. Its
+            # entry goes, but not while pages may still be on their way back with tickets.
+            if self.recovery_left_ms():
+                self._outdate(room, member.visitor)
+            else:
+                self._retire(room)
             room.empty_since_ms = self.clock()
             room.chat.clear()
             room.chat_bytes = 0
@@ -883,19 +956,106 @@ class Rooms:
             self.signals.close_room(room.code)
             self.peers.close_room(room.code)
             return
+        if not by:
+            # A kick has done this already, before the one kicked was told.
+            self._outdate(room, member.visitor)
         left: Message = {"type": "member_left", "id": member.id}
         if by:
             left |= {"kicked": True, "by": by}
         self._broadcast(room, left)
         self._announce_room(room, owner_before)
+        self._send_tickets(room)
 
     def _end_an_empty_room(self) -> bool:
         """Ends the room that has been empty longest, if any is, to make space for another."""
         empty = [room for room in self._rooms.values() if not room.members]
         if not empty:
             return False
-        del self._rooms[min(empty, key=lambda room: room.empty_since_ms).code]
+        self._end(min(empty, key=lambda room: room.empty_since_ms))
         return True
+
+    def _end(self, room: Room) -> None:
+        del self._rooms[room.code]
+        self._retire(room)
+
+    # Tickets ----------------------------------------------------------------------------------
+
+    def _label(self, room: Room, visitor: bytes) -> None:
+        """Gives a room its first entry on the disk, or a new one, with a label that no ticket
+        from before has."""
+        room.label = new_label()
+        room.count = 0
+        room.retired = False
+        room.saved = False
+        self._set_check(room)
+        self._outdate(room, visitor)
+
+    def _set_check(self, room: Room) -> None:
+        room.check = (
+            self.signer.check(room.label, room.auth_digest)
+            if self.signer and room.auth_digest is not None
+            else ""
+        )
+
+    def _outdate(self, room: Room, visitor: bytes) -> None:
+        """Raises the change count, which outdates every ticket given so far. It is on the disk
+        when this returns, so call it before anyone is told of the change, and `_send_tickets`
+        after. `visitor` is whose allowance pays."""
+        if not self.signer:
+            return
+        room.count += 1
+        room.changer = visitor
+        room.tried_ms = self.clock()
+        if self.limits.take(DISK, visitor):
+            room.saved = self.store.write(room.label, room.count)
+        elif room.saved:
+            # Once for each write, so this costs the disk no more than the allowance does.
+            room.saved = False
+            self.store.drop(room.label)
+
+    def _save_again(self, room: Room, now_ms: int) -> None:
+        """Tries again to write a count that is not on the disk, and gives out its tickets."""
+        if (
+            not self.signer
+            or room.saved
+            or room.retired
+            or now_ms - room.tried_ms < SAVE_RETRY_MS
+            or not self.limits.has(DISK, room.changer)
+        ):
+            return
+        room.tried_ms = now_ms
+        self.limits.use(DISK, room.changer, 1)
+        room.saved = self.store.write(room.label, room.count)
+        self._send_tickets(room)
+
+    def _retire(self, room: Room) -> None:
+        """Takes a room nobody is in off the disk."""
+        if room.saved:
+            self.store.drop(room.label)
+        room.saved = False
+        room.retired = True
+
+    def _ticket(self, room: Room, member: Member) -> Message:
+        """The member's ticket for a message to it, or nothing while there is none to give."""
+        if not self.signer or not room.saved:
+            return {}
+        ticket = Ticket(
+            room.code,
+            room.label,
+            room.count,
+            member.id,
+            room.chosen,
+            member.public_key,
+            room.check,
+        )
+        return {"ticket": self.signer.sign(ticket)}
+
+    def _send_tickets(self, room: Room) -> None:
+        """Gives everyone present a ticket with the count as it is now."""
+        for member in list(room.members.values()):
+            ticket = self._ticket(room, member)
+            if ticket and not member.away:
+                self._send(member.connection_id, {"type": "ticket", **ticket})
 
     def _drop_media(self, room: Room, member_id: int) -> None:
         self.media.drop_member(room.code, member_id)
@@ -948,10 +1108,12 @@ class Rooms:
         connection = self._connections.get(connection_id)
         if connection is None:
             return
-        encoded = protocol.encode({"type": "error", "reason": reason, "fatal": True})
-        connection.socket.put_text(encoded)
+        connection.socket.put_text(protocol.encode(self._fatal(reason)))
         connection.socket.close(code)
         self.closed(connection_id)
+
+    def _fatal(self, reason: str) -> Message:
+        return {"type": "error", "reason": reason, "fatal": True, "boot": self.boot}
 
 
 def _valid_auth(value: object) -> bool:

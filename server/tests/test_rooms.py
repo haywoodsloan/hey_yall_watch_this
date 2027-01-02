@@ -2,14 +2,28 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from hywt import media_relay, peer_signal, protocol, rooms
-from hywt.limits import CHAT, FAILED_JOINS, MARKS, RENAMES, SIGNALING, UNLIMITED, Allowance, Limits
+from hywt.limits import (
+    CHAT,
+    DISK,
+    FAILED_JOINS,
+    MARKS,
+    RENAMES,
+    SIGNALING,
+    UNLIMITED,
+    Allowance,
+    Limits,
+)
 from hywt.media_signal import MAX_SIGNALS_PER_PAIR, SIGNAL_REFILL_MS
 from hywt.rooms import Rooms
+from hywt.tickets import Store, Ticket
 
 from .support import Clock, FakeSocket
 
@@ -785,7 +799,8 @@ class KickTest(RoomsTestCase):
         self.kick(ann, 2)
         # Bo hears why, and then nothing more: the page does not come back by itself.
         self.assertEqual(
-            bo.socket.messages(), [{"type": "error", "reason": "kicked", "fatal": True}]
+            bo.socket.messages(),
+            [{"type": "error", "reason": "kicked", "fatal": True, "boot": self.rooms.boot}],
         )
         self.assertEqual(bo.socket.sent_close_code, rooms.CLOSE_KICKED)
         left = {"type": "member_left", "id": 2, "kicked": True, "by": 1}
@@ -863,7 +878,8 @@ class KickTest(RoomsTestCase):
         # Their place is gone, so a page that never heard why cannot take it back.
         lost = self.join(name="Bo", resume=token)
         self.assertEqual(
-            lost.socket.messages(), [{"type": "error", "reason": "resume_expired", "fatal": True}]
+            lost.socket.messages(),
+            [{"type": "error", "reason": "resume_expired", "fatal": True, "boot": self.rooms.boot}],
         )
         self.assertEqual(self.join(name="Bo").last("welcome")["id"], 4)
         self.kick(ann, 4)
@@ -1765,7 +1781,10 @@ class VisitorLimitsTest(unittest.TestCase):
         for _ in range(10):
             ann.send(box)
         self.assertEqual(ann.socket.sent_close_code, rooms.CLOSE_INVALID)
-        self.assertEqual(ann.last("error"), {"type": "error", "reason": "rate", "fatal": True})
+        self.assertEqual(
+            ann.last("error"),
+            {"type": "error", "reason": "rate", "fatal": True, "boot": self.rooms.boot},
+        )
         self.assertLess(bo.count("key"), 3)
         # Its other socket draws on the same allowance, and so does a new one; Bo's does not.
         twin.send(box)
@@ -1782,7 +1801,8 @@ class VisitorLimitsTest(unittest.TestCase):
         self.assertEqual(self.create(b"ann").last("welcome")["room"], "HYWT33")
         refused = self.create(b"ann")
         self.assertEqual(
-            refused.last("error"), {"type": "error", "reason": "slow_down", "fatal": True}
+            refused.last("error"),
+            {"type": "error", "reason": "slow_down", "fatal": True, "boot": self.rooms.boot},
         )
         self.assertEqual(refused.socket.sent_close_code, rooms.CLOSE_REFUSED)
         self.assertEqual(self.create(b"bo").last("welcome")["room"], "HYWT44")
@@ -1861,6 +1881,287 @@ class VisitorLimitsTest(unittest.TestCase):
         self.rooms.refuse(waiting.connection, "server_full")
         self.assertEqual(waiting.last("error")["reason"], "server_full")
         self.assertFalse(self.rooms.full())
+
+
+WALL = 1_800_000_000
+
+
+class TicketsTestCase(unittest.TestCase):
+    """A server with a folder for its rooms, which `restart` starts anew on the same folder."""
+
+    def setUp(self) -> None:
+        kept = tempfile.TemporaryDirectory()
+        self.addCleanup(kept.cleanup)
+        self.folder = Path(kept.name)
+        self.wall = float(WALL)
+        self.max_rooms = 8
+        self.policy = UNLIMITED
+        self.codes = iter(f"HYWT{digit}{digit}" for digit in "23456789")
+        self.restart()
+
+    def restart(self) -> None:
+        """As after a crash: the old server says nothing and writes nothing more."""
+        self.clock = Clock()
+        self.limits = Limits(self.clock, self.policy)
+        self.store = Store(self.folder)
+        self.rooms = Rooms(
+            self.clock,
+            [],
+            self.max_rooms,
+            16,
+            self.limits,
+            store=self.store,
+            wall=lambda: self.wall,
+        )
+        self.rooms.generate_code = lambda: next(self.codes)
+
+    def create(self, name: str = "Ann", key: str = PUB, visitor: bytes = b"ann") -> Member:
+        return Member(self.rooms, visitor).send(
+            {"type": "create", "v": protocol.VERSION, "name": name, "pub": key}
+        )
+
+    def join(
+        self, name: str = "Bo", key: str = pub("B"), visitor: bytes = b"bo", **extra: Any
+    ) -> Member:
+        return Member(self.rooms, visitor).send(
+            {"type": "join", "v": protocol.VERSION, "room": "HYWT22", "name": name, "pub": key}
+            | extra
+        )
+
+    def three(self) -> tuple[Member, Member, Member]:
+        """Ann, who owns the room, Bo, and Cy, each with a key and an address of their own."""
+        return self.create(), self.join(), self.join("Cy", pub("C"), b"cy")
+
+    def token(self, member: Member) -> str:
+        """The last ticket `member` was given."""
+        return [told["ticket"] for told in member.socket.messages() if "ticket" in told][-1]
+
+    def read(self, member: Member) -> Ticket:
+        ticket = self.rooms.signer.read(self.token(member))
+        assert ticket is not None
+        return ticket
+
+    def on_disk(self) -> dict[str, int]:
+        """Each room's label and count, as a server starting now would find them."""
+        return {
+            path.name: int(path.read_bytes())
+            for path in self.folder.iterdir()
+            if path.name != "secret"
+        }
+
+    def later(self, ms: int, *present: Member) -> None:
+        """Time passes, with `present` keeping their sockets alive."""
+        while ms > 0:
+            step = min(ms, 1000)
+            self.clock.now_ms += step
+            ms -= step
+            for member in present:
+                member.send({"type": "ping"})
+            self.rooms.tick()
+
+
+class TicketsTest(TicketsTestCase):
+    """The tickets members are given, and the change count that outdates them."""
+
+    def test_a_welcome_has_the_servers_id_and_a_ticket(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        welcome = bo.last("welcome")
+        self.assertEqual(welcome["boot"], self.rooms.boot)
+        ticket = self.read(bo)
+        self.assertEqual(ticket, Ticket("HYWT22", ticket.label, 1, 2, 0, pub("B"), ""))
+        self.assertEqual(self.on_disk(), {ticket.label: 1})
+        self.assertEqual(self.read(ann), replace(ticket, member=1, key=PUB))
+        before = self.rooms.boot
+        self.restart()
+        self.assertNotEqual(self.rooms.boot, before)
+
+    def test_every_fatal_error_has_the_servers_id(self) -> None:
+        ann, bo, _cy = self.three()
+        ann.send({"type": "kick", "to": 2})
+        for member in (bo, self.join(v=99)):
+            self.assertEqual(member.last("error")["boot"], self.rooms.boot)
+        ann.send({"type": "nonsense"})
+        self.assertNotIn("boot", ann.last("error"))
+
+    def test_without_a_folder_there_are_no_tickets(self) -> None:
+        service = Rooms(self.clock, [])
+        ann = Member(service).send(
+            {"type": "create", "v": protocol.VERSION, "name": "Ann", "pub": PUB}
+        )
+        self.assertEqual(ann.last("welcome")["boot"], service.boot)
+        self.assertNotIn("ticket", ann.last("welcome"))
+        ann.send({"type": "set_password", "auth": AUTH})
+        self.assertEqual(ann.count("ticket"), 0)
+
+    def test_a_resume_brings_the_ticket_that_was_missed(self) -> None:
+        ann, bo, cy = self.three()
+        bo.drop()
+        cy.send({"type": "leave"})
+        ann.send({"type": "set_owner", "to": 1})
+        back = self.join(resume=bo.last("welcome")["resume"])
+        self.assertTrue(back.last("welcome")["resumed"])
+        self.assertEqual(self.read(back).count, 2)
+        self.assertEqual(self.read(ann).count, 2)
+
+    def test_each_change_raises_the_count_and_everyone_present_has_a_new_ticket(self) -> None:
+        ann, bo, cy = self.three()
+        dee = self.join("Dee", pub("D"), b"dee")
+        label = self.read(ann).label
+        count = 1
+        for change, present in (
+            (lambda: ann.send({"type": "set_password", "auth": AUTH}), (ann, bo, cy, dee)),
+            (lambda: ann.send({"type": "set_password", "auth": WRONG}), (ann, bo, cy, dee)),
+            (lambda: ann.send({"type": "set_password", "auth": None}), (ann, bo, cy, dee)),
+            (lambda: ann.send({"type": "set_owner", "to": 2}), (ann, bo, cy, dee)),
+            (lambda: bo.send({"type": "kick", "to": 4}), (ann, bo, cy)),
+            (lambda: cy.send({"type": "leave"}), (ann, bo)),
+        ):
+            for member in present:
+                member.clear()
+            change()
+            count += 1
+            self.assertEqual(self.on_disk(), {label: count})
+            for member in present:
+                self.assertEqual(member.count("ticket"), 1)
+                self.assertEqual(self.read(member).count, count)
+        self.assertEqual(self.read(ann).chosen, 2)
+        # Kicked, Dee was told why, and given nothing new.
+        self.assertEqual(dee.socket.messages()[-1]["reason"], "kicked")
+
+    def test_a_held_member_that_goes_for_good_raises_the_count(self) -> None:
+        ann, bo, _cy = self.three()
+        bo.drop()
+        self.assertEqual(ann.count("ticket"), 0)
+        self.later(protocol.RESUME_GRACE_MS, ann, _cy)
+        self.assertEqual(self.read(ann).count, 2)
+
+    def test_the_count_is_on_the_disk_before_anyone_is_told(self) -> None:
+        ann, bo, cy = self.three()
+        label = self.read(ann).label
+        told: list[tuple[str, int]] = []
+        for member in (ann, bo, cy):
+            put = member.socket.put_packet
+
+            def spy(data: bytes, put: Any = put) -> bool:
+                told.append((protocol.decode(data)["type"], self.on_disk()[label]))
+                return put(data)
+
+            member.socket.put_packet = spy  # type: ignore[method-assign]
+        ann.send({"type": "set_password", "auth": AUTH})
+        ann.send({"type": "set_owner", "to": 2})
+        bo.send({"type": "kick", "to": 3})
+        ann.send({"type": "leave"})
+        kinds = ("room", "ticket")
+        self.assertEqual(
+            told,
+            [(kind, count) for count in (2, 3) for kind in kinds for _ in range(3)]
+            + [("error", 4), ("member_left", 4), ("member_left", 4), ("ticket", 4), ("ticket", 4)]
+            + [("member_left", 5), ("ticket", 5)],
+        )
+
+    def test_a_password_that_changes_nothing_outdates_nothing(self) -> None:
+        ann, bo, _cy = self.three()
+        ann.send({"type": "set_password", "auth": None})
+        self.assertEqual(ann.last("room")["locked"], False)
+        self.assertEqual(bo.count("ticket"), 0)
+        ann.send({"type": "set_password", "auth": AUTH})
+        ann.send({"type": "set_password", "auth": AUTH})
+        self.assertEqual(bo.count("ticket"), 1)
+        self.assertEqual(bo.count("room"), 3)
+        self.assertEqual(self.read(bo).count, 2)
+
+    def test_an_emptied_room_has_no_entry_and_a_new_label_once_someone_is_back(self) -> None:
+        self.later(protocol.RECOVERY_MS)
+        ann = self.create()
+        ann.send({"type": "set_password", "auth": AUTH})
+        before = self.read(ann)
+        ann.send({"type": "leave"})
+        self.assertEqual(self.on_disk(), {})
+        bo = self.join(auth=AUTH)
+        ticket = self.read(bo)
+        self.assertNotEqual(ticket.label, before.label)
+        self.assertNotIn(ticket.check, ("", before.check))
+        self.assertEqual(self.on_disk(), {ticket.label: 1})
+
+    def test_a_reload_alone_outdates_the_ticket_from_before_it(self) -> None:
+        self.later(protocol.RECOVERY_MS)
+        ann = self.create()
+        again = self.join("Ann", replaces=ann.last("welcome")["resume"])
+        self.assertNotEqual(self.read(again).label, self.read(ann).label)
+        self.assertEqual(list(self.on_disk()), [self.read(again).label])
+
+    def test_an_ended_room_leaves_nothing_on_the_disk(self) -> None:
+        self.max_rooms = 1
+        self.restart()
+        self.create().send({"type": "leave"})
+        self.assertEqual(len(self.on_disk()), 1)
+        other = self.create("Bo")
+        self.assertEqual(list(self.on_disk()), [self.read(other).label])
+
+
+class DiskAllowanceTest(TicketsTestCase):
+    """Nobody can make the server write to its disk without end."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.policy = replace(UNLIMITED, disk=Allowance(5, 1))
+        self.restart()
+        self.later(protocol.RECOVERY_MS)
+        self.changes = 0
+        for name in ("_put", "_sync_folder"):
+            real = getattr(Store, name)
+
+            def counted(*told: Any, real: Any = real) -> None:
+                self.changes += 1
+                real(*told)
+
+            patched = mock.patch.object(Store, name, counted)
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def test_a_password_loop_stops_writing_and_no_old_ticket_is_left(self) -> None:
+        ann = self.create()
+        bo = self.join()
+        for turn in range(50):
+            ann.send({"type": "set_password", "auth": WRONG if turn % 2 else AUTH})
+        # Every change was made all the same: the page has changed its keys already.
+        self.assertEqual(bo.count("room"), 50)
+        self.assertEqual(self.on_disk(), {})
+        # Two for each write, and the deletion.
+        self.assertEqual(self.changes, 2 * 5 + 1)
+        self.assertEqual(bo.count("ticket"), 4)
+        # With some allowance back, so are the entry and the tickets.
+        self.later(rooms.SAVE_RETRY_MS, ann, bo)
+        self.assertEqual(self.read(bo).count, 51)
+        self.assertEqual(self.on_disk(), {self.read(bo).label: 51})
+        self.assertEqual(self.read(ann).count, 51)
+
+    def test_a_join_and_leave_loop_stops_writing(self) -> None:
+        ann = self.create()
+        for _ in range(50):
+            self.join().send({"type": "leave"})
+        self.assertEqual(self.on_disk(), {})
+        self.assertEqual(self.changes, 2 + 2 * 5 + 1)
+        # Someone with an allowance of their own writes at once.
+        self.join("Cy", pub("C"), b"cy").send({"type": "leave"})
+        self.assertEqual(self.on_disk(), {self.read(ann).label: 52})
+
+    def test_a_loop_through_an_empty_room_stops_writing(self) -> None:
+        self.create().send({"type": "leave"})
+        before = self.changes
+        for _ in range(50):
+            self.join().send({"type": "leave"})
+        self.assertEqual(self.on_disk(), {})
+        self.assertEqual(self.changes - before, 3 * 5)
+        self.assertNotIn("ticket", self.join().last("welcome"))
+
+    def test_a_tick_counts_a_removal_against_the_one_who_dropped(self) -> None:
+        ann = self.create()
+        self.join().drop()
+        self.later(protocol.RESUME_GRACE_MS, ann)
+        self.assertTrue(self.limits.has(DISK, b"ann", 5))
+        self.assertFalse(self.limits.has(DISK, b"bo", 5))
 
 
 if __name__ == "__main__":
