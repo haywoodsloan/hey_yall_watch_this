@@ -46,11 +46,8 @@ const turnServer = () => {
 const REFUSED = ['requests', 'page_bytes', 'new_rooms', 'signaling', 'signal_sockets',
 	'media_sockets', 'marks'];
 
-// Starts the server; resolves with {url, stop}. It is told it stands behind one proxy, as on the
-// virtual machine, so `person` can give each page an address of its own. `stop` throws if the
-// server refused a page anything in `REFUSED`, which would be why a test in the file failed, or
-// logged an error of its own, which the pages may have hidden by trying again.
-const startServer = (env = {}) => new Promise((resolve, reject) => {
+// Runs one server process; resolves once it listens.
+const spawnServer = (env) => new Promise((resolve, reject) => {
 	const child = spawn(PYTHON, ['-m', 'hywt'], {
 		cwd: path.join(ROOT, 'server'),
 		// No STUN: the pages reach each other on this machine, and the tests stay offline.
@@ -72,22 +69,7 @@ const startServer = (env = {}) => new Promise((resolve, reject) => {
 		const match = /listening on port (\d+)/.exec(output);
 		if (!match) return;
 		clearTimeout(timer);
-		const url = `http://127.0.0.1:${match[1]}/`;
-		resolve({url, stop: async () => {
-			const counts = await fetch(`${url}healthz`).then((answer) => answer.json(), () => ({}));
-			await new Promise((stopped) => {
-				child.once('exit', stopped);
-				child.kill();
-			});
-			const refused = REFUSED.filter((kind) => counts[`refused_${kind}`])
-				.map((kind) => `${kind} ${counts[`refused_${kind}`]} times`);
-			if (refused.length) {
-				throw new Error(`A page went past its allowance (limits.py): refused ${
-					refused.join(', ')}`);
-			}
-			const errors = logged.split('\n').filter((line) => /^(ERROR|CRITICAL)\b/.test(line));
-			if (errors.length) throw new Error(`The server logged ${errors.join(' | ')}`);
-		}});
+		resolve({child, url: `http://127.0.0.1:${match[1]}/`, logged: () => logged});
 	});
 	child.once('error', reject);
 	child.once('exit', (code) => {
@@ -95,6 +77,45 @@ const startServer = (env = {}) => new Promise((resolve, reject) => {
 		reject(new Error(`The server exited with ${code}: ${output}`));
 	});
 });
+
+// Starts the server; resolves with {url, stop, restart, kill}. It is told it stands behind one
+// proxy, as on the virtual machine, so `person` can give each page an address of its own.
+// `restart` stops it as a deployment does and starts it again on the same port, with `next`
+// added to its settings; on Windows that stop is a kill. `kill` ends it without a word, and
+// `restart` then starts it. Each end throws if the server refused a page anything in `REFUSED`,
+// which would be why a test in the file failed, or logged an error of its own, which the pages
+// may have hidden by trying again.
+const startServer = async (env = {}) => {
+	let settings = env, run = await spawnServer(settings);
+	const url = run.url;
+	const end = async (signal) => {
+		if (!run) return;
+		const {child, logged} = run;
+		run = null;
+		const counts = await fetch(`${url}healthz`).then((answer) => answer.json(), () => ({}));
+		await new Promise((stopped) => {
+			child.once('exit', stopped);
+			child.kill(signal);
+		});
+		const refused = REFUSED.filter((kind) => counts[`refused_${kind}`])
+			.map((kind) => `${kind} ${counts[`refused_${kind}`]} times`);
+		if (refused.length) {
+			throw new Error(`A page went past its allowance (limits.py): refused ${
+				refused.join(', ')}`);
+		}
+		const errors = logged().split('\n').filter((line) => /^(ERROR|CRITICAL)\b/.test(line));
+		if (errors.length) throw new Error(`The server logged ${errors.join(' | ')}`);
+	};
+	return {url,
+		stop: () => end('SIGTERM'),
+		kill: () => end('SIGKILL'),
+		restart: async (next = {}) => {
+			await end('SIGTERM');
+			settings = {...settings, ...next};
+			run = await spawnServer({...settings, HYWT_PORT: new URL(url).port});
+		},
+	};
+};
 
 // Closes everything a test file opened, in this order, and then throws what went wrong first. One
 // that fails must not leave the next open: a server or a browser still there keeps the file's
@@ -126,7 +147,9 @@ let people = 0;
 // is the one the machine's proxy adds, and a deployed site (live.cjs) is never sent it.
 // `options.init` runs before the site's scripts (to lower a limit, or take WebRTC away);
 // `options.storage` carries a browser's remembered settings to another visit; `options.touch`
-// gives the page a touch screen to tap; `options.rough` names what the page is put through on
+// gives the page a touch screen to tap; `options.address` is shared with other pages that should
+// count as one visitor; `options.clock` lets the test move the page's clock (`page.clock`);
+// `options.rough` names what the page is put through on
 // purpose, which would otherwise fail the test (recorder.cjs, which watches every page).
 const person = async (browser, url, options = {}) => {
 	const context = await browser.newContext({
@@ -134,11 +157,12 @@ const person = async (browser, url, options = {}) => {
 		storageState: options.storage,
 		hasTouch: !!options.touch,
 		extraHTTPHeaders: /^(127|10)\./.test(new URL(url).hostname)
-			? {'X-Forwarded-For': `10.0.${++people >> 8}.${people & 255}`} : {},
+			? {'X-Forwarded-For': options.address || `10.0.${++people >> 8}.${people & 255}`} : {},
 	});
 	const page = await context.newPage();
 	const errors = [];
 	page.on('pageerror', (error) => errors.push(String(error && error.stack || error)));
+	if (options.clock) await page.clock.install();
 	await page.addInitScript(() => { window.__hywtTest = {}; });
 	await attach(context, page, options);
 	if (options.init) await page.addInitScript(options.init);
