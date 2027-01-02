@@ -3,8 +3,8 @@
 //
 // The room's owner (the server names one present member: whom the last owner chose, else the
 // one with the lowest id) is the one who hands out secrets. It makes the first, sends every
-// member who joins a join box, and makes a new one whenever a member leaves or the password
-// changes, so someone who left cannot open what is shared afterwards. It keeps the newest
+// member who joins a join box, and makes a new one whenever a member leaves, so someone who left
+// cannot open what is shared afterwards. It keeps the newest
 // KEPT_SECRETS so a stream sealed a moment ago still opens, and a share moves to a new secret a
 // moment after it arrives (the engine's SWITCH_MS) so every viewer holds it first.
 //
@@ -17,6 +17,11 @@
 // still sealing has gone out (`queue`), so everyone holds the same secrets as the room changes
 // hands. What it changes after that, before the server's word reaches it (someone left just
 // then), the others no longer take from it: the new owner takes it, being newer, and passes it on.
+//
+// A join box is sealed under the room password's `kex`, which never travels. A password set,
+// changed, or removed starts a new list of secrets under the new `kex`, in a new era: nothing
+// from before it opens. A page that cannot open the owner's box with its `kex` waits until its
+// person types the password (`hold`, `unlock`). No message takes a password off a page.
 //
 // A member without secrets asks the owner (`key_request`) until it has them, and one whose
 // secrets do not open a stream asks again (`repair`); an owner in that spot starts the room

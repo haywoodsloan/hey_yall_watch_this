@@ -22,14 +22,17 @@ the clear. The browser's own DTLS-SRTP is a second layer under that, not the onl
 - **Who hands them out.** The room's [owner](protocol.md#the-owner). It makes the first
   secret and sends each joiner a **key box**: the secrets sealed under a key from an ECDH
   exchange (P-256, with a fresh key pair per visit) between owner and joiner, salted with
-  `kex` from the [password](protocol.md#passwords).
-- **When they change.** Whenever someone leaves or is kicked, or the password changes, the
-  owner makes a new secret and sends it to everyone who remains. Someone who left can't
-  open what's shared next.
+  `kex` from the [password](protocol.md#passwords). `kex` is never inside a box or any
+  other message.
+- **When they change.** Whenever someone leaves or is kicked, the owner makes a new secret
+  and sends it to everyone who remains. Someone who left can't open what's shared next.
+- **A password set, changed, or removed** starts a new list of secrets under the new `kex`.
+  Everyone else [types the password](protocol.md#passwords) before they get it.
 - **Repair.** A viewer whose keys don't open a stream asks the owner again.
 
 Word of a new key reaches the pages of a room at different moments, which is where the
-subtle bugs were. Two rules cover it:
+subtle bugs were. Two rules cover it. A new list of secrets skips both: it's used at once,
+and nothing from before it opens.
 
 - **Sharing** switches to a new key 1.5 seconds after it arrives, never at once
   (`keyTurn`). That holds even for a share that starts within those 1.5 seconds: it uses
@@ -54,8 +57,16 @@ server can't see it to check it.
 
 ### What the encryption promises
 
-- **With a password,** the server can't read the keys, even if it tampered with the public
-  keys it passes along, because it doesn't know `kex`.
+- **With a strong password,** the server can't read what's shared from the moment the
+  password is set, even if it tampered with the public keys it passes along, because it
+  doesn't know `kex`. That holds for everyone who has typed it. Send the password outside
+  the room, not in its chat or out loud there.
+- **A weak password can be guessed** from what the server sees. **Generate** makes one that
+  can't.
+- **The page itself is trusted.** A server that also served a changed page could read
+  anything.
+- **A link copied before the password was set** can't say that the room has one, so a
+  server could hide the password from whoever opens it. Send a new invite link.
 - **Without a password,** the exchange protects against a server that only watches. A
   server that actively swapped public keys could put itself in the middle and read
   everything. For rooms where that matters, set a password and share it some other way.

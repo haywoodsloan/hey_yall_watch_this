@@ -149,6 +149,11 @@ marks a decision that isn't yours to change.
   `sealKit(LINGER_MS)`: a key that has left the list still opens for a while. Each of
   those was a bug that only showed when people left, reloaded, or shared within a second
   or two of each other.
+- **A password set, changed, or removed** is the one exception to `keyTurn` and the
+  linger: it starts a new list of secrets, used at once, and nothing from before it opens.
+  Never put `kex` in a message, never let any message or welcome take a page's password
+  off (Sloan, 2027-01-01: after a removal everyone joins again), and never end a wait
+  without a typed password.
 - **Chat and cards.** A message and a card are sealed in the browser (`crypto/keys.js`),
   and the server only ever passes the boxes. Never add a field that would carry text or a
   person's ID in the clear. Text is cleaned on the page on the way out and on the way in
