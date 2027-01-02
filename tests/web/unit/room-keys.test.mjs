@@ -847,3 +847,18 @@ test('the lights of a page that waits: when it began, and what a new list stops'
 	await typed(room, ben, 'two');
 	assert.deepEqual(said, [true, false]);
 });
+
+test('after a set, change, or removal the keys a stream takes are of the new list', async () => {
+	const room = hub();
+	const ana = await room.join(1);
+	await room.join(2);
+	const first = await derived(ana, 'screen', 1);
+	await password('one', room, ana);
+	const second = await derived(ana, 'screen', 1);
+	assert.ok(second.cut > first.cut);
+	assert.equal(second.list.length, 1);
+	await room.join(3);
+	await room.leave(2);
+	const third = await derived(ana, 'screen', 1);
+	assert.equal(third.cut, second.cut, 'someone leaving is no new list');
+});

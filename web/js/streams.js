@@ -324,7 +324,7 @@ export class Watcher {
 		if (this.link && keys) {
 			const stamp = `${this.link}|${keys.version}`, handed = this.keysFor;
 			if (stamp !== handed) {
-				engine.keys(this.link, keys.current, keys.list);
+				engine.keys(this.link, keys.current, keys.list, -Infinity, keys.cut);
 				this.keysFor = stamp;
 				if (handed.startsWith(`${this.link}|`) && !this.started && !this.direct
 					&& this.stats && this.stats.unopened > 0) {
@@ -340,7 +340,7 @@ export class Watcher {
 		if (this.ret.link && keys) {
 			const stamp = `${this.ret.link}|${keys.version}`;
 			if (stamp !== this.ret.keysFor) {
-				engine.keys(this.ret.link, keys.current, keys.list);
+				engine.keys(this.ret.link, keys.current, keys.list, -Infinity, keys.cut);
 				this.ret.keysFor = stamp;
 			}
 		}
@@ -828,7 +828,7 @@ export class Share {
 		if (keys) {
 			const stamp = `${this.link}|${keys.version}`;
 			if (stamp !== this.keysFor) {
-				engine.keys(this.link, keys.current, keys.list, keys.since);
+				engine.keys(this.link, keys.current, keys.list, keys.since, keys.cut);
 				this.keysFor = stamp;
 			}
 		}

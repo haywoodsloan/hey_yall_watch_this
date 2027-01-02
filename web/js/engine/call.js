@@ -92,10 +92,18 @@ export const callable = (transceiver) => !!transceiver
 	&& transceiver.currentDirection === 'sendrecv';
 // The keys a voice is sealed with (`SAY`, with the newest one's id, and whether that is `fresh`)
 // or opened with.
-export const callKeys = (tag, list, current, fresh) => {
+export const callKeys = (tag, list, current, fresh, cut) => {
 	const held = {list: Array.isArray(list) ? list : [], current, fresh};
+	if (cut !== undefined) held.cut = cut;
 	keys.set(tag, held);
 	if (worker) worker.postMessage({type: 'keys', tag, ...held});
+};
+// A new list of secrets (`cut`): every voice's keys go at once, until its own come.
+export const dropCallKeys = (cut) => {
+	for (const tag of [...keys.keys()]) {
+		if (tag === SAY) callKeys(tag, [], 0, false, cut);
+		else callKeys(tag, [], undefined, undefined, cut);
+	}
 };
 // How many packets of member `id`'s voice this page opened and could not open, so far.
 export const callCount = (id) => counts.get(heardFrom(id)) || {opened: 0, unopened: 0};

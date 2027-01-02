@@ -130,3 +130,28 @@ test('a key the room takes back counts as before, and another key under its numb
 	watch.set([[1, key(9)[1]]]);
 	assert.equal(await watch.open(body, aad), null);
 });
+
+// A password set, changed, or removed is a new list: `cut`, the fourth value, says which.
+test('a new list of secrets seals with its new key at once, and with nothing before that', async (t) => {
+	t.mock.timers.enable({apis: ['setTimeout']});
+	const kit = sealKit(), turn = keyTurn(kit);
+	const aad = new Uint8Array([2]), plain = new Uint8Array([1]);
+	turn.take([key(1)], 1, false, 1);
+	turn.take([], 0, false, 2);
+	assert.equal(await kit.seal(turn.using, aad, plain), null);
+	turn.take([key(5)], 5, false, 2);
+	assert.equal(turn.using, 5);
+});
+
+test('a watch opens nothing from before a new list, and still lingers over one who left', async () => {
+	const sharer = sealKit(), watch = sealKit(LINGER_MS);
+	const aad = new Uint8Array([2]);
+	sharer.set([key(1)]);
+	const body = await sharer.seal(1, aad, new Uint8Array([9]));
+	watch.set([key(1)], 1);
+	watch.set([key(2)], 1);
+	assert.ok(await watch.open(body, aad), 'someone left: the sharer may not have heard yet');
+	watch.set([key(3)], 2);
+	assert.equal(await watch.open(body, aad), null);
+	assert.ok(!watch.has(1) && !watch.has(2) && watch.has(3));
+});

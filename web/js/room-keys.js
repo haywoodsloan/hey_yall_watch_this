@@ -428,14 +428,14 @@ export class RoomKeys {
 		});
 	}
 
-	// The keys for `sharer`'s `kind` stream as the engine takes them: {version, current, since,
-	// list}, or null until they are derived (a later call has them).
+	// The keys for `sharer`'s `kind` stream as the engine takes them: {version, cut, current,
+	// since, list}, or null until they are derived (a later call has them).
 	keysFor(kind, sharer) {
 		if (!this.ready) return null;
 		const name = `${kind}|${sharer}`, version = this.version;
 		const cached = this.derived.get(name);
 		if (cached && cached.version === version) return cached.ready ? cached : null;
-		const entry = {version, current: this.current, since: this.since, list: [],
+		const entry = {version, cut: this.cut, current: this.current, since: this.since, list: [],
 			ready: false};
 		this.derived.set(name, entry);
 		Promise.all([...this.secrets].map(async ([id, secret]) =>
