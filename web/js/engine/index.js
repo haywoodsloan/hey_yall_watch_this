@@ -19,6 +19,7 @@ import {
 import {LABEL, laneStats, lanesOf} from './lane.js';
 import {LABEL as PICTURES_LABEL, picsStats} from './pictures.js';
 import * as peers from './peers.js';
+import {startTest} from './friend.js';
 import {DEFAULT, RUNGS, highOf, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
 import {riseOf} from './rise.js';
@@ -205,6 +206,13 @@ export const engine = {
 	watch,
 	direct,
 	reattach,
+	// A direct watch tries `friend`, as the stream's sharer asks (friend.js).
+	tryFriend(id, sharer, friend) {
+		const link = links.get(id);
+		if (link && link.direct && link.state === 'live' && rtc) {
+			startTest(link, sharer, friend, performance.now());
+		}
+	},
 	// This page's upload as measured (capacity.js), in bits a second: `upload` 0 until a
 	// shortage measured it, and `held`, the most it was seen to send.
 	uplink: () => ({upload: uplink.upload, held: uplink.held}),

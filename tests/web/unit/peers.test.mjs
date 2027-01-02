@@ -479,3 +479,21 @@ test('a route is read afresh and saved, and asking makes no connection', async (
 	assert.equal(await gone, null);
 	assert.equal(one.peers.relayed(2), null);
 });
+
+test('a channel nobody takes keeps an idle connection at both ends for a while', async () => {
+	const one = await page(1), two = await page(2);
+	const channel = two.peers.open(1, '1:screen');
+	await deliver();
+	channel.close();
+	await settle();
+	clock += one.peers.IDLE_MS - 1;
+	one.takes = () => false;
+	two.peers.open(1, 'hywt-try');
+	await deliver();
+	assert.deepEqual(one.peers.held()[0].channels, [], 'closed at once');
+	clock += one.peers.IDLE_MS - 1;
+	one.peers.tick();
+	two.peers.tick();
+	await deliver();
+	assert.deepEqual([one.peers.held().length, two.peers.held().length], [1, 1]);
+});

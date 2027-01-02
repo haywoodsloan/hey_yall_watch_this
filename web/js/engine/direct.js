@@ -17,6 +17,7 @@ import {
 	wantsPlain,
 } from './convert.js';
 import {begins, planCover, strongOf} from './cover.js';
+import {testTick} from './friend.js';
 import {elsewhere, pack, rungWork, unpack} from './gpu.js';
 import {route} from './joins.js';
 import {
@@ -1402,7 +1403,8 @@ export const lost = (link, attempt, outcome) => {
 // `reason`: left, stall, hold, relay or unreachable.
 export const orphan = (link, reason) => {
 	const dc = link.dc;
-	Object.assign(link, {orphan: reason, dc: null, attempt: 0, reached: false, parts: null});
+	Object.assign(link, {orphan: reason, dc: null, attempt: 0, reached: false, parts: null,
+		test: null});
 	release(dc);
 	closeLane(link);
 	closePics(link);
@@ -1618,6 +1620,7 @@ export const watchDirect = (link) => {
 	if (link.callWaiting && running()) called(link, 1);
 	if (callTick(link, now)) refuseCall(link);
 	convertTick(link, now);
+	testTick(link, now);
 };
 // Moves a live direct watch to `peer`, the sharer or a forwarder, keeping its picture, sound and
 // viewers: `orphan` is `moving` until the new source's first message. False for a peer this
@@ -1633,7 +1636,7 @@ export const reattach = (id, peer, forwarded) => {
 	const dc = link.dc;
 	Object.assign(link, {dc: null, sharer: peer, forwarded: !!forwarded, reached: false,
 		parts: null, accepted: false, caps: 0, asked: 0, askedAt: -1e9, holdSince: 0, beats: false,
-		strongIn: false, plainIn: false, plainAt: 0,
+		strongIn: false, plainIn: false, plainAt: 0, test: null,
 		reported: '', reportedAt: -Infinity, heardAt: performance.now(), orphan: 'moving'});
 	release(dc);
 	closeLane(link);
