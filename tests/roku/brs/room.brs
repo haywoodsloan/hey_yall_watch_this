@@ -2,10 +2,15 @@
 ' WebSocket: a line of JSON each way.
 '
 ' Asked: {op: "join", url, name, code, password, plays}, {op: "watch", number, sharer, kind,
-' full}, {op: "leave"}, and {op: "quit"}. Told: {event: "ready" | "welcome" | "refused" |
-' "closed" | "stream" | "room" | "watch" | "config" | "picture" | "sound", ...}. The room and
-' each watch are told again whenever they changed, a tenth of a second late at most. A
+' full, play}, {op: "report"}, {op: "leave"}, and {op: "quit"}. Told: {event: "ready" |
+' "welcome" | "refused" | "closed" | "stream" | "room" | "watch" | "config" | "picture" |
+' "sound" | "program" | "reported", ...}. The room and each watch are told again whenever
+' they changed, a tenth of a second late at most, and all of them when asked to report. A
 ' picture goes as base64, and a stamp as its digits beside the eight bytes it was read from.
+'
+' A watch asked to `play` is also made a stream for a player (feed.brs) at an address on
+' this machine (serve.brs), which each "program" tells. Its pictures are told by their size
+' alone.
 
 sub main(args as dynamic)
     input = ParseJson(ReadAsciiFile("pkg:/input.json"))
@@ -13,6 +18,7 @@ sub main(args as dynamic)
     rig = {
         net: NetNew(port)
         socket: CreateObject("roWebSocket")
+        serve: ServeNew(port)
         control: -1
         room: invalid
         watches: {}
@@ -28,8 +34,9 @@ sub main(args as dynamic)
         WatchConfig: RigWatchConfig
         WatchPicture: RigWatchPicture
         WatchSound: RigWatchSound
+        FeedProgram: RigFeedProgram
     }
-    if not rig.net.Listen(input.addresses) then
+    if not rig.net.Listen(input.addresses) or not rig.serve.Listen() then
         print "no socket"
         return
     end if
@@ -65,7 +72,13 @@ sub main(args as dynamic)
         end if
         more = rig.net.Read()
         rig.net.Tick()
-        if rig.room <> invalid then rig.room.Tick(rig.net.Now())
+        now = rig.net.Now()
+        if rig.room <> invalid then rig.room.Tick(now)
+        for each number in rig.watches
+            feed = rig.watches[number].feed
+            if feed <> invalid then feed.Tick(now)
+        end for
+        rig.serve.Tick(now)
         rig.Report(false)
     end while
     rig.socket.Close()
@@ -89,8 +102,19 @@ sub RigAsked(asked as object)
             watch.number = asked.number
             watch.told = ""
             m.watches[asked.number.ToStr()] = watch
+            if asked.play = true then
+                watch.feed = FeedNew(m)
+                watch.feed.number = asked.number
+                m.serve.Show(watch.feed)
+            end if
         end if
         m.Report(true)
+    else if op = "report" then
+        for each number in m.watches
+            m.watches[number].told = ""
+        end for
+        m.Report(true)
+        m.Tell({event: "reported"})
     else if op = "leave" then
         m.room.Leave()
     end if
@@ -113,10 +137,15 @@ sub RigReport(force as boolean)
         mark = watch.state + " " + watch.source.ToStr() + " " + counts.unopened.ToStr()
         if mark <> watch.told then
             watch.told = mark
-            m.Tell({event: "watch", number: watch.number, state: watch.state, source: watch.source, unopened: counts.unopened, bytes: counts.bytes})
+            told = {event: "watch", number: watch.number, state: watch.state, source: watch.source, unopened: counts.unopened, bytes: counts.bytes}
+            if watch.feed <> invalid then told.feed = watch.feed.counts
+            m.Tell(told)
         end if
         ' The room let go of it.
-        if watch.room = invalid then m.watches.Delete(number)
+        if watch.room = invalid then
+            if watch.feed <> invalid then watch.feed.Close()
+            m.watches.Delete(number)
+        end if
     end for
 end sub
 
@@ -140,14 +169,25 @@ sub RigRoomClosed(room as object, reason as string)
 end sub
 
 sub RigWatchConfig(watch as object, layer as integer, config as object, text as string)
+    if watch.feed <> invalid then watch.feed.Config(layer, config)
     m.Tell({event: "config", number: watch.number, layer: layer, text: text})
 end sub
 
 sub RigWatchPicture(watch as object, picture as object)
-    data = picture.bytes.Slice(picture.at)
-    m.Tell({event: "picture", number: watch.number, layer: picture.layer, key: picture.key, stamp: picture.stamp.ToStr(), raw: picture.bytes.Slice(0, 8).ToHexString(), data: data.ToBase64String()})
+    told = {event: "picture", number: watch.number, layer: picture.layer, key: picture.key, stamp: picture.stamp.ToStr(), raw: picture.bytes.Slice(0, 8).ToHexString(), size: picture.bytes.Count() - picture.at}
+    if watch.feed <> invalid then
+        watch.feed.Picture(picture)
+    else
+        told.data = picture.bytes.Slice(picture.at).ToBase64String()
+    end if
+    m.Tell(told)
 end sub
 
 sub RigWatchSound(watch as object, sound as object)
+    if watch.feed <> invalid then watch.feed.Sound(sound, m.net.Now())
     m.Tell({event: "sound", number: watch.number, stamp: sound.stamp.ToStr(), raw: sound.bytes.Slice(0, 8).ToHexString(), size: sound.bytes.Count() - sound.at})
+end sub
+
+sub RigFeedProgram(feed as object, number as integer)
+    m.Tell({event: "program", number: feed.number, program: number, address: m.serve.address + "/live-" + number.ToStr() + ".mkv"})
 end sub

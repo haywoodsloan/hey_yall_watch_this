@@ -16,7 +16,7 @@ async function room({url, name, onStream = () => {}, onClosed = () => {}, plays 
 		// Stamps the script read otherwise than their eight bytes say.
 		misread: 0};
 	const watches = new Map(), numbered = new Map();
-	let count = 0, pending = null, ready;
+	let count = 0, pending = null, ready, reported = () => {};
 	const opened = new Promise((resolve, reject) => {
 		ready = resolve;
 		run.done.then(() => reject(new Error('the script ended')), reject);
@@ -62,12 +62,17 @@ async function room({url, name, onStream = () => {}, onClosed = () => {}, plays 
 			watch.source = told.source;
 			watch.counts.unopened = told.unopened;
 			watch.counts.bytes = told.bytes;
+			if (told.feed) watch.feed = told.feed;
+		} else if (told.event === 'program') {
+			watch.programs.push({program: told.program, address: told.address, at: Date.now()});
+		} else if (told.event === 'reported') {
+			reported();
 		} else if (told.event === 'config') {
 			watch.onConfig(told.layer, JSON.parse(told.text));
 		} else if (told.event === 'picture') {
 			watch.counts.pictures += 1;
-			watch.onPicture({layer: told.layer, key: told.key, stamp: stamp(told),
-				data: Buffer.from(told.data, 'base64')});
+			watch.onPicture({layer: told.layer, key: told.key, stamp: stamp(told), size: told.size,
+				data: told.data === undefined ? null : Buffer.from(told.data, 'base64')});
 		} else if (told.event === 'sound') {
 			watch.counts.sounds += 1;
 			watch.onSound({stamp: stamp(told), size: told.size});
@@ -80,19 +85,26 @@ async function room({url, name, onStream = () => {}, onClosed = () => {}, plays 
 		pending = {resolve, reject};
 		ask({op: 'join', url, name, code, password, plays});
 	});
-	// Watches `sharer`'s `kind` stream, with the stand-in's handlers.
+	// Watches `sharer`'s `kind` stream, with the stand-in's handlers. With `play`, the script
+	// also makes it a stream for a player: `programs` lists each one's address on this machine
+	// as it begins, and `feed` is the feed's counts. Its pictures then come without their bytes.
 	held.watch = (sharer, kind, {onConfig = () => {}, onPicture = () => {}, onSound = () => {},
-		full = true} = {}) => {
+		full = true, play = false} = {}) => {
 		const key = `${sharer}:${kind}`;
 		if (!watches.has(key)) {
-			const watch = {state: 'idle', source: 0, onConfig, onPicture, onSound,
-				counts: {pictures: 0, sounds: 0, unopened: 0, bytes: 0}};
+			const watch = {state: 'idle', source: 0, onConfig, onPicture, onSound, programs: [],
+				feed: null, counts: {pictures: 0, sounds: 0, unopened: 0, bytes: 0}};
 			watches.set(key, watch);
 			numbered.set(++count, watch);
-			ask({op: 'watch', number: count, sharer, kind, full});
+			ask({op: 'watch', number: count, sharer, kind, full, play});
 		}
 		return watches.get(key);
 	};
+	// Settles once the script has told everything as it is now.
+	held.report = () => new Promise((resolve) => {
+		reported = resolve;
+		ask({op: 'report'});
+	});
 	// Leaves the room and ends the script. A script that crashed fails whoever leaves it.
 	held.leave = async () => {
 		if (!run.ended) {
