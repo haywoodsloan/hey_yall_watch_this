@@ -18,6 +18,9 @@
 // hands. What it changes after that, before the server's word reaches it (someone left just
 // then), the others no longer take from it: the new owner takes it, being newer, and passes it on.
 //
+// Each box also says which of its receiver's epochs the sender last took (`seen`). An owner
+// takes a member's box that saw its present one, however their own counts compare.
+//
 // A join box is sealed under the room password's `kex`, which never travels. A password set,
 // changed, or removed starts a new list of secrets under the new `kex`, in a new era: nothing
 // from before it opens. A page that cannot open the owner's box with its `kex` waits until its
@@ -42,15 +45,15 @@ const RETURN_MS = HANDOVER_MS + 5000;
 const ANSWER_MS = 5000;
 const ERA_BYTES = 16;
 // A page's epochs go on up from those it took, and past a safe integer nobody would take them.
-// No honest count is EPOCH_JUMP ahead of another, so one that far ahead of a page's own is not
-// counted from, whatever it is: a sender can't push the count anywhere that matters. An owner
-// takes nothing above MOST_EPOCH from someone else.
-const EPOCH_JUMP = 2 ** 32, MOST_EPOCH = 2 ** 52;
+// So it counts from no higher than MOST_COUNTED, whatever it is sent, and an owner takes nothing
+// above MOST_EPOCH from someone else: no sender can use up what's between them.
+const MOST_COUNTED = 2 ** 51, MOST_EPOCH = 2 ** 52;
 const newEra = () => toBase64(randomBytes(ERA_BYTES));
 
 export const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
-// What an opened box says, checked: {epoch, era, secrets, current}, or null.
+// What an opened box says, checked: {epoch, seen, era, secrets, current}, or null. `seen` is 0
+// in a box from a page from before it.
 const readPayload = (payload) => {
 	if (!payload || !Array.isArray(payload.keys)) return null;
 	const {epoch, current} = payload;
@@ -68,7 +71,8 @@ const readPayload = (payload) => {
 	}
 	if (!secrets.has(current)) return null;
 	const era = typeof payload.era === 'string' ? payload.era : '';
-	return {epoch, era, secrets, current};
+	const seen = Number.isSafeInteger(payload.seen) ? payload.seen : 0;
+	return {epoch, seen, era, secrets, current};
 };
 
 export class RoomKeys {
@@ -208,7 +212,7 @@ export class RoomKeys {
 		if (!this.ready || !member || member.id === this.me) return;
 		const stale = this.noted();
 		const box = await sealBox(this.identity, member.pub, this.room, this.me, member.id,
-			{kex: this.kex}, this.payload());
+			{kex: this.kex}, {...this.payload(), seen: this.taken.get(member.pub) || 0});
 		if (!stale()) this.send({type: 'key', to: member.id, box});
 	}
 
@@ -345,7 +349,10 @@ export class RoomKeys {
 				if (read.era && this.left.has(read.era)) return this.answer(sender, owner);
 				const taken = this.taken.get(sender.pub) || 0;
 				if (read.epoch < taken) return;
-				if (sender.id !== owner && !(owned && read.epoch > this.epoch)) return;
+				// A stand-in's: newer than this page's own and than any taken from them, or made
+				// by someone who has the present one.
+				const newer = read.epoch > this.epoch && read.epoch > taken;
+				if (sender.id !== owner && !(owned && (newer || read.seen === this.epoch))) return;
 				if (owned && read.epoch > MOST_EPOCH) return;
 				if (this.waiting) {
 					// A box that needs no password never ends a wait: it is kept as the newest.
@@ -415,7 +422,8 @@ export class RoomKeys {
 				if (!read || (read.era && this.left.has(read.era))
 					|| read.epoch < (this.taken.get(box.pub) || 0)) return false;
 				// An owner's box that waits is always someone else's.
-				if ((this.owner === this.me || this.returning) && read.epoch > MOST_EPOCH) return false;
+				const mine = this.owner === this.me || this.returning;
+				if (mine && read.epoch > MOST_EPOCH) return false;
 				const {someoneLeft} = this.waiting;
 				this.earlier.push(this.kex);
 				this.kex = kex;
@@ -437,7 +445,7 @@ export class RoomKeys {
 	take(pub, {epoch, era, secrets, current}) {
 		this.taken.set(pub, epoch);
 		// A page's own epoch never goes down.
-		if (epoch - this.epoch <= EPOCH_JUMP) this.epoch = Math.max(this.epoch, epoch);
+		this.epoch = Math.max(this.epoch, Math.min(epoch, MOST_COUNTED));
 		if (era && era !== this.era) {
 			if (this.era) this.left.add(this.era);
 			this.era = era;

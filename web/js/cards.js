@@ -181,7 +181,9 @@ export class Cards {
 	// This page's person set their status: everyone present is sent the card again.
 	setStatus(status) {
 		status = cleanStatus(status);
-		const typed = statusOf(status).code === CUSTOM && !sameBytes(this.env.kex, OPEN_KEX);
+		// A page that waits had a password, whatever `kex` it holds.
+		const typed = statusOf(status).code === CUSTOM
+			&& (!!this.env.waiting || !sameBytes(this.env.kex, OPEN_KEX));
 		// The same words set again without a password are sent from then on.
 		if (status === this.status && typed === this.statusPrivate) return;
 		this.status = status;
@@ -214,7 +216,9 @@ export class Cards {
 			const {era} = this.env;
 			if (era !== undefined) card.era = era;
 			const box = await sealCard(this.env.identity, member.pub, room, me, id, kex, card);
-			if (!this.env.waiting && box.length <= MAX_CARD_BOX_LENGTH) this.env.send({type: 'card', to: id, box});
+			if (!this.env.waiting && box.length <= MAX_CARD_BOX_LENGTH) {
+				this.env.send({type: 'card', to: id, box});
+			}
 		});
 	}
 

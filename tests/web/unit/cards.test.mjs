@@ -391,3 +391,15 @@ test('a status typed under a password is not sent without one until it is set ag
 	await remove();
 	assert.equal(ben.cards.statusOf(1), 'eat');
 });
+
+test('a status typed while waiting for the password counts as typed under one', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const own = customStatus('ask me about the surprise');
+	Object.assign(ana, {kex: OPEN_KEX, waiting: true});
+	ana.cards.setStatus(own);
+	ana.waiting = false;
+	ana.cards.eraChanged(room.clock.now, false);
+	await room.settle();
+	assert.equal(ben.cards.statusOf(1), 'here');
+});

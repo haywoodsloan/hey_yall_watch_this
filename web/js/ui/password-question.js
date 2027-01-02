@@ -35,6 +35,8 @@ export class PasswordQuestion {
 		this.asking = false;
 		this.tries = 0;
 		this.checking = false;
+		// {here} once the wait ended during a try, until the try says what ended it.
+		this.ended = null;
 		this.form.addEventListener('submit', (event) => {
 			event.preventDefault();
 			this.submit();
@@ -46,6 +48,7 @@ export class PasswordQuestion {
 		this.room = room;
 		this.tries = 0;
 		this.checking = false;
+		this.ended = null;
 		this.input.value = '';
 	}
 
@@ -76,8 +79,11 @@ export class PasswordQuestion {
 		set(error, 'textContent', shown);
 		set(error, 'hidden', !shown);
 		this.input.setAttribute('aria-invalid', String(!!shown));
-		// Over, by a password just typed or by itself while someone was in the field.
-		if (was && !waiting && room && (here || this.checking)) this.done(here);
+		// Over. During a try, only its result says whether the typed password did that.
+		if (was && !waiting && room) {
+			if (this.checking) this.ended = {here};
+			else if (here) this.done(here, false);
+		}
 		return this.asking;
 	}
 
@@ -95,12 +101,16 @@ export class PasswordQuestion {
 				this.checking = false;
 				if (!opened) this.tries++;
 				this.render(room);
+				// By the typed password, or by itself while someone was in the field.
+				const ended = this.ended;
+				this.ended = null;
+				if (ended && (opened || ended.here)) this.done(ended.here, opened);
 			}
 		}
 	}
 
-	done(here) {
-		toast(this.checking ? 'Password accepted. You\'re back in the room.'
+	done(here, accepted) {
+		toast(accepted ? 'Password accepted. You\'re back in the room.'
 			: 'You\'re back in the room.');
 		const at = document.activeElement;
 		if (!here || !(at === document.body || this.form.contains(at))) return;
