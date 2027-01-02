@@ -2489,6 +2489,18 @@ class RestorePasswordTest(TicketsTestCase):
         ann, bo, _cy = self.three()
         self.restart()
         self.assertEqual(self.back(bo, pub("E")).id, WALL)
+    def test_a_newcomer_never_gets_the_number_of_a_chosen_owner_still_away(self) -> None:
+        ann, _bo, cy = self.three()
+        ann.send({"type": "set_owner", "to": 3})
+        self.wall = 0.0
+        self.restart()
+        first = self.back(ann, PUB)
+        new = self.join("Eve", pub("E"), b"eve")
+        self.assertEqual(new.id, 4)
+        self.assertEqual(new.last("welcome")["owner"], 1)
+        self.assertEqual(self.back(cy, pub("C")).id, 3)
+        self.assertEqual(first.last("room")["owner"], 3)
+
         self.assertEqual(self.back(bo, pub("B")).id, WALL + 1)
         self.assertEqual(self.back(ann, PUB).id, 1)
 

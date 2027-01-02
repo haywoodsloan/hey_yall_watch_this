@@ -135,7 +135,7 @@ Three more facts matter here:
    asked for it, as any reload is today, and joins under a new number. The old place is then
    spent.
 9. In a restored room, new numbers start at the larger of the time in Unix seconds and one more
-   than the highest number seen. So a newcomer never gets the number of someone still on their
+   than the highest number seen, the chosen owner's included. So a newcomer never gets the number of someone still on their
    way, and never comes before them as owner. That fits the largest number allowed until 2038.
 
 ### What's on the disk

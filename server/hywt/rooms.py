@@ -641,8 +641,9 @@ class Rooms:
             room = Room(
                 ticket.room,
                 self._connections[connection_id].visitor,
-                # After the number of anyone still on their way back.
-                next_id=int(self.wall()),
+                # After the number of anyone still on their way back: the time is, and a clock
+                # that is behind must not give away the chosen owner's.
+                next_id=max(int(self.wall()), ticket.chosen + 1),
                 chosen=ticket.chosen,
                 wrong_passwords=self._wrong.pop(label, deque()),
                 label=label,
