@@ -52,6 +52,14 @@ export default [
 			ReadableStream: 'readonly'}},
 	},
 	{
+		// The stand-in for the Roku app's network code, which runs in Node.
+		files: ['tv/roku/ref/**/*.mjs'],
+		languageOptions: {ecmaVersion: 2023, sourceType: 'module', globals: {Buffer: 'readonly',
+			performance: 'readonly', setInterval: 'readonly', clearInterval: 'readonly',
+			setTimeout: 'readonly'}},
+		rules,
+	},
+	{
 		// The browser tests: CommonJS in Node, with functions that run inside the page.
 		files: ['tests/**/*.cjs'],
 		languageOptions: {ecmaVersion: 2023, sourceType: 'commonjs', globals: {...browser,
