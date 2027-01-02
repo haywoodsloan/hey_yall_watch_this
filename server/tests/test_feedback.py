@@ -225,7 +225,9 @@ class PostTest(ListenerCase, ConfiguredCase):
         self.assertEqual(await self.send(note()), {"error": "feedback_failed"})
         await asyncio.to_thread(self.github.close)
         self.assertEqual(await self.send(note()), {"error": "feedback_failed"})
-        refused, lost = out.getvalue().splitlines()
+        # A step of the loop that took long gets a line from asyncio, as the machine decides.
+        slow = "WARNING: asyncio: message withheld"
+        refused, lost = [line for line in out.getvalue().splitlines() if slow not in line]
         self.assertRegex(
             refused,
             r"^ERROR: GitHub did not take feedback and answered 403 \(HTTPError at"
