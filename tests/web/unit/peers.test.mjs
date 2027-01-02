@@ -436,3 +436,46 @@ test('a page reaches someone directly once any connection it looked at is not re
 	assert.equal(peers.anyDirect(), false, 'after reset');
 	assert.equal(peers.relayed(2), null);
 });
+
+test('a route is read afresh and saved, and asking makes no connection', async () => {
+	const one = await page(1);
+	await page(2);
+	assert.equal(await one.peers.route(2), null);
+	assert.equal(FakeConnection.made.length, 0, 'nothing is dialed for a look');
+	one.peers.open(2, 'a');
+	assert.equal(await one.peers.route(2), null, 'nothing to read before it connects');
+	await deliver();
+	const [first] = FakeConnection.made;
+	const through = (type) => new Map([
+		{id: 'T', type: 'transport', selectedCandidatePairId: 'P'},
+		{id: 'P', type: 'candidate-pair', localCandidateId: 'L', remoteCandidateId: 'R'},
+		{id: 'L', type: 'local-candidate', candidateType: type},
+		{id: 'R', type: 'remote-candidate', candidateType: 'host'},
+	].map((report) => [report.id, report]));
+	first.getStats = async () => through('relay');
+	assert.equal(await one.peers.route(2), true);
+	assert.equal(one.peers.relayed(2), true);
+	first.getStats = async () => through('host');
+	assert.equal(await one.peers.route(2), false, 'not what was seen last');
+	assert.equal(one.peers.relayed(2), false);
+	// A look that finds no route says so, whatever was seen before.
+	first.getStats = async () => new Map();
+	assert.equal(await one.peers.route(2), null);
+	assert.equal(one.peers.relayed(2), false);
+	// One answered after a later one is dropped, and saves nothing.
+	let answer;
+	first.getStats = () => new Promise((resolve) => { answer = resolve; });
+	const late = one.peers.route(2);
+	first.getStats = async () => through('host');
+	assert.equal(await one.peers.route(2), false);
+	answer(through('relay'));
+	assert.equal(await late, null);
+	assert.equal(one.peers.relayed(2), false);
+	// So is one for a connection since closed.
+	first.getStats = () => new Promise((resolve) => { answer = resolve; });
+	const gone = one.peers.route(2);
+	one.peers.drop(2);
+	answer(through('relay'));
+	assert.equal(await gone, null);
+	assert.equal(one.peers.relayed(2), null);
+});

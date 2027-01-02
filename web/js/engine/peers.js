@@ -73,18 +73,30 @@ export const relayedIn = (stats) => {
 		return !!candidate && candidate.candidateType === 'relay';
 	});
 };
+// Looks at a connection's route and saves it. Resolves to what this look found: null with no route
+// chosen, and for one answered after a later look, or for a connection since closed or replaced.
 const look = (pair) => {
 	pair.lookedAt = performance.now();
+	const number = ++pair.looks;
 	let asked;
 	try {
 		asked = pair.pc.getStats();
 	} catch (e) {
-		return;
+		return Promise.resolve(null);
 	}
-	Promise.resolve(asked).then((stats) => {
-		const relayed = relayedIn(stats);
-		if (relayed !== null && pairs.get(pair.id) === pair) seen.set(pair.id, relayed);
-	}, () => { /* closing */ });
+	return Promise.resolve(asked).then((stats) => {
+		const found = relayedIn(stats);
+		if (pairs.get(pair.id) !== pair || number < pair.found) return null;
+		pair.found = number;
+		if (found !== null) seen.set(pair.id, found);
+		return found;
+	}, () => null /* closing */);
+};
+// A fresh look at the route of the connection to member `id` (`look`), which is never made for it:
+// null with none open.
+export const route = (id) => {
+	const pair = pairs.get(id);
+	return pair && pair.state === 'open' ? look(pair) : Promise.resolve(null);
 };
 // The bytes a connection put on the wire since it was made, from its statistics, headers and
 // resends included: its transport's count, or its routes' together from a browser that gives
@@ -212,7 +224,7 @@ const make = (id, call) => {
 	const now = performance.now();
 	const pair = {id, pc, session: 0, offers: me < id, state: 'connecting', answered: false,
 		described: false, early: [], channels: new Set(), control: null, voice: null, since: now,
-		idleSince: now, lostAt: 0, lookedAt: 0};
+		idleSince: now, lostAt: 0, lookedAt: 0, looks: 0, found: 0};
 	pairs.set(id, pair);
 	const live = () => pairs.get(id) === pair;
 	pc.onicecandidate = (event) => {
