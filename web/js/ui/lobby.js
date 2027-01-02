@@ -41,6 +41,7 @@ export class Lobby {
 		$('lobby-other').addEventListener('click', () => this.invite(''));
 		this.code.addEventListener('input', () => {
 			this.askPassword(false);
+			this.offerNew(false);
 			this.say('');
 		});
 		// An invite link opened in this tab while the lobby waits is opened as a link is. With
@@ -98,14 +99,26 @@ export class Lobby {
 
 	// Shows the lobby, with `message` if the person was just sent back here. `opened` is true
 	// when the page was opened rather than sent back: an invite link then may join at once.
-	show(message, opened = false) {
+	// `why` is the reason the room ended. One the server restarted on and that did not come back
+	// leaves its code in the form, not as an invite, with creating a new room the thing to do.
+	show(message, opened = false, why = '') {
 		this.root.hidden = false;
 		this.setBusy(false);
 		this.joining(null);
-		this.invite(cleanRoomCode(location.hash));
+		const code = cleanRoomCode(location.hash), lost = why === 'not_restored';
+		this.invite(lost ? '' : code);
+		if (lost && validRoomCode(code)) this.code.value = code;
+		this.offerNew(lost);
 		this.say(message || '');
 		if (opened && this.straight()) return;
+		if (lost) return this.create.focus();
 		(this.name.value ? (this.invited ? this.join : this.code) : this.name).focus();
+	}
+
+	// Which button is highlighted: Create a new room, or Join room as ever.
+	offerNew(on) {
+		this.create.classList.toggle('primary', on);
+		this.join.classList.toggle('primary', !on);
 	}
 
 	// The name changed in Settings.
@@ -144,6 +157,7 @@ export class Lobby {
 
 	// An invite link's room: the form becomes "join this room", with creating one a step away.
 	invite(code) {
+		this.offerNew(false);
 		this.invited = validRoomCode(code) ? code : '';
 		$('lobby-invited').hidden = !this.invited;
 		$('lobby-invited-code').textContent = this.invited;

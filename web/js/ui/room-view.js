@@ -32,6 +32,10 @@ import {fresh} from './zoom.js';
 
 // The space between tiles (app.css's --gap), and in full screen, where they nearly touch.
 const GAP = 8, IMMERSIVE_GAP = 4;
+// What the top of the stage says while the room comes back after the server restarted, and for
+// how long at least.
+const RESTARTING = 'Server restarted, getting your room back…';
+const NOTICE_MS = 3000;
 // The width below which the people panel lies over the stage (app.css's narrow layout).
 const NARROW = window.matchMedia('(max-width: 860px)');
 // Whether there is a pointer that can rest somewhere without pressing: a mouse, not a finger.
@@ -92,6 +96,8 @@ export const captureTrouble = (error, what) => {
 export class RoomView {
 	constructor() {
 		this.room = null;
+		// When the notice of a restarted server came up, or 0.
+		this.restartSince = 0;
 		this.root = $('room');
 		this.grid = $('grid');
 		this.park = $('park');
@@ -306,6 +312,8 @@ export class RoomView {
 		this.hands.close();
 		this.topic.close();
 		this.room = null;
+		this.restartSince = 0;
+		$('stage-restart').textContent = '';
 		this.people.close();
 		this.micWaits = false;
 		this.clearTiles();
@@ -462,6 +470,14 @@ export class RoomView {
 		$('tool-self').focus();
 	}
 
+	// The notice stays at least NOTICE_MS, however soon the room is back, so it can be read.
+	renderRestart(room) {
+		const now = performance.now();
+		if (room.restarting) this.restartSince = this.restartSince || now;
+		else if (now - this.restartSince >= NOTICE_MS) this.restartSince = 0;
+		set($('stage-restart'), 'textContent', this.restartSince ? RESTARTING : '');
+	}
+
 	renderTop(room) {
 		const lock = $('room-lock'), owner = room.isOwner;
 		// The password is no longer this person's to set.
@@ -474,7 +490,10 @@ export class RoomView {
 			? (owner ? 'Password on' : 'Password protected') : 'Set a password');
 		set(lock, 'title', owner ? 'Only people who know the password can join'
 			: 'This room needs a password to join');
-		set($('room-connection'), 'hidden', room.connection !== 'reconnecting');
+		this.renderRestart(room);
+		// The notice says more than this does.
+		set($('room-connection'), 'hidden',
+			room.connection !== 'reconnecting' || !!this.restartSince);
 		// On a narrow screen the panel covers the stage, so it opens only when asked for. In
 		// full screen it is always there, floating out of sight until the pointer calls it.
 		const open = this.panelOpen();
@@ -605,7 +624,14 @@ export class RoomView {
 		if (room.rebuilding) return;
 		const wanted = new Map();
 		let hidden = 0;
-		for (const watcher of room.streams.remote('screen')) {
+		const screens = room.streams.remote('screen');
+		// A screen whose sharer is still on the way back after the server restarted keeps its
+		// tile, and the window it may be popped out into.
+		for (const key of room.awaitedScreens) {
+			const watcher = room.streams.watchers.get(key);
+			if (watcher && !screens.includes(watcher)) screens.push(watcher);
+		}
+		for (const watcher of screens) {
 			if (watcher.videoOff) hidden++;
 			else wanted.set(streamKey(watcher.sharer, 'screen'), watcher);
 		}
@@ -818,7 +844,7 @@ export class RoomView {
 		const full = this.immersive.on, place = full ? this.toolsPlace() : 0;
 		const row = $('stage-bottom');
 		set(row.style, 'bottom', full ? `${place}px` : '');
-		const chips = [...$('stage').querySelectorAll('.chip')].map((chip) =>
+		const chips = [...$('stage').querySelectorAll('.chip, .restart:not(:empty)')].map((chip) =>
 			chip.getBoundingClientRect()).filter((box) => box.width > 0);
 		const top = window.innerHeight - place;
 		for (const [key, tile] of this.tiles) {

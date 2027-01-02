@@ -27,7 +27,7 @@ let room = null, ticks = 0;
 const view = new RoomView();
 
 const TITLE = document.title;
-// What the lobby says once the page has reloaded to a new version, kept across the reload.
+// Why the room ended, kept across the reload to a new version, for the lobby to say.
 const NOTICE = 'hywt.notice';
 
 // The lobby's message the page left for itself before it reloaded, read once.
@@ -75,17 +75,17 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 		if (why === 'left' || why === KICKED) {
 			history.replaceState(null, '', location.pathname + location.search);
 		}
-		const message = why === 'left' ? '' : errorText(why);
+		const reason = why === 'left' ? '' : why;
 		// Between rooms the page becomes the version now deployed, if there is a newer one. A
 		// deployment that restarts the server ends every room, so this is usually why.
 		if (await updated()) {
 			try {
-				sessionStorage.setItem(NOTICE, message);
+				sessionStorage.setItem(NOTICE, reason);
 			} catch (e) { /* the lobby just says nothing */ }
 			location.reload();
 			return;
 		}
-		lobby.show(message);
+		lobby.show(reason && errorText(reason), false, reason);
 	};
 	// The address is the invite link while in the room.
 	history.replaceState(null, '', `#${next.code}`);
@@ -159,4 +159,5 @@ new ChatStore().clean();
 // A page opened on an invite link may join it at once; one reloaded with a message from a room
 // it lost or left shows the lobby with that message instead, so a failing room cannot loop.
 const notice = takeNotice();
-lobby.show(notice, !notice);
+// A page of an older version kept the words themselves.
+lobby.show(notice.includes(' ') ? notice : notice && errorText(notice), !notice, notice);

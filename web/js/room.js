@@ -398,7 +398,8 @@ export class Room {
 	}
 
 	nameOf(id) {
-		const member = this.members.get(id);
+		// Someone still on the way back after the server restarted keeps their name.
+		const member = this.members.get(id) || this.awaited.get(id);
 		return member ? member.name : 'Someone';
 	}
 

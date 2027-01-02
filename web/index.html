@@ -173,6 +173,9 @@
 	<div class="body">
 		<section id="stage" class="stage" aria-label="Shared screens">
 			<div id="grid" class="grid"></div>
+			<!-- Says that the room is on its way back after the server restarted. It is always
+			     here, so that a screen reader hears the words arrive. -->
+			<div id="stage-restart" class="restart" role="status"></div>
 			<div id="stage-empty" class="empty" hidden>
 				<svg class="icon big"><use href="#i-screen"/></svg>
 				<h2 id="stage-empty-title">Nobody is sharing a screen yet</h2>
