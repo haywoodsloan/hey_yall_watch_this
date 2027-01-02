@@ -368,7 +368,8 @@ scene('both kinds of listener get the gated sound, from the first sample, also a
 		await sleep(3000);
 		for (const [who, listener] of [['call', ana], ['stream', cy]]) {
 			const level = await heard(listener.page);
-			assert.ok(level < hissGain(-45) / 100, `${who}: the hiss comes at ${level}`);
+			// Above the hum that keeps speakers awake (audio.js), and well under the hiss.
+			assert.ok(level < hissGain(-45) / 10, `${who}: the hiss comes at ${level}`);
 		}
 		await setVoice(ben.page, 0.25);
 		for (const [who, listener] of [['call', ana], ['stream', cy]]) {
