@@ -17,6 +17,9 @@ const ROOT = path.join(__dirname, '..', '..');
 const LIB = path.join(ROOT, 'tv', 'roku', 'app', 'lib');
 const CLI = path.join(ROOT, 'tv', 'roku', 'node_modules', 'brs-node', 'bin', 'brs.cli.js');
 
+// What the simulator says of the machine it runs on, which is nothing about the script.
+const NOISE = /^Unable to get the Network Gateway|^spawnSync ip ENOENT/;
+
 // Starts a script. `answers` fills as it prints them, `next()` waits for the one after the
 // last it gave out, `done` settles when the script ends (and fails if it crashed), and
 // `stop()` ends it.
@@ -47,7 +50,7 @@ function start(name, input = {}) {
     rest = lines.pop();
     for (const line of lines) {
       if (line.startsWith('=> ')) run.answers.push(JSON.parse(line.slice(3)));
-      else if (line.trim()) run.log.push(line);
+      else if (line.trim() && !NOISE.test(line)) run.log.push(line);
     }
     wake();
   };
