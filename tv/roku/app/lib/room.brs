@@ -21,13 +21,16 @@
 ' the next try, then twice as long each time, up to 60 s.
 
 ' `url` is the server's signaling address (ws or wss), and `plays` says what this model
-' plays besides H.264 at up to 1080p: {av1, hevc, large}.
+' plays besides H.264 at up to 1080p: {av1, hevc, large}. The server takes a socket only
+' from the site's own pages, by the Origin a browser states. The app is the site's too, so
+' its holder sets `origin` to the site's address before joining.
 function RoomNew(net as object, holder as object, url as string, name as string, plays = invalid as dynamic) as object
     if plays = invalid then plays = {}
     return {
         net: net
         holder: holder
         url: url
+        origin: ""
         name: name
         plays: plays
         identity: invalid
@@ -102,6 +105,7 @@ sub RoomJoin(code as string, password = "" as string)
     m.socket.SetMessagePort(m.net.port)
     if LCase(Left(m.url, 4)) = "wss:" then m.socket.SetCertificatesFile("common:/certs/ca-bundle.crt")
     m.socket.SetUrl(m.url)
+    if m.origin <> "" then m.socket.AddHeader("Origin", m.origin)
     m.socketId = m.socket.GetSocketId()
     m.socket.Open(0)
 end sub
@@ -196,6 +200,11 @@ sub RoomReceive(message as object, text as string)
         id = Whole(message.member.id)
         if id < 1 then return
         m.members[id.ToStr()] = message.member
+        m.revision = m.revision + 1
+    else if kind = "member_renamed" then
+        member = m.members[Whole(message.id).ToStr()]
+        if member = invalid or not IsText(message.name) then return
+        member.name = message.name
         m.revision = m.revision + 1
     else if kind = "member_left" then
         id = Whole(message.id)

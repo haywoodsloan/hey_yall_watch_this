@@ -1,6 +1,6 @@
 // Mistakes BrightScript makes easy and says nothing about until the line runs, looked for in
-// the app's source (tv/roku/app/lib) and the tests' scripts (tests/roku/brs). Names have no
-// case in BrightScript, which is behind the first two.
+// the app's source (tv/roku/app) and the tests' scripts (tests/roku/brs). Names have no case
+// in BrightScript, which is behind the first two.
 // Run with `node --test tests/roku/brs-lint.test.cjs`.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -8,7 +8,13 @@ const path = require('node:path');
 const { test } = require('node:test');
 
 const ROOT = path.join(__dirname, '..', '..');
-const FOLDERS = [path.join(ROOT, 'tv', 'roku', 'app', 'lib'), path.join(__dirname, 'brs')];
+const APP = path.join(ROOT, 'tv', 'roku', 'app');
+const FOLDERS = [
+  path.join(APP, 'lib'),
+  path.join(APP, 'components'),
+  path.join(APP, 'source'),
+  path.join(__dirname, 'brs'),
+];
 
 // Every script, as lines without their strings' contents and comments.
 const scripts = () =>
