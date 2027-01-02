@@ -47,7 +47,7 @@ import {PersonPrefs} from './person-prefs.js';
 import {RoomKeys} from './room-keys.js';
 import {hushed, silence} from './self-check.js';
 import {browserName, reportText, shareLines, watchLines} from './report.js';
-import {keepSeat, seatIn, seatTaken} from './seat-memory.js';
+import {keepSeat, seatIn, seatTaken, ticketIn} from './seat-memory.js';
 import {settings, strongOn} from './settings.js';
 import {Streams, streamKey} from './streams.js';
 
@@ -193,6 +193,7 @@ export class Room {
 		// (seat-memory.js).
 		const replaces = room ? seatIn(room) : '';
 		if (replaces) hello.replaces = replaces;
+		if (room) Object.assign(hello, ticketIn(room));
 		// The roster tells a sharer who cannot play AV1, or HEVC (`plainFor`,
 		// ui/plain-badge.js).
 		if (!await engine.decodesStrong()) hello.noAv1 = true;
@@ -488,6 +489,8 @@ export class Room {
 	netState(state, why) {
 		if (state === 'closed') {
 			if (why === 'room_not_found' && this.code) this.store.forget(this.code);
+			// The page reloads to the version the server wants, and no `leave` runs before that.
+			if (why === 'protocol_version') this.keepPlace();
 			// As for someone who left: a microphone is off when they come back.
 			if (why === KICKED) rememberMic('');
 			this.connection = 'closed';
@@ -1391,10 +1394,16 @@ export class Room {
 		if (chosen) {
 			rememberMic('');
 			rememberStatus('', HERE);
+		} else {
+			this.keepPlace();
 		}
-		const welcome = this.net.welcome;
-		if (!chosen && welcome && welcome.replaces === true) keepSeat(welcome.room, welcome.resume);
 		this.net.leave();
+	}
+
+	// Keeps this page's place, and its ticket, for a reload into the room.
+	keepPlace() {
+		const {welcome, ticket, boot} = this.net;
+		if (welcome && welcome.replaces === true) keepSeat(welcome.room, welcome.resume, ticket, boot);
 	}
 
 	shutdown() {

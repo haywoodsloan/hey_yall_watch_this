@@ -24,6 +24,31 @@ test('a page leaving keeps its place for the next page in the tab, which takes i
 	assert.equal((await load()).seatIn('HYWT22'), '', 'a later load finds nothing');
 });
 
+test('the ticket and the server\'s start go with the place, where there are any', async () => {
+	globalThis.sessionStorage = new FakeStorage();
+	const BOOT = 'Boot_-0123456789xyzABC';
+	(await load()).keepSeat('HYWT22', TOKEN, 'signed.one', BOOT);
+	const next = await load();
+	assert.equal(sessionStorage.getItem('hywt.seat'), null);
+	assert.equal(next.seatIn('HYWT22'), TOKEN);
+	assert.deepEqual(next.ticketIn('hywt22'), {ticket: 'signed.one', boot: BOOT});
+	assert.equal(next.ticketIn('HYWT33'), null);
+	next.seatTaken();
+	assert.equal(next.ticketIn('HYWT22'), null);
+	// One without the other is worth nothing, and the place counts all the same.
+	for (const [ticket, boot] of [['', BOOT], ['signed.one', ''], ['no dot', BOOT],
+		['signed.one', 'short'], [`${'x'.repeat(1024)}.y`, BOOT], [undefined, undefined], [5, {}]]) {
+		(await load()).keepSeat('HYWT22', TOKEN, ticket, boot);
+		const page = await load();
+		assert.equal(page.seatIn('HYWT22'), TOKEN);
+		assert.equal(page.ticketIn('HYWT22'), null, `${ticket} ${boot}`);
+	}
+	// An hour-old one is no reload's.
+	sessionStorage.setItem('hywt.seat', JSON.stringify({room: 'HYWT22', token: TOKEN,
+		ticket: 'signed.one', boot: BOOT, at: Date.now() - 61000}));
+	assert.equal((await load()).ticketIn('HYWT22'), null);
+});
+
 test('a seat kept long ago, or not a seat, is no reload', async () => {
 	globalThis.sessionStorage = new FakeStorage();
 	sessionStorage.setItem('hywt.seat', JSON.stringify({room: 'HYWT22', token: TOKEN,
