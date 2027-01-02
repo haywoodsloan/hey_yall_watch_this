@@ -200,7 +200,7 @@ Settings picks the microphone and speakers and remembers them (`devices.js`).
   forgets it between visits, so the page asks again at the first click. Safari can't
   choose speakers, so the choice is hidden.
 - **Names.** A browser names its devices only once the page may use the microphone. Until
-  then Settings shows an **Allow** button.
+  then Settings says so in a notice at the top of **Sound**, with an **Allow** button.
 - A device that's unplugged falls back to the system default and is used again when it
   returns.
 
