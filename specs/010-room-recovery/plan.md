@@ -1,0 +1,216 @@
+# Room recovery: implementation plan
+
+Plan for [spec.md](spec.md), checked against `5cdefb9` on `room-recovery`. Nothing here is built yet.
+
+## Before you start
+
+The branch is behind the code it will ship in.
+
+| Ref | What it changes for this work |
+| --- | --- |
+| `origin/main` (27 commits not on this branch) | `release.py` puts each green `main` on the site. `setup.sh` is largely rewritten. `hello` also takes `tv` and `no_1440`. |
+| `origin/all-features` | `main` plus [012](https://github.com/haywoodsloan/hey_yall_watch_this/blob/password-kex/specs/012-password-kex/spec.md) (new `room-keys.js`, and `ownerBack` and `sendAgain` in `room.js`). |
+
+Merge the agreed base first (task 0). The server's password handling is the same on all three.
+The page's `welcomed`, `signaling.js`, and `setup.sh` are not, so line numbers are left out.
+
+## Where the spec is wrong, impossible, or silent
+
+"Plan" is what the tasks below do. Rows marked **decide** need the owner.
+
+| # | Spec | What the code says | Plan |
+| --- | --- | --- | --- |
+| 1 | AC33 and the goal: a deployment brings the room back | On `main`, `release.py` sets `HYWT_KEEP_ROOMS=yes` and waits until no room is open. Only `deploy.py` by hand restarts over open rooms. The spec's base has no `release.py`. | **decide.** Keep the wait (recommended until recovery has run in production). |
+| 2 | Limits: the refused resume before a ticket isn't a failed join | The server can't know that a ticket will follow a resume. | During the recovery time, no refused resume is counted or gated, for anyone. It tells nothing: `resume_expired` reads the same whether the room exists. Plain joins stay counted, or `not_back_yet` would let codes be guessed. |
+| 3 | Ticket rule 3: a stop doesn't raise the count | Today it would. `Transport.close` closes every socket with 1001 before `Rooms.stop`, and 1001 is in `_GOODBYES`, so each member is removed as having left. | `Rooms.stopping()` runs first and turns removals off. |
+| 4 | Notice: "the server said it was stopping" | It says nothing. A 1001 close is not proof: the proxy in front closes that way too when it restarts (Caddy's behavior, not checked here). | A new `stopping` message. |
+| 5 | Limits | Nothing covers disk writes. A password or join and leave loop would force thousands of `fsync` calls. `CLAUDE.md` wants everything a visitor causes counted. | A `DISK` allowance. When it's spent the file is still written and renamed, only without `fsync`. No new refusal. |
+| 6 | Ticket rule 6: after a password change, holders need the new one | A page in the room has no place to type a password without 012. It fails after 2 minutes. A stale `auth` retried would also add wrong tries and bring `try_later` on everyone. | The page drops `auth` after one `wrong_password`. With 012 the page waits as 012 says. |
+| 7 | Old pages | An unknown refusal such as `not_back_yet` reads as "could not be reached". | Accept. Old pages end their room today too. |
+| 8 | AC33: "the deploy's last line" | It's printed by `setup.sh` (`HYWT_OK ... rooms_ended=`), not `deploy.py`. | `/healthz` gets `recoverable`. `rooms_ended` is rooms minus that. The first deployment of this feature still ends rooms. |
+| 9 | AC26: reload while the server is down | In the tests the room server serves the page, so it can't reload then. | The test serves `web/` itself, with `hywt-server` set and `HYWT_SITE=0`. |
+| 10 | 2 minutes "after it lost the server" | A sleeping computer counts from when it notices. | As written: it joins by code if the room is back. |
+| 11 | AC20 and AC21 "the server restarts" | On Windows `child.kill()` is a hard kill, so a graceful stop can't be tested there. | Graceful cases run in Linux. |
+| 12 | Behavior 16: a wrong signature | Each try counts as a failed join, so several pages behind one address can spend the allowance without a word. | Accept. AC24 holds: `slow_down` isn't shown. |
+| 13 | "With the new password rules" | 012 is not on this branch. Items 1 to 6 and AC29 to AC32 can't be built or tested here. | Tasks 14 and 15, after the merge. |
+
+## Design
+
+### Server
+
+New `server/hywt/tickets.py`, with no knowledge of sockets:
+
+| Part | Does |
+| --- | --- |
+| `Store(folder)` | Reads `secret` (32 bytes) and `rooms.json` (`{label: count}`). Probes that it can write. Folder 0700, files 0600. Writes a temporary file, `fsync`, `os.replace`, then `fsync` of the folder (skipped on Windows). No folder, unreadable, or unwritable: disabled. |
+| `sign` and `read` | A ticket is `base64url(payload).base64url(HMAC-SHA256)`. The payload is compact JSON of a fixed list: code, label, count, member number, chosen, public key, password check (or `""`). `read` re-encodes and compares, so one spelling is valid. Signatures are compared with `hmac.compare_digest`. |
+| `check(label, auth_digest)` | `HMAC(secret, "pw" + label + auth_digest)`. The two HMAC uses have different prefixes. |
+
+Changes in `rooms.py`:
+
+| Item | Detail |
+| --- | --- |
+| New state | `boot` (random), `ends` (start + 120 s), `at_start` (labels and counts read once), `taken[label]`, `wrong[label]`. |
+| Room | Adds `label`, `count`, and `check`. A restored room has `check` and no `auth_digest`: a password is tested with `check(label, sha256(auth))`. The first good one also fills `auth_digest`. |
+| Restore | Checks in order: signature, recovery time, label in `at_start`, count equal, place not taken. The room takes the ticket's code, label, count, `check`, and `chosen`. `next_id` is the larger of Unix seconds (a new injectable `wall` clock) and the ticket's number plus 1, and rises again for higher tickets. |
+| Same code, other label | Never joined by ticket. |
+| Retake | Same number and same public key, while the place is held: closes the old socket and asks no password. |
+| Other public key | Needs the password, gets a new number, and spends the old place. |
+| Count | Raised in `_remove` (leave or kick), `_set_password` (only on a real change), and `_set_owner`. It's written before any message about the change, then `ticket` goes to everyone present. |
+| `stopping()` | Sends `stopping`, and turns off removals and count changes. |
+| End of recovery, in `tick` | Restored rooms get count + 1 and new tickets. An absent `chosen` is forgotten. Entries with no open room are dropped. |
+| Empty rooms | Kept until the later of `ends` and last leave + 30 s. `_end_an_empty_room` also drops the entry. A room joined empty with no entry gets a new label before the welcome. |
+| Restored room | Its creator is the first returner. It skips `max_rooms` per person and `NEW_ROOMS`. On a full server it ends an empty room, or refuses with `server_full` and the page tries again. |
+| Failed write | Delete the entry, log one fixed sentence, retry from `tick` every few seconds, and send new tickets on success. |
+| `needs_ticking` | Also true during the recovery time and while a write is waiting. |
+
+Also: `config.py` reads `HYWT_ROOMS_DIR` (default empty, which turns tickets off). `app.py` builds
+the `Store`. `transport.py` calls `rooms.stopping()` before `server.close`, and adds `recoverable`
+to `/healthz`. `limits.py` adds `DISK` (burst 60, 1 a second, not per visitor).
+
+### Page
+
+| File | Change |
+| --- | --- |
+| `net/signaling.js` | Keeps `ticket` and `boot`. Sends `ticket` only when a refusal's `boot` differs from the one it knew, so it never sends the key to an old server. Keeps `resuming` past 35 s while it holds a ticket. Retry and connect timeouts move from `setTimeout` into `tick`: a lost connection is tried at least every 4 s, and a hanging one is dropped after 4 s. Ends at 120 s after the loss. |
+| `net/signaling.js`, refusals | `bad_ticket`: put the ticket away, join by code every 10 s, and treat `slow_down` as not final. `not_back_yet`, `server_full`: try again. `wrong_password`: drop `auth`. |
+| `room.js` | A welcome with `restored: true` takes a third path: keep chat (no gap line), cards, keys, captures, and choices per person. Clear marks. Share the captures again. Keep the old members as `awaited`: not listed, no "left", no `memberLeft`, and no sound or "joined" when they return. The owner rotates the secret once (`leftPending`). A page that isn't the owner sends `key_request`. |
+| `streams.js` | Drop the old streams and keep each watcher's level, mute, and hidden choice. |
+| `seat-memory.js` | `hywt.seat` also holds `ticket` and `boot`. The 60 s freshness stays. |
+| `ui/room-view.js`, `index.html`, `style.css` | A `role="status"` notice at the top of the stage, shown for at least 3 s. |
+| `ui/lobby.js`, `main.js` | The failure words with **Create a new room** highlighted and focused. `hywt.notice` stores a reason code, so it survives a version reload. |
+| `net/protocol.js` | Words for `not_back_yet`. |
+
+A reload joins plainly first, because it holds a `boot` but can't tell whether the server changed.
+A refusal with another `boot` then makes it send the ticket. A room with no password that is
+already back lets it in on the first try, and the old place lapses when the recovery time ends.
+
+## Protocol
+
+No `VERSION` change: every field is additive, and a page ignores a type it doesn't know.
+
+| Direction | Change |
+| --- | --- |
+| Server to page | `welcome` adds `boot`, `ticket` (when tickets are on), and `restored` (true for a place brought back by ticket). |
+| Server to page | Every fatal `error` adds `boot`. |
+| Server to page | New `{"type": "ticket", "ticket": ...}` and `{"type": "stopping"}`. |
+| Page to server | `join` takes an optional `ticket`, at most 1024 characters, beside `auth`. |
+| Refusals | `not_back_yet`: no room under that code during the recovery time (counted, as `room_not_found` is). `bad_ticket`: wrong signature (counted). |
+
+A join with a ticket:
+
+| Ticket | Result |
+| --- | --- |
+| Good | The place, with `restored`. |
+| Genuine but outdated, late, or place spent | An ordinary join with `auth`, only into an open room with the same label. Else `not_back_yet` or `room_not_found`. Never counted. |
+| Forged or changed | `bad_ticket`, counted. The signature is checked before the failed-join gate. |
+
+Add the new reasons to `JOIN_ERRORS`, and new constants shared with the page to `MIRRORED` in
+`test_protocol_drift.py`.
+
+## Privacy and limits
+
+- The folder holds the secret and `{label: count}` only. Labels are random.
+- Log lines are fixed sentences with numbers. No ticket, label, secret, or `boot`.
+- The password check needs the secret, so a ticket can't be used to guess a password offline.
+- Wrong passwords count per label, before and after the room is back.
+- A genuine ticket is never a failed join. It still counts against requests and signaling.
+- `ticket` messages are server output of at most 16 per count change. The change itself already
+  counts against signaling.
+
+## Hosting
+
+In `setup.sh`, all safe to repeat:
+
+- `unit()` adds `StateDirectory=hywt-rooms` and `StateDirectoryMode=0700`. systemd makes
+  `/var/lib/hywt-rooms` for `hywt`, also with `ProtectSystem=strict`. `/var/lib/hywt` stays root's.
+- `room_environment()` adds `HYWT_ROOMS_DIR=/var/lib/hywt-rooms`.
+- `room_server` reads `recoverable` with `rooms` before the restart.
+- The changed unit restarts the room server once. A rollback to an older release ignores both settings.
+- `quiet()` and `HYWT_KEEP_ROOMS` stay (row 1).
+
+`deploy.py` needs no change: `bundle()` already takes every `server/hywt/**/*.py`.
+
+## Tasks
+
+Each one: write the named tests, see them fail, make them pass, run `pytest`, `ruff`, and
+`npm run lint`, and commit.
+
+| # | Task | Files | Tests first (AC) |
+| --- | --- | --- | --- |
+| 0 | Merge the agreed base. Run every suite. | | existing |
+| 1 | Sign and read tickets. | `tickets.py`, `server/tests/test_tickets.py` | 3, 19 |
+| 2 | The folder store, secret life, and failures. | same, `config.py` | 13 (no folder), 14, 17 |
+| 3 | `boot`, tickets on welcome and resume, labels, counts, `ticket` messages. | `rooms.py`, `app.py`, `protocol.py`, `test_rooms.py` | 4 (counts), 7 (same password), 11 |
+| 4 | Restore: the first ticket opens the room, later ones join. | same | 1, 2, 3, 5, 6, 15 |
+| 5 | Passwords, outdated tickets, and limits. | same, `limits.py` | 7, 8, 10, 12 |
+| 6 | Stop, end of recovery, empty rooms, and failed writes. | `rooms.py`, `transport.py`, `test_transport.py` | 9, 13, 16, 18 |
+| 7 | Unit, environment, and `recoverable`. | `setup.sh`, `infra/tests/test_vm_deploy.py` | 33 (the text of the unit and line) |
+| 8 | Signaling: tickets, refusals, and retries on the tick. | `signaling.js`, `protocol.js`, `tests/web/unit/signaling.test.mjs` | 11, 16, 22 (hidden), 23 |
+| 9 | Seat memory with the ticket. | `seat-memory.js`, `seat-memory.test.mjs` | 26 |
+| 10 | The restored welcome. | `room.js`, `streams.js`, new `tests/web/unit/restore.test.mjs` | 20, 21 |
+| 11 | Notice and failure screen. | `ui/`, `main.js`, `index.html`, `style.css` | 27, 23 |
+| 12 | Browser tests, with `restart()` and `kill()` in `helpers.cjs`. | new `tests/web/e2e/restart.test.cjs` | 20 to 27 |
+| 13 | The evening moment, and the docs. | `evening.test.cjs`, `docs/` | 28 |
+| 14 | 012: keys through a restore. | `room-keys.js`, `room.js` | 29, 32 |
+| 15 | 012: waiting pages and cut-off changes. | same | 30, 31 |
+
+For task 14: a restore keeps `kex`, era, and epochs (don't call `keys.begin`), makes the secret
+in the same era, runs `ownerBack()` for the owner, and doesn't call `onHeir` before the recovery
+time ends. The page needs `welcome.recovery` (milliseconds left) for that last part.
+
+## Tests by acceptance criterion
+
+| AC | Test | Runs on |
+| --- | --- | --- |
+| 1, 2, 4 to 12, 15, 16 | `test_rooms.py`, with a fake clock and one folder across two `Rooms` | Windows or Linux |
+| 3, 19 | `test_tickets.py` | either |
+| 9 (graceful stop) | `test_transport.py`, through `Transport.close` | either |
+| 13 | `test_tickets.py`. The unreadable folder needs POSIX and not root. | Linux |
+| 14 | `test_tickets.py`. The mode bits need POSIX. | Linux |
+| 17 | `test_tickets.py` | either |
+| 18 | `test_privacy.py`, with a failing disk | either |
+| 20, 21 | `restart.test.cjs`, graceful stop | Linux |
+| 22 | `restart.test.cjs`, killed, one page hidden | either |
+| 23, 24 | `restart.test.cjs`, with the page's clock moved (`page.clock`) | either |
+| 25, 27 | `restart.test.cjs` | either |
+| 26 | `restart.test.cjs`, page served apart from the room server | either |
+| 28 | `evening.test.cjs` | Linux (graceful) |
+| 29 to 32 | `restart.test.cjs` and `room-keys` unit tests, after 012 | either |
+| 33 | `test_vm_deploy.py` for the script, then by hand on the machine: one deployment and one reboot with a room open | Linux (bash), then the VM |
+
+CI (Ubuntu) fails on any skipped test, so the POSIX tests must run there. They skip only on
+Windows, as `needs_bash` does.
+
+### Run the Linux tests on this computer
+
+Copy the repo into the container. The Windows `.venv` and `node_modules` don't work there.
+
+```sh
+# Server and infra tests, not as root
+docker run --rm -v "$PWD:/src:ro" python:3.12 bash -c '
+  useradd -m t && cp -r /src /home/t/app && rm -rf /home/t/app/.venv /home/t/app/node_modules &&
+  chown -R t /home/t/app && su t -c "cd ~/app && python -m venv .venv &&
+  .venv/bin/pip install -q -r server/requirements.txt -r server/requirements-dev.txt && .venv/bin/python -m pytest"'
+
+# Browser tests without TURN
+docker run --rm --ipc=host -v "$PWD:/src:ro" mcr.microsoft.com/playwright:v1.65.2-noble bash -c '
+  apt-get update -q && apt-get install -yq python3-venv && cp -r /src /app && cd /app &&
+  rm -rf .venv node_modules && python3 -m venv .venv &&
+  .venv/bin/pip install -q -r server/requirements.txt -r server/requirements-dev.txt && npm ci && HYWT_NO_TURN=1 npm run test:e2e'
+```
+
+The image matches Playwright 1.65.2 in `package-lock.json`. These commands are not yet tried. The
+TURN tests run in CI.
+
+## Docs
+
+| File | Change |
+| --- | --- |
+| `docs/protocol.md` | "Staying connected": restart and tickets. "The owner": restored choice. "Reloading": the ticket. The message table. |
+| `docs/security.md` | "What the server knows": the folder. "What the browser keeps": the `hywt.seat` row. "Per-visitor limits": refused resumes in the recovery time, and `DISK`. The threat table's lasting points. |
+| `docs/architecture.md` | The restart sentence and the "One server, in memory" limit. `tickets.py` in the code map. |
+| `docs/features.md` | "After a deployment": the notice, the failure screen. |
+| `docs/testing.md` | `restart.test.cjs`. |
+| `infra/azure-vm/README.md` | The folder, the secret and how to replace it, and what a deployment does to rooms. |
+| `README.md` | `HYWT_ROOMS_DIR` in Configuration. |
