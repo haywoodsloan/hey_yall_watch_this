@@ -77,7 +77,7 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 		}
 		const reason = why === 'left' ? '' : why;
 		// Between rooms the page becomes the version now deployed, if there is a newer one. A
-		// deployment that restarts the server ends every room, so this is usually why.
+		// deployment whose restart a room did not come back from is one reason to be here.
 		if (await updated()) {
 			try {
 				sessionStorage.setItem(NOTICE, reason);

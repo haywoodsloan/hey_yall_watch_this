@@ -979,8 +979,6 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 #stage-hidden { right: 16px; top: 16px; }
 #stage-sound { left: 50%; top: 16px; transform: translateX(-50%); }
-/* Along the stage's bottom: the note that someone marks a screen this person is not looking at,
-   above the chips that bring popped-out screens back. */
 /* Over the top of the stage while the room comes back after the server restarted. Empty, it
    is nowhere to be seen. It takes no clicks, and the tiles' names move down clear of it. */
 .restart {
@@ -998,6 +996,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	background: var(--surface);
 	color: var(--text);
 }
+/* Along the stage's bottom: the note that someone marks a screen this person is not looking at,
+   above the chips that bring popped-out screens back. */
 #stage-bottom {
 	position: absolute;
 	left: 16px;

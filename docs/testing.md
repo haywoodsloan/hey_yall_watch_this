@@ -175,7 +175,7 @@ machines. Change one only on figures from many runs, which `HYWT_SEEN_OUT=<file>
 `evening.test.cjs` plays what friends actually do, not one thing at a time. Up to six
 people in a room join, leave, close the tab, reload, share, talk, chat, and hand the room
 over, often two or three of them within 300 ms, all through the page's own buttons. They
-also change the sound settings, and now and then the server restarts under them. Each
+also change the sound settings, and once an evening the server restarts under them. Each
 page hears from the server 10 to 150 ms late, so word of a change reaches them at
 different moments.
 
