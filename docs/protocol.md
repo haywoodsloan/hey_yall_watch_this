@@ -47,6 +47,7 @@ one the server accepts. `tests/names.json` holds names both sides are tested aga
 - A socket that drops without a goodbye keeps its place for 30 seconds (`RESUME_GRACE_MS`).
   The page reconnects with its resume token and carries on with the same member id and
   streams. Meanwhile the others see the member as away.
+- After 35 seconds the page joins afresh instead, because a refused resume is a failed join.
 - The server sends nothing to a member that's away. So that a resuming member doesn't miss
   chat, a room keeps its last messages, still encrypted, for 40 seconds: at most 128
   messages and 256 KB. A member that resumes gets them after its welcome, each marked

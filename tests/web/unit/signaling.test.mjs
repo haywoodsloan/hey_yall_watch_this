@@ -206,18 +206,101 @@ test('a server that ran on, or one from before tickets, is never sent one', asyn
 	}
 });
 
-test('a page away long keeps asking for its place while it has a ticket, which needs no password',
+// A page whose place is surely gone: lost, and every try for it unanswered, for a minute.
+const awayLong = (page) => {
+	lose(last());
+	for (let ms = 0; ms < 60000; ms += 4000) {
+		if (!last().closed) lose(last());
+		page.pass(page.net, 4000);
+	}
+	lose(last());
+};
+// What asks which start of the server answers: a hello of no version, which is refused uncounted.
+const PROBE = {type: 'join', v: 0};
+
+test('a page away long asks for its place no more, which would count as a failed join',
+	async (t) => {
+		for (const boot of ['first', '']) {
+			await t.test(boot || 'no boot', async (t) => {
+				const page = await member(t, {}, {auth: AUTH});
+				awayLong(page);
+				assert.deepEqual(nextTry(page), PROBE);
+				refuse('protocol_version', boot);
+				// The server ran on: in afresh at once, as ever, with no ticket.
+				last().opened();
+				const join = last().sent[0];
+				assert.equal(join.auth, AUTH);
+				assert.equal('resume' in join || 'ticket' in join, false);
+				last().says(welcomeOf({id: 2, boot}));
+				assert.equal(page.net.state, 'open');
+				assert.equal(page.net.restarting, false);
+				// The place it has now is asked for at the next drop.
+				lose(last());
+				assert.equal(nextTry(page).resume, 'token');
+				page.net.stop('left');
+			});
+		}
+	});
+
+test('a page away long uses its ticket where the server restarted, which needs no password',
 	async (t) => {
 		const page = await member(t);
-		lose(last());
-		for (let ms = 0; ms < 60000; ms += 4000) {
-			if (!last().closed) lose(last());
-			page.pass(page.net, 4000);
-		}
-		lose(last());
-		assert.equal(nextTry(page).resume, 'token');
+		awayLong(page);
+		assert.deepEqual(nextTry(page), PROBE);
+		refuse('protocol_version');
+		assert.equal(page.net.restarting, true);
+		last().opened();
+		const join = last().sent[0];
+		assert.equal(join.ticket, 'signed.one');
+		assert.equal('resume' in join, false);
 		page.net.stop('left');
 	});
+
+test('a page away long that is not told which start it is asks again', async (t) => {
+	const page = await member(t);
+	awayLong(page);
+	assert.deepEqual(nextTry(page), PROBE);
+	lose(last());
+	assert.deepEqual(nextTry(page), PROBE);
+	// A server that wants a newer page still says so to the join itself.
+	refuse('protocol_version', 'first');
+	last().opened();
+	refuse('protocol_version', 'first');
+	assert.deepEqual(page.states.at(-1), 'closed:protocol_version');
+});
+
+// A full server, or one with too many sockets from an address, refuses before it reads the hello.
+for (const reason of ['slow_down', 'server_full']) {
+	for (const long of [false, true]) {
+		test(`${long ? 'asking which start it is' : 'a resume'} refused with ${reason} by a server `
+			+ 'that restarted is followed by the ticket alone', async (t) => {
+			const page = await member(t, {}, {auth: AUTH});
+			if (long) awayLong(page);
+			else lose(last());
+			const asked = nextTry(page);
+			if (long) assert.deepEqual(asked, PROBE);
+			else assert.equal(asked.resume, 'token');
+			refuse(reason);
+			assert.equal(page.net.state, 'reconnecting');
+			const join = nextTry(page, 10100);
+			assert.equal(join.ticket, 'signed.one');
+			assert.equal(join.auth, AUTH);
+			assert.equal('resume' in join, false);
+			last().says(welcomeOf({boot: 'second', ticket: 'signed.two', restored: true}));
+			assert.equal(page.net.state, 'open');
+			page.net.stop('left');
+		});
+	}
+	test(`a resume refused with ${reason} and no ticket is followed by a join by code`, async (t) => {
+		const page = await member(t, {ticket: undefined});
+		lose(last());
+		nextTry(page);
+		refuse(reason);
+		const join = nextTry(page, 10100);
+		assert.equal('resume' in join || 'ticket' in join, false);
+		page.net.stop('left');
+	});
+}
 
 test('without a ticket a page away long joins afresh, as it always did', async (t) => {
 	const page = await member(t, {ticket: undefined});
@@ -381,12 +464,25 @@ test('a computer that slept past the 2 minutes tries once more, by its ticket an
 		page.pass(page.net, 1000);
 		lose(last());
 		page.clock.now += 3600000;
-		assert.equal(nextTry(page, TICK).resume, 'token');
-		refuse('resume_expired');
+		assert.deepEqual(nextTry(page, TICK), PROBE);
+		refuse('protocol_version');
 		last().opened();
 		assert.equal(last().sent[0].ticket, 'signed.one');
 		refuse('room_not_found');
 		assert.deepEqual(page.states.at(-1), 'closed:not_restored');
+	});
+
+test('a computer that slept finds a server too busy to say, and still gets in by its ticket',
+	async (t) => {
+		const page = await member(t);
+		page.clock.now += 3600000;
+		page.net.tick(page.clock.now);
+		assert.equal(nextTry(page).resume, 'token', 'it only now lost the server');
+		refuse('slow_down');
+		const join = nextTry(page, 10100);
+		assert.equal(join.ticket, 'signed.one');
+		assert.equal('resume' in join, false);
+		page.net.stop('left');
 	});
 
 // A page reloaded while the server was down: it holds the last page's ticket, and no welcome.

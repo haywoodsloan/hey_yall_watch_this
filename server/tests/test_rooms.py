@@ -2629,6 +2629,17 @@ class RestoreLimitsTest(TicketsTestCase):
         self.assertEqual(self.reason(self.join(resume="x" * 22)), "resume_expired")
         self.assertFalse(self.limits.has(FAILED_JOINS, b"bo", 20))
 
+    def test_a_page_may_ask_which_start_this_is_at_no_cost(self) -> None:
+        # signaling.js's `greeting`: a join of version 0, from a page away past the grace.
+        self.later(protocol.RECOVERY_MS)
+        for spent in (False, True):
+            if spent:
+                self.spend(b"bo")
+            asked = Member(self.rooms, b"bo").send({"type": "join", "v": 0})
+            self.assertEqual(self.reason(asked), "protocol_version")
+            self.assertEqual(asked.last("error")["boot"], self.rooms.boot)
+            self.assertEqual(self.limits.has(FAILED_JOINS, b"bo", 20), not spent)
+
     def test_forged_tickets_are_failed_joins(self) -> None:
         ann = self.create()
         self.restart()

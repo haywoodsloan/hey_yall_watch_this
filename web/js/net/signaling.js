@@ -31,6 +31,8 @@ const RETRY_MS = [250, 500, 1000, 2000, ATTEMPT_MS];
 const BY_CODE_MS = 10000;
 // How long a lost page tries.
 const GIVE_UP_MS = 120000;
+// How long after the loss the server's grace is over, so the place is gone.
+const PLACE_GONE_MS = RESUME_GRACE_MS + 5000;
 const CONNECT_TIMEOUT_MS = 8000;
 // What a server that restarted says while the room may still come back.
 const PASSING = ['not_back_yet', 'room_not_found', 'server_full', 'slow_down', 'bad_ticket'];
@@ -60,8 +62,10 @@ export class Signaling {
 		this.triedAt = 0;
 		this.retryAt = 0;
 		this.pending = null;
-		// Whether the next hello asks for the place held, and why the server refused the last.
+		// Whether the next hello asks for the place held, whether the one under way only asks
+		// which start of the server this is, and why the server refused the last.
 		this.resuming = false;
+		this.probing = false;
 		this.refused = '';
 		// The newest ticket, '' for none, and the start of the server the last welcome was from.
 		this.ticket = '';
@@ -114,10 +118,10 @@ export class Signaling {
 		}
 	}
 
-	// Leaves the room for good.
-	leave() {
+	// Leaves the room for good; `why` where that is not the person's own wish.
+	leave(why = 'left') {
 		const socket = this.socket;
-		this.stop('left');
+		this.stop(why);
 		if (socket && socket.readyState === 1) {
 			try {
 				socket.send(JSON.stringify({type: 'leave'}));
@@ -127,17 +131,22 @@ export class Signaling {
 	}
 
 	// The hello to send now: a resume of the place held, else a join, with the ticket where the
-	// server restarted, else the create.
+	// server restarted, else the create. Never a resume and a ticket in one, which the server
+	// takes for a broken join.
 	greeting() {
+		// No version is 0: the refusal says which start of the server it is from, and counts as no
+		// failed join.
+		if (this.probing) return {type: 'join', v: 0};
 		const {name, pub, room, auth} = this.hello;
 		const message = {type: room || this.welcome ? 'join' : 'create', v: VERSION, name, pub};
 		if (message.type === 'join') message.room = this.welcome ? this.welcome.room : room;
-		if (this.welcome && this.resuming) message.resume = this.welcome.resume;
+		const resume = !!this.welcome && this.resuming;
+		if (resume) message.resume = this.welcome.resume;
 		else if (auth) message.auth = auth;
 		if (message.type === 'join' && !this.welcome && this.hello.replaces) {
 			message.replaces = this.hello.replaces;
 		}
-		if (this.restarted && this.ticket) message.ticket = this.ticket;
+		if (!resume && this.restarted && this.ticket) message.ticket = this.ticket;
 		if (this.hello.noAv1) message.no_av1 = true;
 		if (this.hello.noHevc) message.no_hevc = true;
 		return message;
@@ -146,6 +155,13 @@ export class Signaling {
 	connect() {
 		this.triedAt = performance.now();
 		this.refused = '';
+		// Past the server's grace the place is gone, and a refused resume counts as a failed join:
+		// many pages back at once behind one address would lock it out. So a page joins afresh. One
+		// with a ticket first asks whether the server restarted, as a plain join would give its
+		// place up.
+		const gone = this.resuming && this.lostAt > 0 && this.triedAt - this.lostAt > PLACE_GONE_MS;
+		this.probing = gone && !!this.ticket;
+		if (gone && !this.ticket) this.resuming = false;
 		let socket;
 		try {
 			socket = new WebSocket(this.url);
@@ -282,20 +298,17 @@ export class Signaling {
 			this.sawRestart = true;
 			if (this.state === 'reconnecting') this.onState('reconnecting', '');
 		}
-		if (refused === 'resume_expired' && this.resuming) {
-			// The place is gone but the room may not be: join it again, as a new member or with the
-			// ticket.
-			this.resuming = false;
-			return this.connect();
-		}
+		// The place is gone but the room may not be: join it again, as a new member or with the
+		// ticket. Another start of the server never knew the place, whatever it refused for.
+		const again = this.resuming
+			&& refused === (this.probing ? 'protocol_version' : 'resume_expired');
+		if (again || (refused && this.restarted)) this.resuming = false;
+		if (again) return this.connect();
 		if (refused && !(this.restarted && PASSING.includes(refused))) return this.stop(refused);
 		// This server cannot read it, and never will.
 		if (refused === 'bad_ticket') this.ticket = '';
 		const now = performance.now(), lost = this.state !== 'reconnecting';
 		if (!this.lostAt) this.lostAt = now;
-		// Past the server's grace the place is gone, so a later return joins afresh. A page with a
-		// ticket asks for its place all the same: the answer says whether the server restarted.
-		if (now - this.lostAt > RESUME_GRACE_MS + 5000 && !this.ticket) this.resuming = false;
 		if (now - this.lostAt >= GIVE_UP_MS) return this.giveUp();
 		this.state = 'reconnecting';
 		this.onState('reconnecting', '');
