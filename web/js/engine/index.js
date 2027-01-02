@@ -10,7 +10,7 @@
 
 import {loudness} from './audio.js';
 import {page as uplink} from './capacity.js';
-import {SAY, callKeys, heardFrom} from './call.js';
+import {SAY, callKeys, dropCallKeys, heardFrom} from './call.js';
 import {AV1, HEVC} from './codecs.js';
 import {
 	TRIAL, attach, attachPictures, attachSound, balance, becomeLeaf, closeDirect, direct, inbound,
@@ -32,7 +32,8 @@ import {
 	LABEL as UPLOAD_LABEL, answerCheck, checkDue, checkTick, checkUplink, resetChecks,
 } from './upload-check.js';
 import {
-	ask, away, cannotDecode, decoders, opened, pictureOff, present, reclock, restore, setNoLarge, watch,
+	ask, away, cannotDecode, decoders, leaveSeat, moveView, opened, pictureOff, present, reclock,
+	restore, seat, setNoLarge, watch,
 } from './watch.js';
 
 const rtc = peers.rtc;
@@ -248,21 +249,35 @@ export const engine = {
 	// (size.js), `here` those of every member present, and `sharers` those of
 	// the other members sharing a screen, for a screen's share to plan with (screens.js); `spared`
 	// whether a watch had a converter's stream within SPARE_MS (cover.js), which on the relay
-	// keeps its request for a plain codec to itself (watch.js's `ask`).
+	// keeps its request for a plain codec to itself (watch.js's `ask`); `view` the pop-out's view
+	// whose window shows a watch, or none for the page's (watch.js).
 	tick(id, options) {
 		const link = links.get(id);
 		if (!link) return null;
 		const {level = 1, full = false, videoOff = false, tree = false, leaf = false,
-			quality, plain, noHevc, no1440, wish} = options || {};
+			quality, plain, noHevc, no1440, wish, place = null, slide = false, clean = null} = options || {};
 		const choice = options && Number.isInteger(options.choice) ? options.choice : quality;
 		const sharing = link.role === 'share';
+		const was = link.level;
 		link.level = level;
+		if (!sharing && link.voice) {
+			// The cleanup first: a voice that was silent is never heard without it.
+			link.clean = clean;
+			if (link.chain) link.chain.set(clean, was === 0);
+		}
 		if (link.gain) link.gain.gain.value = level;
+		if (!sharing && link.voice) {
+			link.place = place;
+			link.slide = slide;
+			if (link.gain) seat(link);
+		}
 		link.tree = !!tree; // a share holds offers for a viewer yet to report only in a tree room
 		if (!sharing) {
 			becomeLeaf(link, !!leaf || !!link.voice);
 			link.spared = !!(options && options.spared);
-			link.away = !link.voice && away();
+			const view = (options && options.view) || null;
+			if ((link.view || null) !== view) moveView(link, view);
+			link.away = !link.voice && away(undefined, view);
 			link.fullScreen = !!full && !videoOff;
 			pictureOff(link, videoOff);
 			// A direct watch asks from the moment its source takes it, not only once live: one
@@ -376,19 +391,25 @@ export const engine = {
 	no1440: chip.no1440,
 	// The room's keys for this link, derived for its stream, as [[id, base64 key], ...]: a
 	// share seals with `current`, which this page has had since `since` (performance.now()), and a
-	// watch opens whatever it holds, a stashed configuration first.
-	keys(id, current, list, since = -Infinity) {
+	// watch opens whatever it holds, a stashed configuration first. `cut` counts the room's new
+	// lists of secrets (room-keys.js): a key from before one goes at once.
+	keys(id, current, list, since = -Infinity, cut) {
 		const link = links.get(id);
 		if (!link) return;
 		if (link.role === 'share') {
 			const fresh = performance.now() - since < SWITCH_MS;
-			if (link.worker) link.worker.postMessage({type: 'keys', list, current, fresh});
-			if (link.voice) callKeys(SAY, list, current, fresh);
+			if (link.worker) {
+				link.worker.postMessage({type: 'keys', list, current, fresh,
+					...(cut === undefined ? {} : {cut})});
+			}
+			if (link.voice) callKeys(SAY, list, current, fresh, cut);
 			syncKeys(link, list, current);
 			return;
 		}
-		link.kit.set(list);
-		if (link.voice && link.direct) callKeys(heardFrom(link.sharer), list);
+		link.kit.set(list, cut);
+		if (link.voice && link.direct) {
+			callKeys(heardFrom(link.sharer), list, undefined, undefined, cut);
+		}
 		for (const layer of [0, 1]) {
 			const stashed = link.stash[layer];
 			if (stashed && link.kit.has(link.kit.idOf(stashed.body))) {
@@ -396,6 +417,12 @@ export const engine = {
 				opened(link, CONFIG, stashed.flags, stashed.body);
 			}
 		}
+	},
+	// A new list of secrets: every share, watch, return probe, and call drops every key it
+	// has, so nothing is sealed or opened until the new ones are derived.
+	dropKeys(cut) {
+		for (const id of [...links.keys()]) engine.keys(id, 0, [], -Infinity, cut);
+		dropCallKeys(cut);
 	},
 	stop(id) {
 		const link = links.get(id);
@@ -405,9 +432,10 @@ export const engine = {
 		if (link.role === 'share') return stopShare(link);
 		if (link.ws && link.ws.readyState < 2) link.ws.close(1000);
 		decoders(link);
-		for (const node of [link.gauge, link.gain]) {
-			if (!node) continue;
-			try { node.disconnect(); } catch (e) { /* already gone */ }
+		leaveSeat(link);
+		if (link.chain) link.chain.stop();
+		if (link.gain) {
+			try { link.gain.disconnect(); } catch (e) { /* already gone */ }
 		}
 	},
 };

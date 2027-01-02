@@ -377,3 +377,22 @@ scene('a TV that is left with the room hands it to someone who can run it', asyn
 		.includes('TV made you the room owner.'));
 	assert.deepEqual([await owns(ana.page), await owns(page)], [true, false]);
 });
+
+scene('a TV types the room\'s new password with its remote', async () => {
+	const ana = await visit(), code = await create(ana.page, 'Ana');
+	const {page} = await visit(`?tv#${code}`, TV);
+	await inRoom(page);
+	await page.waitForFunction(() => window.__hywtTest.room().chat.ready);
+	await ana.page.click('#room-lock');
+	await ana.page.fill('#password-input', 'correct horse');
+	await ana.page.click('#password-save');
+	await page.waitForSelector('#question-field:not([hidden])');
+	// The arrows reach the field, and OK makes it take typing, as the lobby's do.
+	await press(page, 'ArrowDown');
+	assert.equal(await focused(page), 'question-input');
+	await press(page, 'Enter');
+	await page.keyboard.type('correct horse');
+	await press(page, 'Enter');
+	await page.waitForSelector('#question-field', {state: 'hidden'});
+	assert.ok(await page.evaluate(() => document.getElementById('tv-menu').hidden));
+});

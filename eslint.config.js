@@ -4,6 +4,8 @@ const browser = Object.fromEntries([
 	'performance',
 	'crypto', 'console', 'fetch', 'URL', 'URLSearchParams', 'Blob', 'TextEncoder', 'TextDecoder',
 	'WebSocket', 'Worker', 'MessageChannel', 'RTCPeerConnection', 'AudioContext',
+	'OfflineAudioContext',
+	'AudioWorklet', 'DOMException',
 	'AudioWorkletNode', 'HTMLMediaElement', 'MediaStream', 'MediaStreamTrackProcessor', 'VideoEncoder',
 	'VideoDecoder', 'AudioEncoder', 'AudioDecoder', 'EncodedVideoChunk', 'EncodedAudioChunk',
 	'VideoFrame', 'AudioData', 'createImageBitmap', 'requestAnimationFrame',
@@ -32,24 +34,36 @@ const rules = {
 
 export default [
 	// Vendored code is kept exactly as it was made (web/vendor/*/README.md).
-	{ignores: ['node_modules/**', '.venv/**', 'web/vendor/**']},
+	{ignores: ['node_modules/**', '**/.venv/**', 'web/vendor/**']},
 	{
 		files: ['web/**/*.js', 'tests/**/*.mjs', 'tests/**/*.js'],
 		languageOptions: {ecmaVersion: 2023, sourceType: 'module', globals: browser},
 		rules,
 	},
 	{
+		// Loaded in the head as a classic, blocking script, before any module.
+		files: ['web/js/theme.js'],
+		languageOptions: {sourceType: 'script'},
+	},
+	{
 		files: ['web/**/*.worker.js'],
 		languageOptions: {globals: {...browser, ...worker}},
 	},
 	{
-		files: ['web/**/*.worklet.js'],
+		files: ['web/**/*.worklet.js', 'tools/**/*.worklet.js'],
 		languageOptions: {globals: worklet},
 	},
 	{
 		files: ['tests/**/*.mjs'],
 		languageOptions: {globals: {process: 'readonly', Buffer: 'readonly',
 			ReadableStream: 'readonly'}},
+	},
+	{
+		// The cough detector's data and evaluation scripts, run in Node.
+		files: ['tools/**/*.mjs'],
+		languageOptions: {ecmaVersion: 2023, sourceType: 'module', globals: {...browser,
+			process: 'readonly', Buffer: 'readonly'}},
+		rules,
 	},
 	{
 		// The browser tests: CommonJS in Node, with functions that run inside the page.

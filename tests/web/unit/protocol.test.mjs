@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
 import {
-	MAX_NAME_LENGTH, NAME_DROPPED, NAME_SPACES, NAME_UNSEEN, cleanName, cleanRoomCode,
+	MAX_NAME_LENGTH, NAME_DROPPED, NAME_SPACES, NAME_UNSEEN, cleanName, cleanRoomCode, linkAsks,
 	validRoomCode,
 } from '../../../web/js/net/protocol.js';
 
@@ -91,5 +91,15 @@ test('whatever is typed, what comes out is nothing or a name the server takes', 
 		const clean = cleanName(typed);
 		if (clean !== '' && !taken(clean)) assert.fail(JSON.stringify(typed));
 		if (cleanName(clean) !== clean) assert.fail(`twice: ${JSON.stringify(typed)}`);
+	}
+});
+
+test('a link that says its room has a password gives the code all the same', () => {
+	for (const link of ['#-HYWT22', 'https://example.test/#-HYWT22', ' https://x.test/#-hywt22 ']) {
+		assert.equal(cleanRoomCode(link).trim(), 'HYWT22', link);
+		assert.ok(linkAsks(link), link);
+	}
+	for (const text of ['#HYWT22', 'HYWT22', '-HYWT22', 'abc-de 2', '', undefined]) {
+		assert.ok(!linkAsks(text), String(text));
 	}
 });

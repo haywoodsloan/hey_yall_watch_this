@@ -62,6 +62,16 @@ const fromStored = async (stored) => {
 	}
 };
 
+// The ID of the person this browser already keeps, or '' where it keeps none.
+export const knownPersonId = async (storage = defaultStorage()) => {
+	try {
+		const {pub} = JSON.parse(storage.getItem(KEY));
+		return typeof pub === 'string' && pub.length === PUB_LENGTH ? await personId(pub) : '';
+	} catch (e) {
+		return '';
+	}
+};
+
 // This browser's person: {id, pub, key, kept}, `kept` false when it lasts for this page load
 // only. `storage` is localStorage unless a test gives another.
 export const loadPerson = async (storage = defaultStorage()) => {

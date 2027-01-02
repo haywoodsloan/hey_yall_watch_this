@@ -1,6 +1,13 @@
-/* Hey Y'all Watch This: one dark theme, no build step. */
+/* Hey Y'all Watch This: no build step. A color comes from the theme's palette or a mix of it,
+   never a literal, except what stays the same in every theme (specs/011-color-themes/spec.md). */
 
-:root {
+/* The themes (js/theme.js sets `data-theme` on the root). Dark is also what the parts that keep
+   Dark's colors in every theme use: what is over a picture, and an emoji sign's backing. */
+:root,
+[data-theme="dark"],
+.room.immersive .empty,
+.sign-mark,
+[data-theme="solarized-light"] #room-hands {
 	color-scheme: dark;
 	--bg: #0e1014;
 	--surface: #161920;
@@ -15,11 +22,245 @@
 	--on: #3ddc84;
 	--danger: #ff6b6b;
 	--danger-bg: #3a1c20;
+	--edge: #6b6e77;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2399a2b3' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="soft-dark"] {
+	color-scheme: dark;
+	--bg: #1c1d20;
+	--surface: #222428;
+	--raised: #292b30;
+	--hover: #31343a;
+	--border: #383b41;
+	--text: #cfcdc7;
+	--muted: #9f9e99;
+	--accent: #a9b6c6;
+	--accent-strong: #bac5d3;
+	--accent-ink: #1b2119;
+	--on: #93b89a;
+	--danger: #d99a95;
+	--danger-bg: #33262a;
+	--edge: #74767a;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239f9e99' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="monokai"] {
+	color-scheme: dark;
+	--bg: #272822;
+	--surface: #2d2e27;
+	--raised: #383930;
+	--hover: #44453b;
+	--border: #49483e;
+	--text: #f8f8f2;
+	--muted: #b7b39e;
+	--accent: #e6db74;
+	--accent-strong: #efe68c;
+	--accent-ink: #1b1e0d;
+	--on: #a6e22e;
+	--danger: #ff6196;
+	--danger-bg: #4a1f2e;
+	--edge: #85847e;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23b7b39e' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="dracula"] {
+	color-scheme: dark;
+	--bg: #21222c;
+	--surface: #282a36;
+	--raised: #343746;
+	--hover: #3f4254;
+	--border: #44475a;
+	--text: #f8f8f2;
+	--muted: #a9b1d6;
+	--accent: #c5a0fa;
+	--accent-strong: #caa9fa;
+	--accent-ink: #1e1433;
+	--on: #50fa7b;
+	--danger: #ff6e6e;
+	--danger-bg: #44222a;
+	--edge: #828490;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a9b1d6' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="one-dark"] {
+	color-scheme: dark;
+	--bg: #21252b;
+	--surface: #282c34;
+	--raised: #31363f;
+	--hover: #3a404b;
+	--border: #3e4451;
+	--text: #d7dae0;
+	--muted: #a6adbb;
+	--accent: #69b3f0;
+	--accent-strong: #7cbef2;
+	--accent-ink: #0b1a2a;
+	--on: #98c379;
+	--danger: #e8838b;
+	--danger-bg: #3f252a;
+	--edge: #7e828a;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a6adbb' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="solarized-dark"] {
+	color-scheme: dark;
+	--bg: #002b36;
+	--surface: #073642;
+	--raised: #0d4250;
+	--hover: #134c5b;
+	--border: #1c5666;
+	--text: #eee8d5;
+	--muted: #abb8b8;
+	--accent: #d0b35c;
+	--accent-strong: #dcc272;
+	--accent-ink: #1a1400;
+	--on: #b0bd59;
+	--danger: #ff7b72;
+	--danger-bg: #3c2a30;
+	--edge: #698f9a;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23abb8b8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="solarized-light"] {
+	color-scheme: light;
+	--bg: #fdf6e3;
+	--surface: #eee8d5;
+	--raised: #f7f0da;
+	--hover: #e6dfc8;
+	--border: #d3cbb1;
+	--text: #073642;
+	--muted: #4f666d;
+	--accent: #1865a0;
+	--accent-strong: #145687;
+	--accent-ink: #ffffff;
+	--on: #526900;
+	--danger: #b3261e;
+	--danger-bg: #f9dcd6;
+	--edge: #878271;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%234f666d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="synthwave"] {
+	color-scheme: dark;
+	--bg: #1a1030;
+	--surface: #241744;
+	--raised: #2f1f57;
+	--hover: #3a286a;
+	--border: #4a3480;
+	--text: #f5edff;
+	--muted: #b9a8e0;
+	--accent: #ff7edb;
+	--accent-strong: #ff9ae3;
+	--accent-ink: #2a0a22;
+	--on: #36f9f6;
+	--danger: #ff6b81;
+	--danger-bg: #481a33;
+	--edge: #7d6da4;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23b9a8e0' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="forest"] {
+	color-scheme: dark;
+	--bg: #0f1a14;
+	--surface: #15231b;
+	--raised: #1c2d23;
+	--hover: #24392c;
+	--border: #2e4637;
+	--text: #e6efe6;
+	--muted: #9db5a4;
+	--accent: #e8a94a;
+	--accent-strong: #f2bb63;
+	--accent-ink: #241703;
+	--on: #6fd08c;
+	--danger: #ff7a6b;
+	--danger-bg: #3b2019;
+	--edge: #697a6f;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239db5a4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="ocean"] {
+	color-scheme: dark;
+	--bg: #0a1622;
+	--surface: #0f2030;
+	--raised: #162b3f;
+	--hover: #1d364d;
+	--border: #28465f;
+	--text: #e4f0f8;
+	--muted: #94b3c8;
+	--accent: #33c7c0;
+	--accent-strong: #55d6d0;
+	--accent-ink: #03201f;
+	--on: #4fdc9a;
+	--danger: #ff7d7d;
+	--danger-bg: #3a1e28;
+	--edge: #62788a;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2394b3c8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+[data-theme="sunset"] {
+	color-scheme: dark;
+	--bg: #1f1220;
+	--surface: #2a182b;
+	--raised: #372037;
+	--hover: #442944;
+	--border: #553352;
+	--text: #fbeee8;
+	--muted: #c9a7b6;
+	--accent: #ff8a5b;
+	--accent-strong: #ffa27a;
+	--accent-ink: #2b0d02;
+	--on: #8fd694;
+	--danger: #ff6f91;
+	--danger-bg: #46182a;
+	--edge: #856c82;
+	--arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23c9a7b6' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+
+/* What is made of a palette, worked out on every element that sets one. */
+:root,
+[data-theme],
+.room.immersive .empty,
+.sign-mark,
+[data-theme="solarized-light"] #room-hands {
+	--control-border: var(--edge);
+	--soft: color-mix(in srgb, var(--text) 80%, var(--muted));
+	--on-bg: color-mix(in srgb, var(--on) 14%, var(--surface));
+	--on-hover: color-mix(in srgb, var(--on) 20%, var(--surface));
+	--on-border: color-mix(in srgb, var(--on) 40%, var(--surface));
+	--on-text: color-mix(in srgb, var(--on) 40%, var(--text));
+	--green: color-mix(in srgb, var(--on) 70%, var(--text));
+	--danger-border: color-mix(in srgb, var(--danger) 35%, var(--danger-bg));
+	--danger-text: color-mix(in srgb, var(--danger) 45%, var(--text));
+	--danger-hover: color-mix(in srgb, var(--danger) 10%, var(--danger-bg));
+	--note-bg: color-mix(in srgb, var(--accent) 7%, var(--surface));
+	--note-border: color-mix(in srgb, var(--accent) 35%, var(--surface));
+	--note-text: color-mix(in srgb, var(--accent) 35%, var(--text));
+	--note-btn: color-mix(in srgb, var(--accent) 14%, var(--surface));
+	--note-btn-hover: color-mix(in srgb, var(--accent) 20%, var(--surface));
+	--tip-hover: color-mix(in srgb, var(--text) 5%, var(--hover));
+	--glow: color-mix(in srgb, var(--accent) 8%, var(--bg));
+}
+
+/* `--backing` is behind a tile's words, `--bar-backing` behind its controls. */
+:root {
 	--relay: #c62828;
+	--backing: rgba(0, 0, 0, .62);
+	--bar-backing: rgba(0, 0, 0, .72);
 	--radius: 10px;
 	--gap: 8px;
 	--font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	--ring: 2px;
 }
+
+/* Border does not follow control-border through a `var()`: both would end up the text color. */
+@media (prefers-contrast: more) {
+	:root,
+	[data-theme],
+	.room.immersive .empty,
+	.sign-mark,
+	[data-theme="solarized-light"] #room-hands {
+		--muted: var(--text);
+		--soft: var(--text);
+		--border: var(--edge);
+		--control-border: var(--text);
+		--ring: 3px;
+		--backing: rgba(0, 0, 0, .85);
+		--bar-backing: rgba(0, 0, 0, .85);
+	}
+}
+
+/* Nothing eases from one theme to the next (js/theme.js). */
+[data-theming] *, [data-theming] *::before, [data-theming] *::after { transition: none !important; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -57,7 +298,7 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .spacer { flex: 1; }
 
 :focus-visible {
-	outline: 2px solid var(--accent);
+	outline: var(--ring) solid var(--accent);
 	outline-offset: 2px;
 }
 
@@ -80,7 +321,7 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 	transition: background-color .12s, border-color .12s, color .12s;
 }
 .button:hover, .tool:hover, .chip:hover { background: var(--hover); }
-.button:disabled, .tool:disabled { opacity: .45; cursor: default; }
+.button:disabled, .tool:disabled, .button[aria-disabled="true"] { opacity: .45; cursor: default; }
 .button.primary {
 	background: var(--accent);
 	border-color: var(--accent);
@@ -89,8 +330,8 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .button.primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
 .button.quiet { background: transparent; border-color: transparent; color: var(--muted); }
 .button.quiet:hover { background: var(--raised); color: var(--text); }
-.button.danger { background: var(--danger-bg); border-color: #5a2a30; color: #ffb4b4; }
-.button.danger:hover { background: #4a2228; }
+.button.danger { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+.button.danger:hover { background: var(--danger-hover); }
 .button.danger-quiet { background: transparent; border-color: transparent; color: var(--danger); }
 .button.danger-quiet:hover { background: var(--danger-bg); }
 .link {
@@ -109,26 +350,28 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .field-row input { flex: 1; min-width: 0; }
 input[type="text"], textarea, select {
 	width: 100%;
-	border: 1px solid var(--border);
+	border: 1px solid var(--control-border);
 	border-radius: var(--radius);
 	background: var(--bg);
 	color: var(--text);
 	font: inherit;
 	padding: 10px 12px;
 }
-/* A list draws its own arrow, in the icons' stroke and the muted colour (a picture cannot read
-   --muted). The browser's own arrow is a stub against the edge that padding does not move. */
+/* A list draws its own arrow, in the icons' stroke and the muted colour, each theme with a
+   picture of its own (`--arrow`: a picture cannot read --muted). The browser's own arrow is a
+   stub against the edge that padding does not move. */
 select {
 	appearance: none;
 	padding-right: 38px;
-	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2399a2b3' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+	background-image: var(--arrow);
 	background-repeat: no-repeat;
 	background-position: right 12px center;
 	background-size: 16px;
 }
-input::placeholder { color: #5f6878; }
+input::placeholder { color: var(--muted); }
 input[type="text"]:focus, textarea:focus, select:focus {
-	outline: none;
+	outline: var(--ring) solid var(--accent);
+	outline-offset: 2px;
 	border-color: var(--accent);
 }
 /* A room password is drawn as dots without being type="password": a browser offers to save
@@ -139,21 +382,21 @@ input[type="text"]:focus, textarea:focus, select:focus {
 .notice {
 	margin-bottom: 18px;
 	padding: 10px 12px;
-	border: 1px solid #5c4a1d;
+	border: 1px solid var(--note-border);
 	border-radius: var(--radius);
-	background: #2a2210;
-	color: #ffd88a;
+	background: var(--note-bg);
+	color: var(--note-text);
 	font-size: 14px;
 }
 /* A notice the person can act on (the lobby's help for the stronger codecs): its words, a
    smaller line on how, then a button and a way to put it away. */
 .notice p + p { margin-top: 8px; }
-.notice .notice-fine { color: #d9bd83; font-size: 13px; }
-.notice code { color: #ffe9bd; overflow-wrap: anywhere; }
+.notice .notice-fine { color: var(--note-text); font-size: 13px; }
+.notice code { color: var(--note-text); overflow-wrap: anywhere; }
 .notice .link { color: inherit; }
 .notice .notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
-.notice .button { padding: 7px 12px; border-color: #7a6226; background: #3b3015; color: #ffe9bd; font-size: 14px; text-decoration: none; }
-.notice .button:hover { background: #4a3d1c; }
+.notice .button { padding: 7px 12px; border-color: var(--note-border); background: var(--note-btn); color: var(--note-text); font-size: 14px; text-decoration: none; }
+.notice .button:hover { background: var(--note-btn-hover); }
 .notice .button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
 .notice .button.primary:hover { border-color: var(--accent-strong); background: var(--accent-strong); }
 .notice .notice-hide { font-size: 13px; }
@@ -169,7 +412,7 @@ input[type="text"]:focus, textarea:focus, select:focus {
 	gap: 18px;
 	padding: 24px;
 	overflow: auto;
-	background: radial-gradient(900px 500px at 50% -10%, #23201a 0%, transparent 70%), var(--bg);
+	background: radial-gradient(900px 500px at 50% -10%, var(--glow) 0%, transparent 70%), var(--bg);
 }
 .card {
 	width: min(440px, 100%);
@@ -211,7 +454,7 @@ input[type="text"]:focus, textarea:focus, select:focus {
 .actions { display: grid; gap: 10px; margin-top: 4px; }
 .actions .button { padding: 12px 14px; }
 .or { color: var(--muted); font-size: 13px; text-align: center; }
-.fine { color: #6c7586; font-size: 13px; text-align: center; max-width: 440px; }
+.fine { color: var(--muted); font-size: 13px; text-align: center; max-width: 440px; }
 
 /* Room */
 
@@ -257,6 +500,8 @@ input[type="text"]:focus, textarea:focus, select:focus {
 }
 .topbar .button { padding: 7px 10px; font-size: 14px; }
 .button.locked { color: var(--on); }
+.button.needed { color: var(--accent); }
+.button.needed:disabled { opacity: 1; }
 .pill {
 	padding: 4px 10px;
 	border-radius: 999px;
@@ -264,9 +509,20 @@ input[type="text"]:focus, textarea:focus, select:focus {
 	font-weight: 600;
 	white-space: nowrap;
 }
-.pill.warn { background: #3a2e10; color: #ffd88a; }
+.pill.warn { background: var(--note-bg); color: var(--note-text); }
 
 .body { display: flex; min-height: 0; }
+.top { min-width: 0; }
+/* The topic line (ui/topic-bar.js): all of it shows, wrapping where it must. */
+.topic { padding: 8px 14px; border-bottom: 1px solid var(--accent); background: var(--note-bg); }
+.topic-view, .topic-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.topic-label { color: var(--accent); font-size: 14px; }
+.topic-text { flex: 1 1 200px; min-width: 0; font-size: 16px; overflow-wrap: anywhere; }
+.topic-by { color: var(--muted); font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+.topic .button { padding: 6px 12px; font-size: 14px; }
+.topic-form input[type="text"] { flex: 1 1 200px; width: auto; min-width: 0; padding: 6px 10px; border-color: var(--muted); }
+.topic-form input[type="text"]:focus { border-color: var(--accent); }
+.topic-note { flex-basis: 100%; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .stage {
 	position: relative;
 	flex: 1;
@@ -296,6 +552,8 @@ input[type="text"]:focus, textarea:focus, select:focus {
    leave a line of the frame showing down each side. */
 .tile-frame {
 	position: relative;
+	/* Its size is set from outside, and what it draws over the picture goes by it. */
+	container-type: size;
 	overflow: hidden;
 	background: #05060a;
 }
@@ -314,49 +572,89 @@ input[type="text"]:focus, textarea:focus, select:focus {
 	height: 100% !important;
 }
 .tile:fullscreen canvas, .tile:fullscreen video { object-fit: contain; }
+/* What is over a picture keeps Dark's colors in every theme (`data-theme="dark"`, ui/tiles.js),
+   with white words of its own: an inherited color is the page's. */
 .tile-wait {
 	position: absolute;
-	inset: 0;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	color: var(--text);
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, -50%);
+	padding: 3px 9px;
+	border-radius: 999px;
+	background: var(--backing);
+	color: #fff;
 	font-size: 14px;
 	text-shadow: 0 1px 6px #000;
+	white-space: nowrap;
 	pointer-events: none;
 }
+/* Your own preview never waits, and words that are gone draw no pill. */
+.tile-wait:empty { display: none; }
 .tile-bar {
 	position: absolute;
 	left: 0;
 	right: 0;
-	bottom: 0;
+	bottom: calc(0px + var(--lift, 0px));
 	display: flex;
+	/* A narrow tile takes a second row rather than lay one control over another. */
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
 	padding: 22px 8px 8px;
-	background: linear-gradient(transparent, rgba(0, 0, 0, .78));
+	background: linear-gradient(transparent, var(--bar-backing) 22px);
+	color: #fff;
 	opacity: 0;
-	transition: opacity .15s;
 }
-.tile-frame:hover .tile-bar, .tile-frame:focus-within .tile-bar { opacity: 1; }
-@media (hover: none) { .tile-bar { opacity: 1; } }
+.tile-bar input[type="range"] { background: var(--muted); }
+.tile-bar .volume { min-width: min-content; }
+/* A short tile, as among several on a narrow screen, has no room for the slider and its figure:
+   mute stays, and the people panel has the rest. */
+@container (max-height: 200px) {
+	.tile-bar .volume input[type="range"], .tile-bar .volume-value { display: none; }
+	/* And no height to spare: a chip below may lift the bar towards the name. */
+	.tile-bar { gap: 2px; padding: 4px; background: var(--bar-backing); }
+	.tile-bar .tile-reset { padding: 4px 6px; font-size: 12px; }
+	.tile-bar .reset-more { display: none; }
+}
+/* Narrower still, smaller buttons, so that the rows stay clear of the name and zoom level. */
+@container (max-height: 200px) and (max-width: 150px) {
+	.tile-bar .icon-button { width: 28px; height: 28px; }
+	.tile-bar .spacer { display: none; }
+}
+@container (max-height: 200px) and (max-width: 100px) {
+	/* "Reset" stays beside mute, whatever the font's width. */
+	.tile-bar { padding: 4px 2px; }
+	.tile-bar .tile-reset { padding: 3px 2px; font-size: 11px; }
+}
+/* One row where all of it fits across. A narrower tile, as a portrait screen's, wraps. */
+@container (max-height: 200px) and (min-width: 220px) {
+	.tile-bar { flex-wrap: nowrap; }
+}
+/* The bar shows under a pointer that can rest there, while the keyboard is in the tile, and
+   while the tile is kept: tapped, or zoomed or panned by a key (ui/rest.js). */
+@media (hover: hover) { .tile-frame:hover .tile-bar { opacity: 1; } }
+.tile-frame:has(:focus-visible) .tile-bar, .tile:is(.kept, .dragging) .tile-bar { opacity: 1; }
 .tile-name {
 	position: absolute;
 	left: 8px;
-	top: 8px;
+	top: calc(8px + var(--drop, 0px));
 	max-width: calc(100% - 16px);
 	display: flex;
 	align-items: center;
 	gap: 6px;
 	padding: 3px 9px;
 	border-radius: 999px;
-	background: rgba(0, 0, 0, .62);
+	background: var(--backing);
+	color: #fff;
 	font-size: 13px;
 	font-weight: 600;
 	pointer-events: none;
 }
-.tile-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tile-badge { color: var(--muted); font-weight: 500; }
+/* The words are cut short, not the sign, whose backing reaches past its own box. */
+.tile-label, .tile-name .status-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-label { min-width: 0; }
+.tile-name .status-sign.custom { display: flex; gap: .3em; flex: 0 1 auto; min-width: 0; }
+.tile-badge { color: #fff; font-weight: 500; }
 
 /* Words for a screen reader alone: kept in the page, and drawn nowhere. */
 .visually-hidden {
@@ -372,10 +670,10 @@ input[type="text"]:focus, textarea:focus, select:focus {
 	border: 0;
 }
 
-/* A stream that reaches this person through the server's relay: one red badge, because
-   direct is better. Its note says what that means (ui/relay.js). The sharer's amber "H.264"
-   badge, while their AV1 screen goes out as H.264, takes the same shape (ui/plain-badge.js), and
-   so does a viewer's, while they get someone's screen in less than it could be
+/* A stream that reaches this person through the server's relay: one red badge, because direct
+   is better. Its note says what that means (ui/relay.js). The sharer's accent-colored "H.264"
+   badge, while their AV1 screen goes out as H.264, takes the same shape (ui/plain-badge.js),
+   and so does a viewer's, while they get someone's screen in less than it could be
    (ui/lowered-badge.js). Each shows labelled on a tile, and compact (`.compact`: a round chip
    with only its icon, its word kept for a screen reader) in a row of the people panel. */
 .relay-badge, .plain-badge, .lowered-badge {
@@ -408,12 +706,142 @@ input[type="text"]:focus, textarea:focus, select:focus {
 	padding: 0;
 }
 /* A tile's corner badges, side by side: the viewer's lowered one left of Relayed. */
-.tile-badges { position: absolute; right: 8px; top: 8px; display: flex; gap: 6px; }
+.tile-badges { position: absolute; right: 8px; top: calc(8px + var(--drop, 0px)); display: flex; gap: 6px; }
+/* The picture's focus stop, which zooms and pans (ui/zoom.js). Its ring is drawn inside the
+   frame, which would clip one outside it. */
+.tile-view { position: absolute; inset: 0; touch-action: none; outline: none; }
+.tile-frame.zoomed > .tile-view { cursor: grab; }
+.tile.dragging .tile-view { cursor: grabbing; }
+/* The picture's own cursor would beat the one a window at rest hides. */
+.room.immersive.idle .tile-view, .popout.idle .tile-frame > .tile-view { cursor: none; }
+.tile-view:focus-visible::after {
+	content: '';
+	position: absolute;
+	inset: calc(var(--ring) * 2);
+	pointer-events: none;
+}
+.tile-zoom {
+	padding: 3px 9px;
+	border-radius: 999px;
+	background: var(--backing);
+	font-size: 12px;
+	line-height: 1.45;
+	font-variant-numeric: tabular-nums;
+}
+.tile-reset, .tile-corner-reset { padding: 5px 10px; font-size: 13px; flex: none; }
+/* Reset zoom and the buttons for marks, where tile bars are hidden: Draw at the far right. */
+.tile-corner {
+	position: absolute;
+	right: 8px;
+	bottom: calc(8px + var(--corner-lift, 0px));
+	display: none;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 6px;
+	max-width: calc(100% - 16px);
+	pointer-events: none;
+}
+.tile-corner > * { pointer-events: auto; }
+.room.immersive .tile-corner { display: flex; }
+/* A control right over a picture, or on the stage's own background: white and black, so its
+   focus shows on anything. */
+.tile-badges > :focus-visible, #stage-hidden:focus-visible, #stage-sound:focus-visible,
+.tile-view:focus-visible::after, .tile-reset:focus-visible, .tile-corner-reset:focus-visible,
+.tile-pop:focus-visible, .tile-back:focus-visible, #stage-back .chip:focus-visible,
+.mark-button:focus-visible, #stage-note-show:focus-visible {
+	outline: var(--ring) solid #fff;
+	outline-offset: 0;
+	box-shadow: 0 0 0 calc(var(--ring) * 2) #000;
+}
 /* The name keeps clear of one badge, or two. */
+/* Marks (ui/marks-layer.js): over the picture and under every overlay, taking no presses. */
+.tile-marks { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.tile-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tile-marks path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.marks-edge { stroke: var(--bg); stroke-width: 6px; }
+.marks-line { stroke-width: 4px; }
+.thin .marks-edge { stroke-width: 5px; }
+.thin .marks-line { stroke-width: 3px; }
+.marks-point { position: absolute; width: 0; height: 0; }
+.marks-ring {
+	position: absolute;
+	left: -18px;
+	top: -18px;
+	width: 36px;
+	height: 36px;
+	box-sizing: border-box;
+	border: 4px solid;
+	border-radius: 50%;
+	box-shadow: 0 0 0 1px var(--bg), inset 0 0 0 1px var(--bg);
+	animation: ripple .6s ease-out;
+}
+@keyframes ripple { from { transform: scale(.2); } }
+.marks-label {
+	position: absolute;
+	max-width: 176px;
+	box-sizing: border-box;
+	overflow: hidden;
+	padding: 1px 8px;
+	border-radius: 6px;
+	color: var(--bg);
+	font-size: 12px;
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.marks-cross {
+	position: absolute;
+	width: 0;
+	height: 0;
+}
+.marks-cross::before, .marks-cross::after {
+	content: '';
+	position: absolute;
+	left: -11px;
+	top: -1px;
+	width: 22px;
+	height: 2px;
+	background: var(--text);
+	box-shadow: 0 0 0 1px var(--bg);
+}
+.marks-cross::after { transform: rotate(90deg); }
+.tile.drawing .tile-view { cursor: crosshair; }
+/* While drawing, the empty parts of the bar let a press through to the picture. */
+.tile.drawing .tile-bar { pointer-events: none; }
+.tile.drawing .tile-bar :is(button, input) { pointer-events: auto; }
+.mark-button .mark-words { display: none; }
+@container (min-width: 720px) {
+	.tile .mark-button { width: auto; gap: 6px; padding: 0 10px; font-size: 13px; }
+	.tile .mark-button .mark-words { display: inline; }
+}
+.mark-button.unavailable .icon { opacity: .45; }
+.mark-button[aria-pressed="true"] { border: 2px solid var(--accent); color: var(--accent); }
+.tile-corner .mark-button { background: var(--bar-backing); color: var(--text); }
+/* In the corner the buttons for marks show for the tile under the pointer, holding the
+   keyboard's focus, or just tapped, as a bar does in the room. */
+.tile-corner .mark-button { opacity: 0; }
+@media (hover: hover) { .tile-frame:hover .tile-corner .mark-button { opacity: 1; } }
+.tile-frame:has(:focus-visible) .tile-corner .mark-button,
+.tile.kept .tile-corner .mark-button { opacity: 1; }
+/* A short tile with room across keeps its bar on one row: the count of who is watching is cut. */
+.tile-watching { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-notice { z-index: 1; }
+/* Under "Reconnecting…", where that shows too. */
+.tile-wait:not([hidden], :empty) ~ .tile-notice { transform: translate(-50%, calc(50% + 6px)); }
+@media (prefers-contrast: more) {
+	.marks-edge { stroke-width: 8px; }
+	.thin .marks-edge { stroke-width: 7px; }
+	.tile .mark-button { border: 1px solid var(--text); }
+	.tile .mark-button[aria-pressed="true"] { border: 2px solid var(--accent); }
+}
+
 .tile-frame.relayed .tile-name,
 .tile-frame.plain .tile-name,
 .tile-frame.lowered .tile-name { max-width: calc(100% - 124px); }
 .tile-frame.relayed.lowered .tile-name { max-width: calc(100% - 222px); }
+.tile-frame.zoomed .tile-name { max-width: calc(100% - 76px); }
+.tile-frame.zoomed:is(.relayed, .plain, .lowered) .tile-name { max-width: calc(100% - 180px); }
+.tile-frame.zoomed.relayed.lowered .tile-name { max-width: calc(100% - 278px); }
 
 /* The note a badge opens (ui/tip.js): a floating panel, placed by the script. */
 .tip {
@@ -435,9 +863,9 @@ input[type="text"]:focus, textarea:focus, select:focus {
 	pointer-events: none;
 }
 .tip strong { display: block; margin-bottom: 4px; font-size: 14px; }
-.tip p { margin: 0 0 8px; color: #c9cedb; }
+.tip p { margin: 0 0 8px; color: var(--soft); }
 .tip .tip-lead { margin-bottom: 2px; color: var(--text); font-weight: 600; }
-.tip ul { margin: 0 0 8px; padding-left: 18px; color: #c9cedb; }
+.tip ul { margin: 0 0 8px; padding-left: 18px; color: var(--soft); }
 .tip li { margin: 2px 0; }
 /* People's names, set apart from the sentences around them (ui/plain-badge.js). */
 .tip .tip-names { margin: 10px 0 12px; padding-left: 22px; color: var(--text); font-weight: 600; }
@@ -448,7 +876,7 @@ input[type="text"]:focus, textarea:focus, select:focus {
 .tip.small {
 	max-width: min(260px, calc(100vw - 16px));
 	padding: 5px 10px;
-	border-color: #3a4150;
+	border-color: var(--edge);
 	border-radius: 8px;
 	background: var(--hover);
 	box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
@@ -464,7 +892,7 @@ input[type="text"]:focus, textarea:focus, select:focus {
 	bottom: -5px;
 	width: 8px;
 	height: 8px;
-	border: solid #3a4150;
+	border: solid var(--edge);
 	border-width: 0 1px 1px 0;
 	background: var(--hover);
 	transform: translateX(-50%) rotate(45deg);
@@ -485,7 +913,7 @@ input[type="text"]:focus, textarea:focus, select:focus {
 	font-size: 13px;
 	white-space: normal;
 }
-.tip .tip-action:hover { background: #323846; }
+.tip .tip-action:hover { background: var(--tip-hover); }
 
 .icon-button {
 	display: inline-flex;
@@ -496,11 +924,11 @@ input[type="text"]:focus, textarea:focus, select:focus {
 	flex: none;
 	border: 0;
 	border-radius: 8px;
-	background: rgba(255, 255, 255, .1);
+	background: var(--raised);
 	color: var(--text);
 	cursor: pointer;
 }
-.icon-button:hover { background: rgba(255, 255, 255, .2); }
+.icon-button:hover { background: var(--hover); }
 .icon-button.off { color: var(--danger); }
 .people .icon-button { background: transparent; color: var(--muted); }
 .people .icon-button:hover { background: var(--hover); color: var(--text); }
@@ -522,7 +950,7 @@ input[type="text"]:focus, textarea:focus, select:focus {
 	font-variant-numeric: tabular-nums;
 	text-align: right;
 }
-.tile .volume-value { color: var(--text); }
+.tile .volume-value { color: #fff; }
 /* A stream's percentage can be typed over: plain words, as a status is on a person's own row,
    until it is pointed at or typed in. Its box is as wide as "500%" in any font (a % is about one
    and a half digits), and "Muted", which is wider, takes the difference from the gap before it. */
@@ -541,7 +969,7 @@ input[type="range"] {
 	appearance: none;
 	height: 4px;
 	border-radius: 2px;
-	background: #3a4150;
+	background: var(--control-border);
 	accent-color: var(--accent);
 	cursor: pointer;
 }
@@ -576,15 +1004,76 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	pointer-events: none;
 }
 .empty h2 { color: var(--text); font-size: 20px; margin-top: 8px; }
+/* The question for the room's password, where the stage's empty words are. */
+.stage:focus-visible { outline-offset: -2px; }
+.password-question { pointer-events: auto; overflow-y: auto; justify-content: safe center; }
+.password-question :is(.field, .error) { width: min(360px, 100%); text-align: left; }
+.password-question .error { margin: 0; }
 .chip {
 	position: absolute;
 	padding: 6px 12px;
 	border-radius: 999px;
 	font-size: 13px;
-	background: rgba(22, 25, 32, .92);
+	background: var(--surface);
 }
 #stage-hidden { right: 16px; top: 16px; }
 #stage-sound { left: 50%; top: 16px; transform: translateX(-50%); }
+/* Along the stage's bottom: the note that someone marks a screen this person is not looking at,
+   above the chips that bring popped-out screens back. */
+#stage-bottom {
+	position: absolute;
+	left: 16px;
+	right: 16px;
+	bottom: 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	pointer-events: none;
+}
+#stage-back {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+#stage-note {
+	position: static;
+	align-self: center;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	max-width: 100%;
+	border: 1px solid var(--accent);
+	color: var(--text);
+	cursor: default;
+	pointer-events: auto;
+}
+#stage-note span { min-width: 0; overflow-wrap: anywhere; }
+#stage-note .button { flex: none; padding: 3px 10px; font-size: 13px; }
+#stage-back .chip {
+	position: static;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	max-width: min(280px, 100%);
+	pointer-events: auto;
+}
+#stage-back .icon { flex: none; width: 15px; height: 15px; }
+#stage-back span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A phone has no windows to pop a screen out into. */
+@media (hover: none) { .tile-pop { display: none !important; } }
+
+/* A screen in a window of its own (ui/popouts.js): the tile is the whole window, and the
+   picture is fitted in it on the theme's background. */
+body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); }
+.popout .tile, .popout .tile-frame {
+	position: relative;
+	width: 100% !important;
+	height: 100% !important;
+}
+.popout .tile-frame { background: var(--bg); border: 0; border-radius: 0; }
+.popout .tile canvas { object-fit: contain; }
+.popout.idle { cursor: none; }
 .chip.attention { border-color: var(--accent); color: var(--accent); }
 
 /* People */
@@ -606,10 +1095,49 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	letter-spacing: .08em;
 	text-transform: uppercase;
 }
-/* The panel's two sections: People takes the height its list needs, up to 45% of the panel,
-   and scrolls past that; Chat takes the rest. */
-.people-section {
+/* The speaker queue (ui/hand-queue.js), over People while any hand is up: a long one
+   scrolls. It gives way after People does. */
+.hands {
 	flex: none;
+	display: flex;
+	flex-direction: column;
+	max-height: 40%;
+	min-height: 0;
+	border-bottom: 1px solid var(--border);
+}
+.hands-list {
+	list-style: none;
+	margin: 0;
+	padding: 0 8px 8px;
+	min-height: 0;
+	overflow-y: auto;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	align-content: start;
+	gap: 4px;
+}
+.hand-entry { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius); background: var(--raised); }
+.hand-number {
+	flex: none;
+	min-width: 24px;
+	height: 24px;
+	padding: 0 4px;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--accent-ink);
+	font-size: 13px;
+	font-weight: 700;
+	line-height: 24px;
+	text-align: center;
+}
+.hand-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.hand-lower { flex: none; font-size: 13px; }
+.hands-owner { padding: 0 16px 10px; color: var(--muted); font-size: 12px; line-height: 1.35; }
+.person-raised { flex: none; font-size: 14px; line-height: 1; }
+/* The panel's sections: People takes the height its list needs, up to 45% of the panel, and
+   scrolls past that; Chat takes the rest, and keeps a few lines in a short window. */
+.people-section {
+	flex: 0 1 auto;
 	display: flex;
 	flex-direction: column;
 	max-height: 45%;
@@ -658,7 +1186,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	width: 1px;
 	height: 16px;
 	margin: 0 2px 0 4px;
-	background: #4a5263;
+	background: var(--control-border);
 }
 .person-warnings:has(+ .person-tags:empty)::after { display: none; }
 .person-tags:empty { display: none; }
@@ -715,6 +1243,51 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	background-color: transparent;
 	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235f6878' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
 }
+/* An emoji sign keeps its own colors, so where the theme's fill would swallow one it sits on a
+   solid backing of Dark's note-bg (`.sign-mark` holds Dark's palette): everywhere in Solarized
+   Light, on a tile in every theme, and everywhere with forced colors, where the system's
+   background may be white and Chromium draws most of these signs in the text color. The padding
+   and the equal negative margin change no size. A message of the person's own in a row, and the
+   raised button on a wider window, have words beside the sign that say the same, so no backing. */
+:is(:root[data-theme="solarized-light"], .tile)
+.sign-mark:not(.tool.raised > .sign-mark) {
+	margin: -1px -2px;
+	padding: 1px 2px;
+	border-radius: 4px;
+	background: var(--note-bg);
+}
+@media (forced-colors: active) {
+	.sign-mark:not(.tool.raised > .sign-mark) {
+		margin: -1px -2px;
+		padding: 1px 2px;
+		border-radius: 4px;
+		background: var(--note-bg);
+		color: var(--text);
+		forced-color-adjust: none;
+	}
+}
+/* Where the button shows its sign alone, the raised one is backed too. In Solarized Light the
+   backing fills the button, with Dark's ring, in the flow: it is all the button holds. */
+@media (max-width: 520px) and (forced-colors: none) {
+	:root[data-theme="solarized-light"] .tool.raised > .sign-mark {
+		margin: -11px -13px;
+		padding: 10px 12px;
+		border: 1px solid var(--accent);
+		border-radius: var(--radius);
+		background: var(--note-bg);
+		box-shadow: inset 0 0 0 2px var(--accent);
+	}
+}
+@media (max-width: 520px) and (forced-colors: active) {
+	.tool.raised > .sign-mark {
+		margin: -1px -2px;
+		padding: 1px 2px;
+		border-radius: 4px;
+		background: var(--note-bg);
+		color: var(--text);
+		forced-color-adjust: none;
+	}
+}
 /* The owner's ways to make this member the owner and to kick them: muted beside the owner's own
    star, and no taller than the avatar, so a row is as high with them as without. */
 .person-end .person-hand, .person-end .person-kick { width: 28px; height: 28px; margin-right: -6px; }
@@ -739,6 +1312,60 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .person-row .volume { gap: 4px; }
 .person-row .volume-value { margin-right: -5px; }
 
+/* A voice's place between left and right (ui/people.js), with a mark in the middle. */
+.place-track { position: relative; flex: 1; display: flex; min-width: 40px; max-width: 220px; }
+.place-track::before {
+	content: "";
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	width: 2px;
+	height: 12px;
+	background: var(--control-border);
+	transform: translate(-50%, -50%);
+}
+.place-track input[type="range"] { position: relative; flex: 1; width: 40px; min-width: 40px; }
+.place-right { flex: none; color: var(--muted); font-size: 12px; }
+.person-auto { flex: none; margin-left: 4px; font-size: 12px; }
+.person-auto.unchosen { visibility: hidden; }
+
+/* A friend's cleanup (ui/people.js). The head's line wraps only while the button shows, so the
+   button takes a line of its own where the name would get under 100px. */
+.person-head.cleanable { flex-wrap: wrap; justify-content: flex-end; }
+/* The tags' box fills the name's line, so the button ends up at the right either way. */
+.person-head.cleanable > .person-end { flex: 1 0 auto; justify-content: flex-end; margin-left: 0; }
+.person-head.cleanable .person-name { flex: 1 1 100px; max-width: max-content; }
+.cleanup-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	flex: none;
+	min-height: 24px;
+	padding: 2px 8px;
+	border: 1px solid var(--control-border);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--muted);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+.cleanup-button:hover, .cleanup-button[aria-expanded="true"] { background: var(--hover); color: var(--text); }
+/* Own settings: the accent and a dot, as color alone is not enough. */
+.cleanup-button.own { border-color: var(--accent); color: var(--accent); }
+.cleanup-dot { display: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.cleanup-button.own .cleanup-dot { display: block; }
+.person-cleanup { display: grid; gap: 8px; margin: 8px 0 4px 34px; }
+.cleanup-switch { display: flex; align-items: flex-start; gap: 10px; }
+.cleanup-label { display: block; font-size: 13px; cursor: pointer; }
+.cleanup-line { color: var(--muted); font-size: 12px; line-height: 1.35; }
+.cleanup-line:not(p) { display: block; }
+.cleanup-line[hidden] { display: none; }
+.cleanup-usual { justify-self: start; font-size: 12px; }
+@media (forced-colors: active) {
+	.place-track::before { background: CanvasText; forced-color-adjust: none; }
+}
+
 /* Chat (ui/chat-view.js): under People, its heading level with theirs, and its messages, the
    line that marks an absence, and the box all 16px from the panel's sides, where the people's
    avatars start. */
@@ -746,7 +1373,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	flex: 1;
 	display: flex;
 	flex-direction: column;
-	min-height: 0;
+	min-height: 150px;
 	border-top: 1px solid var(--border);
 }
 .chat-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -779,7 +1406,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
    long word or address wraps anywhere, so nothing ever scrolls sideways. */
 .chat-text {
 	margin-top: 1px;
-	color: #c9cedb;
+	color: var(--soft);
 	overflow-wrap: anywhere;
 	tab-size: 4;
 }
@@ -811,6 +1438,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 .chat-speak .icon { width: 15px; height: 15px; }
 @media (hover: none) { .chat-speak { opacity: .6; } }
+.chat-note { font-style: italic; }
 .chat-line:hover .chat-speak, .chat-speak:focus-visible, .chat-speak.reading, .chat-speak.tts {
 	opacity: 1;
 }
@@ -876,11 +1504,15 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .chat-form { padding: 8px 16px 16px; }
 .chat-box {
 	position: relative;
-	border: 1px solid var(--border);
+	border: 1px solid var(--control-border);
 	border-radius: var(--radius);
 	background: var(--bg);
 }
-.chat-box:has(.chat-input:focus) { border-color: var(--accent); }
+.chat-box:has(.chat-input:focus) {
+	border-color: var(--accent);
+	outline: var(--ring) solid var(--accent);
+	outline-offset: 2px;
+}
 .chat-scroll {
 	border-radius: calc(var(--radius) - 1px);
 	overflow-y: hidden;
@@ -916,7 +1548,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	left: 13px;
 	font-size: 14px;
 	line-height: 20px;
-	color: #5f6878;
+	color: var(--muted);
 	pointer-events: none;
 }
 .chat-box:not(.blank) .chat-placeholder { display: none; }
@@ -929,7 +1561,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	right: 3px;
 	width: 4px;
 	border-radius: 2px;
-	background: #3a4150;
+	background: var(--control-border);
 	cursor: default;
 	touch-action: none;
 	display: none;
@@ -1034,13 +1666,18 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	min-width: 0;
 }
 .tool { padding: 10px 16px; }
-.tool[aria-pressed="true"] { border-color: #2f6b48; background: #16301f; color: #a5f0c5; }
-.tool[aria-pressed="true"]:hover { background: #1b3b27; }
-.tool.sharing, .tool.muted { border-color: #5a2a30; background: var(--danger-bg); color: #ffb4b4; }
-.tool.sharing:hover, .tool.muted:hover { background: #4a2228; }
+/* A raised hand: the button that lowers it stands out. */
+.tool.raised { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.tool.raised:hover { background: var(--accent-strong); }
+/* The raised hands counted on People: a yellow sign, so not on the unread count's yellow. */
+#room-hands { border: 1px solid var(--accent); background: var(--note-bg); color: var(--text); white-space: pre; }
+.tool[aria-pressed="true"] { border-color: var(--on-border); background: var(--on-bg); color: var(--on-text); }
+.tool[aria-pressed="true"]:hover { background: var(--on-hover); }
+.tool.sharing, .tool.muted { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger-text); }
+.tool.sharing:hover, .tool.muted:hover { background: var(--danger-hover); }
 /* On, but not doing what it says: Stream audio while the share has no sound (ui/tip.js's `warn`). */
-.tool.warning { border-color: #6b5220; background: #33270f; color: #ffd57a; }
-.tool.warning:hover { background: #413213; }
+.tool.warning { border-color: var(--accent); background: var(--note-bg); color: var(--note-text); }
+.tool.warning:hover { background: var(--note-btn-hover); }
 /* Quality: its name in the muted colour, the quality in use, a mark for what encodes it here
    (the GPU or the CPU), and an arrow for the menu it opens. */
 .tool.quality { gap: 6px; padding-right: 10px; }
@@ -1048,16 +1685,9 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .quality-arrow { width: 16px; height: 16px; color: var(--muted); }
 .place-icon { width: 17px; height: 17px; }
 /* The GPU's mark in the colour of things that are on, the CPU's in the accent's, as a caution. */
-.place-icon.gpu, .place-tag.gpu { color: #7fcfa0; }
+.place-icon.gpu, .place-tag.gpu { color: var(--green); }
 .place-icon.cpu, .place-tag.cpu { color: var(--accent); }
-.divider { width: 1px; height: 32px; background: #4a5263; margin: 0 4px; }
-/* A second, smaller line under a button's name (which level noise cancelling is on at). The
-   button keeps the height of the others: two tighter lines in less padding. */
-.tool-lines { display: flex; flex-direction: column; align-items: flex-start; }
-.tool.two-lines { padding-top: 5px; padding-bottom: 5px; }
-.tool.two-lines .tool-lines { line-height: 1.18; }
-.tool-sub { color: #7fcfa0; font-size: 12px; font-weight: 500; }
-
+.divider { width: 1px; height: 32px; background: var(--control-border); margin: 0 4px; }
 /* The menu a toolbar button opens (ui/menu.js): above the button, inside the toolbar, so in
    full screen it floats with it. */
 .menu-anchor { position: relative; display: inline-flex; }
@@ -1094,8 +1724,6 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .menu-item:focus-visible { outline-offset: -2px; }
 .menu-item-name { font-weight: 600; }
 .menu-item-note { color: var(--muted); font-size: 13px; line-height: 1.4; text-wrap: pretty; }
-/* A smaller, dimmer line under the note, set a little apart (Advanced's first download). */
-.menu-item-sub { margin-top: 2px; color: #7b8394; font-size: 12px; line-height: 1.35; }
 /* The quality menu: a check by the quality in use, its name, and its GPU or CPU mark, then
    a few lines on what the marks mean. */
 .quality-items { display: flex; flex-direction: column; gap: 2px; }
@@ -1135,8 +1763,16 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .quality-legend b { color: var(--text); font-weight: 600; }
 .legend-line { display: flex; align-items: center; gap: 6px; }
 .legend-line .icon { width: 14px; height: 14px; }
-.legend-codec { margin-top: 2px; color: #7b8394; white-space: normal; }
+.legend-codec { margin-top: 2px; color: var(--muted); white-space: normal; }
 
+/* A microphone or screen that waits for the room's password. */
+.tool.held, .tool.held.muted {
+	border-color: var(--border);
+	background: var(--raised);
+	color: var(--text);
+	opacity: .45;
+	cursor: default;
+}
 /* A sharing control this browser cannot use: it looks switched off, but can still be pointed
    at and focused so its note (ui/tip.js) can say why. */
 .tool.unavailable, .tool.unavailable[aria-pressed="true"] {
@@ -1167,27 +1803,19 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	grid-template-rows: minmax(0, 1fr);
 	background: #000;
 }
-.room.immersive .topbar { display: none; }
+.room.immersive .top { display: none; }
 .room.immersive .body { position: relative; }
 .room.immersive .stage { padding: 0; }
 .room.immersive .grid { gap: 4px; }
 .room.immersive .tile-frame { background: #000; }
 /* The people panel has each screen's controls, so the pictures carry none of their own. */
 .room.immersive .tile-bar { display: none; }
-.room.immersive .tile-frame > :not(canvas, video), .room.immersive #stage-hidden {
-	transition: opacity .25s;
-}
 .room.immersive.idle { cursor: none; }
-.room.immersive.idle .tile-frame > :not(canvas, video, .tile-wait),
-.room.immersive.idle #stage-hidden {
-	opacity: 0;
-}
 .room.immersive .toolbar, .room.immersive .people {
 	position: absolute;
 	border: 1px solid var(--border);
 	border-radius: 16px;
-	background: rgba(22, 25, 32, .88);
-	backdrop-filter: blur(14px);
+	background: var(--surface);
 	box-shadow: 0 16px 48px rgba(0, 0, 0, .6);
 	opacity: 0;
 	pointer-events: none;
@@ -1218,6 +1846,30 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .room.immersive.show-tools .toolbar, .room.immersive.show-people .people {
 	opacity: 1;
 	pointer-events: auto;
+}
+
+/* At rest (ui/rest.js): what lies over the pictures goes, and the stage's chips, until the
+   pointer moves. A tile keeps its own while the keyboard is in it, or it is kept. With no tile
+   on the stage, the chips stay: there is nothing for them to lie over. */
+.tile-frame > :not(canvas, video, .tile-view, .tile-marks), .stage > .chip, #stage-back .chip {
+	transition: opacity .25s;
+}
+.idle .tile:not(.kept, .dragging) .tile-frame:not(:has(:focus-visible))
+	> :not(canvas, video, .tile-view, .tile-marks, .tile-wait),
+.idle .stage:has(.tile) :is(#stage-hidden, #stage-back .chip):not(:focus-visible) {
+	opacity: 0;
+}
+/* Where there is a touch screen, a badge or a slider out of sight takes no press: a slider
+   moves on one, and a badge opens its note under a finger. A mouse moves before it presses,
+   which brings them back first. */
+@media (any-pointer: coarse) {
+	.idle .tile:not(.kept, .dragging) .tile-frame:not(:has(:focus-visible))
+		:is(input[type="range"], .tile-badges > *) {
+		pointer-events: none;
+	}
+}
+@media (hover: none) {
+	.tile:not(.kept) .tile-frame:not(:has(:focus-visible)) input[type="range"] { pointer-events: none; }
 }
 
 /* Dialog and toasts */
@@ -1258,7 +1910,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	font-size: 14px;
 	animation: toast-in .18s ease-out;
 }
-.toast.bad { border-color: #5a2a30; color: #ffb4b4; }
+.toast.bad { border-color: var(--danger-border); color: var(--danger-text); }
 .toast.leaving { opacity: 0; transition: opacity .3s; }
 @keyframes toast-in {
 	from { opacity: 0; transform: translateY(6px); }
@@ -1274,10 +1926,20 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	.room-id { margin-left: 0; padding-left: 0; border-left: 0; }
 }
 
+/* The topic's button is one more in the bar: its sign alone says it from a wider window. */
+@media (max-width: 1000px) {
+	#room-topic-add span { display: none; }
+}
+
 /* Narrow screens: the people panel covers the stage instead of squeezing it. */
 
+/* A window too narrow for the toolbar's one row at its usual size, before the words go. */
+@media (max-width: 1340px) {
+	.tool { padding-left: 12px; padding-right: 12px; }
+}
+
 @media (max-width: 860px) {
-	.topbar .button span:not(.unread), .divider { display: none; }
+	.topbar .button span:not(.unread, .sign-mark), .divider { display: none; }
 	.people {
 		position: absolute;
 		right: 0;
@@ -1295,9 +1957,27 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	.card { padding: 22px; }
 	.tool span { display: none; }
 	.tool .quality-level { display: inline; }
+	.tool .tool-sign { display: inline; }
+	/* The sign, a yellow one, is all the button shows here: a dark fill keeps it in sight. */
+	.tool.raised, .tool.raised:hover {
+		background: var(--note-bg);
+		color: var(--text);
+		box-shadow: inset 0 0 0 2px var(--accent);
+	}
+	.topbar { flex-wrap: wrap; gap: 4px; padding: 6px 8px; }
+	.topbar .button { padding: 6px 7px; }
+	.room-id { margin-left: 0; }
+	.room-code { margin: 0 2px; }
+	.topic { padding: 6px 8px; }
 }
+/* Keeping still: where the computer asks for it, and where Focus's Motion does (focus.js sets
+   `data-still` on the page, ui/popouts.js on its windows). A pseudo-element is not under `*`. */
 @media (prefers-reduced-motion: reduce) {
-	* { transition: none !important; animation: none !important; }
+	*, *::before, *::after { transition: none !important; animation: none !important; }
+}
+:root[data-still] *, :root[data-still] *::before, :root[data-still] *::after {
+	transition: none !important;
+	animation: none !important;
 }
 
 /* Settings (ui/settings-dialog.js), and the way to it from the lobby's card */
@@ -1318,6 +1998,9 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	overscroll-behavior: contain;
 }
 .dialog.settings form { gap: 24px; }
+/* In a wide font on a narrow window, Done goes under the report's button. */
+.dialog.settings .dialog-actions { flex-wrap: wrap; }
+.dialog.settings .dialog-actions .primary { margin-left: auto; }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; }
 .dialog-close { background: transparent; color: var(--muted); margin: -4px -6px -4px 0; }
 .dialog-close:hover { background: var(--raised); color: var(--text); }
@@ -1327,17 +2010,93 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .settings-section + .settings-section { margin-top: 12px; }
 .settings-title {
 	margin: 0 0 -8px;
-	color: #7b8394;
+	color: var(--muted);
 	font-size: 12px;
 	font-weight: 700;
 	letter-spacing: .08em;
 	text-transform: uppercase;
 }
-.settings-note { color: #7b8394; font-size: 12px; line-height: 1.35; }
+.settings-note { color: var(--muted); font-size: 12px; line-height: 1.35; }
+/* A line under a heading, such as Focus mode's, stays close to what it is about. */
+.settings-section > .settings-note { margin-bottom: -8px; }
 /* Something Settings needs from the person first: its words, and the button that does it. */
 .settings-ask { display: flex; align-items: center; gap: 12px; margin-bottom: 0; }
 .settings-ask p { flex: 1; min-width: 0; text-wrap: pretty; }
 .field-row select { flex: 1; min-width: 0; }
+.field-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.field-word { color: var(--muted); font-size: 13px; }
+/* A range has a width of its own, which would widen a narrow dialog past its edge. */
+.field-row input[type="range"] { align-self: center; width: 0; }
+/* Wide enough for both of its words, so the slider beside it does not move. */
+#settings-ceiling-test { min-width: 9em; }
+#settings-ceiling-note span { display: block; }
+/* Focus's last line and its button, which goes under it on a narrow window. */
+.focus-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.focus-foot .settings-note { flex: 1 1 200px; }
+
+/* Sound comfort (ui/settings-dialog.js): a part of Sound with two headings. */
+.comfort { display: grid; gap: 12px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
+.comfort-title { margin: 0; font-size: 15px; font-weight: 700; }
+.comfort > .settings-note { margin-top: -8px; }
+.comfort-head { margin: 4px 0 0; color: var(--muted); font-size: 13px; font-weight: 700; }
+.comfort-which { display: flex; flex-wrap: wrap; gap: 6px 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.comfort-which legend { margin-bottom: 6px; padding: 0; color: var(--muted); font-size: 13px; font-weight: 550; }
+.comfort-which label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
+.comfort-which input { margin: 0; accent-color: var(--accent); }
+/* Under its switch, clear of the switch itself. */
+.comfort-step { margin: -4px 0 0 52px; }
+.comfort-step input[type="range"] { width: 100%; margin: 0; }
+
+/* Noise cancelling (ui/settings-dialog.js): your own microphone, a part of Sound. The levels
+   are radios drawn as buttons. */
+.noise { display: grid; gap: 12px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
+.levels { display: flex; flex-wrap: wrap; gap: 6px; }
+.level {
+	position: relative;
+	padding: 6px 14px;
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius);
+	font-size: 14px;
+	cursor: pointer;
+}
+.level input { position: absolute; margin: 0; opacity: 0; pointer-events: none; }
+.level:has(:checked) { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.level:has(:focus-visible) { outline: var(--ring) solid var(--accent); outline-offset: 2px; }
+.level:has(:disabled) { opacity: .45; cursor: default; }
+.noise > .settings-note { margin-top: -6px; }
+.noise-extra { margin: -8px 0 0 52px; }
+.self-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.self-title { color: var(--muted); font-size: 13px; font-weight: 550; }
+.self-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.self-progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.self-lines { display: grid; gap: 4px; }
+.self-lines:empty { display: none; }
+
+/* Appearance (ui/theme-picker.js): each choice in its own theme's colors, with the page's accent
+   and border around it. */
+.theme-picker { --page-accent: var(--accent); --page-edge: var(--control-border); }
+.theme-picker fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.theme-picker legend { margin-bottom: 6px; padding: 0; color: var(--muted); font-size: 13px; font-weight: 550; }
+.theme-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.theme-choice {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 10px;
+	border: 1px solid var(--page-edge);
+	border-radius: var(--radius);
+	background: var(--bg);
+	color: var(--text);
+	font-size: 14px;
+	line-height: 1.3;
+	cursor: pointer;
+}
+.theme-choice:has(:checked) { padding: 7px 9px; border: 2px solid var(--page-accent); }
+.theme-choice:has(:focus-visible) { outline: var(--ring) solid var(--page-accent); outline-offset: 2px; }
+.theme-dot { width: 12px; height: 12px; flex: none; border-radius: 50%; background: var(--accent); }
+.theme-choice .icon { width: 15px; height: 15px; margin-left: auto; visibility: hidden; }
+.theme-choice:has(:checked) .icon { visibility: visible; }
 /* Its words start where the settings do, and wrap on a phone rather than widen the dialog. */
 #settings-feedback { min-width: 0; margin-left: -15px; text-align: left; white-space: normal; }
 
@@ -1355,7 +2114,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	height: 24px;
 	margin-top: 1px;
 	padding: 0;
-	border: 1px solid var(--border);
+	border: 1px solid var(--control-border);
 	border-radius: 999px;
 	background: var(--bg);
 	cursor: pointer;
@@ -1386,8 +2145,139 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .switch-warning .icon { flex: none; width: 15px; height: 15px; margin-top: 1.5px; stroke-width: 2; }
 .switch:disabled { opacity: .45; cursor: default; }
 .switch:disabled + .switch-text .switch-label { cursor: default; }
-.switch[aria-checked="true"] { border-color: #2f6b48; background: #16301f; }
+.switch[aria-checked="true"] { border-color: var(--on); background: var(--on-bg); }
 .switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--on); }
+
+/* The new poll's dialog (ui/poll-form.js). */
+.poll-dialog input[type="text"] { width: 100%; }
+.poll-boxes { display: grid; gap: 8px; }
+.poll-boxes:empty { display: none; }
+/* The switch stands at the row's end, its name at the start. */
+.poll-others-label { font-weight: 550; cursor: pointer; }
+.poll-dialog .switch-row { flex-direction: row-reverse; justify-content: space-between; }
+.poll-timer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.poll-timers { display: flex; flex-wrap: wrap; gap: 6px; }
+.poll-time span {
+	display: block;
+	min-height: 32px;
+	padding: 6px 12px;
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius);
+	background: var(--raised);
+	cursor: pointer;
+}
+.poll-time:has(:checked) span {
+	border-color: var(--accent);
+	background: var(--accent);
+	color: var(--accent-ink);
+	font-weight: 600;
+}
+.poll-time:has(:focus-visible) span { outline: var(--ring) solid var(--accent); outline-offset: 2px; }
+.poll-time:has(:disabled) span { opacity: .45; cursor: default; }
+
+/* A pasted picture waiting above the chat box (ui/chat-picture-view.js). */
+.chat-tray { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.chat-tray-canvas { max-width: 120px; max-height: 72px; border: 1px solid var(--border); border-radius: var(--radius); }
+.chat-tray-words { color: var(--muted); font-size: 13px; }
+.chat-tray-words:empty { display: none; }
+.chat-tray-remove { min-height: 24px; }
+
+/* A picture in the chat (ui/chat-picture-view.js). The space for Hide is always kept. */
+.chat-picture { margin-top: 1px; }
+.chat-frame {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	max-width: 100%;
+	overflow: hidden;
+	border-radius: var(--radius);
+	background: var(--raised);
+}
+.chat-cover {
+	width: 100%;
+	height: 100%;
+	padding: 4px;
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius);
+	color: var(--text);
+	font: inherit;
+	font-size: 13px;
+	cursor: pointer;
+}
+.chat-canvas { display: block; }
+.chat-picture-hide { display: block; min-height: 24px; margin-top: 2px; visibility: hidden; }
+.chat-picture-hide.on { visibility: visible; }
+.chat-picture-words { color: var(--muted); font-style: italic; }
+
+/* A poll in the chat (ui/poll-view.js). */
+.chat-poll { margin-top: 1px; color: var(--text); overflow-wrap: anywhere; }
+.chat-poll-question { white-space: pre-wrap; }
+.chat-poll-choices { display: grid; gap: 6px; margin-top: 6px; }
+.chat-choice {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	min-height: 32px;
+	padding: 5px 10px;
+	border: 1px solid var(--control-border);
+	border-radius: var(--radius);
+	background: var(--raised);
+	color: var(--text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.chat-choice[aria-disabled="true"] { cursor: default; }
+.chat-choice.pending { border-color: var(--accent); }
+.chat-choice-bar {
+	position: absolute;
+	inset: 0 auto 0 0;
+	border-right: 2px solid var(--control-border);
+	border-radius: var(--radius) 0 0 var(--radius);
+	background: var(--hover);
+}
+.chat-choice > :not(.chat-choice-bar) { position: relative; }
+.chat-choice .icon { flex: none; width: 14px; height: 14px; display: none; }
+.chat-choice .icon.shown { display: block; }
+.chat-choice-text { flex: 1; min-width: 0; }
+.chat-choice-count { flex: none; font-variant-numeric: tabular-nums; }
+.chat-poll-add {
+	width: 100%;
+	min-height: 32px;
+	margin-top: 6px;
+	padding: 5px 10px;
+	border: 1px dashed var(--control-border);
+	border-radius: var(--radius);
+	background: transparent;
+	color: var(--muted);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.chat-poll-add[aria-disabled="true"] { cursor: default; }
+.chat-poll-box { display: grid; gap: 6px; margin-top: 6px; }
+.chat-poll-box input[type="text"] { padding: 6px 10px; }
+.chat-poll-actions { display: flex; gap: 6px; }
+.chat-poll-actions .button { padding-block: 4px; }
+.chat-poll-foot {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: center;
+	gap: 4px 8px;
+	margin-top: 6px;
+	color: var(--muted);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+.chat-poll-close { min-height: 24px; }
+.chat-poll-line { margin-top: 4px; color: var(--muted); font-size: 12px; }
+@media (prefers-contrast: more) {
+	.chat-choice-bar { outline: 1px solid var(--control-border); outline-offset: -1px; }
+}
 
 /* Feedback (ui/feedback-dialog.js), which opens over Settings */
 
@@ -1474,7 +2364,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 	transform: translateY(-50%);
 	border: 1px solid var(--border);
 	border-radius: 16px;
-	background: rgba(22, 25, 32, .94);
+	background: color-mix(in srgb, var(--surface) 94%, transparent);
 	box-shadow: 0 16px 48px rgba(0, 0, 0, .6);
 }
 .tv-menu h2 { font-size: calc(var(--u) * 20); }
@@ -1482,3 +2372,50 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tv-screens { display: grid; gap: calc(var(--u) * 8); margin: 0; padding: 0; list-style: none; }
 .tv-screens li { display: grid; overflow-wrap: anywhere; }
 .tv-playing { color: var(--muted); font-size: calc(var(--u) * 14); }
+
+/* Forced colors replace every fill with the system's, so what a fill alone said gets an edge or
+   a system color of its own. Last in the file, so that no rule of the same weight comes after
+   it. */
+@media (forced-colors: active) {
+	/* A switch's knob, and a slider's track and thumb. */
+	.switch::after { background: CanvasText; forced-color-adjust: none; }
+	.cleanup-button.own { border: 2px solid Highlight; }
+	/* The level chosen, which a fill alone would say. */
+	.level:has(:checked) { padding: 5px 13px; border: 2px solid Highlight; }
+	.cleanup-dot { forced-color-adjust: none; background: CanvasText; }
+	.switch[aria-checked="true"]::after { background: Highlight; }
+	input[type="range"] { border: 1px solid CanvasText; }
+	/* The thumb's ring shows it over a picture as dark as itself. */
+	input[type="range"]::-webkit-slider-thumb { border: 1px solid Canvas; background: CanvasText; forced-color-adjust: none; }
+	input[type="range"]::-moz-range-thumb { border: 1px solid Canvas; background: CanvasText; forced-color-adjust: none; }
+	.chat-thumb { background: CanvasText; forced-color-adjust: none; }
+	.icon-button, .relay-badge, .plain-badge, .lowered-badge, .unread { border: 1px solid CanvasText; }
+	.tile-zoom, .tile-reset, .tile-corner-reset, .chip { border: 1px solid CanvasText; }
+	/* The picture's ring keeps both its colors: forced colors drop the shadow that is one. */
+	.tile-view:focus-visible::after { forced-color-adjust: none; }
+	/* Marks are content, like the picture they lie on: they keep their own colors. */
+	.tile-marks { forced-color-adjust: none; }
+	#stage-note { border: 1px solid CanvasText; }
+	.tile .mark-button { border: 1px solid CanvasText; }
+	.tile .mark-button[aria-pressed="true"] { border: 2px solid Highlight; }
+	.theme-choice:has(:checked) { border: 2px solid Highlight; }
+	.poll-time:has(:checked) span { border: 2px solid Highlight; padding: 5px 11px; }
+	/* A poll's choices keep an edge, one's own a thicker one, and a bar an outline. */
+	.chat-choice, .chat-poll-add { border-color: CanvasText; }
+	.chat-choice.mine { border: 2px solid Highlight; padding: 4px 9px; }
+	.chat-choice-bar { background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
+	.chat-cover { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
+	/* Inside the row, so the list stays still while the arrows move the mark. */
+	.chat-command[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+	.theme-choice:has(:checked) { padding: 7px 9px; }
+	/* A button's edge is drawn inside, so it keeps its size, and the raised hand's sign covers
+	   none of it. Focus takes the outline back. */
+	.tool[aria-pressed="true"], .tool.sharing, .tool.muted, .tool.raised { border-color: Highlight; }
+	.tool:is([aria-pressed="true"], .sharing, .muted, .raised):not(:focus-visible, .unavailable) {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+	}
+	/* An icon with a color of its own would keep the theme's. */
+	.place-icon.gpu, .place-icon.cpu, .quality-arrow, .quality-item > .icon { color: CanvasText; }
+	select { appearance: auto; background-image: none; }
+}

@@ -39,10 +39,10 @@ no accounts and nothing to install.
 
 ## How it works
 
-The site is a static page and one small server. The page (`web/`, plain ES modules with no
-build step) captures, encodes, encrypts, and plays everything. The server (`server/hywt`,
-Python) keeps the rooms, checks passwords, introduces browsers to each other, and relays
-streams as a last resort.
+The site is a static page and one small server. The page (`web/`, plain ES modules except the
+theme script, with no build step) captures, encodes, encrypts, and plays everything. The
+server (`server/hywt`, Python) keeps the rooms, checks passwords, introduces browsers to each
+other, and relays streams as a last resort.
 
 Start with the [architecture overview](docs/architecture.md). It's short, and it links to a
 guide for each area.
@@ -129,7 +129,7 @@ suites (the TURN tests, real network outages, real Firefox) and what each one ne
 
 | Folder | Contents |
 | --- | --- |
-| `web/` | The page, exactly as served: `index.html`, `css/`, and ES modules under `js/`. |
+| `web/` | The page, exactly as served: `index.html`, `css/`, and ES modules under `js/`, except the theme script (`js/theme.js`). |
 | `web/js/engine/` | The streaming engine: encoding, playback, peer connections, and the viewer tree. |
 | `web/vendor/` | Prebuilt noise suppressors and the robot voice's engine, each with a README and its license. |
 | `server/hywt/` | The server: rooms, signaling, and the relay. `server/Dockerfile` builds it and the page into one image. |

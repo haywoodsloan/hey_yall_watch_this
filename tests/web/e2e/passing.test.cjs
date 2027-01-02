@@ -9,6 +9,7 @@ const util = require('node:util');
 const {
 	create, join, launch, person, pictured, room, sleep, startServer, watches, watching,
 } = require('./helpers.cjs');
+const {changing} = require('./recorder.cjs');
 
 let server, browser;
 const open = [];
@@ -160,6 +161,13 @@ scene('an owner makes someone else the owner, and the streams and the keys carry
 		buttons.map((button) => button.getAttribute('aria-label')));
 	assert.deepEqual(await ways(ana.page), ['Make Ben the room owner', 'Make Cy the room owner']);
 	assert.deepEqual(await ways(ben.page), []);
+	// Both have Ana's card, without which there is no star to hand them the room with later.
+	for (const page of [ben.page, cy.page]) {
+		await page.waitForFunction(() => {
+			const room = window.__hywtTest.room();
+			return room.others().every((member) => room.cards.personOf(member.id));
+		});
+	}
 	const epoch = () => room(cy.page, () => window.__hywtTest.room().keys.epoch);
 	const [then, held] = [await watching(cy.page, 'Ana'), await epoch()];
 	await ana.page.click('[aria-label="Make Ben the room owner"]');
@@ -184,10 +192,20 @@ scene('an owner makes someone else the owner, and the streams and the keys carry
 	assert.equal(await epoch(), held);
 	// Ben sets the password, and lets in whoever knows it, to a stream that opens.
 	await ben.page.click('#room-lock');
+	// Ana and Cy show no screen between the new password and typing it, on purpose.
+	await changing([ana.page, ben.page, cy.page], ['freeze']);
 	await ben.page.fill('#password-input', 'correct horse');
 	await ben.page.click('#password-save');
-	await ana.page.waitForFunction(() =>
-		document.getElementById('room-lock-text').textContent === 'Password protected');
+	// Everyone already there types it too.
+	for (const {page} of [ana, cy]) {
+		await page.fill('#question-input', 'correct horse');
+		await page.press('#question-input', 'Enter');
+		await page.waitForFunction(() =>
+			document.getElementById('room-lock-text').textContent === 'Password protected');
+	}
+	await watches(cy.page, 'Ana');
+	await sleep(1000);
+	await changing([ana.page, ben.page, cy.page], []);
 	const dee = await visit({hash: code});
 	assert.equal(await join(dee.page, 'Dee'), 'password');
 	assert.equal(await join(dee.page, 'Dee', {password: 'correct horse'}), '');
@@ -278,9 +296,11 @@ scene('an owner kicks someone, whom only a password keeps out, and the streams a
 	await watches(ben.page, 'Ana');
 	// Kicked again, with a password on the room by then, he is out until he is told it.
 	await ana.page.click('#room-lock');
+	// Nobody types it: Ben's and Cy's pictures stop from here on, on purpose.
+	await changing([ben.page, cy.page], ['freeze']);
 	await ana.page.fill('#password-input', 'not for Ben');
 	await ana.page.click('#password-save');
-	await ben.page.locator('#room-lock-text', {hasText: 'Password protected'}).waitFor();
+	await ben.page.locator('#room-lock-text', {hasText: 'Password needed'}).waitFor();
 	await kick(ana.page, 'Ben');
 	await ben.page.waitForSelector('#lobby:not([hidden])');
 	assert.match(await join(ben.page, 'Ben', {code}), /password/);

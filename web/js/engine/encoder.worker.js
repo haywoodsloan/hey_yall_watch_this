@@ -1037,7 +1037,7 @@ onmessage = async (event) => {
 			input.close();
 		};
 	} else if (message.type === 'keys') {
-		turn.take(message.list, message.current, message.fresh);
+		turn.take(message.list, message.current, message.fresh, message.cut);
 	} else if (message.type === 'key') {
 		askedKey(!!message.full);
 	} else if (message.type === 'relink') {

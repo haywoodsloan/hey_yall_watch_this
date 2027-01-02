@@ -60,6 +60,15 @@ export const relabel = (button, name, label, off) => {
 	button.classList.toggle('off', !!off);
 };
 
+// Cancels a timer of `win`, a window that may be gone: a popped-out screen's (ui/popouts.js)
+// can be taken to another site, after which its old handle throws at any use. Its timers went
+// with it.
+export const clearTimer = (win, timer) => {
+	try {
+		win?.clearTimeout(timer);
+	} catch (e) { /* gone */ }
+};
+
 // Sets a property only when it differs, so a redraw that changes nothing touches nothing.
 export const set = (node, name, value) => {
 	if (node[name] !== value) node[name] = value;

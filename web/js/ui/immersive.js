@@ -4,12 +4,14 @@
 // enough right to be over most of where the people panel lies calls that panel in, and on a
 // touch screen a tap calls both. Keyboard focus inside a panel shows it too, and so does the
 // focus in a box being typed in (the chat's), however it got there. While the pointer rests,
-// the names on the tiles and the pointer itself go, and so does a panel the pointer is not on.
+// the tiles' overlays (in the room too: ui/rest.js) and the pointer itself go, and so does a
+// panel the pointer is not on.
 //
 // The whole page goes full screen, not the stage, so toasts and dialogs still show. Where
 // the browser has no full screen to give (an iPhone), the same layout fills the window.
 // The look is app.css's `.room.immersive`; this file only decides what is showing.
 
+import {OVERLAY, Rest} from './rest.js';
 import {closeTip} from './tip.js';
 
 const NAMES = ['tools', 'people'];
@@ -17,16 +19,13 @@ const NAMES = ['tools', 'people'];
 // people panel's own width, from its right side, calls that panel in (the pointer need not
 // reach the screen's edge, and the left quarter of where the panel lies does not answer);
 // and how far outside a panel that is out the pointer may stray before the panel goes.
-const TOOLS_EDGE = 96, PEOPLE_SHARE = 0.75, MARGIN = 24;
+export const TOOLS_EDGE = 96;
+const PEOPLE_SHARE = 0.75, MARGIN = 24;
 // The pointer stays near an edge this long before its panel comes, so passing by calls
-// nothing; a panel stays this long after the pointer leaves it; and a pointer still this
-// long is at rest.
-const DWELL_MS = 100, LINGER_MS = 350, IDLE_MS = 2500;
-// What lies over the pictures and answers the pointer: a badge on a tile, a chip on the
-// stage, or a note with a button in it (ui/tip.js). The pointer on one of these (or a note
-// pinned open) is not at rest, and is not asking for an edge's panel, which would slide in over
-// the very thing reached for.
-const OVERLAY = '.chip, .tile-frame > :not(canvas, video), .tip.acts';
+// nothing, and a panel stays this long after the pointer leaves it. The pointer on an overlay
+// (ui/rest.js's OVERLAY) is not asking for an edge's panel, which would slide in over the very
+// thing reached for.
+const DWELL_MS = 100, LINGER_MS = 350;
 // What is typed in: focus here holds its panel out, even focus a click left. The chat's box is
 // an editable element (plain-box.js).
 const TYPED = 'textarea, input[type="text"], [role="textbox"][contenteditable]';
@@ -45,11 +44,17 @@ export class Immersive {
 		this.native = false;
 		this.keyboard = false;
 		this.touch = false;
+		// Whether a press that began on a picture is under way.
+		this.pressing = false;
 		// Where the pointer last was, off the page until it moves.
 		this.at = [-1, -1];
 		this.shown = {tools: false, people: false};
 		this.held = {tools: false, people: false};
-		this.timers = {tools: 0, people: 0, idle: 0};
+		this.timers = {tools: 0, people: 0};
+		this.overlays = new Rest(root, {busy: () => this.on && (this.shown.tools || this.shown.people),
+			rested: () => {
+				if (this.on) this.rest();
+			}});
 		document.addEventListener('fullscreenchange', () => this.fullscreenChanged());
 		document.addEventListener('keydown', (event) => {
 			this.keyboard = true;
@@ -60,6 +65,7 @@ export class Immersive {
 		document.addEventListener('pointerdown', (event) => {
 			this.keyboard = false;
 			this.touch = event.pointerType === 'touch';
+			this.pressing = !!event.target.closest?.('.tile-view');
 			// A press puts the pointer in charge: focus the keyboard left in a panel holds it
 			// out no longer. A box being typed in still does, until the focus leaves it.
 			for (const name of NAMES) {
@@ -69,6 +75,14 @@ export class Immersive {
 			if (!this.on || this.touch) return;
 			this.wake();
 			this.point(event.clientX, event.clientY, event.target);
+		}, true);
+		for (const type of ['pointerup', 'pointercancel']) {
+			document.addEventListener(type, () => {
+				this.pressing = false;
+			}, true);
+		}
+		document.addEventListener('pointermove', (event) => {
+			if (!event.buttons) this.pressing = false;
 		}, true);
 		document.documentElement.addEventListener('pointerleave', () => {
 			if (this.on && !this.touch) this.point(-1, -1, null);
@@ -126,10 +140,7 @@ export class Immersive {
 			// The click that came in left its focus on a control that is now out of sight.
 			this.release(name);
 		}
-		clearTimeout(this.timers.idle);
-		this.timers.idle = 0;
-		this.root.classList.remove('idle');
-		if (on) this.wake();
+		this.wake();
 		this.changed();
 	}
 
@@ -200,6 +211,9 @@ export class Immersive {
 		// people row: ui/people.js), and may reach past the panel's side: the pointer on it
 		// keeps that panel out.
 		const note = !!target && !!target.closest && target.closest('.tip.acts');
+		// The pointer on a tile that is drawn on asks for no panel, and lets one go. A press
+		// that began on a picture brings none, wherever it goes: it is a drag or a line.
+		const drawing = !!target && !!target.closest && !!target.closest('.tile.drawing');
 		const near = {tools: !reaching && y >= window.innerHeight - TOOLS_EDGE,
 			people: !reaching && x >= this.reach()};
 		for (const name of NAMES) {
@@ -210,6 +224,7 @@ export class Immersive {
 				const box = panel.getBoundingClientRect();
 				over = name === 'tools' ? y >= box.top - MARGIN : x >= box.left - MARGIN;
 			}
+			if (drawing || (this.pressing && !this.shown[name])) over = false;
 			this.want(name, over);
 		}
 	}
@@ -220,7 +235,9 @@ export class Immersive {
 		if (!this.on || !this.touch) return;
 		const target = event.target;
 		if (NAMES.some((name) => this.panels[name].contains(target))) return;
-		if (target.closest && target.closest('button, input, select, textarea, a')) return;
+		if (target.closest && target.closest('button, input, select, textarea, a, .tile.drawing')) {
+			return;
+		}
 		const show = !(this.shown.tools || this.shown.people);
 		for (const name of NAMES) {
 			clearTimeout(this.timers[name]);
@@ -230,6 +247,17 @@ export class Immersive {
 		this.wake();
 	}
 
+	// Sends both panels away, as for a finger that turns Draw on: they would cover the spot.
+	putAway() {
+		if (!this.on) return;
+		for (const name of NAMES) {
+			clearTimeout(this.timers[name]);
+			this.timers[name] = 0;
+			this.held[name] = false;
+			this.show(name, false);
+		}
+	}
+
 	// Focus that the keyboard moved into a panel holds it out; a click's focus does not, or
 	// every panel would stay for good once something in it was clicked. Focus in a box being
 	// typed in holds it however it came, or the panel would go from under the words.
@@ -237,6 +265,15 @@ export class Immersive {
 		const was = this.held[name];
 		this.held[name] = inside && (this.keyboard || typing(target));
 		if (this.on && (was || this.held[name])) this.want(name, false);
+	}
+
+	// Holds a panel out for focus the page itself moves into it, however the last input came.
+	hold(name) {
+		if (!this.on) return;
+		this.held[name] = true;
+		clearTimeout(this.timers[name]);
+		this.timers[name] = 0;
+		this.show(name, true);
 	}
 
 	// Whether the pointer is on a panel, or in the gap between it and the screen's edge.
@@ -261,16 +298,6 @@ export class Immersive {
 	}
 
 	wake() {
-		this.root.classList.remove('idle');
-		clearTimeout(this.timers.idle);
-		this.timers.idle = setTimeout(() => {
-			this.timers.idle = 0;
-			if (!this.on) return;
-			this.rest();
-			const busy = this.shown.tools || this.shown.people
-				|| this.root.querySelector(`:is(${OVERLAY}):is(:hover, [aria-expanded="true"])`);
-			if (busy) this.wake();
-			else this.root.classList.add('idle');
-		}, IDLE_MS);
+		this.overlays.wake();
 	}
 }

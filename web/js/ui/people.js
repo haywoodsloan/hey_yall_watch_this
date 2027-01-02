@@ -5,7 +5,8 @@
 // owns the room), and for the room's owner, two buttons on everyone else's: a star that makes
 // them the owner instead, and one that kicks them from the room. A status is a sign by the name
 // (ui/status-badge.js), and this person's own row has the list to pick theirs from. That row is
-// told apart by its avatar, in the site's amber.
+// told apart by its avatar, in the site's amber. With a password, someone who has not shown that
+// they typed it (cards.js) is named for it under their name, and gets no star.
 
 import {el, icon, iconButton, relabel, set} from './dom.js';
 import {loweredBadge} from './lowered-badge.js';
@@ -13,9 +14,19 @@ import {micMeter} from './mic-meter.js';
 import {plainBadge} from './plain-badge.js';
 import {relayBadge} from './relay.js';
 import {statusBadge} from './status-badge.js';
+import {onChange as onComfort, state as comfortState, unable} from '../engine/comfort.js';
+import {settings} from '../settings.js';
 import {hint} from './tip.js';
 import {CUSTOM, HERE, MAX_STATUS_TEXT, STATUSES, customStatus, statusOf} from '../status.js';
 import {volumeControl} from './volume.js';
+
+// The cleanup switches on a friend's row, what they need, and what a failure says.
+const SWITCHES = [
+	{name: 'gate', label: 'Voice gate', needs: 'worklet', failed: 'Couldn\'t start.'},
+	{name: 'denoise', label: 'Extra noise cancelling', needs: 'noise',
+		failed: 'Noise cancelling couldn\'t start.'},
+];
+const LIMITED = 'Noise not cancelled: 4 voices at a time.';
 
 class Person {
 	constructor(room, id, changed, handOver, kick) {
@@ -25,6 +36,10 @@ class Person {
 		this.avatar = el('div', {className: 'avatar'});
 		this.name = el('span', {className: 'person-name'});
 		this.status = statusBadge('person-status', {compact: true});
+		// Their raised hand, beside their status.
+		this.raised = el('span', {className: 'person-raised', hidden: true},
+			el('span', {className: 'sign-mark', text: '\u270b'}));
+		this.raised.setAttribute('role', 'img');
 		this.tags = el('div', {className: 'person-tags'});
 		// This person's own row has the picker: their status is theirs to say, by hand.
 		this.picker = null;
@@ -52,10 +67,15 @@ class Person {
 		this.end = el('div', {className: 'person-end'}, this.warnings, this.tags, this.hand,
 			this.kick);
 		this.head = el('div', {className: 'person-head'}, this.avatar, this.name, this.status.node,
-			this.end);
+			this.raised, this.end);
 		this.root = el('li', {className: 'person'}, this.head, this.note);
 		this.screen = null;
 		this.mic = null;
+		// The row for where this member's voice sits, while voices are spread.
+		this.place = null;
+		// The "Cleanup" button at the end of the head's line, and the switches it opens, while this
+		// member's microphone is on.
+		this.cleanup = null;
 		// The microphone tag's meter, while this member's microphone is on.
 		this.meter = null;
 		this.tagged = '';
@@ -117,6 +137,161 @@ class Person {
 			relabel(row.eye, off ? 'eye-off' : 'eye',
 				`${off ? 'Show' : 'Hide'} ${row.who}'s screen`, off);
 		}
+	}
+
+	// A slider under the Mic row for where this member's voice sits between left and right, and,
+	// once moved, Auto to put it back in its automatic place.
+	makePlace() {
+		const slider = el('input', {type: 'range', min: '-100', max: '100', step: '10'});
+		slider.addEventListener('input', () => {
+			this.room.choosePlace(this.id, Number(slider.value));
+			this.changed();
+		});
+		for (const type of ['click', 'dblclick', 'pointerdown']) {
+			slider.addEventListener(type, (event) => event.stopPropagation());
+		}
+		const auto = el('button', {type: 'button', className: 'link person-auto', text: 'Auto'});
+		auto.addEventListener('click', (event) => {
+			event.stopPropagation();
+			// Auto is going: the focus moves to the slider beside it.
+			slider.focus();
+			this.room.choosePlace(this.id, null);
+			this.changed();
+		});
+		const node = el('div', {className: 'person-row person-place'},
+			el('span', {className: 'person-row-label', text: 'Left'}),
+			el('span', {className: 'place-track'}, slider),
+			el('span', {className: 'place-right', text: 'Right'}), auto);
+		this.root.insertBefore(node, this.mic.node.nextSibling);
+		return {node, slider, auto};
+	}
+
+	syncPlace(on) {
+		let row = this.place;
+		if (row && !on) {
+			// A browser may leave the focus in a control that is gone (as an owner's button).
+			if (row.node.contains(document.activeElement)) document.activeElement.blur();
+			row.node.remove();
+			row = null;
+		} else if (!row && on) {
+			row = this.makePlace();
+		}
+		this.place = row;
+		if (!row) return;
+		const at = this.room.placeOf(this.id), who = this.room.nameOf(this.id);
+		const {slider, auto} = row;
+		if (slider.ownerDocument.activeElement !== slider || Number(slider.value) !== at) {
+			set(slider, 'value', String(at));
+		}
+		const where = at < 0 ? `${-at}% left` : at > 0 ? `${at}% right` : 'center';
+		if (slider.getAttribute('aria-valuetext') !== where) {
+			slider.setAttribute('aria-valuetext', where);
+		}
+		const name = `Left and right of ${who}'s mic`;
+		if (slider.getAttribute('aria-label') !== name) {
+			slider.setAttribute('aria-label', name);
+			const back = `Auto: put ${who}'s mic back in its automatic place`;
+			auto.setAttribute('aria-label', back);
+			auto.title = back;
+		}
+		// Its room stays when it is not shown, so the slider does not move under a drag.
+		const chosen = this.room.placeChosen(this.id);
+		if (!chosen && document.activeElement === auto) auto.blur();
+		auto.classList.toggle('unchosen', !chosen);
+	}
+
+	// "Cleanup" at the right of the name's line, and under the sliders the block it opens. Its
+	// open state is not stored.
+	makeCleanup() {
+		const id = `person-cleanup-${this.id}`;
+		const dot = el('span', {className: 'cleanup-dot'});
+		dot.setAttribute('aria-hidden', 'true');
+		const button = el('button', {type: 'button', className: 'cleanup-button'}, dot,
+			el('span', {text: 'Cleanup'}));
+		button.setAttribute('aria-expanded', 'false');
+		button.setAttribute('aria-controls', id);
+		const rows = SWITCHES.map((each) => {
+			const toggle = el('button', {type: 'button', id: `${id}-${each.name}`, className: 'switch'});
+			toggle.setAttribute('role', 'switch');
+			const line = el('span', {id: `${id}-${each.name}-line`, className: 'cleanup-line',
+				hidden: true});
+			toggle.setAttribute('aria-describedby', line.id);
+			toggle.addEventListener('click', (event) => {
+				event.stopPropagation();
+				this.room.switchCleanup(this.id, each.name);
+				this.changed();
+			});
+			const label = el('label', {className: 'cleanup-label', htmlFor: toggle.id, text: each.label});
+			return {...each, toggle, line,
+				node: el('div', {className: 'cleanup-switch'}, toggle, el('div', {}, label, line))};
+		});
+		const limit = el('p', {className: 'cleanup-line', text: LIMITED, hidden: true});
+		const usual = el('button', {type: 'button', className: 'link cleanup-usual',
+			text: 'Use my usual settings'});
+		usual.addEventListener('click', (event) => {
+			event.stopPropagation();
+			// The link is going: the focus moves to the button that opened it.
+			button.focus();
+			this.room.usualCleanup(this.id);
+			this.changed();
+		});
+		const block = el('div', {id, className: 'person-cleanup', hidden: true},
+			...rows.map((row) => row.node), limit, usual);
+		button.addEventListener('click', (event) => {
+			event.stopPropagation();
+			block.hidden = !block.hidden;
+			button.setAttribute('aria-expanded', String(!block.hidden));
+			this.changed();
+		});
+		this.head.append(button);
+		this.root.insertBefore(block, this.note);
+		return {button, block, rows, limit, usual};
+	}
+
+	syncCleanup(on) {
+		let row = this.cleanup;
+		if (row && !on) {
+			// A browser may leave the focus in a control that is gone (as an owner's button).
+			if (row.button === document.activeElement || row.block.contains(document.activeElement)) {
+				document.activeElement.blur();
+			}
+			row.button.remove();
+			row.block.remove();
+			row = null;
+		} else if (!row && on) {
+			row = this.makeCleanup();
+		}
+		this.cleanup = row;
+		this.head.classList.toggle('cleanable', !!row);
+		if (!row) return;
+		const who = this.room.nameOf(this.id), now = this.room.cleanupOf(this.id);
+		const name = `Cleanup for ${who}'s mic${now.own ? ', own settings' : ''}`;
+		if (row.button.getAttribute('aria-label') !== name) {
+			row.button.setAttribute('aria-label', name);
+			row.usual.setAttribute('aria-label', `Use my usual settings for ${who}`);
+		}
+		row.button.classList.toggle('own', now.own);
+		for (const each of row.rows) {
+			const cannot = unable(each.needs);
+			const checked = String(!cannot && now[each.name]);
+			if (each.toggle.getAttribute('aria-checked') !== checked) {
+				each.toggle.setAttribute('aria-checked', checked);
+			}
+			set(each.toggle, 'disabled', cannot);
+			const label = `${each.label} for ${who}`;
+			if (each.toggle.getAttribute('aria-label') !== label) {
+				each.toggle.setAttribute('aria-label', label);
+			}
+			const words = cannot ? (each.needs === 'noise' ? 'This browser can\'t cancel noise here.'
+				: 'This browser can\'t do this.')
+				: now[each.name] && comfortState[each.needs] === 'failed' ? each.failed : '';
+			set(each.line, 'textContent', words);
+			set(each.line, 'hidden', !words);
+		}
+		set(row.limit, 'hidden', !now.limited);
+		// Another tab, or a card, took the settings away under a focused link.
+		if (!now.own && document.activeElement === row.usual) row.button.focus();
+		set(row.usual, 'hidden', !now.own);
 	}
 
 	// The select on this person's own row: Here and the signs others see by their name, their own
@@ -209,6 +384,15 @@ class Person {
 		this.changed();
 	}
 
+	showHand(up, name) {
+		set(this.raised, 'hidden', !up);
+		const label = name ? `${name}: hand raised` : 'Your hand is raised';
+		if (this.raised.title !== label) {
+			this.raised.title = label;
+			this.raised.setAttribute('aria-label', label);
+		}
+	}
+
 	update(member) {
 		const room = this.room, me = this.id === room.me;
 		const screen = room.sharing(this.id, 'screen'), mic = room.sharing(this.id, 'mic');
@@ -221,6 +405,7 @@ class Person {
 			if (!this.picker) this.makeOwn();
 			this.pick(status);
 		}
+		this.showHand(room.queue().some((each) => each.id === this.id), me ? '' : member.name);
 		const owner = this.id === room.owner;
 		const tagged = `${owner}|${screen}|${mic}`;
 		if (tagged !== this.tagged) {
@@ -238,19 +423,25 @@ class Person {
 			if (owner) tag('star', 'owner', 'Room owner: sets the password and can pick a new owner');
 		}
 		const here = !me && !member.away;
+		// A page that waits for the password can't tell who has it.
+		const named = here && !room.keys.waiting && room.cards.unproven(this.id);
 		this.showOwnerButton(this.hand, `Make ${member.name} the room owner`,
-			room.canHandOver && here && !member.tv);
+			room.canHandOver && here && !member.tv && !room.cards.lacksProof(this.id));
 		this.showOwnerButton(this.kick, `Kick ${member.name} from the room`,
 			room.canKick && here);
 		if (!me) {
 			this.sync('screen', 'screen', 'Screen', screen);
 			this.sync('mic', 'mic', 'Mic', mic);
+			this.syncPlace(mic && settings.get('spreadVoices'));
+			this.syncCleanup(mic);
 			this.relay.show(member.name, ['screen', 'mic'].filter((kind) =>
 				this[kind] && this[kind].watcher.relayed));
 			this.lowered.show(member.name, this.screen && this.screen.watcher.lowered);
 		}
 		this.plain.show(me && room.plainSent, room.plainFor, room.behindFor, room.plainCodec);
-		set(this.note, 'hidden', !member.away);
+		set(this.note, 'textContent', member.away ? 'Reconnecting…' : room.keys.removed
+			? 'Hasn\'t joined again yet' : 'Hasn\'t typed the password yet');
+		set(this.note, 'hidden', !member.away && !named);
 	}
 }
 
@@ -264,12 +455,19 @@ export class People {
 		this.kick = kick;
 		this.room = null;
 		this.rows = new Map();
+		// A file that loads or fails changes what a row's switches say.
+		onComfort(() => this.render());
 	}
 
 	open(room) {
 		this.room = room;
 		this.rows.clear();
 		this.list.replaceChildren();
+	}
+
+	// The room is left: a file that loads or fails later redraws nothing.
+	close() {
+		this.room = null;
 	}
 
 	// Once a display frame: each microphone that is on fills its icon with how loud it is, this

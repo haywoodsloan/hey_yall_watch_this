@@ -37,3 +37,9 @@ test('a sharer who hid every screen, their own too, is told how to bring back ea
 test('no words invite a share the person is already making', () => {
 	for (const hidden of [0, 1, 2]) assert.doesNotMatch(stageEmpty(true, hidden).hint, /Share yours/);
 });
+
+test('with a screen in a window of its own, the stage says nothing', () => {
+	for (const [sharing, hidden] of [[false, 0], [true, 0], [false, 1], [true, 2]]) {
+		assert.deepEqual(stageEmpty(sharing, hidden, 1), {title: '', hint: ''});
+	}
+});

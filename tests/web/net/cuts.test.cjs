@@ -5,7 +5,7 @@
 
 const assert = require('node:assert/strict');
 const {after, afterEach, before, test} = require('node:test');
-const {closeAll, create, fakeMic, fakeTabWithSound, join, person, sleep, startServer, watches} =
+const { pickLevel,closeAll, create, fakeMic, fakeTabWithSound, join, person, sleep, startServer, watches} =
 	require('../e2e/helpers.cjs');
 const {backAfter, everyoneElse, follow, home, stops, story} = require('./net.cjs');
 
@@ -35,7 +35,7 @@ const room = async (away) => {
 	};
 	const ana = await visit('Ana', '', talker);
 	const code = await create(ana.page, 'Ana');
-	await ana.page.click('#tool-noise');
+	await pickLevel(ana.page, 'off');
 	await ana.page.click('#tool-mic');
 	await ana.page.click('#tool-screen');
 	const viewers = [];
