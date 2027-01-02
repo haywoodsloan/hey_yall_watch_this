@@ -143,6 +143,23 @@
 				<h2 id="stage-empty-title">Nobody is sharing a screen yet</h2>
 				<p id="stage-empty-hint">Share yours, or invite people with the link above.</p>
 			</div>
+			<!-- Asked of someone who has yet to type the room's password (ui/password-question.js). -->
+			<form id="password-question" novalidate autocomplete="off">
+				<div id="question-icon" hidden><svg class="icon big"><use href="#i-lock"/></svg></div>
+				<div id="question-words" aria-live="polite">
+					<h2 id="question-title"></h2>
+					<p id="question-text"></p>
+				</div>
+				<div id="question-field" class="field" hidden>
+					<label class="field-label" for="question-input">Room password</label>
+					<div class="field-row">
+						<input id="question-input" class="secret" type="text" maxlength="256" placeholder="Ask the room owner" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="question-error">
+						<button type="submit" id="question-continue" class="button primary">Continue</button>
+					</div>
+				</div>
+				<p id="question-error" class="error" role="alert" hidden></p>
+				<button type="button" id="question-new" class="button" hidden>Set a new password</button>
+			</form>
 			<button type="button" id="stage-hidden" class="chip" hidden></button>
 			<button type="button" id="stage-sound" class="chip attention" hidden>
 				<svg class="icon"><use href="#i-sound-off"/></svg><span>Click to turn sound on</span>
@@ -260,6 +277,7 @@
 				<button type="button" id="password-generate" class="button" title="Make a strong password and copy it">Generate</button>
 			</div>
 		</div>
+		<p class="fine">A short or common password can be guessed. Generate makes a strong one.</p>
 		<p id="password-error" class="error" role="alert" hidden></p>
 		<div class="dialog-actions">
 			<button type="button" id="password-remove" class="button danger-quiet">Remove password</button>
