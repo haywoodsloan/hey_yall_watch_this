@@ -123,6 +123,15 @@ test('a screen shared again at once (another window picked) makes no sound', () 
 	assert.equal(chimes.due('screen', '3:screen', 62 * SECOND), true);
 });
 
+test('a quieted sound starts no wait, and still uses up a return', () => {
+	const chimes = new Chimes();
+	assert.equal(chimes.due('chat', '', 0, true), false);
+	assert.equal(chimes.due('chat', '', 1), true, 'the next one sounds at once');
+	chimes.ended('join', 'Ben', 0);
+	assert.equal(chimes.due('join', 'Ben', BACK_MS - 1, true), false);
+	assert.equal(chimes.due('join', 'Ben', BACK_MS), true, 'the return was used up');
+});
+
 test('what went long ago is let go', () => {
 	const chimes = new Chimes();
 	for (let i = 0; i < 100; i++) chimes.ended('join', `Guest ${i}`, i * SECOND);

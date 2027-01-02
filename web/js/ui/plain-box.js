@@ -44,10 +44,12 @@ export const plainOf = (node, whole = true) => {
 export class PlainBox {
 	// `rework(text, data, before, after)` may give a paste another form ('' leaves it): `data`
 	// is the clipboard's, and `before` and `after` what the box holds on either side.
-	constructor(element, {most, rework = () => ''}) {
+	// `onPicture(file)` is given the first picture of a paste that has no text.
+	constructor(element, {most, rework = () => '', onPicture = () => {}}) {
 		this.element = element;
 		this.most = most;
 		this.rework = rework;
+		this.onPicture = onPicture;
 		// Plain text only where the browser offers it (all current ones do); elsewhere, rich
 		// editing with every way to format turned away below.
 		this.mode = 'plaintext-only';
@@ -160,7 +162,13 @@ export class PlainBox {
 		event.preventDefault();
 		const value = this.value, selected = this.selected(), caret = this.caret;
 		const room = Math.max(0, this.most - value.length + selected);
-		const text = data.getData('text/plain').replace(/\r\n?/g, '\n').slice(0, room);
+		const pasted = data.getData('text/plain');
+		// Word processors and spreadsheets copy a picture with the text: the text goes in.
+		if (!pasted) {
+			const picture = [...data.files || []].find((file) => file.type.startsWith('image/'));
+			if (picture) this.onPicture(picture);
+		}
+		const text = pasted.replace(/\r\n?/g, '\n').slice(0, room);
 		if (!text) return;
 		const other = caret < 0 ? ''
 			: this.rework(text, data, value.slice(0, caret), value.slice(caret + selected));

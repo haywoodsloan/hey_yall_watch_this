@@ -5,7 +5,9 @@
   "description": "Development tooling only. The site in web/ ships exactly as written: no bundler, no build step.",
   "type": "module",
   "scripts": {
-    "lint": "eslint web tests",
+    "lint": "eslint web tests tools tv/roku/ref tv/roku/tools",
+    "test:roku": "node --test --test-concurrency=1 \"tests/roku/*.test.cjs\"",
+    "test:roku:net": "node --test --test-concurrency=1 \"tests/roku/net/*.test.cjs\"",
     "test:unit": "node --test \"tests/web/unit/*.test.mjs\"",
     "test:e2e": "node --test --test-concurrency=1 \"tests/web/e2e/*.test.cjs\"",
     "test:net": "node --test --test-concurrency=1 \"tests/web/net/*.test.cjs\"",

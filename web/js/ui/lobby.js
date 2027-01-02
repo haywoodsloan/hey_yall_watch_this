@@ -1,5 +1,6 @@
 // The front page: a name, then create a room or join one by its code or invite link. A room
-// that has a password asks for it once the server says so.
+// that has a password asks for it once the server says so, or before anything is sent where
+// the link says so itself (`linkAsks`), which never joins without one.
 //
 // An invite link opened with a name remembered, and Settings' "Always ask" off, joins at once
 // without the form (`straight`): when the page loads on one, and when the address changes to
@@ -8,7 +9,7 @@
 
 import {canWatch, codecHelp, mayShareScreen, settingsAddress} from '../browser.js';
 import {engine} from '../engine/index.js';
-import {cleanName, cleanRoomCode, validRoomCode} from '../net/protocol.js';
+import {cleanName, cleanRoomCode, linkAsks, validRoomCode} from '../net/protocol.js';
 import {errorText} from '../room.js';
 import {settings} from '../settings.js';
 import {onTv} from '../tv.js';
@@ -41,6 +42,8 @@ export class Lobby {
 		// Asked before every join: resolves false when the person did not agree to the room rules
 		// (rules.js; set in main.js).
 		this.gate = null;
+		// Whether the link the lobby is on says its room has a password.
+		this.linked = false;
 		this.name.value = remembered();
 		this.form.addEventListener('submit', (event) => {
 			event.preventDefault();
@@ -49,7 +52,8 @@ export class Lobby {
 		this.create.addEventListener('click', () => this.submit(false));
 		$('lobby-other').addEventListener('click', () => this.invite(''));
 		this.code.addEventListener('input', () => {
-			this.askPassword(false);
+			this.linked = linkAsks(this.code.value);
+			this.askPassword(this.linked);
 			this.say('');
 		});
 		// An invite link opened in this tab while the lobby waits is opened as a link is. With
@@ -57,7 +61,7 @@ export class Lobby {
 		// of saying who they are: the link fills the form in and they press Join.
 		window.addEventListener('hashchange', () => {
 			if (this.root.hidden || this.busy) return;
-			this.invite(cleanRoomCode(location.hash));
+			this.invite(cleanRoomCode(location.hash), linkAsks(location.hash));
 			if (cleanName(this.name.value) === remembered()) this.straight();
 		});
 		// A browser that cannot even watch is turned away; one that can do everything but share
@@ -111,14 +115,14 @@ export class Lobby {
 		this.root.hidden = false;
 		this.setBusy(false);
 		this.joining(null);
-		this.invite(cleanRoomCode(location.hash));
+		this.invite(cleanRoomCode(location.hash), linkAsks(location.hash));
 		this.say(message || '');
 		if (opened && this.straight()) return;
 		// A TV that can't play streams starts on the way to what would change that, where it has
 		// one (ui/tv-view.js).
 		const update = $('lobby-update');
-		(!update.hidden ? update : this.name.value ? (this.invited ? this.join : this.code)
-			: this.name).focus();
+		const next = this.linked ? this.password : this.invited ? this.join : this.code;
+		(!update.hidden ? update : this.name.value ? next : this.name).focus();
 	}
 
 	// The name changed in Settings.
@@ -130,7 +134,7 @@ export class Lobby {
 	// not asked to be asked. Returns whether it started.
 	straight() {
 		const name = remembered();
-		if (!this.invited || !name || settings.get('askName') || !canWatch || this.busy) return false;
+		if (!this.invited || this.linked || !name || settings.get('askName') || !canWatch || this.busy) return false;
 		this.name.value = name;
 		this.attempt({name, room: this.invited, password: '', asking: false, straight: true});
 		return true;
@@ -156,7 +160,8 @@ export class Lobby {
 	}
 
 	// An invite link's room: the form becomes "join this room", with creating one a step away.
-	invite(code) {
+	// `linked` where the link says the room has a password.
+	invite(code, linked = false) {
 		this.invited = validRoomCode(code) ? code : '';
 		$('lobby-invited').hidden = !this.invited;
 		$('lobby-invited-code').textContent = this.invited;
@@ -166,13 +171,15 @@ export class Lobby {
 		this.join.textContent = this.invited ? `Join room ${this.invited}` : 'Join room';
 		if (this.invited) this.code.value = this.invited;
 		else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
-		this.askPassword(false);
+		this.linked = !!this.invited && linked;
+		this.askPassword(this.linked);
 	}
 
 	askPassword(on) {
 		$('lobby-password-field').hidden = !on;
 		// On a TV the password takes the tagline's place, so that all of it still fits the screen.
 		this.root.classList.toggle('asking', on);
+		$('lobby-link-password').hidden = !(on && this.linked);
 		if (!on) this.password.value = '';
 	}
 
@@ -232,6 +239,11 @@ export class Lobby {
 			await this.enter({name, room, password, straight});
 		} catch (error) {
 			const reason = error && error.message;
+			// A paste brings spaces along, which don't count against anyone.
+			const trimmed = password.trim();
+			if (reason === 'wrong_password' && trimmed && trimmed !== password) {
+				return this.attempt({name, room, password: trimmed, asking, straight});
+			}
 			this.setBusy(false);
 			this.joining(null);
 			if (joining && NEEDS_PASSWORD.includes(reason)) {

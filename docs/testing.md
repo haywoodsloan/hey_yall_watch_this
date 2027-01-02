@@ -113,8 +113,14 @@ A new planning rule or tie-break gets a row in the matching `*-rules.test.mjs`.
 
 Several Chromium pages in one room, through the real server. They cover the features end
 to end: direct, forwarded, and relayed watching, TURN, passwords, key changes, chat,
-settings, noise cancelling, full screen, stronger compression, converters, and recovery
-from failures. Each file is named for what it covers.
+settings, noise cancelling, full screen, zoom, popped-out windows, overlays at rest, marks,
+stronger compression, converters, Focus mode, and recovery from failures. Each file is named for what it covers.
+`cleaner.test.cjs` covers Only send my voice and the self-check. Its speech tests render phrases
+of the page's robot voice through the microphone's own stages in an `OfflineAudioContext`.
+
+`tools/cough/` holds a cough detector that isn't on the page, since it missed
+[its bar](../specs/006-cleaner-mic/detector-results.md). `cough-eval.test.mjs` checks the terms
+its evaluation counts in.
 
 Each test file starts a server of its own with the limits the real site runs under, and
 each person comes from an address of their own (`person` in `helpers.cjs`). Open pages
@@ -145,7 +151,10 @@ browser back and drops nothing, which isn't what a home connection does.
 What Playwright's Chromium can't show:
 
 - `firefox.test.cjs` has a friend in real Firefox join a room where someone is already
-  talking and sharing, hear and see them, talk back, and chat.
+  talking and sharing, hear and see them, talk back, and chat. It also renders the
+  [loudness ceiling](features.md#loudness-ceiling) there, and, offline,
+  [sound comfort](features.md#sound-comfort)'s gate, evening out, and noise cancelling, and the
+  gate on your own microphone.
 - `hidden.test.cjs` leaves a page behind another tab for over two minutes, in a browser
   started without Playwright's switches (which would keep its timers running). Someone who
   only sits in the room must never be marked away, and a share must keep its pace.
@@ -162,6 +171,38 @@ the page and from the app's own screen, and installs the signed app and the app 
 from the bundle. The emulated TV has Google Play, with nobody signed in. The rest of the TV view
 is in the browser tests (`tv.test.cjs`). An emulator has no video chip, so how fast a stick
 plays is only ever checked on a real one: its menu says the size, rate, and codec.
+
+### The Roku app (`tests/roku`)
+
+`npm run test:roku` runs the [Roku app](../tv/roku/README.md)'s BrightScript in a simulator with
+real sockets (`npm ci --prefix tv/roku` installs it), against Chromium pages in rooms on the
+real server. The whole run takes over ten minutes. GitHub runs it
+[apart from the site's tests](#the-roku-apps-run).
+
+| Files | What they hold |
+| --- | --- |
+| `connect`, `stream` | The Node stand-in of the app's network code: a data channel with a page, and a room's share taken direct or through a forwarder. |
+| `p256`, `keys` | The curve, key derivation, and AES-GCM in BrightScript, against OpenSSL and the page's own seals. |
+| `brs-connect`, `brs-stream` | The same connection and room tests as the stand-in's, run by the BrightScript. |
+| `brs-return` | The server cut off by a door between it and the Roku (`door` in `helpers.cjs`): the picture goes on, the Roku takes its place back, asks for the keys, joins afresh once the place is gone, and gives up in the end. |
+| `media`, `brs-play` | The stream the app serves its player, read by ffmpeg: every picture decodes, and a share is read as fast as it happens. |
+| `app` | The packed app, worked by remote key presses: the code grid, a password, two screens, a share that ends, a kick, a server out of reach, a server that checks `Origin`, and **Test this Roku**. |
+| `brs-lint` | A variable that hides a function, a key named twice, a whole number long enough to turn floating-point, and the syntax checker over the app. |
+
+`npm run test:roku:net` (Linux, root, coturn) puts a page in one home and the Roku in another
+(`tests/roku/net/homes.cjs`): each a computer behind a router that translates addresses and
+lets in only answers, with the room server between them.
+
+| File | What it holds |
+| --- | --- |
+| `routers` | Ordinary routers and a STUN server. The Roku takes a share, and gets nothing when it never asks its address from outside. |
+| `turn` | A router that gives every destination another port, and coturn with [the machine's settings](../infra/azure-vm/README.md). The Roku takes a share through its relay address, gets nothing without one, keeps the address from one room to the next, goes directly where it can, and moves off the relay when a direct way opens. |
+
+The TURN tests take whichever coturn is installed (`HYWT_TURNSERVER`, or `turnserver`), not only
+the machine's release: what they hold is the Roku's side.
+
+The simulator's player plays nothing and its speed isn't a Roku's, so the player and the speed
+are only ever checked on a real one, with **Test this Roku**.
 
 ## What every page is held to
 
@@ -181,21 +222,27 @@ whatever it was about, when a person would have noticed something:
 A failure here is a finding. Look for the cause first: so far, each one was real.
 
 A test that does harm on purpose takes a rule off for that one page:
-`person(browser, url, {rough: ['freeze']})`. The limits come from many runs on GitHub's
-machines. Change one only on figures from many runs, which `HYWT_SEEN_OUT=<file>` collects.
+`person(browser, url, {rough: ['freeze']})`. Where the harm lasts only while something
+changes, as when a room's password does, the test says so for those moments with
+`changing(pages, ['freeze'])`, and `changing(pages, [])` once it's over. The limits come
+from many runs on GitHub's machines. Change one only on figures from many runs, which `HYWT_SEEN_OUT=<file>` collects.
 
 ## Busy evenings
 
 `evening.test.cjs` plays what friends actually do, not one thing at a time. Up to six
 people in a room join, leave, close the tab, reload, share, talk, chat, and hand the room
-over, often two or three of them within 300 ms, all through the page's own buttons. Each
+over, often two or three of them within 300 ms, all through the page's own buttons. They
+also change the sound settings. Each
 page hears from the server 10 to 150 ms late, so word of a change reaches them at
 different moments.
 
 After each such moment everyone still there must see everyone, get every screen and voice
 again, and have read every message.
 
-What happens comes from the evening's number. Every push plays the same four, and
+Some evenings, number 7 among them, also set, change, and remove the room's password, and
+everyone types it or joins again.
+
+What happens comes from the evening's number. Every push plays the same five, and
 `nightly.yml` plays 40 new ones each night. A failure names the evening, and
 `HYWT_EVENING=<number>` plays it again. An evening that finds a problem joins the ones
 every push plays.
@@ -234,6 +281,9 @@ The page reads these globals. They exist only for the tests.
 | `__hywtMediaRise` | Adds to a watch's measured delay. |
 | `__hywtMediaDecodeQueue` | Makes a decoder look busier than it is. |
 | `__hywtMediaLaneDrop`, `__hywtMediaPicsDrop` | Lose a share of the sound lane's or picture lane's messages. |
+| `__hywtMediaNoSignals` | Makes a page one from before the raised hand, the topic, chat notes, and padding. |
+| `__hywtMediaNoMarks` | Makes a page one from before marks. |
+| `__hywtMediaNoExtras` | Makes a page one from before polls and pictures. |
 | `__hywtMediaNoCheck`, `__hywtMediaNoCall`, `__hywtMediaNoLane`, `__hywtMediaNoApart`, `__hywtMediaNoPics`, `__hywtMediaNoPicsOffer`, `__hywtMediaNoScreens` | Make a page behave like one from before that feature, to test mixed rooms. |
 
 ## Continuous integration
@@ -272,6 +322,15 @@ After a push to `main`, look at both runs. A red one is yours to fix.
 the app, or the page's side of it, changes. It's apart from the other tests, so a deployment
 never waits for an emulator. The run keeps pictures of the TV's screen (`shots`), and prints
 them in its log for a computer that can't fetch a run's files.
+
+### The Roku app's run
+
+`.github/workflows/roku.yml` runs the [Roku app's tests](#the-roku-app-testsroku) when the app
+changes, and when the page or the server does: the app speaks their protocol, so a change
+there can leave it behind. The simulator's tests are split by file across three machines, and
+the tests between two homes run on a fourth, with the machine's coturn built for them. It's
+apart from the other tests, so a deployment never waits for it. After a change to the page or
+the server, look at this run too.
 
 ### Nightly tests
 

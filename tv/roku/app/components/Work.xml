@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The app's network thread (Work.brs). The screen asks it with `ask`, and hears of a room
+     with `told` and of the test mode with `tested`. -->
+<component name="Work" extends="Task">
+    <interface>
+        <field id="site" type="string" />
+        <field id="ask" type="assocarray" alwaysNotify="true" />
+        <field id="told" type="assocarray" />
+        <field id="tested" type="assocarray" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/components/Work.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/bytes.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/crypto.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/field.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/p256.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/keys.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/cert.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/stun.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/ice.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/turn.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/dtls.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/sctp.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/peer.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/net.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/room.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/watch.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/h264.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/mkv.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/feed.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/serve.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/stage.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/site.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/problem.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/bench.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/clip.brs" />
+</component>

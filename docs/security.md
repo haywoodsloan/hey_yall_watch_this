@@ -22,14 +22,17 @@ the clear. The browser's own DTLS-SRTP is a second layer under that, not the onl
 - **Who hands them out.** The room's [owner](protocol.md#the-owner). It makes the first
   secret and sends each joiner a **key box**: the secrets sealed under a key from an ECDH
   exchange (P-256, with a fresh key pair per visit) between owner and joiner, salted with
-  `kex` from the [password](protocol.md#passwords).
-- **When they change.** Whenever someone leaves or is kicked, or the password changes, the
-  owner makes a new secret and sends it to everyone who remains. Someone who left can't
-  open what's shared next.
+  `kex` from the [password](protocol.md#passwords). `kex` is never inside a box or any
+  other message.
+- **When they change.** Whenever someone leaves or is kicked, the owner makes a new secret
+  and sends it to everyone who remains. Someone who left can't open what's shared next.
+- **A password set, changed, or removed** starts a new list of secrets under the new `kex`.
+  Everyone else [types the password](protocol.md#passwords) before they get it.
 - **Repair.** A viewer whose keys don't open a stream asks the owner again.
 
 Word of a new key reaches the pages of a room at different moments, which is where the
-subtle bugs were. Two rules cover it:
+subtle bugs were. Two rules cover it. A new list of secrets skips both: it's used at once,
+and nothing from before it opens.
 
 - **Sharing** switches to a new key 1.5 seconds after it arrives, never at once
   (`keyTurn`). That holds even for a share that starts within those 1.5 seconds: it uses
@@ -40,31 +43,98 @@ subtle bugs were. Two rules cover it:
 When the owner makes someone else the owner, the secrets stay as they are and no stream
 changes its key.
 
-### Chat and cards
+### Chat, cards, and marks
 
 A chat message is sealed under a key derived from the room's current secret and bound to
 the room and the sender's member id, so a message replayed under another member's id
 doesn't open. It travels over the signaling socket.
 
 A card, which says [who someone is across rooms](#identity-across-rooms), is sealed for
-one member at a time. It also carries that member's [status](features.md#status), and
-sometimes a [report](features.md#reporting-someone): the card for the room's owner says which
-member is reported and for which of two reasons, and the owner's card back says it was heard.
-None of those fields is signed, as the box itself says who sent it. The server can't tell a
-card with a report from any other.
+one member at a time. It also carries that member's [status](features.md#status), their
+[raised hand](features.md#raised-hand), and which [topic](features.md#topic) they hold. The
+topic itself goes in a box of the same kind, with its writer's name, so unlike chat both
+reach people who join later. A status's chat note is a chat message, so it leaves a timed
+record in each member's browser, which a status sign doesn't.
+[Padding](protocol.md#padding-and-pacing) keeps a preset status, a hand, a report, and a
+preset note from showing in a box's length.
+
+A card sometimes carries a [report](features.md#reporting-someone): the card for the room's
+owner says which member is reported and for which of two reasons, and the owner's card back
+says it was heard. None of those fields is signed, as the box itself says who sent it. The
+server can't read a report, and a card with one is as long as a card without. It still sees
+that a card went to the owner alone and that one came back.
 
 Text is cleaned on the page on the way out and on the way in (`cleanChat`), because the
 server can't see it to check it.
 
+A [mark](protocol.md#marks) is sealed like a chat message, under a key of its own derived from
+the same secret, so neither opens as the other. Places, colors, and which screen are all
+inside the box. Every number in it is checked after it opens.
+
+A member who was away while the room's keys changed asks the owner for the current key when it
+resumes, or when boxes don't open. The owner only answers with the keys it has; asking never
+makes it change them.
+
+### Polls and pictures
+
+Polls, votes, closes, and pictures travel in [chat boxes](protocol.md#chat-boxes), and the
+[catch-up answers](protocol.md#catching-up-on-polls) in card boxes.
+
+| | On screen | In the browsers of people in the room | The server |
+| --- | --- | --- | --- |
+| The question, the choices, and the counts | Everyone | Yes | Can't read them |
+| **Who voted for what** | **Nobody** | **Yes, until about a minute after the poll closes, or, for someone who left first, until the clean-up below** | Can't read it |
+| Which member voted, when, and how often | Nobody | Yes, as above | **Can tell**, from each box's sender, time, and length |
+| A picture | Whoever presses the cover | Yes, covered or not | Can't read it, but can tell it's a picture and its rough size |
+
+- **Votes aren't shown, but they aren't anonymous.** Each page counts the votes itself, so it
+  has to know whose they are. Someone who opens the browser's developer tools, or changes their
+  page, can read them. In a small room, the counts alone may tell.
+- Every vote is one length, whatever the choice, and so is every catch-up answer. The server
+  can tell that someone asked, about how many polls, and who answered.
+- The browser keeps polls with the room's messages: the text, the choices, when it started and
+  ends, your own vote, and, while it's open there, who voted for what. About a minute after the
+  poll closes, the page deletes the others' votes and keeps the counts.
+- **If you leave before a poll closes, those votes stay in your browser.** Each time the site
+  loads, it goes through every stored room, deletes the others' votes of each poll that closed,
+  or whose time ran out, over a minute ago, and deletes rooms last written over seven days ago.
+  A poll with no timer that was open when you left keeps its votes until you come back and
+  learn that it closed, or until the first time the site opens seven days after you were last
+  in the room. **Nothing is deleted while the site stays closed.**
+- A covered picture has reached your computer already. The cover hides it from your eyes only.
+  Anyone who got a picture can save it, and **Hide** and a reload don't take it back.
+- A member with a changed page can vote more than once, or tell someone who returns that a
+  poll is over when its creator isn't there to answer. It can't close a poll for anyone who
+  stayed. Members are trusted.
+
 ### What the encryption promises
 
-- **With a password,** the server can't read the keys, even if it tampered with the public
-  keys it passes along, because it doesn't know `kex`.
+- **With a strong password,** the server can't read what's shared from the moment the
+  password is set, even if it tampered with the public keys it passes along, because it
+  doesn't know `kex`. That holds for everyone who has typed it. Send the password outside
+  the room, not in its chat or out loud there.
+- **A weak password can be guessed** from what the server sees. **Generate** makes one that
+  can't.
+- **The page itself is trusted.** A server that also served a changed page could read
+  anything.
+- **A link copied before the password was set** can't say that the room has one, so a
+  server could hide the password from whoever opens it. Send a new invite link.
+- **Someone with the password can help the server undo a key change.** With a changed page,
+  and a server that held back an earlier key box, they can make the room use an old key again,
+  which someone who has since left may still hold.
 - **Without a password,** the exchange protects against a server that only watches. A
   server that actively swapped public keys could put itself in the middle and read
   everything. For rooms where that matters, set a password and share it some other way.
 - **The server always knows** who is in a room, their names, who shares and when, and how
-  much data flows through the relay.
+  much data flows through the relay. From the sizes and times of boxes it can also tell that
+  something changed, and about how long a status of your own or a topic is. A topic box is
+  unlike a card, so it can tell that a topic was set or passed on, and by whom. An owner's
+  Lower makes a card of another length, so it can tell that the owner lowered a hand, and
+  whose.
+- **Another member can set things wrongly.** Anyone in the room can write any topic and
+  name anyone as its writer, or claim their hand has been up longer. A changed page can
+  also give its topic the highest revision and writer number there are, which stops others'
+  edits for as long as someone holds it.
 - **Members are trusted.** Anyone in the room holds its keys and can record what they see.
   The protection is against outsiders, not against the people you invited.
 
@@ -94,6 +164,8 @@ person.
 | --- | --- | --- |
 | Pictures and sound | Never opened. Direct streams don't pass through at all. | Never |
 | Chat messages | Never opened. The last ones are held encrypted for 40 seconds for a member that reconnects. | Never |
+| Status, raised hand, and topic | Never opened. Passed on as sealed boxes. | Never |
+| Marks on screens | Never opened. Passed on as sealed boxes, so only who sent one, when, and how long it is. | Never |
 | A person's lasting ID | Never seen. | Never |
 | A room's password | Never. Only a SHA-256 of its verifier, while the room exists. | Never |
 | Network addresses | Never kept. Only a keyed hash of each, for the limits below. | Never |
@@ -150,13 +222,22 @@ The page stores these in the browser and sends them to nobody:
 | Key | Holds | Bound |
 | --- | --- | --- |
 | `hywt.settings.v1` (`localStorage`) | Settings. | |
+| `hywt.theme` (`localStorage`) | The color theme. | One. |
+| `hywt.ceiling` (`localStorage`) | The loudness ceiling's step. | One. |
+| `hywt.mic-cleanup` (`localStorage`) | [Only send my voice](features.md#only-send-my-voice): on or off, and its strictness. | One. |
+| `hywt.comfort` (`localStorage`) | [Sound comfort](features.md#sound-comfort)'s switches, steps, and which sounds they act on. | One. |
+| `hywt.focus` (`localStorage`) | [Focus](features.md#focus)'s six switches, each on or off. | One. |
+| `hywt.marks` (`localStorage`) | Whether marks are on for screens you share. | One. |
 | `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
-| `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, as plain text. | 200 messages a room, six rooms, seven days. |
-| `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people, and who a TV blocked. | 200 people. A block is the last to go. |
+| `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, status notes included, as plain text, and [polls](#polls-and-pictures) with your vote. No picture, only that there was one. | 200 messages and 100,000 characters a room, polls included, six rooms, seven days, cleaned as the site loads. |
+| `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people, the [place](features.md#left-and-right-voices) you chose for a voice, a number from -100 to 100 in tens, a voice's own [cleanup switches](features.md#settings-for-one-friend), and who a TV blocked. | 200 people. A block is the last to go. |
 | `hywt.rules.v1` (`localStorage`) | The number of the room rules the person agreed to, which say they must be 18 or older. | One. |
 | `hywt.mic` (`sessionStorage`) | The room this tab's microphone is on in. | One. |
 | `hywt.seat` (`sessionStorage`) | The place this tab held, for a reload. | One, for a minute. |
 | `hywt.status` (`sessionStorage`) | This tab's status in its room, when it isn't Here: a preset, or up to 32 characters you typed. | One. |
+
+The [self-check's](features.md#hear-what-friends-hear) recording is only ever in the page's
+memory: it isn't stored or sent.
 
 Anything new kept in the browser needs a bound and a row here.
 
@@ -176,6 +257,7 @@ steadily:
 | Rooms created | 30 | One every 20 seconds | `slow_down` |
 | Renames, owner changes, and kicks | 30 | One every 10 seconds | `too_many_renames`, `owner_too_often`, `kick_too_often` |
 | Chat: a message's bytes times its recipients | 1 MB | 4 KB a second | `chat_too_fast` |
+| Marks: a message's bytes plus every copy (counted in signaling too) | 1 MB | 1.5 KB a second | `marks_too_fast` |
 | Notes of feedback | 5 | One every 12 minutes | `feedback_too_often` |
 | Data received through TURN and the relay together | 15 GB | All of it, three days after the first byte | [Not relayed](#the-relay-allowance) |
 

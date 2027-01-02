@@ -34,6 +34,8 @@ globalThis.AudioContext = class {
 
 	createDynamicsCompressor() { return node(this, 'limiter'); }
 
+	createWaveShaper() { return node(this, 'clamp'); }
+
 	createMediaStreamSource(stream) { return {...node(this, 'call source'), stream}; }
 
 	createMediaStreamDestination() {
@@ -337,7 +339,8 @@ test('a listener hears the call through its volume and measure, and not the stre
 	assert.equal(link.call.el.muted, true);
 	assert.equal(link.call.el.playing, true);
 	assert.deepEqual(link.call.el.srcObject.tracks, [voice.receiver.track]);
-	assert.deepEqual(link.call.source.to, [link.gauge], 'measured as it arrives');
+	assert.deepEqual(link.call.source.to, [link.head], 'into the front of its chain');
+	assert.deepEqual(link.head.to, [link.gauge], 'measured as it arrives');
 	assert.deepEqual(link.gauge.to, [link.gain]);
 	// Sound on the stream's channel is no longer played.
 	const bytes = link.bytes;
@@ -515,3 +518,62 @@ test('the sealing worker never sends a packet it cannot seal, and drops one it c
 		const [after] = await run('send', 'say', [frame([1, 2, 3])]);
 		assert.deepEqual([...new Uint8Array(after.data).subarray(0, 4)], [3, 0, 0, 0]);
 	});
+
+test('a new list of secrets drops every key a link and a call hold, at once', async () => {
+	configure(9);
+	await answered(3);
+	const watch = links.get(engine.direct(3, false, {voice: true, stream: '3:mic'}));
+	const posted = [];
+	const share = voiceShare({worker: {postMessage: (message) => posted.push(message)}});
+	const key = Buffer.alloc(32, 7).toString('base64');
+	engine.keys(watch.id, 0, [[7, key]], -Infinity, 1);
+	engine.keys(share.id, 7, [[7, key]], -Infinity, 1);
+	assert.ok(watch.kit.has(7) && share.timing.kit.has(7));
+	const sealer = workers.at(-1);
+	sealer.posted.length = posted.length = 0;
+	engine.dropKeys(2);
+	assert.ok(!watch.kit.has(7) && !share.timing.kit.has(7));
+	assert.deepEqual(posted, [{type: 'keys', list: [], current: 0, fresh: false, cut: 2}]);
+	const tags = Object.fromEntries(sealer.posted.map((message) => [message.tag, message]));
+	assert.deepEqual(tags[call.SAY], {type: 'keys', tag: call.SAY, list: [], current: 0,
+		fresh: false, cut: 2});
+	assert.deepEqual(tags[call.heardFrom(3)].list, []);
+	assert.equal(tags[call.heardFrom(3)].cut, 2);
+});
+
+test('the sealing worker seals and opens nothing between a new list and its keys', async () => {
+	const scope = {postMessage() {}};
+	const source = await import('node:fs').then((fs) => fs.readFileSync(
+		new URL('../../../web/js/engine/call.worker.js', import.meta.url), 'utf8'));
+	const {LINGER_MS, keyTurn, sealKit} = await import('../../../web/js/engine/seal.js');
+	new Function('self', 'postMessage', 'LINGER_MS', 'keyTurn', 'sealKit', 'TransformStream',
+		source.replace(/^import .*$/m, ''))(scope, scope.postMessage, LINGER_MS, keyTurn, sealKit,
+		TransformStream);
+	const run = async (side, tag, frames) => {
+		const out = [];
+		const readable = new ReadableStream({start(controller) {
+			for (const frame of frames) controller.enqueue(frame);
+			controller.close();
+		}});
+		const writable = new WritableStream({write(frame) { out.push(frame); }});
+		scope.onrtctransform({transformer: {readable, writable, options: {side, tag}}});
+		await settle();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		return out;
+	};
+	const frame = () => ({data: Uint8Array.from([1, 2, 3]).buffer});
+	const keys = (tag, list, cut, current) => scope.onmessage({data: {type: 'keys', tag, list, cut,
+		...(current === undefined ? {} : {current, fresh: false})}});
+	const old = Buffer.alloc(32, 7).toString('base64'), next = Buffer.alloc(32, 8).toString('base64');
+	keys('say', [[3, old]], 1, 3);
+	keys('from:1', [[3, old]], 1);
+	const before = await run('send', 'say', [frame()]);
+	keys('say', [], 2, 0);
+	keys('from:1', [], 2);
+	assert.deepEqual(await run('send', 'say', [frame()]), []);
+	assert.deepEqual(await run('receive', 'from:1', before), []);
+	keys('say', [[4, next]], 2, 4);
+	keys('from:1', [[4, next]], 2);
+	const [after] = await run('send', 'say', [frame()]);
+	assert.deepEqual([...new Uint8Array(after.data).subarray(0, 4)], [4, 0, 0, 0], 'at once');
+});

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-	OPEN_KEX, SECRET_BYTES, fromBase64Url, mediaKey, newIdentity, newKeyId, openBox, passwordKeys,
-	randomBytes, sealBox, toBase64, toBase64Url,
+	LATER, OPEN_KEX, SECRET_BYTES, fromBase64Url, mediaKey, newIdentity, newKeyId, openBox, openChat,
+	openMark, passwordKeys, randomBytes, sealBox, sealChat, sealMark, toBase64, toBase64Url,
 } from '../../../web/js/crypto/keys.js';
 
 const ROOM = 'HYWT22';
@@ -79,4 +79,17 @@ test('a rekey box opens with a room secret already held, not with the password',
 	assert.equal(await openBox(member, owner.pub, ROOM, 1, 2, OPEN_KEX, new Map(), box), null);
 	assert.equal(await openBox(member, owner.pub, ROOM, 1, 2, OPEN_KEX,
 		new Map([[41, randomBytes(SECRET_BYTES)]]), box), null);
+});
+
+test('a mark opens only as its sender\'s mark, in its room', async () => {
+	const secret = randomBytes(SECRET_BYTES), secrets = new Map([[7, secret]]);
+	const box = await sealMark(7, secret, ROOM, 3, {n: 1});
+	assert.deepEqual(await openMark(secrets, ROOM, 3, box), {n: 1});
+	assert.equal(await openMark(secrets, ROOM, 4, box), null, 'as another member');
+	assert.equal(await openMark(secrets, 'HYWT33', 3, box), null, 'in another room');
+	assert.equal(await openMark(new Map(), ROOM, 3, box), LATER, 'a secret not held yet');
+	const chat = await sealChat(7, secret, ROOM, 3, {n: 1});
+	assert.equal(await openMark(secrets, ROOM, 3, chat), null, 'a chat box is no mark');
+	assert.equal(await openChat(secrets, ROOM, 3, box), null, 'a mark is no chat');
+	assert.equal(await openMark(secrets, ROOM, 3, '!!'), null);
 });

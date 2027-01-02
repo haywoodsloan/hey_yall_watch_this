@@ -144,7 +144,7 @@ export class Return {
 	open(to, forwarded, now) {
 		const watcher = this.watcher;
 		if (!engine.supported || !engine.rtc) return false;
-		this.link = engine.direct(to, forwarded, {voice: watcher.voice,
+		this.link = engine.direct(to, forwarded, {voice: watcher.voice, place: watcher.place,
 			stream: `${watcher.sharer}:${watcher.kind}`});
 		this.peer = to;
 		this.forwarded = forwarded;

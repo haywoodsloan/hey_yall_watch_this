@@ -1,9 +1,9 @@
 # CLAUDE.md
 
 Hey Y'all Watch This is a browser screen-sharing site: a static page in `web/` (plain ES
-modules, no build step) and a small Python server in `server/hywt` (rooms, passwords,
-signaling, and a media relay). On Azure the page is a Static Web App, and the server runs
-on one virtual machine beside its own TURN server (`infra/azure-vm`).
+modules except the theme script, no build step) and a small Python server in `server/hywt`
+(rooms, passwords, signaling, and a media relay). On Azure the page is a Static Web App, and
+the server runs on one virtual machine beside its own TURN server (`infra/azure-vm`).
 
 ## Where to read
 
@@ -22,6 +22,7 @@ Read the guide for an area before changing it, and update it in the same change.
 | [docs/testing.md](docs/testing.md) | The test suites, hooks, and CI. |
 | [infra/azure-vm/README.md](infra/azure-vm/README.md) | Hosting and deploying. |
 | [tv/android/README.md](tv/android/README.md) | The TV app: installing, building, and signing. |
+| [tv/roku/README.md](tv/roku/README.md) | The Roku app: installing, how it works, BrightScript traps, and what is unknown. |
 
 ## Commands
 
@@ -70,6 +71,14 @@ marks a decision that isn't yours to change.
 - **CSP.** The server sends `script-src 'self' 'wasm-unsafe-eval'; style-src 'self'`. No
   inline scripts or styles, and no `setAttribute('style')`: set styles through
   `element.style`. Workers and worklets are real files.
+- **The picture isn't an overlay.** `div.tile-view` is a child of `.tile-frame` like the
+  badges and the bar. Every selector for "what lies over the picture" (`OVERLAY` in
+  `rest.js` and `app.css`) excludes it, or the picture fades and the pointer on it never
+  rests.
+- **Popped-out screens.** A tile moves into its window and back (`ui/popouts.js`). What it
+  uses of `document` or `window` comes from its own `ownerDocument`, and nothing in it may
+  wait on a timer of the main page, which is often hidden then. Never read a moved canvas
+  back with `getImageData` in a loop: it crashed Chrome's renderer.
 - **Hidden tabs.** Room upkeep runs from `ticker.worker.js`, because a hidden page's own
   timers are throttled and the sharer is usually looking at another window. That includes
   the signaling keep-alive (`tick` in `net/signaling.js`): Chrome runs a repeating timer of
@@ -77,6 +86,16 @@ marks a decision that isn't yours to change.
   live track or an open data channel, and the server closes a socket that's silent for 10
   seconds. Anything that must keep running while hidden goes on the upkeep tick, never
   `setInterval`.
+- **Colors and signs.** A color comes from the theme's palette or a mix of it (`app.css`),
+  never a literal, except what stays the same in every theme (`theme-css.test.mjs` lists
+  it). Mixes are declared on every element that sets a theme, not `:root` alone. A new emoji
+  sign goes in a `span.sign-mark`, which backs it where a theme would swallow it, unless
+  words beside it say the same. Never put `danger` text on `raised` or `hover`.
+- **Focus.** A new sound, notice about other people, or motion goes through Focus
+  (`focus.js`), and a problem never does. A notice about other people goes through `Room.news`,
+  everything else through `onNotice`. Script asks `still(win)`, never the reduced-motion media
+  query. A quiet check comes before `Chimes.due` starts its wait, and a message that names its
+  reader (`Room.namesMe`) gets past.
 - **Vendored builds.** `web/vendor/` holds other projects' code as they built it: RNNoise
   from Jitsi, and DeepFilterNet 3 from its own repository. Each folder's README says where
   it came from and how to replace it, and ESLint skips it. New DeepFilterNet files need
@@ -161,6 +180,11 @@ marks a decision that isn't yours to change.
   `sealKit(LINGER_MS)`: a key that has left the list still opens for a while. Each of
   those was a bug that only showed when people left, reloaded, or shared within a second
   or two of each other.
+- **A password set, changed, or removed** is the one exception to `keyTurn` and the
+  linger: it starts a new list of secrets, used at once, and nothing from before it opens.
+  Never put `kex` in a message, never let any message or welcome take a page's password
+  off (Sloan, 2027-01-01: after a removal everyone joins again), and never end a wait
+  without a typed password.
 - **Chat and cards.** A message and a card are sealed in the browser (`crypto/keys.js`),
   and the server only ever passes the boxes. Never add a field that would carry text or a
   person's ID in the clear. Text is cleaned on the page on the way out and on the way in
@@ -170,6 +194,16 @@ marks a decision that isn't yours to change.
   thing kept in the browser has a cap and a row in
   [what the browser keeps](docs/security.md#what-the-browser-keeps). The CHAT allowance
   counts a message's bytes times its recipients.
+- **Card boxes.** The hand, the topic, and each status go in sealed boxes the server can
+  only measure ([protocol](docs/protocol.md#cards-and-the-topic)).
+  - A new field keeps every preset state the same length (`CARD_WIDTH`, `HAND_WIDTH`, and
+    `TOPIC_WIDTH` in `pad.js`, `signals-cards.test.mjs`). A full topic box is 1023
+    characters of the 1024 the server takes, so it has no room for anything more.
+  - Every box goes through `post` in `cards.js`, which holds a page to `MOST_A_SECOND`, and
+    anything asked or sent again runs from `tick`, never a timer. `signals-cost.test.mjs`
+    holds what that costs.
+  - A report and its answer each ride in a card of their own (`tell`), padded like a hand
+    (`cardPad`), so the server can't pick out a card that carries one by its length.
 - **Feedback.** What the form sends becomes a public issue, posted by a bot for anyone at all
   (`feedback.py`).
   - Everything a person or a page wrote stays in a fenced block in the issue, or a note could
@@ -217,6 +251,19 @@ marks a decision that isn't yours to change.
   (`plainOf`), never `textContent` or `innerText`: a browser keeps a line break as a line
   feed, a `<br>`, or a `<div>`. A test reads it with `$eval`, because Playwright's
   `inputValue` takes fields only.
+- **Marks.** Points and lines on screens travel only as sealed `mark` boxes and never touch a
+  stream or an encoder. Every one goes through `marks-send.js`, which counts the allowance.
+  Replay and catching up live in `marks-sync.js`, and a missed key is only ever asked for,
+  never repaired. Marks code starts no timers: waits, holds, and fades are times checked by a
+  window's frames and the upkeep tick. `.tile-marks` is left out wherever `.tile-view` is left
+  out of the overlay and rest rules.
+- **Polls and pictures.** Both go in `chat` boxes (answers in card boxes): never add a
+  message type. Votes and closes count by the order their boxes arrived (`seq`), not by when
+  they open. No page timers: `Chat.tick` and `PollSync.tick`, by `Date.now`. Catching up lives
+  in `poll-sync.js`. Every vote and every answer is one length (`pad.js`). A page walks a
+  received picture's bytes before drawing (`sound` in `chat-picture-file.js`), never decodes
+  one before a press, and never writes its bytes to storage. A new thing a dialog could hide
+  goes through `say`, which waits for it to close.
 - **One server.** Rooms are in memory. Don't add a second machine or scaling rules.
 
 ### Sharing and codecs
@@ -238,9 +285,10 @@ marks a decision that isn't yours to change.
     software encoder's configuration stays as it was.
   - Use the GPU only for the sizes and rates the browser lists it for. No workaround that
     tells an encoder another frame rate to get the GPU (Sloan, 2026-12-14).
-  - A page hidden for `AWAY_MS` (`away` in `watch.js`) asks for the world layer and names
-    no form, so it never holds a share to H.264. Its report keeps `OWN_FULL`, or the
-    planner would move people each time someone minimized.
+  - A screen whose window (the page, or its pop-out) is hidden for `AWAY_MS` (`away` in
+    `watch.js`) asks for the world layer and names no form, so it never holds a share to
+    H.264. Its report keeps `OWN_FULL`, or the planner would move people each time someone
+    minimized.
 - **HEVC.**
   - A rung's strong plan is the first of AV1 on the GPU, HEVC on the GPU, and AV1 on the
     CPU (`strongPick` in `encoder.worker.js`, mirrored by `strongPlace` in
@@ -270,6 +318,10 @@ marks a decision that isn't yours to change.
     that draws 30 a second at a 60 rung uses half its rate.
   - Play a change through `boost.test.mjs`, `boost.test.cjs`, and a narrow upload in the
     router kit (`quality-dec27/` in the project's files).
+- **Loudness ceiling.** Every sound the page plays enters at `output(ctx)`, `screens(ctx)`,
+  or a watch's `outlet`, so it goes through the ceiling (`audio.js`). Nothing else may reach
+  a clock's `destination` or play in an element (`sound-paths.test.mjs` lists the ones
+  allowed).
 - **Streaming sticks.** A stick gets the most its chip plays: the same size and rate in another
   codec, by a converter or a switch of the whole room, and 30 fps only as the fallback (Sloan,
   2027-01-01). What it plays is the chip's answer (`engine/reach.js`), never the browser's, which
@@ -559,8 +611,19 @@ marks a decision that isn't yours to change.
   To hold a whole random room against real pages, use the kit in the project's files
   (`balancing/sim-vs-real/`) on a quiet machine. Late pages make moves of their own.
 
+### Playback
+
+- **Sound chain.** Every sound this page plays, but the speaker test and the ceiling's test,
+  enters a chain in `engine/comfort.js`, which leads to the rest in this order: cleanup, meter,
+  presets, volume, place, duck bus, limiter, ceiling. A new sound goes in through `chain` or
+  `roomHead`, and a chain is stopped with its sound. With everything off a chain is a gain of 1.
+
 ### The room
 
+- **Mic path.** Noise cancelling, then the stages of `mic-chain.js`, then `source`, which is all
+  the share, call, level icon, and self-check ever read. Nothing new may tap the microphone
+  ahead of them, and a new microphone is never shared before the stages that are on are in
+  (`chain.ready`).
 - **Mic off.** A microphone turned off stays open and sends nothing (`room.heldMic`), so
   the page can say when its person talks into it (`muted-talk.js`). That applies only to
   one the person turned on in this room, never one opened by itself on joining (Sloan,
@@ -571,6 +634,7 @@ marks a decision that isn't yours to change.
   a person closes it (Sloan, 2026-12-20).
 - **Staying awake.** In a room the computer and its screen stay awake until the person
   leaves (Sloan, 2026-12-18; `awake.js`, from `main.js`'s join to `onClosed`).
+  - A popped-out screen's window holds a wake lock of its own (`windowLock`).
   - The screen is a wake lock, which a browser gives only to a showing page and takes back
     when it hides. Ask again on `visibilitychange`, and never assume it's held.
   - The computer is that same silent sound source, held for the room too
@@ -579,6 +643,45 @@ marks a decision that isn't yours to change.
   - Leaving also stops the sound clock (`rest` in `audio.js`), since a running one keeps
     the sound device in use. Anything that needs the clock outside a room starts it first
     (`resumeAudio`, as the speaker test does).
+
+### The Roku app
+
+`tv/roku/app` is the site's second client, in BrightScript. It can't run the page's code, so
+whatever a page and a Roku must agree on is written twice. These rules aren't Sloan's.
+
+- **A change to the page can break it.** The app speaks the hello, the welcome, key boxes,
+  peer and media signals, and a stream's wire form. To a source it's a viewer from before
+  lanes, reports, and call audio. GitHub's "Roku app" run plays it against any change under
+  `web/` or `server/`. A red one is yours to fix, as the site's tests are.
+- **It only watches**, like any TV ([on a TV](#the-page)). Its hello says `tv`, `no_av1`,
+  `no_hevc`, and `no_1440`, so it only ever gets H.264 at up to 1080p.
+- **The simulator isn't a Roku.** Its player plays nothing and its speed is a guess. Never
+  write that the app plays or keeps up on a Roku because a test passed.
+  `tv/roku/README.md` lists what only a device answers.
+- **Connections.**
+  - Every connection shares one UDP socket (`net.brs`), so one STUN answer and one relay
+    address serve them all.
+  - An answer keeps the offer's audio section, as `inactive`. Chromium can't apply an
+    answer that turns down a bundle's first section.
+  - Every SCTP packet starts with COOKIE_ACK until the other end is known to be up.
+    Without it Chromium showed the page a channel that opened twice.
+  - The site's TURN server passes only between two of its own relay addresses. Bind a
+    channel only to an address the other end named `typ relay`.
+  - Leaving a room rests the relay address (`Rest`) and never releases it. coturn refuses a
+    second address on the same socket until the first lapses.
+  - While a stream is on the relay, the Roku keeps checking the direct ways. Chromium gives
+    its own checks up after about 20 seconds, and the relay counts against the allowance.
+- **The server's socket.** `room.brs` opens it again as `web/js/net/signaling.js` does: the
+  same waits, the resume token, and a fresh join once the place is gone. Change both.
+- **What it prints** never holds a room code, a name, or a password, like the server's logs.
+- **BrightScript** has traps the syntax checker misses
+  ([the list](tv/roku/README.md#brightscript-traps)). `brs-lint.test.cjs` catches three of
+  them, and a new one goes there.
+- **The package.** Raise `build_version` in the manifest for each package handed out: a Roku
+  refuses one identical to what it has.
+- **Tests.** Play a change through the Roku tests that hold it
+  ([testing](docs/testing.md#the-roku-app-testsroku)). Routers and TURN go through the
+  two-homes rig (`tests/roku/net`), which needs root.
 
 ### Tests
 

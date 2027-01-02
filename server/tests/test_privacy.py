@@ -218,6 +218,7 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
     BOX = "boxCANARY" * 20
     CHAT_BOX = "chatBoxCANARY" * 20
     CARD_BOX = "cardBoxCANARY" * 20
+    MARK_BOX = "markBoxCANARY" * 20
     SDP = "v=0\r\no=- 1 2 IN IP4 192.0.2.55\r\ns=sdpCANARY\r\nc=IN IP4 192.0.2.55\r\n"
     STREAM = b"streamCANARY" * 50
 
@@ -235,6 +236,7 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
             "CANARY",
             self.CHAT_BOX,
             self.CARD_BOX,
+            self.MARK_BOX,
         ]
 
         def broken(*told: Any, **_named: Any) -> None:
@@ -263,6 +265,9 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
             self.assertEqual((await receive(bo, "chat"))["box"], self.CHAT_BOX)
             await ann.send(json.dumps(card))
             self.assertEqual((await receive(bo, "card"))["box"], self.CARD_BOX)
+            mark = {"type": "mark", "box": self.MARK_BOX}
+            await ann.send(json.dumps(mark))
+            self.assertEqual((await receive(bo, "mark"))["box"], self.MARK_BOX)
             ticket = {"type": "media_ticket", "sharer": 1, "kind": "screen", "role": "share"}
             await ann.send(json.dumps(ticket))
             token = (await receive(ann, "media_ticket"))["ticket"]
@@ -275,9 +280,11 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
             rooms._HANDLERS["peer_signal"] = broken
             rooms._HANDLERS["chat"] = broken
             rooms._HANDLERS["card"] = broken
+            rooms._HANDLERS["mark"] = broken
             await ann.send(json.dumps({"type": "key", "to": 2, "box": self.BOX}))
             await ann.send(json.dumps(chat))
             await ann.send(json.dumps(card))
+            await ann.send(json.dumps(mark))
             description = {"type": "offer", "sdp": self.SDP}
             offer = {"type": "peer_signal", "to": 2, "session": 7}
             await ann.send(json.dumps({**offer, "signal": "offer", "description": description}))
@@ -297,7 +304,7 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
                 await self.get("/", headers)
             service.transport._report_limits()
             for _ in range(200):
-                if out.getvalue().count("\n") >= 9:
+                if out.getvalue().count("\n") >= 10:
                     break
                 await asyncio.sleep(0.01)
             del service.rooms.closed  # type: ignore[method-assign]
@@ -315,10 +322,10 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
             r"^WARNING: py\.warnings: message withheld \(",
             r"^WARNING: visitors held back by a limit in the last minute: 1 \(requests 8,"
             r" page files 0, signaling 0, joins 0, new rooms 0, renames 0, chat messages 0,"
-            r" feedback 0, relayed streams 0, sockets 0\)$",
+            r" marks 0, feedback 0, relayed streams 0, sockets 0\)$",
         ):
             self.assertRegex(log, re.compile(expected, re.M))
-        self.assertEqual(log.count("signaling message failed"), 4)
+        self.assertEqual(log.count("signaling message failed"), 5)
         for line in log.splitlines():
             self.assertRegex(line, f"^{LINE.pattern}$")
             self.assertIsNone(ADDRESS.search(line), line)

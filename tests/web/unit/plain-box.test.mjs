@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {plainOf} from '../../../web/js/ui/plain-box.js';
+import {PlainBox, plainOf} from '../../../web/js/ui/plain-box.js';
 
 const text = (data) => ({nodeType: 3, nodeName: '#text', data, childNodes: []});
 const element = (nodeName, ...childNodes) => ({nodeType: 1, nodeName, childNodes});
@@ -54,4 +54,26 @@ test('the text before the caret keeps its last line break, so its length is the 
 	// After a line feed in the text, which the whole drops at its end.
 	assert.equal(plainOf({nodeType: 11, childNodes: [text('```\n')]}, false), '```\n');
 	assert.equal(plainOf(box(text('```\n\n'))), '```\n');
+});
+
+// A box with nothing selected, and a paste of `text` and `files`: what it was given as a picture.
+const pasted = (text, files) => {
+	globalThis.document = {getSelection: () => ({rangeCount: 0, isCollapsed: true}),
+		execCommand: () => {}};
+	const got = [];
+	const element = {childNodes: [], addEventListener() {}, removeAttribute() {}, setAttribute() {}};
+	const plain = new PlainBox(element, {most: 100, onPicture: (file) => got.push(file.name)});
+	plain.paste({preventDefault() {}, clipboardData: {getData: () => text, files}});
+	delete globalThis.document;
+	return got;
+};
+const file = (name, type) => ({name, type});
+
+test('a paste with no text gives its first picture; with text, only the text goes in', () => {
+	const files = [file('a.txt', 'text/plain'), file('one.png', 'image/png'),
+		file('two.png', 'image/png')];
+	assert.deepEqual(pasted('', files), ['one.png']);
+	assert.deepEqual(pasted('words', files), []);
+	assert.deepEqual(pasted('', [file('a.txt', 'text/plain')]), []);
+	assert.deepEqual(pasted('', [file('a.svg', 'image/svg+xml')]), ['a.svg']);
 });

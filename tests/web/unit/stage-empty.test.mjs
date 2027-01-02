@@ -35,15 +35,21 @@ test('a sharer who hid every screen, their own too, is told how to bring back ea
 });
 
 test('a TV that leaves every shared screen out says so, and how to show one again', () => {
-	assert.deepEqual(stageEmpty(false, 0, true, 1),
+	assert.deepEqual(stageEmpty(false, 0, 0, true, 1),
 		{title: 'The only screen being shared is hidden on this TV',
 			hint: 'Press OK, then People, to show one again.'});
-	assert.equal(stageEmpty(false, 0, true, 3).title,
+	assert.equal(stageEmpty(false, 0, 0, true, 3).title,
 		'All 3 screens being shared are hidden on this TV');
 	// With none left out, a TV waits as before.
-	assert.deepEqual(stageEmpty(false, 0, true, 0), stageEmpty(false, 0, true));
+	assert.deepEqual(stageEmpty(false, 0, 0, true, 0), stageEmpty(false, 0, 0, true));
 });
 
 test('no words invite a share the person is already making', () => {
 	for (const hidden of [0, 1, 2]) assert.doesNotMatch(stageEmpty(true, hidden).hint, /Share yours/);
+});
+
+test('with a screen in a window of its own, the stage says nothing', () => {
+	for (const [sharing, hidden] of [[false, 0], [true, 0], [false, 1], [true, 2]]) {
+		assert.deepEqual(stageEmpty(sharing, hidden, 1), {title: '', hint: ''});
+	}
 });

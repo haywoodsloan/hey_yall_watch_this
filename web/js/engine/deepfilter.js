@@ -9,6 +9,8 @@
 // The network runs in a worker (deepfilter.worker.js), and the audio thread only carries the
 // sound to it and back (deepfilter.worklet.js).
 
+import {addModule} from './worklet.js';
+
 const WORKLET = new URL('./deepfilter.worklet.js', import.meta.url);
 const WORKER = new URL('./deepfilter.worker.js', import.meta.url);
 // The files, their sizes and their SHA-256 (web/vendor/deepfilternet/README.md;
@@ -174,6 +176,15 @@ const load = async () => {
 	return {module, model};
 };
 
+// What is said where Advanced gives way to Standard: its download failed, this computer is too
+// slow for it, or it broke while running.
+export const ADVANCED_SAY = {
+	download: 'Advanced noise cancelling could not be downloaded, so Standard is on. Try again in '
+		+ 'a moment.',
+	slow: 'This computer is too busy for Advanced noise cancelling, so Standard is on.',
+	failed: 'Advanced noise cancelling stopped working, so Standard is on.',
+};
+
 // The compiled module and the model, downloaded once and kept; a failure is tried again on
 // the next call.
 export const loadAdvanced = () => {
@@ -195,7 +206,7 @@ export const loadAdvanced = () => {
 const addWorklet = (ctx) => {
 	let ready = worklets.get(ctx);
 	if (!ready) {
-		ready = ctx.audioWorklet.addModule(WORKLET);
+		ready = addModule(ctx, WORKLET);
 		ready.catch(() => worklets.delete(ctx));
 		worklets.set(ctx, ready);
 	}

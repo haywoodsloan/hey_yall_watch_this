@@ -6,6 +6,8 @@ import {test} from 'node:test';
 import {
 	ChatStore, MAX_AGE_MS, MAX_CHARACTERS, MAX_MESSAGES, MAX_ROOMS,
 } from '../../../web/js/chat-store.js';
+import {loadPerson} from '../../../web/js/crypto/person.js';
+import {countVote, newPoll} from '../../../web/js/polls.js';
 import {FakeStorage} from './fake-storage.mjs';
 
 const ANA = 'A'.repeat(22);
@@ -137,3 +139,69 @@ test('a browser that refuses storage keeps messages for the page load', () => {
 	assert.deepEqual(store.load('ROOM1').messages, []);
 	assert.deepEqual(new ChatStore(null).load('ROOM1').messages, []);
 });
+
+const BEN = 'B'.repeat(22);
+const pollMessage = (index, me, {ms = 0, closed = false, at = 1000} = {}) => {
+	const poll = newPoll({question: 'q', choices: ['a', 'b'], others: false, ms}, at);
+	countVote(poll, me, {n: 1, choice: 'a'});
+	countVote(poll, BEN, {n: 1, choice: 'b'});
+	if (closed) Object.assign(poll, {closed: true, closedAt: at});
+	return {...message(index, 'Poll: q'), poll};
+};
+const storedPolls = (storage) => JSON.parse(storage.items.get('hywt.chat.v1.ROOM1'))
+	.messages.map((entry) => entry.poll);
+
+test('a poll is kept with its votes, and counts toward the room\'s characters', () => {
+	const store = new ChatStore(new FakeStorage(), () => 5000);
+	const kept = pollMessage(1, ANA);
+	kept.poll.openFor = 5;
+	kept.poll.closeSeq = 9;
+	store.save('ROOM1', [kept], {});
+	const back = store.load('ROOM1').messages[0].poll;
+	assert.deepEqual(back.votes, {[ANA]: [1, 0], [BEN]: [1, 1]});
+	assert.deepEqual([back.openFor, back.closeSeq], [undefined, undefined]);
+	const size = JSON.stringify(back).length + 'Poll: q'.length;
+	const filler = message(2, 'x'.repeat(1999));
+	store.save('ROOM1', [kept, ...Array.from({length: 50}, () => filler)], {});
+	assert.ok(size > 100000 - 50 * 1999, 'only with its entry is it too large');
+	assert.equal(store.load('ROOM1').messages.filter((entry) => entry.poll).length, 0);
+});
+
+test('a picture is marked and its bytes are never written', () => {
+	const storage = new FakeStorage();
+	const store = new ChatStore(storage, () => 5000);
+	const picture = {type: 1, width: 3, height: 2, color: [1, 2, 3], bytes: new Uint8Array([7, 7])};
+	store.save('ROOM1', [{...message(1, 'Picture'), picture, again: true}], {});
+	const [entry] = JSON.parse(storage.items.get('hywt.chat.v1.ROOM1')).messages;
+	assert.deepEqual([entry.picture, entry.again], [true, undefined]);
+	assert.equal(store.load('ROOM1').messages[0].picture, true);
+});
+
+test('loading the site lets go of the votes of polls long over, and keeps the room\'s age',
+	async () => {
+		const storage = new FakeStorage();
+		const me = (await loadPerson(storage)).id;
+		let now = 1000;
+		const store = new ChatStore(storage, () => now);
+		const save = () => store.save('ROOM1', [pollMessage(1, me, {closed: true}),
+			pollMessage(2, me, {ms: 60000}), pollMessage(3, me, {ms: 600000}),
+			pollMessage(4, me)], {});
+		save();
+		now = 1000 + 60000;
+		await store.clean();
+		assert.deepEqual(storedPolls(storage).map((poll) => Object.keys(poll.votes).length),
+			[2, 2, 2, 2], 'not yet a minute over');
+		now = 61000 + 60001;
+		await store.clean();
+		assert.deepEqual(storedPolls(storage).map((poll) => Object.keys(poll.votes)),
+			[[me], [me], [me, BEN], [me, BEN]]);
+		assert.deepEqual(storedPolls(storage).map((poll) => poll.final),
+			[[1, 1], [1, 1], null, null]);
+		assert.equal(storedPolls(storage)[1].closed, true);
+		const {at} = JSON.parse(storage.items.get('hywt.chat.v1.ROOM1'));
+		assert.equal(at, 1000);
+		now = 1000 + MAX_AGE_MS + 1;
+		await store.clean();
+		assert.equal(storage.items.has('hywt.chat.v1.ROOM1'), false,
+			'the open poll with no timer goes with its room');
+	});

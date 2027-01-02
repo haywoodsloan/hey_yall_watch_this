@@ -4,150 +4,17 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {ASK_MS, Cards, serial} from '../../../web/js/cards.js';
+import {ASK_MS} from '../../../web/js/cards.js';
 import {
-	MAX_CHAT_LENGTH, WAIT_MS, Chat, chatLength, cleanChat, tagLetters,
+	MAX_CHAT_LENGTH, MAX_WAITING_CHARACTERS, MAX_WAITING_CHATS, WAIT_MS, chatLength,
+	cleanChat, tagLetters,
 } from '../../../web/js/chat.js';
 import {MAX_MESSAGES, ChatStore} from '../../../web/js/chat-store.js';
-import {newIdentity} from '../../../web/js/crypto/keys.js';
-import {loadPerson} from '../../../web/js/crypto/person.js';
-import {RoomKeys} from '../../../web/js/room-keys.js';
+import {passwordKeys, sealChat} from '../../../web/js/crypto/keys.js';
+import {STATUSES} from '../../../web/js/status.js';
+import {ROOM, hub} from './chat-room.mjs';
 import {FakeStorage} from './fake-storage.mjs';
 
-const ROOM = 'HYWT22';
-
-const hub = () => {
-	const pages = new Map();
-	// The roster as the server holds it: id -> {id, name, pub, away}.
-	const roster = new Map();
-	const sent = [];
-	const clock = {now: 1000};
-	const rules = {lose: () => false, hold: () => false, refuse: () => false};
-	const held = [];
-	const present = () => [...pages.values()].filter((page) => !page.gone);
-	const owner = () => Math.min(...present().map((page) => page.id));
-	const others = (page) => [...roster.values()].filter((member) => member.id !== page.id);
-	const settle = async () => {
-		for (let round = 0; round < 10; round++) {
-			await Promise.all(present().flatMap((page) => [page.keys.chain, page.queue.idle()]));
-			await new Promise((resolve) => setTimeout(resolve, 0));
-		}
-	};
-	const deliver = (from, message) => {
-		const sender = roster.get(from);
-		if (message.type === 'chat') {
-			const page = pages.get(from);
-			if (rules.refuse(message)) return page.chat.refused('chat_too_fast');
-			for (const each of present()) {
-				if (!each.away) each.chat.received(from, message.box);
-			}
-			return;
-		}
-		if (message.type === 'key_request') {
-			const to = pages.get(owner());
-			if (to) to.keys.requested(sender);
-			return;
-		}
-		const to = pages.get(message.to);
-		if (!to || to.gone || to.away) return;
-		if (message.type === 'key') to.keys.received(sender, message.box);
-		else if (message.type === 'card') to.cards.received(sender, message.box);
-	};
-	const room = {
-		pages, roster, sent, clock, rules, settle,
-		// Sends on what `hold` kept back.
-		release() {
-			for (const [from, message] of held.splice(0)) deliver(from, message);
-		},
-		async join(id, name, {person, storage} = {}) {
-			const identity = await newIdentity();
-			const queue = serial();
-			const page = {id, identity, queue, gone: false, away: false, messages: [],
-				refused: [], heard: 0, storage: storage || new FakeStorage()};
-			page.person = person || await loadPerson(new FakeStorage());
-			const send = (message) => {
-				if (page.away) return false;
-				sent.push({from: id, ...message});
-				if (rules.lose({from: id, ...message})) return true;
-				if (rules.hold({from: id, ...message})) held.push([id, message]);
-				else deliver(id, message);
-				return true;
-			};
-			page.keys = new RoomKeys(identity, send);
-			page.cards = new Cards({person: page.person, identity, queue, send,
-				clock: () => clock.now, get kex() { return page.keys.kex; }});
-			page.chat = new Chat({person: page.person, keys: page.keys, queue, send,
-				store: new ChatStore(page.storage, () => clock.now), clock: () => clock.now,
-				get me() { return id; },
-				get connected() { return !page.away; },
-				member: (member) => roster.get(member),
-				members: () => [...roster.values()],
-				personOf: (member) => page.cards.personOf(member)});
-			page.keys.onChange = () => page.chat.keysChanged();
-			page.cards.onChange = (member, who) => page.chat.known(member, who);
-			page.chat.onMessage = (message) => page.messages.push(message);
-			page.chat.onHeard = () => { page.heard++; };
-			page.chat.onRefused = (reason, text) => page.refused.push([reason, text]);
-			pages.set(id, page);
-			roster.set(id, {id, name, pub: identity.pub, away: false});
-			page.keys.begin(ROOM, id, owner(), null);
-			page.cards.begin(ROOM, id);
-			page.chat.begin(ROOM, false);
-			page.keys.roster(owner(), others(page), others(page), false);
-			page.cards.welcomed(others(page));
-			page.chat.welcomed();
-			for (const each of present()) {
-				if (each === page) continue;
-				each.keys.roster(owner(), others(each), [roster.get(id)], false);
-				each.cards.joined(roster.get(id));
-			}
-			await settle();
-			return page;
-		},
-		async leave(id) {
-			const entry = roster.get(id);
-			pages.get(id).gone = true;
-			roster.delete(id);
-			for (const each of present()) {
-				each.keys.roster(owner(), others(each), [], true);
-				each.chat.left(entry);
-				each.cards.left(id);
-			}
-			await settle();
-		},
-		async rename(id, name) {
-			roster.get(id).name = name;
-			for (const each of present()) each.chat.namesChanged();
-			await settle();
-		},
-		async away(id) {
-			pages.get(id).away = true;
-			roster.get(id).away = true;
-			await settle();
-		},
-		// The place is taken back: a resumed welcome, then what was said meanwhile again.
-		async back(id, replay = []) {
-			const page = pages.get(id);
-			page.away = false;
-			roster.get(id).away = false;
-			page.cards.welcomed(others(page));
-			page.chat.welcomed();
-			for (const [from, box] of replay) page.chat.received(from, box, true);
-			for (const each of present()) if (each !== page) each.cards.away(id, false);
-			await settle();
-		},
-		async tick(ms) {
-			clock.now += ms;
-			for (const page of present()) {
-				if (page.away) continue;
-				page.cards.tick(clock.now);
-				page.chat.tick();
-			}
-			await settle();
-		},
-	};
-	return room;
-};
 const texts = (page) => page.chat.messages.map((message) => message.gap ? '--' : message.text);
 const chats = (room, from) => room.sent.filter((message) => message.type === 'chat'
 	&& (from === undefined || message.from === from));
@@ -155,9 +22,12 @@ const chats = (room, from) => room.sent.filter((message) => message.type === 'ch
 test('a message from someone else is heard once; one\'s own and a replay are not', async () => {
 	const room = hub();
 	const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+	const got = [];
+	ben.chat.onHeard = (message) => { ben.heard++; got.push(message); };
 	ana.chat.send('hi');
 	await room.settle();
 	assert.deepEqual([ana.heard, ben.heard], [0, 1]);
+	assert.deepEqual(got, [ben.chat.messages.at(-1)], 'the message is handed over');
 	// A message kept by the page and sent again after a resume is not news.
 	await room.away(2);
 	ana.chat.send('while you were out');
@@ -283,6 +153,40 @@ test('a message waits for a key not here yet, and not for ever', async () => {
 	dee.chat.received(42, 'AAAA');
 	await room.settle();
 	assert.deepEqual(texts(dee), []);
+});
+
+test('the boxes waiting for a key have a limit of their own, in count and in characters',
+	async () => {
+		const room = hub();
+		const ann = await room.join(1, 'Ann');
+		await room.join(2, 'Bo');
+		// Every one names key 0, which no room has.
+		const box = (number, length) => `${'A'.repeat(length - 8)}${String(number).padStart(8, '0')}`;
+		const numbers = () => ann.chat.boxes.map((each) => Number(each.box.slice(-8)));
+		for (let i = 0; i < MAX_WAITING_CHATS + 2; i++) ann.chat.received(2, box(i, 100));
+		await room.settle();
+		assert.equal(MAX_WAITING_CHATS, 128);
+		assert.deepEqual([ann.chat.boxes.length, numbers()[0]], [128, 2]);
+		assert.deepEqual(ann.chat.boxes.map((each) => each.seq).slice(0, 2), [3, 4]);
+
+		ann.chat.boxes = [];
+		for (let i = 0; i < 40; i++) ann.chat.received(2, box(i, 8192));
+		await room.settle();
+		assert.equal(MAX_WAITING_CHARACTERS, 262144);
+		assert.deepEqual([ann.chat.boxes.length, numbers()[0]], [32, 8]);
+	});
+
+test('a box over the text limit is not a message', async () => {
+	const room = hub();
+	const ann = await room.join(1, 'Ann');
+	const bo = await room.join(2, 'Bo');
+	const id = bo.keys.current;
+	const box = await sealChat(id, bo.keys.secrets.get(id), ROOM, 2,
+		{id: 'long', text: 'x', more: 'y'.repeat(7000)});
+	assert.ok(box.length > 8192);
+	ann.chat.received(2, box);
+	await room.settle();
+	assert.deepEqual(ann.messages, []);
 });
 
 test('a message the server refused comes back to its writer', async () => {
@@ -464,3 +368,213 @@ test('a message\'s length is its characters once tidied, before any cut', () => 
 	assert.equal(chatLength('a'.repeat(1200)), 1200);
 	assert.equal(chatLength(`x\u202ay\u0000`), 2);
 });
+
+test('a note arrives as a note, without the sound, and every preset one is as long', async () => {
+	const room = hub();
+	const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+	for (const {note} of STATUSES) {
+		assert.equal(ana.chat.send(note, {note: true}), '');
+		await room.settle();
+	}
+	assert.deepEqual(texts(ben), STATUSES.map(({note}) => note));
+	assert.ok(ben.chat.messages.every((message) => message.note === true));
+	assert.ok(ana.chat.messages.every((message) => message.note === true));
+	assert.equal(ben.heard, 0);
+	assert.equal(new Set(chats(room, 1).map((message) => message.box.length)).size, 1);
+	ana.chat.send('set their status: brb', {note: true});
+	ana.chat.send('is away');
+	await room.settle();
+	assert.equal(ben.heard, 1, 'a typed message with a note\'s words is a message');
+	assert.ok(!ben.chat.messages.at(-1).note);
+	// Kept, and still a note after a reload.
+	const kept = new ChatStore(ben.storage, () => room.clock.now).load(ROOM).messages;
+	assert.equal(kept[0].note, true);
+	assert.ok(!('note' in kept.at(-1)));
+});
+
+test('a refused note is dropped, and never takes a message that was typed', async () => {
+	const room = hub();
+	const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+	let sends = 0;
+	// The second is refused right behind the first's echo, before that echo is opened.
+	room.rules.refuse = () => ++sends === 2;
+	ana.chat.send('typed');
+	ana.chat.send('is away', {note: true});
+	await room.settle();
+	assert.deepEqual(ana.refused, []);
+	assert.deepEqual(ana.chat.waiting, []);
+	assert.deepEqual(texts(ben), ['typed']);
+	assert.deepEqual(texts(ana), ['typed']);
+});
+
+test('with signals off, a note is a message like any other', async () => {
+	const room = hub();
+	const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+	ana.chat.send('is away', {note: true});
+	await room.settle();
+	globalThis.__hywtMediaNoSignals = true;
+	try {
+		ana.chat.send('is eating', {note: true});
+		await room.settle();
+	} finally {
+		delete globalThis.__hywtMediaNoSignals;
+	}
+	assert.equal(ben.chat.messages[0].note, true);
+	assert.ok(!ben.chat.messages[1].note);
+	assert.equal(ben.heard, 1);
+});
+
+// A JPEG that says it is `width` by `height`, with nothing to decode.
+const jpeg = (width, height) => Uint8Array.of(0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, height >> 8,
+	height & 255, width >> 8, width & 255, 1, 1, 17, 0, 0xff, 0xda, 0, 2, 0x12, 0xff, 0xd9);
+const picture = (width = 40, height = 30) => ({type: 2, width, height, color: [1, 2, 3],
+	file: jpeg(width, height)});
+
+test('a picture arrives for everyone, one that is not as it says is never kept as bytes',
+	async () => {
+		const room = hub();
+		const ann = await room.join(1, 'Ann');
+		const bo = await room.join(2, 'Bo');
+		assert.equal(ann.chat.sendPicture(picture()), '');
+		await room.settle();
+		for (const page of [ann, bo]) {
+			const [message] = page.chat.messages;
+			assert.deepEqual([message.text, message.picture], ['Picture', picture()]);
+		}
+		assert.deepEqual([ann.heard, bo.heard, ann.chat.waiting], [0, 1, []]);
+		ann.chat.sendPicture({...picture(), width: 41});
+		await room.settle();
+		assert.deepEqual(bo.chat.messages[1].picture, {broken: true});
+		assert.ok(!JSON.stringify(bo.storage.items.get('hywt.chat.v1.HYWT22')).includes('255,216'));
+	});
+
+test('a picture sent again makes no sound, and bytes already had stay over a new membership',
+	async () => {
+		const room = hub();
+		const ann = await room.join(1, 'Ann');
+		const bo = await room.join(2, 'Bo');
+		ann.chat.sendPicture(picture());
+		await room.settle();
+		const [, sent] = [null, room.sent.find((each) => each.type === 'chat')];
+		bo.chat.received(1, sent.box, true);
+		await room.settle();
+		assert.equal(bo.chat.messages.length, 1);
+		bo.chat.begin('HYWT22', false);
+		assert.deepEqual(bo.chat.messages[0].picture, picture());
+		// Loaded from storage in a page that never had them, there are none.
+		const reloaded = await room.join(3, 'Bo', {person: bo.person, storage: bo.storage});
+		assert.equal(reloaded.chat.messages[0].picture, true);
+		const cy = await room.join(4, 'Cy');
+		cy.chat.received(1, sent.box, true);
+		await room.settle();
+		assert.deepEqual([cy.heard, cy.chat.messages[0].again], [0, true]);
+	});
+
+test('a refused picture comes back, and is not sent again by itself', async () => {
+	const room = hub();
+	const ann = await room.join(1, 'Ann');
+	const back = [];
+	ann.chat.onRefusedPicture = (reason, item) => back.push([reason, item.picture, item.source]);
+	room.rules.refuse = (message) => message.type === 'chat';
+	ann.chat.sendPicture(picture(), 'the file');
+	await room.settle();
+	assert.deepEqual(back, [['chat_too_fast', picture(), 'the file']]);
+	await room.tick(1000);
+	await room.away(1);
+	await room.back(1);
+	assert.equal(room.sent.filter((each) => each.type === 'chat').length, 1);
+});
+
+test('a page from before pictures reads nothing of one', async () => {
+	const room = hub();
+	const ann = await room.join(1, 'Ann');
+	const bo = await room.join(2, 'Bo');
+	ann.chat.sendPicture(picture());
+	await room.settle();
+	const {box} = room.sent.find((each) => each.type === 'chat');
+	const cy = await room.join(3, 'Cy');
+	globalThis.__hywtMediaNoExtras = true;
+	try {
+		cy.chat.received(1, box);
+		await room.settle();
+		assert.deepEqual(cy.chat.messages, []);
+		assert.equal(cy.chat.sendPicture(picture()), 'offline');
+	} finally {
+		delete globalThis.__hywtMediaNoExtras;
+	}
+	assert.equal(bo.chat.messages.length, 1);
+});
+
+const others = (room, page) => [...room.roster.values()].filter((member) => member.id !== page.id);
+
+test('a message passed back only once its sender waits goes again when the password is typed', async () => {
+	const room = hub();
+	const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+	room.rules.hold = (message) => message.type === 'chat';
+	assert.equal(ben.chat.send('hi'), '');
+	await room.settle();
+	room.rules.hold = () => false;
+	const {kex} = await passwordKeys('correct horse', ROOM);
+	ana.keys.repassword(kex, others(room, ana));
+	await room.settle();
+	assert.ok(ben.keys.waiting);
+	room.release();
+	await room.settle();
+	assert.deepEqual([texts(ana), texts(ben)], [[], []]);
+	assert.ok(await ben.keys.unlock(kex, others(room, ben)));
+	await room.settle();
+	assert.deepEqual([texts(ana), texts(ben)], [['hi'], ['hi']]);
+	assert.equal(ben.chat.waiting.length, 0);
+});
+
+test('a message being sealed as the password changes is sealed again under the new list', async (t) => {
+	const room = hub();
+	const ana = await room.join(1, 'Ana');
+	const old = ana.keys.current;
+	const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+	let open;
+	const gate = new Promise((resolve) => { open = resolve; });
+	t.mock.method(crypto.subtle, 'encrypt', async (...args) => {
+		await gate;
+		return encrypt(...args);
+	});
+	ana.chat.send('hi');
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	ana.keys.repassword((await passwordKeys('correct horse', ROOM)).kex, []);
+	open();
+	await room.settle();
+	const ids = chats(room).map((message) => new DataView(Uint8Array.from(
+		Buffer.from(message.box, 'base64url')).buffer).getUint32(0, true));
+	assert.deepEqual(ids, [ana.keys.current]);
+	assert.notEqual(ana.keys.current, old);
+	assert.deepEqual(texts(ana), ['hi']);
+});
+
+test('what still waits as the password is removed comes back to its writer, never sent without one',
+	async () => {
+		const room = hub();
+		const ana = await room.join(1, 'Ana'), ben = await room.join(2, 'Ben');
+		const {kex} = await passwordKeys('correct horse', ROOM);
+		ana.keys.repassword(kex, others(room, ana));
+		await room.settle();
+		assert.ok(await ben.keys.unlock(kex, others(room, ben)));
+		await room.settle();
+		// Neither reaches the server: the socket drops what it was given.
+		room.rules.lose = (message) => message.type === 'chat';
+		ana.chat.send('a secret');
+		ana.chat.send('and another');
+		await room.settle();
+		room.rules.lose = () => false;
+		const before = chats(room).length;
+		ana.keys.repassword(null, others(room, ana));
+		await room.settle();
+		ana.chat.welcomed();
+		await room.settle();
+		assert.equal(chats(room).length, before, 'nothing was sealed under no password');
+		assert.deepEqual(ana.refused, [['password_removed', 'a secret\nand another']]);
+		assert.equal(ana.chat.waiting.length, 0);
+		// What is written from now on goes as ever.
+		assert.equal(ana.chat.send('in the open'), '');
+		await room.settle();
+		assert.deepEqual(texts(ana), ['in the open']);
+	});

@@ -44,7 +44,7 @@ const turnServer = () => {
 // What the server refuses a page that went past a visitor's allowance (`limits.py`), as
 // `/healthz` counts it. No test here means to: a page refused a file or a room only looks broken.
 const REFUSED = ['requests', 'page_bytes', 'new_rooms', 'signaling', 'signal_sockets',
-	'media_sockets'];
+	'media_sockets', 'marks'];
 
 // Starts the server; resolves with {url, stop}. It is told it stands behind one proxy, as on the
 // virtual machine, so `person` can give each page an address of its own. `stop` throws if the
@@ -154,6 +154,13 @@ const person = async (browser, url, options = {}) => {
 	return {page, context, errors, close: () => context.close()};
 };
 
+// Picks a noise cancelling level ('standard', 'advanced', or 'off') in the room's Settings.
+const pickLevel = async (page, level) => {
+	await page.click('#room-settings');
+	await page.click(`#settings-level-${level} + span`);
+	await page.click('#settings-done');
+};
+
 // Creates a room and returns its code.
 const create = async (page, name) => {
 	await page.fill('#lobby-name', name);
@@ -235,6 +242,45 @@ const loudness = (page) => page.evaluate(async () => {
 	return peak;
 });
 
+// Measures what leaves the page's last sound stage (engine/audio.js's `stageEnd`), where the
+// speakers would be, each ear apart: the loudest samples from `meterStage` to each `stagePeaks`
+// ([left, right]) or `stagePeak` (the louder of the two), which forget them. Measure again after
+// the speakers are moved, which remakes the stage's last connection.
+const meterStage = (page) => page.evaluate(async () => {
+	const {audioContext, stageEnd} = await import('/js/engine/audio.js');
+	const context = audioContext();
+	if (window.__hywtSplit) {
+		try { stageEnd(context).disconnect(window.__hywtSplit); } catch (e) { /* cut already */ }
+	}
+	const split = context.createChannelSplitter(2);
+	const meters = [0, 1].map((ear) => {
+		const meter = context.createAnalyser();
+		meter.fftSize = 2048;
+		split.connect(meter, ear);
+		return meter;
+	});
+	stageEnd(context).connect(split);
+	window.__hywtSplit = split;
+	const samples = new Float32Array(2048);
+	clearInterval(window.__hywtStageTimer);
+	window.__hywtStagePeaks = [0, 0];
+	window.__hywtStageTimer = setInterval(() => {
+		for (const [ear, meter] of meters.entries()) {
+			meter.getFloatTimeDomainData(samples);
+			for (const sample of samples) {
+				window.__hywtStagePeaks[ear] = Math.max(window.__hywtStagePeaks[ear],
+					Math.abs(sample));
+			}
+		}
+	}, 15);
+});
+const stagePeaks = (page) => page.evaluate(() => {
+	const peaks = window.__hywtStagePeaks;
+	window.__hywtStagePeaks = [0, 0];
+	return peaks;
+});
+const stagePeak = async (page) => Math.max(...await stagePeaks(page));
+
 // Stands in for the browser's picker with a moving picture that has a steady tone for its
 // sound, as a shared tab playing something would.
 const fakeTabWithSound = () => {
@@ -301,13 +347,15 @@ const fakeGame = () => {
 
 // Stands in for the microphone with a steady tone, as someone holding a note would sound. A
 // test sets how loud it is through `__hywtVoice` (a quarter of full scale to start with).
-const fakeMic = () => {
+const fakeMic = (hz = 440) => {
 	navigator.mediaDevices.getUserMedia = async () => {
 		const sound = new AudioContext();
 		const tone = sound.createOscillator(), level = sound.createGain();
 		const out = sound.createMediaStreamDestination();
+		tone.frequency.value = hz;
 		level.gain.value = 0.25;
 		window.__hywtVoice = level.gain;
+		window.__hywtVoiceClock = sound;
 		tone.connect(level).connect(out);
 		tone.start();
 		return out.stream;
@@ -450,7 +498,13 @@ const pickQuality = async (page, label) => {
 
 const room = (page, read) => page.evaluate(read);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A computed color as [r, g, b] in 0 to 255: Chromium writes a `color-mix` as `color(srgb ...)`.
+const rgb = (color) => {
+	const srgb = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(color);
+	if (srgb) return srgb.slice(1).map((part) => Math.round(part * 255));
+	return /^rgba?\((\d+), (\d+), (\d+)/.exec(color).slice(1).map(Number);
+};
 
 module.exports = {PYTHON, ROOT, WAIT_MS, asFirefox, closeAll, create, fakeGame, fakeMic, fakeNoisyMic,
-	fakeTabWithSound, firefoxSpeakers, join, launch, loudness, person, pickQuality, pictured, pooled, room, sleep,
-	startServer, turnServer, watches, watching};
+	fakeTabWithSound, firefoxSpeakers, join, launch, loudness, meterStage, person, pickLevel, pickQuality,
+	pictured, pooled, rgb, room, sleep, stagePeak, stagePeaks, startServer, turnServer, watches, watching};

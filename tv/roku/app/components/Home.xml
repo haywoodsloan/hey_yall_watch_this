@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The app's one scene (Home.brs): typing a room's code, the room with its player, and the
+     test of this Roku. -->
+<component name="Home" extends="Scene">
+    <interface>
+        <field id="site" type="string" onChange="onSite" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/components/Home.brs" />
+    <children>
+        <Video id="player" width="1920" height="1080" visible="false" enableUI="false" />
+        <Group id="home">
+            <Label id="title" translation="[160, 70]" text="Hey Y'all Watch This" />
+            <Label id="prompt" translation="[160, 164]" text="Enter the room code." />
+            <Rectangle id="codeBack" translation="[160, 236]" width="1044" height="110" />
+            <Label id="code" translation="[196, 236]" width="972" height="110" vertAlign="center" />
+            <Label id="say" translation="[160, 364]" width="1600" height="50" />
+            <Group id="keys" translation="[160, 430]" />
+        </Group>
+        <Group id="busy" visible="false">
+            <Label id="busyTitle" translation="[0, 440]" width="1920" horizAlign="center" />
+            <Label id="busyHint" translation="[0, 540]" width="1920" horizAlign="center" />
+        </Group>
+        <Group id="room" visible="false">
+            <Group id="empty">
+                <Label id="emptyTitle" translation="[160, 420]" width="1600" horizAlign="center" wrap="true" />
+                <Label id="emptyHint" translation="[160, 520]" width="1600" horizAlign="center" wrap="true" />
+                <Label id="roomLine" translation="[96, 960]" width="1728" />
+            </Group>
+            <Group id="caption" visible="false">
+                <Rectangle translation="[0, 948]" width="1920" height="132" color="0x000000B0" />
+                <Label id="captionWords" translation="[96, 972]" width="1728" />
+            </Group>
+        </Group>
+        <Group id="test" visible="false">
+            <Label id="testTitle" translation="[96, 54]" text="Testing this Roku" />
+            <Label id="testLines" translation="[96, 130]" width="1728" wrap="true" lineSpacing="10" />
+            <Label id="testFoot" translation="[96, 984]" width="1040" wrap="true" />
+        </Group>
+        <Timer id="captionTimer" duration="5" />
+        <Timer id="retryTimer" duration="1" />
+        <Timer id="testTimer" duration="0.5" repeat="true" />
+    </children>
+</component>

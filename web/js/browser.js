@@ -45,8 +45,8 @@ export const mayShareScreen = canWatch && isChromium(globalThis.navigator);
 export const HEVC_STORE = 'ms-windows-store://pdp/?ProductId=9N4WGH0Z6VHQ';
 // Opens the Store on them, as following a link to it does: the browser asks the person first,
 // and the page stays where it is.
-export const openHevcStore = () => {
-	const link = document.createElement('a');
+export const openHevcStore = (doc = document) => {
+	const link = doc.createElement('a');
 	link.href = HEVC_STORE;
 	link.click();
 };

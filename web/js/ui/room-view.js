@@ -5,25 +5,33 @@ import {SCREEN_SHARING_ONLY, mayShareScreen} from '../browser.js';
 import {canShareMic, canShareScreen} from '../capture.js';
 import {generatePassword} from '../crypto/password.js';
 import {audioContext, resumeAudio} from '../engine/audio.js';
-import {advancedStatus, advancedStored} from '../engine/deepfilter.js';
 import {engine} from '../engine/index.js';
 import {RUNGS} from '../engine/ladder.js';
 import {ERROR_TEXT} from '../net/protocol.js';
+import {noSignals} from '../pad.js';
 import {settings} from '../settings.js';
 import {streamKey} from '../streams.js';
 import {onTv} from '../tv.js';
 import {ChatView, previewText, unreadWords} from './chat-view.js';
 import {$, el, icon, set, swap} from './dom.js';
 import {bestGrid} from './grid.js';
-import {Immersive} from './immersive.js';
+import {HandQueue} from './hand-queue.js';
+import {Immersive, TOOLS_EDGE} from './immersive.js';
+import {NOTE_MS, SharerNote, noteWords} from './marks-controls.js';
 import {micMeter} from './mic-meter.js';
 import {Menu} from './menu.js';
+import {PasswordQuestion} from './password-question.js';
 import {People} from './people.js';
 import {ReportDialog} from './report-dialog.js';
 import {stageEmpty} from './stage-empty.js';
 import {ScreenTile, SelfTile} from './tiles.js';
 import {tip, warn} from './tip.js';
+import {TopicBar} from './topic-bar.js';
+import {dropUnder, liftOver, pickFocus} from './chips.js';
+import {Popouts} from './popouts.js';
+import {focusMode} from '../focus.js';
 import {JOIN_SHOWN_MS, toast} from './toast.js';
+import {fresh} from './zoom.js';
 
 // The space between tiles (app.css's --gap), and in full screen, where they nearly touch.
 const GAP = 8, IMMERSIVE_GAP = 4;
@@ -34,6 +42,8 @@ const HOVERS = window.matchMedia('(hover: hover)');
 // The controls for sharing a screen (with its quality), which a browser that may not share
 // one shows switched off. The microphone is every browser's to use.
 const SCREEN_TOOLS = ['tool-screen', 'tool-quality', 'tool-audio', 'tool-self'];
+// What Mic and Share screen say while they wait for the room's password.
+const HELD_TITLE = 'Type the room password first';
 const QUALITY_TITLE = 'The most your screen is sent at, before or while you share. Viewers get '
 	+ 'less when a connection cannot keep up.';
 const PLACE_WORDS = {gpu: 'GPU', cpu: 'CPU'};
@@ -67,16 +77,8 @@ const rungName = (rung) => {
 	return `${size}p · ${rate} fps`;
 };
 
-// The level noise cancelling is on at, as the toolbar shows it under its name.
-const noiseLevelText = () => {
-	if (settings.get('noiseLevel') !== 'advanced') return 'Standard';
-	const loading = advancedStatus();
-	return loading.state === 'loading' ? `Advanced ${Math.floor(loading.fraction * 100)}%`
-		: 'Advanced';
-};
-
 // Why a capture could not start, or '' when the person just closed the picker.
-const captureTrouble = (error, what) => {
+export const captureTrouble = (error, what) => {
 	const name = error && error.name;
 	if (name === 'NotAllowedError' || name === 'AbortError') {
 		return what === 'mic' ? 'The microphone is blocked for this site. Allow it in the '
@@ -101,6 +103,13 @@ export class RoomView {
 		this.grid = $('grid');
 		this.park = $('park');
 		this.tiles = new Map();
+		// What a screen keeps while it is on the stage, by stream key: its zoom.
+		this.screens = new Map();
+		// The screens in windows of their own, and the chip that brings each back.
+		this.popouts = new Popouts({changed: () => this.render(), opened: (key, held) => {
+			if (held && this.backs.has(key)) this.backs.get(key).focus();
+		}});
+		this.backs = new Map();
 		this.order = '';
 		this.laidOut = '';
 		this.busy = new Set();
@@ -123,11 +132,30 @@ export class RoomView {
 		// many shared screens the person there left out.
 		this.hush = () => false;
 		this.leftOut = () => 0;
+		// Where a focused Lower that goes away sends the focus: Raise hand, shown in full screen.
+		this.hands = new HandQueue(() => {
+			$('tool-hand').focus();
+			this.immersive.hold('tools');
+		});
+		// Says that someone marks this person's screen while they are not looking at it.
+		this.sharerNote = new SharerNote({
+			show: () => this.showMarks(),
+			gone: () => this.focusSelfView(),
+			changed: () => this.clear(),
+		});
+		this.topic = new TopicBar();
 		this.chat = new ChatView({changed: () => this.render(), preview: (message) => {
-			if (document.visibilityState !== 'visible' || this.chatOnScreen() || !this.room) return;
-			if (this.hush(message)) return;
-			toast(previewText(this.room.chat.nameOf(message), message.text));
+			if (document.visibilityState !== 'visible' || this.chatOnScreen() || !this.room
+				|| (focusMode.value.notices && !this.room.namesMe(message))
+				|| this.hush(message)) {
+				return false;
+			}
+			const plain = !!(message.poll || message.picture);
+			return toast(previewText(this.room.chat.nameOf(message), message.text, plain), false,
+				undefined, plain);
 		}});
+		// A switch of Focus's changes what is drawn here, a poll's countdown with it.
+		focusMode.onChange(() => this.render());
 		// The page's title, which carries the unread count while the tab is hidden.
 		this.title = document.title;
 		this.hinted = false;
@@ -135,6 +163,9 @@ export class RoomView {
 		this.generated = '';
 		// Whether the microphone waits to be turned back on after a reload (`greetMic`).
 		this.micWaits = false;
+		this.question = new PasswordQuestion({tv: onTv, setNew: () => this.openPassword()});
+		// The titles of the tools held for the password, to put back.
+		this.titles = new Map();
 		this.bind();
 	}
 
@@ -151,26 +182,6 @@ export class RoomView {
 		document.addEventListener('visibilitychange', () => this.render());
 		$('tool-screen').addEventListener('click', () => this.toggleScreen());
 		$('tool-mic').addEventListener('click', () => this.toggleMic());
-		// Noise cancelling: on, one click turns it off; off, a click asks at which level to turn it
-		// on, starting at the last one chosen.
-		this.noiseMenu = new Menu($('tool-noise'), $('noise-menu'), (level) => {
-			if (this.room) this.room.setNoiseCancel(true, level);
-		});
-		$('tool-noise').addEventListener('click', () => {
-			if (!this.room) return;
-			if (settings.get('noiseCancel')) {
-				this.room.setNoiseCancel(false);
-				return;
-			}
-			if (this.noiseMenu.open) {
-				this.noiseMenu.close(false);
-				return;
-			}
-			this.noiseMenu.show(settings.get('noiseLevel'));
-			// Advanced says it downloads, until it is kept here.
-			$('noise-download').hidden = true;
-			advancedStored().then((kept) => { $('noise-download').hidden = kept; });
-		});
 		$('tool-audio').addEventListener('click', () => {
 			if (!this.room || !mayShareScreen) return;
 			this.room.setStreamAudio(!settings.get('streamAudio'));
@@ -182,6 +193,16 @@ export class RoomView {
 			this.render();
 		});
 		$('tool-full').addEventListener('click', () => this.toggleFull());
+		$('tool-hand').addEventListener('click', () => {
+			const room = this.room;
+			if (!room) return;
+			if (room.handUp) room.lowerHand(room.me);
+			else room.raiseHand();
+		});
+		// A held key acts once.
+		$('tool-hand').addEventListener('keydown', (event) => {
+			if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+		});
 		// Quality: a menu of the qualities a screen can be shared at, the one in use checked, each
 		// marked with what encodes it on this computer, the GPU or the CPU, once the browser has
 		// said (engine.encodePlaces). The mark is for the codec a share starts in: AV1 with
@@ -214,8 +235,16 @@ export class RoomView {
 		}
 		$('stage-hidden').addEventListener('click', () => {
 			if (!this.room) return;
-			for (const watcher of this.room.streams.remote('screen')) watcher.videoOff = false;
+			const held = document.activeElement === $('stage-hidden');
+			const back = [];
+			for (const watcher of this.room.streams.remote('screen')) {
+				if (watcher.videoOff) back.push(watcher);
+				watcher.videoOff = false;
+			}
 			this.render();
+			// The chip is gone: focus goes to the first screen it brought back.
+			back.sort((a, b) => a.sharer - b.sharer);
+			if (held && back.length) this.refocus(streamKey(back[0].sharer, 'screen'));
 		});
 		$('stage-sound').addEventListener('click', () => resumeAudio().then(() => this.render()));
 		$('password-form').addEventListener('submit', (event) => {
@@ -265,7 +294,10 @@ export class RoomView {
 		this.peopleOver = false;
 		this.clearTiles();
 		this.people.open(room);
+		this.hands.open(room);
+		this.topic.open(room);
 		this.chat.open(room);
+		this.question.open(room);
 		room.chat.onChange = () => this.render();
 		// The sharer's H.264 badge shows on the tile of their own screen and in their own row of
 		// the people panel.
@@ -273,7 +305,6 @@ export class RoomView {
 		this.root.hidden = false;
 		$('room-code').textContent = room.code;
 		$('tool-mic').disabled = !canShareMic();
-		$('tool-noise').disabled = !canShareMic();
 		if (!mayShareScreen) this.screenSharingOff();
 		else {
 			$('tool-screen').disabled = !canShareScreen();
@@ -283,9 +314,20 @@ export class RoomView {
 	}
 
 	close() {
+		this.sharerNote.update('', true);
 		this.chat.close();
+		this.popouts.closeAll();
+		for (const chip of this.backs.values()) chip.remove();
+		this.backs.clear();
+		this.screens.clear();
+		this.hands.close();
+		this.topic.close();
 		this.room = null;
+		this.people.close();
 		this.micWaits = false;
+		this.question.open(null);
+		this.question.render(null);
+		for (const tool of [...this.titles.keys()]) this.holdTool(tool, false);
 		this.clearTiles();
 		this.busy.clear();
 		if ($('password-dialog').open) $('password-dialog').close();
@@ -295,7 +337,6 @@ export class RoomView {
 		// Settings acts on the room it was opened in: with the room gone, it closes too.
 		if ($('settings-dialog').open) $('settings-dialog').close();
 		this.immersive.exit();
-		this.noiseMenu.close(false);
 		if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 		this.root.hidden = true;
 	}
@@ -318,6 +359,8 @@ export class RoomView {
 		this.reporting.render(room);
 		this.renderTools(room);
 		this.renderStage(room);
+		this.hands.render();
+		this.topic.render();
 		this.people.render();
 		this.chat.render(this.chatOnScreen());
 		this.renderUnread(room);
@@ -334,14 +377,26 @@ export class RoomView {
 	}
 
 	// Messages from other people not seen yet: on the People button while the panel is away,
-	// and before the page's title while the tab is hidden.
+	// and before the page's title while the tab is hidden. The raised hands are counted on that
+	// button too, whether the panel is out or not, and both are in its name. On a narrow window,
+	// where its words are hidden, it is always named.
 	renderUnread(room) {
 		const unread = this.chat.unread, away = !this.panelOpen();
 		const bubble = $('room-chat-unread'), toggle = $('room-people-toggle');
 		set(bubble, 'hidden', !(unread && away));
 		set(bubble, 'textContent', unread ? unreadWords(unread) : '');
-		const label = unread && away ? `${$('room-people-count').textContent}, ${unread} unread `
-			+ `${unread === 1 ? 'message' : 'messages'}` : '';
+		const hands = room.queue().length;
+		set($('room-hands'), 'hidden', !hands);
+		const count = $('room-hands');
+		if (count.textContent !== (hands ? `\u270b ${hands}` : '')) {
+			count.replaceChildren(...(hands
+				? [el('span', {className: 'sign-mark', text: '\u270b'}), ` ${hands}`] : []));
+		}
+		const words = [];
+		if (hands) words.push(`${hands} ${hands === 1 ? 'hand' : 'hands'} raised`);
+		if (unread && away) words.push(`${unread} unread ${unread === 1 ? 'message' : 'messages'}`);
+		const label = words.length || NARROW.matches
+			? [$('room-people-count').textContent, ...words].join(', ') : '';
 		if ((toggle.getAttribute('aria-label') || '') !== label) {
 			if (label) toggle.setAttribute('aria-label', label);
 			else toggle.removeAttribute('aria-label');
@@ -394,18 +449,62 @@ export class RoomView {
 		if (room.captures.has('mic')) this.mic.show(room.loudness(room.me), now);
 		else this.mic.clear();
 		this.people.frame(now);
+		this.marks();
+	}
+
+	// Each frame and each tick: the marks on the tiles of this window, and their buttons. A
+	// popped-out tile draws from its own window's frames (ui/popouts.js).
+	marks() {
+		const room = this.room;
+		if (!room || !room.marks) return;
+		for (const [key, tile] of this.tiles) {
+			if (!this.popouts.shows(key)) tile.markFrame();
+		}
+		const unseen = room.captures.has('screen') && !settings.get('selfView');
+		this.sharerNote.update(unseen ? noteWords(room.marks.writers(NOTE_MS)
+			.map(({id, line, point}) => ({name: room.nameOf(id), line, point})), focusMode.value) : '',
+		!unseen);
+	}
+
+	// The note's "Show it": your own screen comes into view, and the focus goes to its Draw.
+	showMarks() {
+		settings.set('selfView', true);
+		this.render();
+		const tile = this.tiles.get('me');
+		if (!tile) return;
+		tile.markFrame();
+		const draw = [tile.inBar.draw, tile.inCorner.draw].find((node) => node.getClientRects().length);
+		if (draw) draw.focus();
+		else tile.refocus();
+		this.marks();
+	}
+
+	focusSelfView() {
+		if (this.immersive.on) this.immersive.hold('tools');
+		$('tool-self').focus();
+	}
+
+	// Whether the room has a password: this page's own secrets say so, or the server does.
+	guarded(room) {
+		return room.hasPassword || room.locked;
 	}
 
 	renderTop(room) {
 		const lock = $('room-lock'), owner = room.isOwner;
 		// The password is no longer this person's to set.
 		if (!owner && $('password-dialog').open) $('password-dialog').close();
-		set(lock, 'hidden', !owner && !room.locked);
+		// Only a password this page is using is called one: the server's word alone says no more
+		// than that it is needed.
+		const guarded = this.guarded(room);
+		const secured = room.hasPassword && !room.keys.waiting;
+		const needed = !secured && (room.locked || !!room.keys.waiting);
+		set(lock, 'hidden', !owner && !guarded);
 		set(lock, 'disabled', !owner);
-		lock.classList.toggle('locked', room.locked);
-		swap($('room-lock-icon'), room.locked ? 'lock' : 'unlock');
-		set($('room-lock-text'), 'textContent', room.locked
-			? (owner ? 'Password on' : 'Password protected') : 'Set a password');
+		lock.classList.toggle('locked', secured);
+		lock.classList.toggle('needed', needed);
+		swap($('room-lock-icon'), secured || needed ? 'lock' : 'unlock');
+		set($('room-lock-text'), 'textContent', needed ? 'Password needed'
+			: !secured ? 'Set a password' : owner ? 'Password on' : 'Password protected');
 		set(lock, 'title', owner ? 'Only people who know the password can join'
 			: 'This room needs a password to join');
 		set($('room-connection'), 'hidden', room.connection !== 'reconnecting');
@@ -451,6 +550,24 @@ export class RoomView {
 			+ 'update the room\'s password to prevent them from joining again.');
 	}
 
+	// A tool that cannot be turned on until the password is typed.
+	holdTool(tool, held) {
+		if (tool.classList.contains('held') === held
+			|| tool.classList.contains('unavailable')) return;
+		tool.classList.toggle('held', held);
+		if (held) {
+			this.titles.set(tool, tool.getAttribute('title'));
+			tool.setAttribute('aria-disabled', 'true');
+			tool.title = HELD_TITLE;
+			return;
+		}
+		tool.removeAttribute('aria-disabled');
+		const title = this.titles.get(tool);
+		this.titles.delete(tool);
+		if (title === null) tool.removeAttribute('title');
+		else tool.title = title;
+	}
+
 	renderTools(room) {
 		const screen = $('tool-screen'), sharing = room.captures.has('screen');
 		screen.classList.toggle('sharing', sharing);
@@ -469,19 +586,11 @@ export class RoomView {
 		$('tool-mic').setAttribute('aria-pressed', String(mic));
 		$('tool-mic').classList.toggle('muted', !mic && canShareMic());
 		swap($('tool-mic-icon'), mic ? 'mic' : 'mic-off');
-		// Set before the microphone is on, or while it is: it switches in place. On, a line under
-		// its name says at which level, and how far Advanced has downloaded the first time.
-		const quiet = settings.get('noiseCancel'), noise = $('tool-noise');
-		noise.setAttribute('aria-pressed', String(quiet));
-		if (noise.hasAttribute('aria-haspopup') === quiet) {
-			if (quiet) noise.removeAttribute('aria-haspopup');
-			else noise.setAttribute('aria-haspopup', 'menu');
-		}
-		swap($('tool-noise-icon'), quiet ? 'denoise' : 'denoise-off');
-		set($('tool-noise-level'), 'hidden', !quiet);
-		noise.classList.toggle('two-lines', quiet);
-		set($('tool-noise-level'), 'textContent', noiseLevelText());
+		const waiting = !!room.keys.waiting;
+		this.holdTool($('tool-mic'), waiting && !mic);
+		this.holdTool(screen, waiting && !sharing);
 		this.renderQuality(room);
+		this.renderHand(room);
 		const self = settings.get('selfView');
 		$('tool-self').setAttribute('aria-pressed', String(self));
 		swap($('tool-self-icon'), self ? 'eye' : 'eye-off');
@@ -492,6 +601,19 @@ export class RoomView {
 			: 'Fill the screen with what is being shared');
 		const ctx = audioContext();
 		set($('stage-sound'), 'hidden', !ctx || ctx.state === 'running');
+	}
+
+	// Raise hand reads Lower hand, and stands out, while this person's hand is up.
+	renderHand(room) {
+		const button = $('tool-hand'), up = room.handUp;
+		set(button, 'hidden', noSignals());
+		button.classList.toggle('raised', up);
+		const words = up ? 'Lower hand' : 'Raise hand';
+		set($('tool-hand-text'), 'textContent', words);
+		if (button.title !== words) {
+			button.title = words;
+			button.setAttribute('aria-label', words);
+		}
 	}
 
 	// The quality in use, on the button and checked in its menu, and what encodes each quality
@@ -535,33 +657,74 @@ export class RoomView {
 	}
 
 	renderStage(room) {
+		// Between a new member's forgetting every watch and the new list of streams (room.js),
+		// there is nothing to go by.
+		if (room.rebuilding) return;
 		const wanted = new Map();
 		let hidden = 0;
-		for (const watcher of room.streams.remote('screen')) {
+		// While the password is asked for, no screen shows, this person's own neither.
+		const asking = this.question.render(room);
+		for (const watcher of asking ? [] : room.streams.remote('screen')) {
 			if (watcher.videoOff) hidden++;
 			else if (!watcher.aside) wanted.set(streamKey(watcher.sharer, 'screen'), watcher);
 		}
 		const capture = room.captures.get('screen');
-		const mine = capture && settings.get('selfView') ? capture : null;
+		const mine = capture && !asking && settings.get('selfView') ? capture : null;
+		// Where the keyboard's focus was on something that goes: a chip, or a tile's control.
+		let lost = null;
+		const again = new Map();
 		for (const [key, tile] of [...this.tiles]) {
-			const keep = key === 'me' ? tile.capture === mine : wanted.has(key);
+			const keep = key === 'me' ? tile.capture === mine : wanted.get(key) === tile.watcher;
 			if (keep) continue;
 			if (key === 'me' && !tile.capture.stopped) this.park.append(tile.capture.el);
+			const controls = [...tile.root.querySelectorAll('button, input, [tabindex]')];
+			const at = controls.indexOf(tile.root.ownerDocument.activeElement);
+			// A new watch of the same screen gets a new tile, and focus goes to the same control
+			// of it. A window stays for that, and closes with a screen that is gone.
+			if (key !== 'me' && wanted.has(key)) {
+				if (at >= 0) again.set(key, at);
+			} else {
+				// Focus in a window of its own is that window's: this page's stays where it is.
+				if (at >= 0 && tile.root.ownerDocument === document) lost = key;
+				this.popouts.close(key, {quiet: true});
+			}
 			tile.remove();
 			this.tiles.delete(key);
+			// A new tile may take this key in this same draw, as after a rejoin: the grid is put
+			// in order and sized again though the same keys make it up.
+			this.order = '';
+			this.laidOut = '';
 		}
+		// A zoom is forgotten once the screen is hidden or no longer shared.
+		for (const key of this.screens.keys()) if (!wanted.has(key)) this.screens.delete(key);
 		for (const [key, watcher] of wanted) {
 			const name = room.nameOf(watcher.sharer);
 			const tile = this.tiles.get(key);
 			if (tile) tile.update(name);
-			else this.tiles.set(key, new ScreenTile(watcher, name, () => this.render()));
+			else {
+				if (!this.screens.has(key)) {
+					this.screens.set(key, {zoom: fresh(), draw: 0, cross: null});
+				}
+				const made = new ScreenTile(watcher, name, () => this.render(), this.screens.get(key),
+					room);
+				made.drawChanged = (on) => this.drawChanged(on);
+				made.popOut = () => this.popOut(key);
+				made.bringBack = () => this.popouts.close(key);
+				this.tiles.set(key, made);
+				this.popouts.adopt(key, made);
+			}
+			const shown = this.tiles.get(key);
+			if (!this.popouts.shows(key)) shown.rest = this.immersive.overlays;
+			this.popouts.rename(key, `${name}'s screen · Hey Y'all Watch This`);
 			this.tiles.get(key).showStatus(room.statusOf(watcher.sharer));
 		}
 		if (mine && !this.tiles.has('me')) {
 			this.tiles.set('me', new SelfTile(mine, () => {
 				settings.set('selfView', false);
 				this.render();
-			}));
+			}, {draw: 0, cross: null}, room));
+			this.tiles.get('me').rest = this.immersive.overlays;
+			this.tiles.get('me').drawChanged = (on) => this.drawChanged(on);
 		} else if (capture && !mine && capture.el.parentNode !== this.park) {
 			// Shared but not shown here: the preview keeps playing out of sight for the encoder.
 			this.park.append(capture.el);
@@ -575,16 +738,24 @@ export class RoomView {
 				room.plainSent, room.plainFor, room.behindFor, room.plainCodec, room.heldFor);
 		}
 		// Other people's screens in the order they joined, this person's own last.
-		const keys = [...this.tiles.keys()].sort((a, b) => (a === 'me' ? 1 : b === 'me' ? -1
+		const popped = [...this.tiles.keys()].filter((key) => this.popouts.shows(key));
+		const keys = [...this.tiles.keys()].filter((key) => !popped.includes(key)).sort((a, b) => (a === 'me' ? 1 : b === 'me' ? -1
 			: this.tiles.get(a).watcher.sharer - this.tiles.get(b).watcher.sharer));
 		const order = keys.join(',');
 		if (order !== this.order) {
 			this.order = order;
-			for (const key of keys) this.grid.append(this.tiles.get(key).root);
+			// Only a node out of place moves: moving one blurs the focus inside it, and ends a
+			// drag on it or its full screen.
+			let at = this.grid.firstChild;
+			for (const key of keys) {
+				const node = this.tiles.get(key).root;
+				if (node === at) at = at.nextSibling;
+				else this.grid.insertBefore(node, at);
+			}
 		}
-		set($('stage-empty'), 'hidden', keys.length > 0);
-		if (!keys.length) {
-			const words = stageEmpty(!!capture, hidden, onTv, this.leftOut());
+		set($('stage-empty'), 'hidden', asking || keys.length > 0 || popped.length > 0);
+		if (!asking && !keys.length && !popped.length) {
+			const words = stageEmpty(!!capture, hidden, 0, onTv, this.leftOut());
 			set($('stage-empty-title'), 'textContent', words.title);
 			set($('stage-empty-hint'), 'textContent', words.hint);
 		}
@@ -594,14 +765,91 @@ export class RoomView {
 			set(chip, 'textContent', hidden === 1 ? '1 screen hidden · Show'
 				: `${hidden} screens hidden · Show all`);
 		}
+		const chipGone = this.renderBacks(room, popped);
+		if (chipGone) lost = chipGone.key;
 		this.layout(false);
+		this.clear();
+		// Only now is a new tile in the page, where it can take focus.
+		for (const [key, at] of again) {
+			const tile = this.tiles.get(key);
+			if (!tile) continue;
+			// Its buttons for marks show as the old ones did only once the picture is in.
+			tile.markFrame();
+			const node = tile.root.querySelectorAll('button, input, [tabindex]')[at];
+			node?.focus();
+			if (tile.root.ownerDocument.activeElement !== node) tile.refocus();
+		}
+		// Your own preview gone, the focus goes to what brings it back.
+		if (lost === 'me') this.focusSelfView();
+		else if (lost !== null) this.refocus(lost, chipGone?.next);
+	}
+
+	// A chip for each screen in a window of its own, which brings it back. Where a chip goes with
+	// the keyboard's focus on it, returns its {key} and the chip after it that stays, {next}.
+	renderBacks(room, popped) {
+		let lost = null;
+		for (const [key, chip] of this.backs) {
+			if (popped.includes(key)) continue;
+			if (document.activeElement === chip) {
+				const row = [...this.backs];
+				const after = row.slice(row.findIndex(([each]) => each === key) + 1)
+					.find(([each]) => popped.includes(each));
+				lost = {key, next: after && after[1]};
+			}
+			chip.remove();
+			this.backs.delete(key);
+		}
+		for (const key of popped) {
+			const name = room.nameOf(this.tiles.get(key).watcher.sharer);
+			let chip = this.backs.get(key);
+			if (!chip) {
+				chip = el('button', {type: 'button', className: 'chip', on: {
+					click: () => this.popouts.close(key),
+				}}, icon('return'), el('span'));
+				chip.dataset.theme = 'dark';
+				$('stage-back').append(chip);
+				this.backs.set(key, chip);
+			}
+			set(chip.lastChild, 'textContent', name);
+			const words = `Bring back ${name}'s screen`;
+			if (chip.getAttribute('aria-label') !== words) chip.setAttribute('aria-label', words);
+		}
+		return lost;
+	}
+
+	// Focus for what went with `key`'s screen (ui/chips.js).
+	refocus(key, next = this.backs.values().next().value) {
+		const tile = this.tiles.get(key), full = $('tool-full');
+		// Pop out only where it shows: not without a pointer that can hover.
+		const button = tile && tile.pop.getClientRects().length ? tile.pop : null;
+		const target = pickFocus({button, picture: tile && tile.view,
+			barsHidden: this.immersive.on, nextChip: next, full});
+		if (target === full && this.immersive.on) this.immersive.hold('tools');
+		if (target) target.focus();
+	}
+
+	// Puts `key`'s screen in a window of its own, from inside the click that asked.
+	popOut(key) {
+		const tile = this.tiles.get(key);
+		if (!tile || !this.room) return;
+		if (document.fullscreenElement === tile.root) document.exitFullscreen().catch(() => {});
+		const title = `${this.room.nameOf(tile.watcher.sharer)}'s screen · Hey Y'all Watch This`;
+		if (!this.popouts.open(key, tile, title)) {
+			toast('Your browser blocked the window. Allow pop-ups for this site, then try again.', true);
+		}
+	}
+
+	// A finger that turns Draw on in full screen puts the panels away, off the picture.
+	drawChanged(on) {
+		if (on && this.immersive.touch) this.immersive.putAway();
 	}
 
 	// Sizes the tiles so every screen is as large as the stage allows, and tells each stream
 	// whether its tile is large enough for the full-quality picture.
 	layout(force) {
 		if (!this.room) return;
-		const tiles = [...this.tiles.values()];
+		const tiles = [...this.tiles].filter(([key]) => !this.popouts.shows(key))
+			.map(([, tile]) => tile);
 		const width = this.grid.clientWidth, height = this.grid.clientHeight;
 		const aspects = tiles.map((tile) => tile.aspect);
 		const stamp = `${width}x${height}|${this.order}|${aspects.map((a) => a.toFixed(3)).join(',')}`;
@@ -612,6 +860,54 @@ export class RoomView {
 		for (const tile of tiles) {
 			tile.place(cellWidth, cellHeight);
 			tile.sized(cellWidth, cellHeight);
+		}
+		this.clear();
+	}
+
+	// How far from the bottom of the window the floating toolbar reaches in full screen, out or
+	// not (ui/immersive.js).
+	toolsPlace() {
+		return Math.max(TOOLS_EDGE, $('toolbar').offsetHeight + 16);
+	}
+
+	// Moves what a tile draws clear of what may lie over it: the stage's chips (ui/chips.js),
+	// and in full screen the floating toolbar's place, which the chips and Reset zoom stay above
+	// whether the toolbar is out or not.
+	clear() {
+		const full = this.immersive.on, place = full ? this.toolsPlace() : 0;
+		const row = $('stage-bottom');
+		set(row.style, 'bottom', full ? `${place}px` : '');
+		const chips = [...$('stage').querySelectorAll('.chip')].map((chip) =>
+			chip.getBoundingClientRect()).filter((box) => box.width > 0);
+		const top = window.innerHeight - place;
+		for (const [key, tile] of this.tiles) {
+			if (this.popouts.shows(key)) continue;
+			// Full screen and a short tile take controls away, and the focus may be on one.
+			tile.keepFocus();
+			const frame = tile.frame.style;
+			// Where a box would be with nothing moved.
+			const unmoved = (node, by) => {
+				const box = node.getBoundingClientRect();
+				if (!box.width) return null;
+				const was = parseFloat(frame.getPropertyValue(by)) || 0;
+				const down = by === '--drop' ? -was : was;
+				return {left: box.left, right: box.right, top: box.top + down, bottom: box.bottom + down};
+			};
+			const bar = unmoved(tile.bar, '--lift');
+			const corner = tile.corner && unmoved(tile.corner, '--corner-lift');
+			const heads = [...tile.frame.querySelectorAll('.tile-name, .tile-badges')]
+				.map((node) => unmoved(node, '--drop')).filter(Boolean);
+			const lift = bar ? liftOver(bar, chips) : 0;
+			const drop = dropUnder(heads, chips);
+			let under = 0;
+			if (full && corner) {
+				under = Math.max(0, tile.frame.getBoundingClientRect().bottom - top);
+				under += liftOver({...corner, top: corner.top - under, bottom: corner.bottom - under},
+					chips);
+			}
+			frame.setProperty('--lift', `${lift}px`);
+			frame.setProperty('--drop', `${drop}px`);
+			frame.setProperty('--corner-lift', `${under}px`);
 		}
 	}
 
@@ -644,6 +940,7 @@ export class RoomView {
 		const room = this.room;
 		if (!room || !mayShareScreen || this.busy.has('screen')) return;
 		if (room.captures.has('screen')) return room.stopCapture('screen');
+		if (room.keys.waiting) return;
 		this.busy.add('screen');
 		try {
 			await room.startScreen();
@@ -661,6 +958,7 @@ export class RoomView {
 		// The person decides now, instead of the reload's microphone coming back.
 		this.micWaits = false;
 		if (room.captures.has('mic')) return room.micOff();
+		if (room.keys.waiting) return;
 		this.busy.add('mic');
 		try {
 			await room.startMic();
@@ -676,7 +974,7 @@ export class RoomView {
 		const link = this.room.link;
 		try {
 			await navigator.clipboard.writeText(link);
-			toast(this.room.locked ? 'Invite link copied. Send the password separately.'
+			toast(this.guarded(this.room) ? 'Invite link copied. Send the password separately.'
 				: 'Invite link copied.');
 		} catch (e) {
 			// No clipboard here (an insecure page, or the browser said no): show it to copy.
@@ -743,12 +1041,16 @@ export class RoomView {
 		const dialog = $('password-dialog');
 		$('password-input').value = '';
 		$('password-error').hidden = true;
-		$('password-remove').hidden = !room.locked;
-		$('password-hint').textContent = room.locked
-			? 'This room has a password. Enter a new one to change it, or remove it so the link '
-				+ 'alone lets people in.'
-			: 'Right now anyone with the link can join. Set a password and only people who know '
-				+ 'it can get in. Everyone already here stays.';
+		const guarded = this.guarded(room);
+		$('password-remove').hidden = !guarded;
+		$('password-hint').textContent = guarded
+			? 'This room has a password. Enter a new one to change it, and everyone here types the '
+				+ 'new one to stay connected. Send it outside this room, not in its chat or out loud '
+				+ 'here. If you remove it, everyone here has to leave and join again with a new invite '
+				+ 'link.'
+			: 'Right now anyone with the link can join. Set a password and only people who know it '
+				+ 'can get in. Everyone already here types it too. Send it outside this room, not in '
+				+ 'its chat or out loud here.';
 		dialog.showModal();
 		$('password-input').focus();
 	}
@@ -773,7 +1075,7 @@ export class RoomView {
 	async savePassword(password) {
 		const room = this.room, error = $('password-error');
 		if (!room) return;
-		if (!password && !room.locked) {
+		if (!password && !this.guarded(room)) {
 			error.textContent = 'Enter a password.';
 			error.hidden = false;
 			return;
@@ -789,9 +1091,10 @@ export class RoomView {
 		// nothing else holds it.
 		const copied = password && password === this.generated;
 		$('password-dialog').close();
-		toast(copied ? 'Password set. It is on your clipboard, so send it before you copy the '
+		toast(copied ? 'Password set. It\'s on your clipboard, so send it before you copy a new '
 			+ 'invite link.'
-			: password ? 'Password set. Share it separately from the invite link.'
-				: 'Password removed. The link alone lets people in.');
+			: password ? 'Password set. Send people a new invite link, and the password separately.'
+				: 'Password removed. Send everyone a new invite link, so they can leave and join '
+					+ 'again.');
 	}
 }

@@ -14,8 +14,9 @@
 // it: on a later visit the leave comes back without a prompt, but only when asked for from a
 // click or a key, so `regain` asks at the first one.
 
+import {ceiling} from './ceiling.js';
 import {
-	audioContext, canChooseOutput, output, outputIsPiped, resumeAudio, setOutput,
+	audioContext, canChooseOutput, output, outputIsPiped, resumeAudio, setOutput, steady,
 } from './engine/audio.js';
 import {settings} from './settings.js';
 
@@ -116,9 +117,25 @@ export const setSpeaker = async (deviceId) => {
 
 // A half-second tone on the speakers chosen now, through the limiter every stream plays
 // through. Resolves true once it plays. Call it from a click: the clock starts only after one.
+// The test tone that plays now, and a number for each test asked for.
+let testTone = null, testAsked = 0;
+export const stopSpeakerTest = () => {
+	testAsked++;
+	if (testTone) testTone.stop();
+	testTone = null;
+	steady(false, 'test-speaker');
+};
 export const testSpeaker = async () => {
+	stopSpeakerTest();
+	const asked = testAsked;
+	// A test sound holds the clock from the click until it ends: a self-check that stops for it
+	// would otherwise rest the clock under it (self-check.js).
+	steady(true, 'test-speaker');
 	const ctx = audioContext();
-	if (!ctx || !(await resumeAudio())) return false;
+	if (!ctx || !(await resumeAudio()) || asked !== testAsked) {
+		if (asked === testAsked) steady(false, 'test-speaker');
+		return false;
+	}
 	const tone = ctx.createOscillator(), level = ctx.createGain(), at = ctx.currentTime;
 	tone.frequency.value = 660;
 	// Faded in and out, so it does not click.
@@ -127,10 +144,63 @@ export const testSpeaker = async () => {
 	level.gain.setValueAtTime(0.3, at + TONE_S - 0.05);
 	level.gain.linearRampToValueAtTime(0, at + TONE_S);
 	tone.connect(level).connect(output(ctx));
-	tone.onended = () => level.disconnect();
+	tone.onended = () => {
+		level.disconnect();
+		if (testTone !== tone) return;
+		testTone = null;
+		steady(false, 'test-speaker');
+	};
 	tone.start(at);
 	tone.stop(at + TONE_S);
+	testTone = tone;
 	return true;
+};
+
+// The loudness ceiling's test: a soft tone of 1.5 s that rises from silence over its first
+// second to the level of the step chosen (at No limit, -6 dBFS), and holds it. Levels as they
+// leave the page, so the tone goes in as much lower as the compressor raises it. `done` runs
+// once, never before this returns, when the tone ends, is stopped, or cannot start. Call it
+// from a click, and stop it with the function returned.
+export const COMPRESSOR_DB = 1.7;
+const RISE_S = 1, CEILING_TEST_S = 1.5, FADE_S = 0.02;
+export const testCeiling = (done) => {
+	let over = false, tone = null, fade = null;
+	const finish = () => {
+		if (over) return;
+		over = true;
+		steady(false, 'test-ceiling');
+		queueMicrotask(done);
+	};
+	steady(true, 'test-ceiling');
+	const start = async () => {
+		const ctx = audioContext();
+		if (!ctx || !(await resumeAudio()) || over) return finish();
+		const peak = 10 ** ((Math.min(ceiling.step.db, -6) - COMPRESSOR_DB) / 20);
+		const at = ctx.currentTime, level = ctx.createGain();
+		tone = ctx.createOscillator();
+		fade = ctx.createGain();
+		tone.frequency.value = 440;
+		level.gain.setValueAtTime(0, at);
+		level.gain.linearRampToValueAtTime(peak, at + RISE_S);
+		tone.connect(level).connect(fade).connect(output(ctx));
+		tone.onended = () => {
+			fade.disconnect();
+			finish();
+		};
+		tone.start(at);
+		tone.stop(at + CEILING_TEST_S);
+	};
+	start().catch(finish);
+	return () => {
+		if (over) return;
+		finish();
+		if (!tone) return;
+		// A short fade, so stopping it does not click.
+		const at = tone.context.currentTime;
+		fade.gain.setValueAtTime(1, at);
+		fade.gain.linearRampToValueAtTime(0, at + FADE_S);
+		tone.stop(at + FADE_S);
+	};
 };
 
 // Calls `callback` whenever a device is plugged in or out, once the speakers have followed the

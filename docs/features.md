@@ -11,9 +11,9 @@ invite link.
 
 - **Straight from a link.** With a name remembered, an invite link joins at once and the
   room opens with a toast saying which name was used. A room with a password still asks
-  for it. This happens only when a link is opened, never on the way back from a room, so a
-  failing room can't loop. "Always ask for my name before joining" in Settings turns it
-  off.
+  for it, and a link to one says so (`#-CODE`), so the page asks before it connects.
+  This happens only when a link is opened, never on the way back from a room, so a failing
+  room can't loop. "Always ask for my name before joining" in Settings turns it off.
 - **Reloading** brings you back into the room as the same person, without a second join
   sound ([how](protocol.md#reloading)).
 - **Empty rooms wait.** A room stays open for 30 seconds after everyone leaves.
@@ -55,7 +55,7 @@ abuse material, says what a report does, and starts on Cancel.
   to write down the time and the names people used instead. The owner's notice carries the same
   help and stays a minute. Someone already reported for breaking the rules can still be
   reported for this.
-- **Nobody else learns of it.** The report is [sealed for the owner alone](security.md#chat-and-cards),
+- **Nobody else learns of it.** The report is [sealed for the owner alone](security.md#chat-cards-and-marks),
   so the site never sees it, the person reported isn't told, and nothing is kept or made public.
 - **You're told what came of it.** The owner's page answers, and a notice says your report
   reached the owner. With no answer after a few tries, it says the report may not have, and you
@@ -72,6 +72,12 @@ sees an empty star, which makes that person the owner, and a kick button. Both a
 and the question starts on Cancel. A kicked person can rejoin unless the room has a
 password they don't know, and the question says so. A [TV](#on-a-tv) has no star: it can't
 run a room.
+
+Setting or changing the password makes everyone in the room type it. Until they do, their
+stage asks for it, they see and send nothing, and **Mic**, **Share screen**, and the chat box
+wait. The owner sees who hasn't typed it under their name, and can't make them the owner.
+After a removal, everyone else leaves and joins again by a new invite link, and a chat message
+still on its way comes back to its box unsent.
 
 The password dialog can generate a strong password: twenty random letters and digits in
 four groups, copied to the clipboard. The page doesn't keep a password once it's set. The
@@ -98,6 +104,84 @@ Volume runs from 0% to 500% per stream. Drag the slider, or click the percentage
 number, which also unmutes the stream. Everything plays through a limiter, so 500% is loud and
 not clipped.
 
+On a tile 200 pixels tall or less, the bar has mute without the volume slider (the people
+panel has it), and **Reset zoom** reads **Reset**. It stays on one row where the tile is at
+least 220 pixels wide, and wraps on a narrower one.
+
+### Marks
+
+Anyone can point and draw on a shared screen, their own included (`marks.js`, `ui/marks-*.js`).
+Everyone who shows that screen sees each mark with its maker's name, at the same spot on the
+picture, whatever the size or zoom. Marks are drawn over the picture by each page. They're
+never on the real desktop or in the picture that's sent.
+
+| Input | Does |
+| --- | --- |
+| Click or tap | Points: a ring and your name for 3 seconds. |
+| **Draw**, then drag | Draws a line, which goes 5 seconds after you let go. |
+| **Keep lines** | Lines you start stay until cleared. |
+| **Clear mine** | Removes your marks from that screen, for everyone. |
+| **Clear all** (your preview) | Removes everyone's marks from your screen. |
+| **Marks: on** or **off** (your preview) | Turns marks on your screen on or off. The browser remembers it. |
+| `D` with the picture focused | Turns **Draw** on or off. |
+| With **Draw** on: arrows, Enter, and Space | Move a crosshair, point, and start or end a line. |
+
+- [Focus](#focus) can hide other people's points and drawings, on your page alone.
+- A click waits 300 ms for a second one, so a double click still fills the screen and points
+  at nothing. A click on black, on an overlay, one that closes a note or menu, and one that
+  only brings the window forward point at nothing.
+- On a touch screen with **Draw** off, the first tap shows the overlays and a tap while they
+  show points. In full screen, taps only show and hide the panels.
+- With **Draw** on, one finger draws, two zoom, and a drag no longer moves a zoomed picture.
+- A tile in the room that's at most 200 pixels tall and under 320 wide, or in full screen at
+  most 200 tall, has no **Draw**. A click still points.
+- With **See my screen** off, a note at the bottom of the stage says who's marking your
+  screen, and **Show it** brings it up.
+- In full screen, the mark buttons are at each tile's bottom right. While **Draw** is on, the
+  pointer over that tile brings no panel, and no press that began on a picture does.
+
+### Overlays at rest
+
+What a tile draws over its picture (the name, badges, and bar) and the stage's chips fade
+after 2.5 seconds without the pointer moving, and come back when it moves (`ui/rest.js`).
+This is in the room, in full screen, and in a popped-out window, each by its own pointer.
+They stay while the pointer is on one, a drag is under way, a note is open, or the
+keyboard's focus is in the tile. **Connecting…**, **Reconnecting…**, and **Click to turn
+sound on** never fade, and nor do the chips while no tile is on the stage.
+
+On a touch screen, a tap shows a tile's overlays for 2.5 seconds, and a tap on a control
+that isn't showing only shows it.
+
+### Zoom and pan
+
+Someone else's screen zooms from 100% to 800% (`ui/zoom.js`). Your own tile doesn't. With
+[**Draw**](#marks) on, a drag and the arrow keys draw instead of moving the picture.
+
+| Input | Does |
+| --- | --- |
+| Scroll wheel or pinch | Zooms toward the pointer. |
+| Drag, or two fingers | Moves a zoomed picture. |
+| `+` or `=`, and `-`, with the picture focused | Zooms around the center, 1.25 times a press. |
+| Arrow keys, with the picture focused and zoomed | Moves a tenth of what's in view. |
+| `0` with the picture focused, or **Reset zoom** | Back to 100%. |
+
+A tile zoomed past the small picture asks for the full-quality layer. Each screen keeps its
+zoom until you hide it or the share stops.
+
+### Pop out
+
+**Pop out** on a screen's tile bar moves it into a browser window of its own
+(`popout.html`, `ui/popouts.js`), which you can put on another monitor. It's there only
+with a pointer that can hover. No new stream starts, and nobody is told.
+
+The tile itself moves into the window, and the page that opened it drives it. A chip at the
+bottom left of the stage, or **Bring back** in the window, returns it. Closing or reloading
+the window does too. The window closes when the share stops, when you hide that screen, and
+when you leave the room. All sound stays on the main page.
+
+A visible window holds its own screen wake lock. Whether a popped-out screen is
+[away](streaming.md#hidden-and-away-pages) follows its window, not the page.
+
 ### Badges
 
 A badge on a tile, or a compact chip in the people panel, tells one person something about
@@ -106,8 +190,8 @@ their own connection. Nobody else sees it.
 | Badge | Shown to | Means |
 | --- | --- | --- |
 | Red "Relayed" | The viewer | The stream reaches you through the server's relay or TURN server. Direct is better, and relayed streams spend the server's bandwidth. |
-| Amber "H.264", "Half rate", "720p" | The viewer | You're getting less than the full picture, and why ([what viewers get](codecs.md#what-viewers-get)). |
-| Amber "H.264" | The sharer | Your share is going out in H.264 for the people listed. |
+| Accent-colored "H.264", "Half rate", "720p" | The viewer | You're getting less than the full picture, and why ([what viewers get](codecs.md#what-viewers-get)). |
+| Accent-colored "H.264" | The sharer | Your share is going out in H.264 for the people listed. |
 
 Each badge opens a note on hover, focus, or tap (`ui/tip.js`). A note with a button, like
 **Try again now**, can be reached by pointer, touch, and keyboard.
@@ -120,7 +204,7 @@ The toolbar groups what belongs together:
   share, as what the next share starts with, and during one, where it takes effect at
   once. Stream audio turns amber with a warning sign while it's on but the share has no
   sound, because audio was left off in the browser's picker. Its note says how to fix it.
-- **Microphone:** Mic and Noise cancelling.
+- **Microphone:** Mic. [How it sounds](#noise-cancelling) is set in Settings.
 - **Full screen** stands apart.
 
 Every control in the screen group is switched off in a browser that can't share a screen.
@@ -137,8 +221,10 @@ the front page. Everything applies at once.
 
 | Section | Holds |
 | --- | --- |
-| You | Your name, and "Always ask for my name before joining". |
-| Sound | Microphone, speakers with a test tone, the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, and "Play /tts messages". |
+| You | Your name, "Always ask for my name before joining", and "Post a chat note when I pick a status". |
+| Appearance | The [color theme](#themes). |
+| Sound | Microphone with [noise cancelling](#noise-cancelling), [Only send my voice](#only-send-my-voice), and [Hear what friends hear](#hear-what-friends-hear), speakers with a test tone, [left and right voices](#left-and-right-voices), the [loudness ceiling](#loudness-ceiling) with its own test, [quieter screen sound](#quieter-screen-sound), the switches for join and stream sounds and for the chat message sound, the voice for reading aloud, its volume, "Play /tts messages", and [sound comfort](#sound-comfort). |
+| Focus | [Focus](#focus)'s six switches and **All off**. |
 | Streaming | The bandwidth saver and stronger compression. |
 
 - **Renaming** in a room asks the server. The new name is yours, here and for everyone,
@@ -146,7 +232,30 @@ the front page. Everything applies at once.
   nothing, and the reason shows under the field.
 - **Adding a switch** is one call: `addSwitch(section, {id, label, note, get, set})`. The
   file's header has an example.
-- Everything remembered between visits is in `settings.js`, stored in `localStorage`.
+- What's remembered between visits is in `settings.js`, stored in `localStorage`, except the
+  color theme, which has [its own key](#themes).
+
+### Themes
+
+Each person picks one of eleven themes under **Appearance**, and nobody else sees it. Dark is
+what you see until you choose: the page doesn't follow the computer's light or dark setting.
+
+| Group | Themes |
+| --- | --- |
+| Calm | Dark and Soft dark. |
+| Editor | Monokai, Dracula, One Dark, Solarized Dark, and Solarized Light. |
+| Colorful | Synthwave, Forest, Ocean, and Sunset. |
+
+- A theme applies the moment you choose it, with nothing fading. Other open tabs follow.
+- `theme.js` is a classic script in the head, so your theme is in place before anything is
+  drawn. It keeps the choice in `hywt.theme`, apart from `settings.js`: an open tab rewrites
+  all of its settings at once, which would put an old theme back.
+- Every color is one of the theme's palette or a mix of it (`app.css`). What lies over a
+  picture, full screen's surround, and the **Relayed** badge look the same in every theme.
+- An emoji sign keeps its own colors. It sits on a dark backing everywhere in Solarized
+  Light, on tiles, and with forced colors, unless words beside it say the same.
+- With the system asking for more contrast, muted text and borders are stronger. With forced
+  colors, the system's colors win.
 
 ### Issues and feedback
 
@@ -168,6 +277,185 @@ changes, keyframes asked for, and how the sound fared. It lives in memory only. 
 people ("Person 2", the same number on everyone's page) and holds no name, room code,
 password, address, or chat.
 
+## Focus
+
+Settings' **Focus** section has a switch for each thing that can pull your attention
+(`focus.js`), each off until you turn it on. They change only your own page. The other people
+aren't told, and nothing is sent.
+
+| Switch | While it's on |
+| --- | --- |
+| **Join and chat chimes** | No [room sounds](#room-sounds): no join, screen-share, or chat sound. |
+| **Pop-up notices** | No toast for news about other people, and no chat preview. |
+| **Pointing ripples** | Other people's [points](#marks) don't show. |
+| **Drawings on screens** | Other people's lines don't show. |
+| **Reading messages aloud** | Nothing is [read by itself](#reading-aloud). The switch also stops what's being read. |
+| **Motion** | No animations or transitions, as when your computer asks to reduce motion. |
+
+- **Your name gets through.** A chat message or poll from someone else that has your name in it
+  makes the chat sound, shows its preview, and is read, if your other settings would have done
+  each. Case and `@` don't matter, emoji, symbols, and punctuation at the ends of your
+  name may be left out, and no letter or number may touch it (`name-match.js`).
+- **Problems get through.** Only joins, leaves, renames, kicks and owner changes between other
+  people, raised hands, and chat previews are quieted. Every other toast shows.
+- **Your own settings stay.** **Join and stream sounds**, **Chat message sound**, and **Play
+  /tts messages** keep your choice, and say "Focus is quieting this." while Focus overrides
+  them. Focus never turns anything on.
+- A message's speaker button still reads it, and your own marks always show. The note about who
+  marks your screen leaves out the kinds you quieted.
+- **Motion** covers pop-outs too: a point's ring appears at full size, lines go without fading,
+  and a timed poll counts down in steps of 10 seconds. It can't bring motion back where your
+  computer asks for less.
+- **All off** turns the six off and changes nothing else.
+- Entering a room with a switch on shows "Focus is on. You can change it in Settings."
+- The choices are remembered under `hywt.focus`, and your other tabs follow.
+
+## Left and right voices
+
+**Spread voices left and right** in Settings (off at first) gives each friend's voice a
+place, from 100% left to 100% right (`voice-places.js`). It needs headphones or stereo
+speakers: on mono speakers, a voice moved to one side only gets quieter.
+
+- Only voices are placed. Screen sound, the robot voice, and the chimes play as they are.
+- A voice takes the first of these places that the fewest voices hold: left 60, right 60,
+  center, left 30, right 30, left 80, and right 80. Voices that are on when you turn the
+  switch on, or when you join, take places in the order their people joined the room.
+- You keep a person's place until they leave, through their microphone going off and on,
+  muting, and reconnecting. No one else's voice moves because someone came or went.
+- A centered voice sounds as it does with the switch off. Moving one to a side keeps that ear
+  as loud and turns the other one down, to silence at the far end.
+- A slider under a friend's **Mic** row, in steps of 10, moves their voice at once. You've then
+  chosen that person's place, and this browser remembers it for them across names, rejoins,
+  and rooms, as it does their volume. **Auto** forgets it and puts the voice back in the
+  automatic place it holds. The row shows while the switch is on and their microphone is on.
+- A remembered place is known once the friend's card arrives. A voice already playing by then
+  slides there over 0.2 seconds, the one time a voice moves without you. A move you made
+  first wins.
+
+## Loudness ceiling
+
+A slider under **Speakers** with five steps, kept in `hywt.ceiling` (`ceiling.js`). Nothing
+the site's own sound plays is louder than the level you pick: voices, screen sound, the
+robot voice, the chimes, and the test sounds. It doesn't cover your computer's own voices,
+which play outside the page. Use **Reading volume** for those.
+
+| Step | No sample is above |
+| --- | --- |
+| **Quietest** | -24 dBFS |
+| **Quiet** | -18 dBFS |
+| **Medium** | -12 dBFS |
+| **Loud** | -6 dBFS |
+| **No limit** (the start) | 0 dBFS, which is the sound without a ceiling |
+
+- A new step applies at once, to sounds already playing too, and your other open tabs
+  follow.
+- **Test** plays a soft tone of 1.5 seconds that rises from silence to the step you picked
+  (-6 dBFS at **No limit**), so it never starts with a jolt. It reads **Stop the test**
+  while it plays. Pressing it, moving the slider, or closing Settings stops the tone.
+  Moving the slider plays nothing.
+- How it holds is in [the sound's path](streaming.md#the-sounds-path).
+
+## Quieter screen sound
+
+With **Quieter screen sound while someone talks** on in Settings (off at first), shared
+screens you watch drop by 12 dB while a friend talks, and come back after (`duck.js`).
+
+| | |
+| --- | --- |
+| A friend is talking | Their voice arrives at -40 dBFS or louder on three upkeep ticks within 0.3 s, so a click isn't talking. |
+| Screens go down | Within 0.4 s, smoothly over 0.15 s. |
+| They stay down | Until 1 s with no friend talking, so they don't pump between words. |
+| They come back | Smoothly over 0.5 s. |
+
+- Only voices you can hear count: not your own, not one you muted or turned to 0%, and not the
+  robot voice or a chime.
+- It changes no slider and nothing stored. The volume you set is what comes back.
+- It works while the page is hidden, with a screen popped out, and in full screen.
+- Where the limiter or the ceiling already holds a screen down, the drop you hear is smaller.
+
+## Sound comfort
+
+Presets that shape what you hear, for people with auditory processing disorder, misophonia, or
+other sound sensitivity (`comfort.js`, `engine/comfort.js`). They change only what you hear,
+and all start off.
+
+| Preset | Does | Light, Medium, Strong |
+| --- | --- | --- |
+| **Gentler sound** | Lowers the high frequencies. | 6, 10, and 13 dB quieter at 8 kHz. 500 Hz is unchanged. |
+| **Clearer speech** | Lifts the band around 2.5 kHz, and takes out rumble below about 120 Hz. | +3, +6, and +9 dB at 2.5 kHz. 100 Hz is 5 dB quieter. |
+| **Even out loudness** | Turns loud sounds down and quiet ones up, around -24 dBFS. | See below. |
+
+- The three mix any way, in that order: **Even out loudness** works on what the other two made.
+- **Which sounds** picks what they act on: **All sound** (voices, shared screens' sound, the
+  robot voice, and the join, stream, and chat chimes), **Friends' voices**, or **Shared audio**.
+  The speaker test and the ceiling's test are never shaped, and a computer voice can't be.
+- **Even out loudness** evens each voice, screen, and room sound on its own, so a quiet friend
+  comes up while a loud one talks. Both ears get one gain, set by the louder.
+- It turns down at once, from the first sample of a sudden sound, and comes back up over about
+  0.5 s. It never turns anything up by more than 9 dB, or at all below -54 dBFS, so faint
+  breathing and key noise don't get louder.
+- The robot voice's **Reading volume** comes after the presets.
+- The switches are a part at the end of Settings' **Sound**, in the lobby or a room. A preset
+  has a **Strength** slider while it's on, and keeps its step while off. A change applies at once,
+  to sounds already playing, and your other open tabs follow. Your choices are kept in
+  `hywt.comfort`, a key of their own, so an older tab saving its settings can't drop them.
+
+A steady tone comes out of **Even out loudness** like this:
+
+| Comes in at | Light | Medium | Strong |
+| --- | --- | --- | --- |
+| -12 dBFS | -16 | -18 | -21 |
+| -24 dBFS | -24 | -24 | -24 |
+| -36 dBFS | -32 | -30 | -27 |
+| -60 dBFS | -60 | -60 | -60 |
+
+### Cleaning up friends' mics
+
+Under **Clean up friends' mics** in Settings, for friends' voices only, however they arrive: call
+audio or the stream, direct or relayed. Screen sound and room sounds are never cleaned, and your
+own microphone keeps its own noise cancelling, unchanged.
+
+**Voice gate** silences a voice while it's below a threshold. Each voice has its own gate.
+
+| Strictness | Opens at |
+| --- | --- |
+| **Gentle** | -55 dBFS |
+| **Automatic** | 10 dB over that voice's quietest moment in the last 5 s, but no lower than -55 and no higher than -35 dBFS |
+| **Strict** | -35 dBFS |
+
+- It opens before the sound that opens it plays, so first syllables aren't clipped. It stays open
+  0.25 s after the sound drops, then closes over 0.15 s.
+- **Automatic** uses -55 dBFS until it has heard 1 s of that voice, as it starts and after a long
+  silence, so a quiet first word back isn't measured against itself. It learns again when the
+  voice's watch is made again.
+- A steady noise louder than -35 dBFS keeps it open.
+
+**Extra noise cancelling** runs RNNoise, the page's **Standard** [noise
+cancelling](#noise-cancelling), on each friend's voice as it arrives.
+
+| Strength | Steady noise is lowered by |
+| --- | --- |
+| **Light** | 6 dB |
+| **Medium** | 12 dB |
+| **Strong** | 30 dB or more |
+
+- At most 4 voices are cancelled at once, because each costs about 4% of a core on the one
+  thread that plays all the sound. Voices with settings of their own come first, then the rest,
+  each in the order their people joined. A voice you muted or turned to 0% takes no place. A
+  place that frees up goes to the next.
+- It makes the voice mono. A friend whose own noise cancelling is on gets yours on top.
+
+### Settings for one friend
+
+A friend's row has a **Cleanup** button while their microphone is on. It opens the same two
+switches for that voice alone.
+
+- Once you use one, both switches are that friend's own, and your usual ones no longer move
+  them. The button takes the accent color and a dot. **Use my usual settings** undoes it.
+- Own settings are remembered for the person, so they return when that person rejoins, even
+  under another name.
+- Strength and strictness are always your usual ones.
+
 ## Microphone
 
 ### Mic off keeps the microphone open
@@ -180,7 +468,8 @@ is instant, and the page can tell you when you're talking with it off.
   opened.
 - It closes when you leave or reload. That's how you get Bluetooth headphones out of
   call mode.
-- **Mic** is green while on and red while off.
+- **Mic** takes the theme's color for on while it's on and its danger color while it's off,
+  and its icon changes too.
 
 ### Talking while muted
 
@@ -203,12 +492,13 @@ measured as it arrives, before your volume setting for them.
 
 ## Noise cancelling
 
-**Noise cancelling** sits beside Mic and has two levels. One click turns it off, for music
-or an instrument. Turning it on asks which level.
+**Noise cancelling** is a choice in Settings, under the microphone: **Standard**, **Advanced**, or
+**Off**, for music or an instrument. It works in the lobby too, and a change moves an open
+microphone over without a new share.
 
 | Level | What it is | Cost |
 | --- | --- | --- |
-| Standard | [RNNoise](../web/vendor/rnnoise/README.md), the suppressor OBS and Jitsi Meet use. Removes fans, typing, and background voices. | About 6% of one core. Adds 10 ms. |
+| Standard | [RNNoise](../web/vendor/rnnoise/README.md), the suppressor OBS and Jitsi Meet use. Removes fans, typing, and background voices. | About 6% of one core. Delays your voice 30 ms. |
 | Advanced | [DeepFilterNet 3](../web/vendor/deepfilternet/README.md), for loud places like a TV, a crowd, or traffic. Much stronger, and the voice can come out a little thinner. | A 10 MB download the first time, more CPU, and 60 to 70 ms. |
 
 Measured with a spoken sentence under noise 9 dB louder, Standard removed 22 dB of the
@@ -231,6 +521,37 @@ noise and Advanced 34 dB.
 
 With one of ours running, the microphone is opened without the browser's noise
 suppression. Echo cancelling and gain control stay on.
+
+## Only send my voice
+
+The switch **Only send my voice** puts the [gate](streaming.md#your-own-microphone) on your own
+microphone, after noise cancelling. Your friends get silence between your words instead of the
+room around you. It's off to start with.
+
+**Strictness** says how loud a sound must be to open it: **Gentle**, **Automatic** (the middle,
+and the default), or **Strict**. The gate learns the quietest your microphone gets, so it needs
+no level set. It delays your voice 10 ms. With noise cancelling off, Settings says that the gate
+works best with it on.
+
+If the gate can't start, your microphone sends everything and a message says so. Off and on again
+tries again. The [mic-off notice](#talking-while-muted) goes by what the gate lets through.
+
+## Hear what friends hear
+
+**Record** takes 5 seconds of what your microphone sends, after noise cancelling and Only send my
+voice, and **Play** plays it back once on your chosen speakers. The recording stays in the page:
+nothing is uploaded or kept, and closing Settings, leaving, or a reload drops it.
+
+- **With your mic on,** your friends hear you while it records. While it plays, and for 0.3
+  seconds after, your mic sends silence, so the recording doesn't reach them a second time.
+- **With your mic off** in a room, nothing is sent. The microphone opens and stays open, as with
+  Mic off.
+- **In the lobby,** or before you first turn on your mic, the microphone is open only while it
+  records.
+- With Advanced chosen and not yet downloaded, it records with Standard and says so.
+
+The first 1.5 seconds with the gate on and no earlier sound are for it to learn the room, and
+aren't recorded. A loudness test or a speaker test and this stop each other.
 
 ## Devices
 
@@ -262,7 +583,8 @@ downloaded, and they play while the page is in the background too.
 
 No sound plays for your own join or screen, for anyone already there when you arrive, for
 a microphone, or for someone coming straight back after a reload. A crowd joining at once
-makes one sound. One switch in Settings turns both off.
+makes one sound. One switch in Settings turns both off, and [Focus](#focus) can quiet every
+room sound.
 
 A third, softer sound can play for each message from someone else. It has its own switch,
 **Chat message sound**, which is off until you turn it on. A burst of messages makes one
@@ -288,6 +610,8 @@ The side panel has People on top and Chat under it (`ui/chat-view.js`, `chat.js`
   limit, the count turns red and Send does nothing.
 - **Unread.** Messages that arrive while the chat is out of view are counted on the People
   button and in the tab's title. With the panel closed, each shows briefly as a toast.
+- **Polls and pictures** are messages too. [Polls](#polls) start with `/poll`, and
+  [pictures](#pasted-pictures) are pasted.
 
 ### The box
 
@@ -314,7 +638,8 @@ The safety rules:
   new tab with `rel="noopener noreferrer"`.
 - **A link can't dress up as another site.** If its text names a site that the destination
   isn't, it's shown as plain text with each address linked to where it says.
-- **Images are only ever links.** Loading one would tell its host who is in the room.
+- **Images are only ever links.** Loading one would tell its host who is in the room. Only a
+  [pasted picture](#pasted-pictures), which travels in the room, shows as one.
 - **Bounded.** The parser never throws, and input past 4,000 characters is shown as plain
   text with only its bare addresses linked.
 
@@ -322,13 +647,17 @@ The safety rules:
 
 Typing `/` at the start of a message lists the commands, and each letter narrows the list
 (`ui/commands.js`). Up and Down move, Tab, Enter, or a click writes the marked command, and
-Escape hides the list. Enter never sends while the list is open. A new command needs its
-line in `COMMANDS`.
+Escape hides the list. Enter never sends while the list is open, unless the whole box is a
+command that takes no message, such as `/away`, or `/poll`. A new command needs its line in `COMMANDS`.
 
 | Command | Does |
 | --- | --- |
 | `/tts` | Reads the message aloud to everyone. |
 | `/code-aloud` | After `/tts`, reads its code blocks too. |
+| `/poll` | Opens the form for a [poll](#polls). `/poll What next?` fills in the question. |
+| `/away`, `/bathroom`, `/eating`, `/busy`, `/noisy` | Sets that [status](#status). |
+| `/status <text>` | Sets a status of your own, up to 32 characters. |
+| `/here` | Sets your status back to Here. |
 
 ### Pasted code
 
@@ -344,7 +673,8 @@ text alone, so shell commands and YAML mostly stay as they are.
 Every message has a speaker button in its top right corner. Press it to hear the message,
 and press it again to stop. Only the message's first line makes room for the button, so the
 rest runs the panel's full width. A message that starts with `/tts` is read on every page as
-it arrives, unless **Play /tts messages** is off. Messages are read one at a time, and each
+it arrives, unless **Play /tts
+messages** is off or [Focus](#focus) quiets reading. Messages are read one at a time, and each
 starts with who sent it, as in "Bill says" (`ui/speech.js`).
 
 - **Markdown shapes the voice.** Bold is louder, italic is higher, headings are louder and
@@ -359,6 +689,45 @@ starts with who sent it, as in "Bill says" (`ui/speech.js`).
   in Settings, the robot voice first gives them a second to wake.
 - **Your computer's voices** can be chosen instead. They play on the computer's default
   output, because the browser can't move them, and Settings says so while one is chosen.
+- A poll's speaker button reads its question and choices, never the counts. A poll is never
+  read by itself, and a picture has no button.
+
+### Polls
+
+`/poll` is the only way in. The form takes a question (1 to 200 characters), up to 10
+choices (1 to 60 each), **Let others add choices** (off), and a timer: **Off**, **1 min**,
+**5 min**, or **Custom** (1 to 120 minutes). A poll needs two choices, or none where others
+add theirs. Cancel keeps what you wrote until you post, leave, or reload.
+
+- **Voting.** Each choice is a button with its count and a bar. Each browser has one vote,
+  which can be moved but not taken back. Your choice has a check mark. No name is shown.
+- **Adding a choice.** **+ Add your own choice** adds one and votes for it. Choices that
+  differ only in case are one. A poll holds 10 choices and counts 200 people.
+- **Closing.** Only the creator has **Close poll**. A timed poll closes by itself on each
+  page, 5 seconds after its time, which the line counts down. The creator can leave: the
+  poll stays open, and they can still close it in the same browser. A close's result is said once
+  no earlier vote still waits for a key.
+- **Coming back.** A page that reloads or reconnects learns what it missed from the others,
+  about its newest three polls. See [catching up](protocol.md#catching-up-on-polls).
+- A new poll counts as a message. Votes, added choices, and a close are quiet, and never move
+  a list you've scrolled up.
+- A screen reader hears a new poll, a close, and what the line under a poll tells you, once
+  each. Counts and the time left aren't read.
+
+### Pasted pictures
+
+Paste a picture in the chat box and it waits in a tray above it, with **Remove**. Send or
+Enter sends it, with any text after it as a message of its own. If the clipboard holds text
+too, only the text goes in.
+
+- The picture is drawn again and encoded before it goes, upright and on white, at most 800
+  pixels on its longest side. Nothing else in the file, such as where a photo was taken, is
+  sent. It takes PNG, JPEG, WebP, GIF (its first frame), and BMP, up to 50 MB.
+- What fits follows from the [chat allowance](security.md#per-visitor-limits): about 24 KB
+  for up to 7 people, about 11 KB for 16, and under 3 KB for 64.
+- **Every picture arrives covered**, your own too. Press the cover to see it, and **Hide** to
+  cover it again. It isn't decoded until you press.
+- **Pictures aren't kept after a reload.**
 
 ## Status
 
@@ -372,8 +741,48 @@ sets it, and Escape cancels. The people panel shows a speech bubble by your name
 at it shows the message. A tile keeps your name whole and cuts the message short beside it.
 
 You set it yourself, and nothing detects or checks it. It survives a reload, and leaving the
-room clears it. It travels in your [card](security.md#chat-and-cards), so the server never
+room clears it. It travels in your [card](security.md#chat-cards-and-marks), so the server never
 sees it, and someone who joins later gets it too.
+
+The [commands](#slash-commands) set it from the chat box. A refused `/status` stays in the
+box with the reason.
+
+### Chat notes
+
+A status change posts a short line in the chat, such as "Ana is eating", in italics
+(`status-note.js`). A command always posts one. A pick from your row posts one only while
+"Post a chat note when I pick a status" is on.
+
+- A note goes 3 seconds after the last change, so switching quickly posts one note, and
+  switching back posts none.
+- A note counts as no unread message, makes no sound, and is never read aloud.
+- A note refused by the server's limit is dropped.
+
+## Raised hand
+
+**Raise hand** in the toolbar asks to speak (`hand.js`, `ui/hand-queue.js`). While any hand
+is up, **Waiting to speak** above People lists them, longest wait first, and every row and
+the People button show it. The same button reads **Lower hand** and puts yours down.
+
+- The room's owner can lower anyone's hand, and that person is told. The owner is also told
+  when someone raises one, at most once every 10 seconds for each person.
+- A hand survives a dropped connection and a rejoin, keeping its place. A reload, leaving,
+  and being kicked put it down.
+- A hand posts no chat note.
+
+## Topic
+
+One line at the top of the room says what you're all doing (`topic.js`, `ui/topic-bar.js`).
+Anyone can add, edit, or remove it: **Add a topic** in the top bar, then **Edit** on the
+line. It's plain text, up to 100 characters.
+
+- Enter or **Save** sets it, and Escape or **Cancel** drops the draft. Clicking away keeps
+  the draft open.
+- If someone else saves while you're editing, your draft stays and a line shows theirs.
+  Saving yours replaces it.
+- Saving it empty removes it.
+- Someone who joins later gets it. It lasts as long as someone in the room holds it.
+- In full screen the line is hidden, and screen readers still hear each change.
 
 ## The same person across names and rooms
 
@@ -396,8 +805,11 @@ shared screen then fills the display the way the sharer's own monitor would.
 The toolbar and the people panel become floating panels that stay out of sight until asked
 for. Moving the pointer to the bottom edge brings the toolbar, and to the right side
 brings the people panel. On a touch screen, a tap brings both. They leave again when the
-pointer does, or after 2.5 seconds without it moving. Esc, **Exit full screen**, or a
-double click on a picture leaves full screen.
+pointer does, or after 2.5 seconds without it moving, and the pointer itself then hides.
+Esc, **Exit full screen**, or a double click on a picture leaves full screen.
+
+Tile bars are hidden here, so **Reset zoom** and the buttons for [marks](#marks) are in a
+group at the tile's bottom right, above where the toolbar comes.
 
 A tile's own full-screen button shows that one screen alone.
 

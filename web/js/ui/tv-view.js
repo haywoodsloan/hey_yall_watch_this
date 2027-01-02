@@ -124,7 +124,7 @@ export class TvView {
 		$('tv-leave').addEventListener('click', () => this.room && this.room.leave(true));
 		// A remote that is also a pointer, and a mouse: a click on the pictures is OK.
 		$('stage').addEventListener('click', (event) => {
-			if (!event.target.closest('button')) this.open();
+			if (!event.target.closest('button, #password-question')) this.open();
 		});
 		window.addEventListener('keydown', (event) => this.key(event), true);
 		window.addEventListener('keyup', (event) => this.held.delete(event.key), true);
@@ -132,7 +132,7 @@ export class TvView {
 		// In the app a box takes typing from OK on it until the focus leaves it. Otherwise Android
 		// brings its keyboard up for every box the arrows pass through, and that takes the arrows.
 		if (globalThis.HywtTV) {
-			for (const input of document.querySelectorAll('#lobby input')) {
+			for (const input of document.querySelectorAll('#lobby input, #password-question input')) {
 				input.readOnly = true;
 				input.addEventListener('blur', () => { input.readOnly = true; });
 			}
@@ -201,8 +201,10 @@ export class TvView {
 	// A TV can do none of the owner's work (the password, kicking, picking a new owner), so one
 	// that is left with the room hands it to whoever else has been there longest.
 	handOn(now) {
-		if (!this.room.canHandOver || now - this.handedAt < HAND_MS) return;
-		const next = heir(this.room.others());
+		const room = this.room;
+		if (!room.canHandOver || room.keys.waiting || now - this.handedAt < HAND_MS) return;
+		// Only to someone who has shown that they have the room's password, where it has one.
+		const next = heir(room.others().filter((member) => !room.cards.lacksProof(member.id)));
 		if (!next) return;
 		this.handedAt = now;
 		this.room.setOwner(next.id);
@@ -345,7 +347,11 @@ export class TvView {
 		if (again && (event.key === 'Enter' || isBack(event))) return true;
 		if (isBack(event)) return this.back();
 		const direction = ARROWS[event.key];
-		if (this.room && this.menu.hidden) {
+		// While the room's new password is asked for, the arrows go to the question, and so does
+		// OK on what is in it.
+		const asking = !!this.room && this.menu.hidden && this.view.question.asking;
+		if (this.room && this.menu.hidden
+			&& !(asking && (direction || this.view.question.form.contains(event.target)))) {
 			if (direction === 'left' || direction === 'right') {
 				if (!again) this.turn(direction === 'right' ? 1 : -1);
 			} else if (event.key === 'Enter') {
@@ -373,7 +379,9 @@ export class TvView {
 
 	// Puts the focus on the nearest control that way.
 	move(direction) {
-		const root = this.room ? this.menu : $('lobby');
+		const question = this.room && this.menu.hidden && this.view.question;
+		const root = !this.room ? $('lobby') : question && question.asking ? question.form
+			: this.menu;
 		const controls = [...root.querySelectorAll('button, input')].filter((node) => !node.disabled
 			&& node.getClientRects().length);
 		const now = document.activeElement;

@@ -65,6 +65,8 @@ KICK_ERRORS: tuple[str, ...] = ("kick_away", "kick_too_often")
 KICKED: str = "kicked"
 # Why a chat message was not passed on. The member stays in the room.
 CHAT_ERRORS: tuple[str, ...] = ("chat_too_fast",)
+# Why a mark was not passed on (`MARKS_BURST`). The member stays in the room.
+MARK_ERRORS: tuple[str, ...] = ("marks_too_fast",)
 # What a note of feedback is (feedback.py), and why one was not posted.
 FEEDBACK_KINDS: tuple[str, ...] = ("problem", "idea")
 FEEDBACK_ERRORS: tuple[str, ...] = (
@@ -110,12 +112,26 @@ PUBLIC_KEY_LENGTH: int = 87
 AUTH_LENGTH: int = 43
 # A sealed room-key box: a few kept secrets and their envelope, base64url.
 MAX_KEY_BOX_LENGTH: int = 4096
-# A sealed chat message, base64url: the page takes 1000 characters of text, which fit with room
-# to spare however they are spelled. The server never opens one.
-MAX_CHAT_BOX_LENGTH: int = 8192
+# A sealed chat box, base64url: the longest the server passes on, which a pasted picture needs.
+# The server never opens one.
+MAX_CHAT_BOX_LENGTH: int = 32768
+# The longest the page takes of a box that is not a picture: it takes 1000 characters of text,
+# which fit with room to spare however they are spelled.
+MAX_TEXT_BOX_LENGTH: int = 8192
+# Each visitor's allowance of chat bytes, every copy counted (`limits.py`): what it saves up,
+# and what comes back a second. The page's budget for a picture fits within them.
+CHAT_BURST: int = 1048576
+CHAT_PER_SECOND: int = 4096
 # A sealed card, base64url: who a member is across names and visits, for one other member
 # (`web/js/cards.js`). The server never opens one either.
 MAX_CARD_BOX_LENGTH: int = 1024
+# A sealed mark, base64url: a point, a line, or what a page has on a screen
+# (`web/js/marks.js`). The server never opens one either.
+MAX_MARK_BOX_LENGTH: int = 2048
+# Each visitor's allowance of mark bytes, every copy sent on counted: what it saves up, and what
+# comes back a second. The page keeps the same count (`web/js/marks-send.js`).
+MARKS_BURST: int = 1048576
+MARKS_PER_SECOND: int = 1536
 
 SIGNAL_BYTES: int = 65536
 SDP_BYTES: int = 49152
@@ -135,7 +151,7 @@ EMPTY_ROOM_MS: int = 30_000
 # sent on its resume (the grace and the time a dead socket takes to be noticed), and the most
 # it keeps.
 CHAT_HELD_MS: int = RESUME_GRACE_MS + SOCKET_TIMEOUT_MS
-CHAT_HELD_MESSAGES: int = 64
+CHAT_HELD_MESSAGES: int = 128
 CHAT_HELD_BYTES: int = 262_144
 # A member who chose to leave closes with this code and is held for nothing.
 LEAVE_CLOSE_CODE: int = 4001
