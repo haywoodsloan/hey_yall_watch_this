@@ -442,6 +442,24 @@ test('a stop the server announced is a restart at once, and a resume to the same
 		page.net.stop('left');
 	});
 
+test('a computer that sleeps between a refusal and its close never sends the ticket with a resume',
+	async (t) => {
+		const page = await member(t);
+		lose(last());
+		assert.equal(nextTry(page).resume, 'token');
+		// The refusal is in, and the computer sleeps before the socket closes.
+		last().says({type: 'error', reason: 'resume_expired', fatal: true, boot: 'second'});
+		page.clock.now += 10000;
+		const again = nextTry(page, TICK);
+		assert.equal(again.resume, 'token');
+		assert.equal('ticket' in again, false, 'which the server takes for a broken join');
+		refuse('resume_expired');
+		last().opened();
+		assert.equal(last().sent[0].ticket, 'signed.one');
+		assert.equal('resume' in last().sent[0], false);
+		page.net.stop('left');
+	});
+
 test('a page hears of the restart while it is still on its way back', async (t) => {
 	const page = await member(t);
 	lose(last());
