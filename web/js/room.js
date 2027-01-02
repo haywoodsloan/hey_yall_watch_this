@@ -200,7 +200,7 @@ export class Room {
 				this.signal(sharer, kind, to, signal, payload),
 			peerSignal: (to, signal, payload) => this.peerSignal(to, signal, payload),
 			keysFor: (kind, sharer) => this.keys.keysFor(kind, sharer),
-			repairKeys: (now) => this.keys.repair(now, this.others()),
+			repairKeys: (now, sharer) => this.keys.repair(now, this.others(), this.cards.lacksProof(sharer)),
 		});
 		// One queue seals and opens cards and messages, so a card leaves before a message
 		// written after it, and one that arrives is read before the messages behind it.

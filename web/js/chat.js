@@ -6,7 +6,8 @@
 // sender sees it where everyone else does, in the server's order; after any welcome whatever
 // still waits is sealed and sent again under the same id, and an id already shown is never
 // shown twice. A message sealed under a secret this page does not hold yet waits up to
-// WAIT_MS for the keys to change.
+// WAIT_MS for the keys to change. A new list of secrets (room-keys.js's `cut`) sends whatever
+// still waits again, also what was sent: the others may not open what was sealed before it.
 //
 // Each message records `who` sent it: the sender's person ID from its card (cards.js), or,
 // until a card arrives, a tag for this visit, `~<4 characters>.<member id>`, which the card
@@ -83,6 +84,8 @@ export class Chat {
 		this.version = 0;
 		// Sent and not passed back yet, oldest first: {id, text, sent}.
 		this.waiting = [];
+		// The list of secrets the ones sent were sealed under.
+		this.cut = undefined;
 		// Boxes waiting for a secret: {from, box, at}.
 		this.boxes = [];
 		// member id -> its visit tag, while it has no card.
@@ -152,9 +155,11 @@ export class Chat {
 		this.queue(async () => {
 			const keys = this.env.keys;
 			if (!this.waiting.includes(item) || !keys.ready || !this.env.connected) return;
-			const id = keys.current;
+			const id = keys.current, cut = keys.cut, kex = keys.kex;
 			const box = await sealChat(id, keys.secrets.get(id), this.code, this.env.me,
 				{id: item.id, text: item.text});
+			// The password changed meanwhile: the new list seals it again.
+			if (keys.cut !== cut || keys.kex !== kex) return;
 			// Not reached by 1000 characters; a box the server would refuse is never sent.
 			if (box.length > MAX_CHAT_BOX_LENGTH) {
 				this.waiting = this.waiting.filter((each) => each !== item);
@@ -241,6 +246,10 @@ export class Chat {
 		this.boxes = [];
 		for (const entry of boxes) {
 			if (now - entry.at <= WAIT_MS) this.queue(() => this.open(entry, membership));
+		}
+		if (this.env.keys.cut !== this.cut) {
+			this.cut = this.env.keys.cut;
+			for (const item of this.waiting) item.sent = false;
 		}
 		for (const item of this.waiting) if (!item.sent) this.seal(item);
 	}

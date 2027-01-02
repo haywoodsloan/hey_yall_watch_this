@@ -352,7 +352,7 @@ export class Watcher {
 			this.progressAt = now;
 		} else if (keys && now - this.progressAt > UNOPENED_MS) {
 			this.progressAt = now;
-			this.env.repairKeys(now);
+			this.env.repairKeys(now, this.sharer);
 		}
 	}
 

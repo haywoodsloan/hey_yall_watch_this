@@ -410,7 +410,7 @@ const tapped = async () => {
 	return {server, room, ana, ben};
 };
 const password = async (words, room, page) => {
-	const {kex} = await passwordKeys(words, ROOM);
+	const kex = words && (await passwordKeys(words, ROOM)).kex;
 	page.keys.repassword(kex, room.others(page));
 	await room.settle();
 	return kex;
@@ -861,4 +861,35 @@ test('after a set, change, or removal the keys a stream takes are of the new lis
 	await room.leave(2);
 	const third = await derived(ana, 'screen', 1);
 	assert.equal(third.cut, second.cut, 'someone leaving is no new list');
+});
+
+for (const removal of [false, true]) {
+	test(`a stream of someone without proof never starts the room over${
+		removal ? ', after a removal too' : ''}`, async () => {
+		const room = hub();
+		const ana = await room.join(1), ben = await room.join(2);
+		await password('one', room, ana);
+		if (removal) await password(null, room, ana);
+		assert.ok(waits(ben));
+		const held = current(ana), now = performance.now();
+		for (let second = 1; second <= 30; second++) {
+			ana.keys.repair(now + second * 1000, room.others(ana), true);
+		}
+		await room.settle();
+		assert.equal(current(ana), held);
+		ana.keys.repair(now + 31000, room.others(ana), false);
+		await room.settle();
+		assert.notEqual(current(ana), held);
+	});
+}
+
+test('a page says it removed the password until one is set again', async () => {
+	const room = hub();
+	const ana = await room.join(1);
+	assert.ok(!ana.keys.removed);
+	await password('one', room, ana);
+	await password(null, room, ana);
+	assert.ok(ana.keys.removed);
+	await password('two', room, ana);
+	assert.ok(!ana.keys.removed);
 });

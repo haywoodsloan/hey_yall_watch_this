@@ -86,6 +86,8 @@ export class RoomKeys {
 		this.highest = 0;
 		// Whether this page ever held secrets.
 		this.had = false;
+		// Whether this page removed the password, and none has been set since.
+		this.removed = false;
 		// Counts the new lists of secrets. Work begun under the list before is thrown away.
 		this.cut = 0;
 		// id -> 32 bytes, oldest first; `current` seals, and this page has had it since `since`.
@@ -242,6 +244,7 @@ export class RoomKeys {
 		if (this.ready && sameBytes(next, this.kex)) return;
 		const waited = !!this.waiting;
 		this.waiting = null;
+		this.removed = sameBytes(next, OPEN_KEX) && (this.removed || !sameBytes(this.kex, OPEN_KEX));
 		this.earlier.push(this.kex);
 		this.kex = next;
 		this.secrets = new Map();
@@ -367,6 +370,7 @@ export class RoomKeys {
 				this.earlier.push(this.kex);
 				this.kex = kex;
 				this.waiting = null;
+				this.removed = false;
 				this.take(box.pub, read);
 				this.onWaiting(false);
 				if (this.owner !== this.me) return true;
@@ -414,9 +418,12 @@ export class RoomKeys {
 	}
 
 	// A stream arrives that these secrets do not open. A member asks the owner again; the
-	// owner, whose secrets nobody else follows any more, starts everyone over.
-	repair(now, members) {
+	// owner, whose secrets nobody else follows any more, starts everyone over, unless the
+	// stream's sharer is `lacking` proof of the password (cards.js): one person who has not typed
+	// it would change everyone's keys again and again.
+	repair(now, members, lacking = false) {
 		if (!this.ready || now - this.repairedAt < REPAIR_MS) return;
+		if (lacking && this.owner === this.me) return;
 		this.repairedAt = now;
 		if (this.owner !== this.me) {
 			this.send({type: 'key_request'});
