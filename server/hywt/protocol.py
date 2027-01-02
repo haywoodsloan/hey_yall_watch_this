@@ -29,8 +29,19 @@ MEDIA_TICKET_REASONS: tuple[str, ...] = ("idle", "capacity")
 # What a media signal says about one stream: a viewer asks a source for it (`ask`), the source
 # takes the viewer (`accept`), names forwarders (`forward`, with `via`) or sends it to the relay
 # (`relay`), and either lets the other go (`end`). A viewer also tells the sharer its computer
-# cannot keep up with the stream as sent, so it is asking for H.264 (`behind`).
-MEDIA_SIGNALS: tuple[str, ...] = ("ask", "accept", "relay", "end", "forward", "behind")
+# cannot keep up with the stream as sent, so it is asking for H.264 (`behind`). The sharer asks a
+# viewer to see whether it reaches a friend directly (`try`, with `friend`), and the viewer says
+# when it does (`reached`).
+MEDIA_SIGNALS: tuple[str, ...] = (
+    "ask",
+    "accept",
+    "relay",
+    "end",
+    "forward",
+    "behind",
+    "try",
+    "reached",
+)
 # What a peer signal carries for the one WebRTC connection two members share: a request to be
 # offered one (`call`), a description (`offer`, `answer`), a `candidate`, or its end (`bye`).
 PEER_SIGNALS: tuple[str, ...] = ("call", "offer", "answer", "candidate", "bye")

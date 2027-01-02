@@ -24,6 +24,12 @@ From anyone but the sharer a ``forward`` is dropped. The viewers a sharer names 
 be forwarded viewers, so forwarders chain into a tree several hops deep; that needs nothing more
 here, since the tree's shape travels on the data channels.
 
+A sharer may ask a viewer to see whether it reaches a friend directly, with ``try`` and the
+friend's id in ``friend``; a viewer that does says ``reached`` to the sharer, naming the friend.
+The server passes a ``try`` only from the sharer and a ``reached`` only to it, and drops one whose
+friend has left. Neither lets the two viewers signal each other about the stream: a ``forward``
+does that.
+
 A viewer whose computer cannot keep up with the stream as sent, and so asks for it in H.264,
 tells the sharer so with ``behind`` (no other keys) every few seconds while it does, so the
 sharer's page can name who its share is held to H.264 for. The server forwards a ``behind`` only
@@ -64,6 +70,8 @@ def valid(message: Message) -> bool:
     keys = ["type", "sharer", "kind", "to", "signal"]
     if kind == "forward":
         keys.append("via")
+    elif kind in ("try", "reached"):
+        keys.append("friend")
     return (
         has_keys(message, keys, ["blind"] if kind == "ask" else [])
         and protocol.valid_stream_kind(message.get("kind"))
@@ -71,6 +79,10 @@ def valid(message: Message) -> bool:
         and protocol.valid_integer(message.get("to"), 1, protocol.MAX_MEMBER_ID)
         and message.get("blind", True) is True
         and (kind != "forward" or valid_via(message.get("via")))
+        and (
+            kind not in ("try", "reached")
+            or protocol.valid_integer(message.get("friend"), 1, protocol.MAX_MEMBER_ID)
+        )
     )
 
 
@@ -145,6 +157,12 @@ class MediaSignals:
         forwarded = dict(message)
         if message["signal"] == "behind" and (to != sharer or sender == sharer):
             return []
+        if message["signal"] in ("try", "reached"):
+            # A `try` only from the sharer, a `reached` only to it, about a third member.
+            friend = int(message["friend"])
+            end = sender if message["signal"] == "try" else to
+            if end != sharer or friend in (sharer, sender, to) or not has_member(friend):
+                return []
         if sharer in (sender, to):
             key = (room, sharer, kind, sharer, to if sharer == sender else sender)
             if message["signal"] == "forward":

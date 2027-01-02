@@ -48,6 +48,10 @@ def forward(sharer: int, to: int, via: list[Any]) -> dict[str, Any]:
     return {**signal(sharer, to, "forward"), "via": via}
 
 
+def about(name: str, sharer: int, to: int, friend: Any) -> dict[str, Any]:
+    return {**signal(sharer, to, name), "friend": friend}
+
+
 class Member:
     """One browser's signaling socket, as the transport would drive it."""
 
@@ -1367,6 +1371,84 @@ class SignalingTest(RoomsTestCase):
         self.ann.send({"type": "leave"})
         self.assertEqual(self.rooms.signals.forwarded_viewers(), 0)
         self.assertEqual(self.rooms.signals.pair_count(), 0)
+
+    def test_a_try_goes_from_the_sharer_to_a_viewer_and_names_a_friend(self) -> None:
+        self.share(self.ann)
+        self.ann.send(about("try", 1, 3, 2))
+        self.assertEqual(self.cy.last("media_signal"), {**about("try", 1, 3, 2), "from": 1})
+        # A try alone makes no forwarder: the two still cannot signal about the stream.
+        self.cy.send(signal(1, 2))
+        self.bo.send(signal(1, 3, "accept"))
+        self.assertEqual(self.bo.count("media_signal") + self.cy.count("media_signal"), 1)
+        self.assertEqual(self.rooms.signals.forwarded_viewers(), 0)
+
+    def test_reached_goes_from_a_viewer_to_the_sharer(self) -> None:
+        self.share(self.ann)
+        self.cy.send(about("reached", 1, 1, 2))
+        self.assertEqual(self.ann.last("media_signal"), {**about("reached", 1, 1, 2), "from": 3})
+
+    def test_a_try_or_reached_the_wrong_way_or_about_nobody_is_dropped(self) -> None:
+        self.share(self.ann)
+        # Named a forwarder, the two viewers may signal each other, but neither of these.
+        self.ann.send(forward(1, 3, [2]))
+        for member, bad in (
+            (self.bo, about("try", 1, 3, 2)),
+            (self.bo, about("try", 1, 1, 3)),
+            (self.cy, about("reached", 1, 2, 1)),
+            (self.ann, about("reached", 1, 3, 2)),
+            (self.ann, about("try", 1, 3, 9)),
+            (self.ann, about("try", 1, 3, 3)),
+            (self.ann, about("try", 1, 3, 1)),
+            (self.cy, about("reached", 1, 1, 9)),
+            (self.cy, about("reached", 1, 1, 3)),
+            (self.cy, about("reached", 1, 1, 1)),
+        ):
+            for each in (self.ann, self.bo, self.cy):
+                each.clear()
+            member.send(bad)
+            heard = [each.count("media_signal") for each in (self.ann, self.bo, self.cy)]
+            self.assertEqual(heard, [0, 0, 0], bad)
+            self.assertEqual(member.count("error"), 0, bad)
+        # A friend who left is dropped too.
+        self.bo.send({"type": "leave"})
+        self.ann.clear()
+        self.cy.clear()
+        self.ann.send(about("try", 1, 3, 2))
+        self.cy.send(about("reached", 1, 1, 2))
+        self.assertEqual(self.ann.count("media_signal") + self.cy.count("media_signal"), 0)
+        self.assertEqual(self.ann.count("error") + self.cy.count("error"), 0)
+
+    def test_a_malformed_try_or_reached_is_an_error(self) -> None:
+        self.share(self.ann)
+        for name in ("try", "reached"):
+            for bad in (
+                signal(1, 1, name),
+                about(name, 1, 1, [2]),
+                about(name, 1, 1, "2"),
+                about(name, 1, 1, 0),
+                about(name, 1, 1, True),
+                {**about(name, 1, 1, 2), "via": [2]},
+                {**about(name, 1, 1, 2), "blind": True},
+            ):
+                self.bo.clear()
+                self.bo.send(bad)
+                self.assertEqual(self.bo.last("error")["reason"], "invalid_media_signal", bad)
+        self.bo.clear()
+        self.bo.send({**signal(1, 1), "friend": 3})
+        self.assertEqual(self.bo.last("error")["reason"], "invalid_media_signal")
+        self.assertEqual(self.ann.count("media_signal"), 0)
+
+    def test_a_try_and_reached_spend_the_pairs_budget(self) -> None:
+        self.share(self.ann)
+        for _ in range(MAX_SIGNALS_PER_PAIR):
+            self.bo.send(signal(1, 1, "end"))
+        self.ann.send(about("try", 1, 2, 3))
+        self.bo.send(about("reached", 1, 1, 3))
+        self.assertEqual(self.bo.count("media_signal"), 0)
+        self.assertEqual(self.ann.count("media_signal"), MAX_SIGNALS_PER_PAIR)
+        # Another pair's is its own.
+        self.ann.send(about("try", 1, 3, 2))
+        self.assertEqual(self.cy.count("media_signal"), 1)
 
     def test_each_of_a_members_streams_signals_apart(self) -> None:
         self.share(self.ann)
