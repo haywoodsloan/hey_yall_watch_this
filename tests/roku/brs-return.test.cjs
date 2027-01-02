@@ -118,6 +118,7 @@ test('a Roku learns as it returns what it missed: the keys, who left, and what i
 	await until(() => room.current !== before, 5000, 'the new key');
 	// The welcome says what else it missed: who left, and what is shared now.
 	assert.equal(room.members.size, 2);
+	await until(() => streams.length, 5000, 'the share, told as it returned');
 	assert.deepEqual(streams, [{sharer: room.owner, kind: 'screen', on: true}]);
 });
 
@@ -146,7 +147,8 @@ test('a Roku away longer than the server keeps its place joins again as someone 
 	await until(() => room.welcomes === 2, 10000, 'the new place');
 	assert.notEqual(room.me, me);
 	assert.equal(room.state, 'open');
-	// The old place's stream ended, and the new place's began.
+	// The old place's stream ended, and the new place's began, a moment after its welcome.
+	await until(() => streams.length === 3, 5000, 'the share, told to the new place');
 	assert.deepEqual(streams.map((stream) => stream.on), [true, false, true]);
 	await until(() => room.current, 5000, 'the keys, by the password it joined with');
 	const got = take();
