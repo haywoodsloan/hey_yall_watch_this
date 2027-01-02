@@ -123,5 +123,5 @@ What Google checks in a TV app, and where the app answers it:
 | | |
 | --- | --- |
 | Version | `1.3` |
-| SHA-256 of `web/tv.apk` | `c282d16fd415423be1e415850fb0498f9ed8232358f740f480bc7b8ec2c08352` |
-| SHA-256 of what it was built from | `3c3b54a5b9a53876cfaa0d9266c505c7e298fad2dfcb557f7d69194372c6ddbf` |
+| SHA-256 of `web/tv.apk` | `10ef0d8822150739a4c1fa398192b222c844bea9e7def9fdeb54dcfa98db49b6` |
+| SHA-256 of what it was built from | `8dc50e88526d8de3413bf9dcc29855c70e3557f346f209f6d981d2221ee14850` |
