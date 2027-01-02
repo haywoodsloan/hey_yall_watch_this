@@ -1409,6 +1409,16 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 /* The code first: it's what the person came to type. Their name has one already. */
 .tv .lobby-form > * { order: 2; }
 .tv :is(#lobby-code-field, #lobby-invited, #lobby-password-field) { order: 1; }
+/* The room rules take the front page's place in its card (ui/tv-rules.js). */
+#lobby-rules { display: none; }
+.tv #lobby-rules { display: inline-flex; }
+/* Beside Join room, so the front page is no taller for it. */
+.tv :is(.lobby-form, .tv-rules) .actions { grid-template-columns: 2fr 1fr; }
+.tv .lobby.ruling .card > :not(.tv-rules), .tv .lobby.ruling .fine { display: none; }
+.tv-rules { display: grid; gap: calc(var(--u) * 10); }
+.tv-rules h2 { font-size: calc(var(--u) * 22); }
+.tv-rules ul { display: grid; gap: calc(var(--u) * 4); margin: 0; padding-left: 1.2em; }
+.tv-rules .actions { margin-top: calc(var(--u) * 4); }
 /* What is for sharing, for another browser, or for a mouse. */
 .tv :is(#lobby-settings, #lobby-create, #lobby-or, #lobby-no-screen, #lobby-no-av1,
 	#lobby-get-hevc, #lobby-gpu-off, .toolbar, .people) { display: none; }
@@ -1440,3 +1450,7 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tv-screens { display: grid; gap: calc(var(--u) * 8); margin: 0; padding: 0; list-style: none; }
 .tv-screens li { display: grid; overflow-wrap: anywhere; }
 .tv-playing { color: var(--muted); font-size: calc(var(--u) * 14); }
+/* The People menu's pages take the menu's own buttons' place (ui/tv-people.js). */
+.tv-menu.paging > :not(.tv-panel) { display: none; }
+.tv-panel, .tv-panel-list { display: grid; gap: calc(var(--u) * 10); }
+.tv-panel-list .button { overflow-wrap: anywhere; text-align: left; }

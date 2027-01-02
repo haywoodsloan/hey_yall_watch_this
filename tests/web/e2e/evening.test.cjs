@@ -201,8 +201,11 @@ const evening = async (number) => {
 		await everyone[0].page.click('#tool-screen');
 		everyone[0].screen = true;
 		if (number % 4 === 2) {
+			// A TV that agreed to the room rules on an earlier visit, as every TV but a new one has.
+			const agreed = {cookies: [], origins: [{origin: new URL(server.url).origin,
+				localStorage: [{name: 'hywt.rules.v1', value: '1'}]}]};
 			const {page, close} = await person(browser, `${server.url}?tv#${code}`,
-				{init: `(${lag})(${distance()});`});
+				{init: `(${lag})(${distance()});`, storage: agreed});
 			tv = {name: 'TV', page, close, screen: false, mic: false, lines: []};
 			await page.waitForSelector('#room:not([hidden])');
 		}

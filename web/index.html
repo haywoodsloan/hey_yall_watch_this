@@ -40,6 +40,7 @@
 	<symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
 	<!-- Someone, with a cross beside them: kicks them from the room. -->
 	<symbol id="i-kick" viewBox="0 0 24 24"><circle cx="9.5" cy="8" r="3.5"/><path d="M3 20a6.5 6.5 0 0 1 13 0M16.5 9.5l5 5M21.5 9.5l-5 5"/></symbol>
+	<symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></symbol>
 	<symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></symbol>
 	<symbol id="i-settings" viewBox="0 0 24 24"><path d="M10.1 5.1 10.4 2.5h3.2l.3 2.6 1.6.6 2.1-1.5 2.2 2.2-1.5 2.1.6 1.6 2.6.3v3.2l-2.6.3-.6 1.6 1.5 2.1-2.2 2.2-2.1-1.5-1.6.6-.3 2.6h-3.2l-.3-2.6-1.6-.6-2.1 1.5-2.2-2.2 1.5-2.1-.6-1.6-2.6-.3v-3.2l2.6-.3.6-1.6-1.5-2.1 2.2-2.2 2.1 1.5z"/><circle cx="12" cy="12" r="3"/></symbol>
 	<symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3.5 2.5 20h19zM12 10v4.5M12 17.5h.01"/></symbol>
@@ -102,8 +103,26 @@
 				<button type="submit" id="lobby-join" class="button primary">Join room</button>
 				<span class="or" id="lobby-or">or</span>
 				<button type="button" id="lobby-create" class="button">Create a new room</button>
+				<button type="button" id="lobby-rules" class="button">Room rules</button>
 			</div>
 		</form>
+		<!-- On a TV, the room rules, agreed to before the first room there (ui/tv-rules.js). -->
+		<div id="tv-rules" class="tv-rules" hidden>
+			<h2>Room rules</h2>
+			<p class="dialog-text">Rooms are for sharing a screen with people you invited. What is shared in a room is encrypted, so the site itself can't see or hear it. Don't use a room for any of these:</p>
+			<ul class="dialog-text">
+				<li>Sexual content that involves anyone under 18, or anything else that is illegal.</li>
+				<li>Sexual or violent content shown to people who haven't agreed to see it.</li>
+				<li>Threats, harassment, or hate aimed at a person or a group.</li>
+				<li>Someone else's private information.</li>
+			</ul>
+			<p class="dialog-text">In a room, press OK, then People, to hide someone's screen or block them. The room's owner can remove anyone.</p>
+			<p id="tv-rules-agreed" class="dialog-text" hidden>You agreed to these rules on this TV.</p>
+			<div class="actions">
+				<button type="button" id="tv-rules-agree" class="button primary">I agree</button>
+				<button type="button" id="tv-rules-back" class="button">Back</button>
+			</div>
+		</div>
 	</div>
 	<p class="fine">Streams are encrypted in your browser. The server passes them along without being able to watch.</p>
 </main>
@@ -188,9 +207,18 @@
 		<button type="button" id="tv-voices" class="button">
 			<svg class="icon"><use id="tv-voices-icon" href="#i-sound"/></svg><span id="tv-voices-text">Mute voices</span>
 		</button>
+		<button type="button" id="tv-who" class="button">
+			<svg class="icon"><use href="#i-people"/></svg><span>People</span>
+		</button>
 		<button type="button" id="tv-leave" class="button danger">
 			<svg class="icon"><use href="#i-leave"/></svg><span>Leave the room</span>
 		</button>
+		<!-- The People menu's pages, in the menu's own buttons' place (ui/tv-people.js). -->
+		<div id="tv-panel" class="tv-panel" hidden>
+			<h2 id="tv-panel-title"></h2>
+			<p id="tv-panel-text" class="dialog-text" hidden></p>
+			<div id="tv-panel-list" class="tv-panel-list"></div>
+		</div>
 	</div>
 
 	<footer id="toolbar" class="toolbar">

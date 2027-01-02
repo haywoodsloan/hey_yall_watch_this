@@ -54,6 +54,7 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 		settingsDialog.named(named);
 	};
 	next.onRenameRefused = (reason) => settingsDialog.refused(reason);
+	if (tv) tv.joining(next);
 	await next.join({name, room: code, password});
 	room = next;
 	// In a room the computer and its screen stay awake, until the room ends (awake.js).
@@ -93,6 +94,9 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	// The microphone as it was in this room before a reload, or a note that it is off.
 	view.greetMic();
 });
+
+// A TV agrees to the room rules before its first room (ui/tv-rules.js).
+if (tv) lobby.gate = () => tv.rules.ask();
 
 // One Settings dialog for the lobby and the room: it acts on the room while there is one.
 // It tells the lobby of a name changed outside a room; one changed in a room is the room's to

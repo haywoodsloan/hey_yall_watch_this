@@ -25,6 +25,19 @@ test('the arrows keep to a row where there is one', () => {
 	assert.equal(nextIn(from, [near, beside], 'up'), 0);
 });
 
+test('a button beside this one comes before a wide box in the next row', () => {
+	// The front page: a box as wide as the card, and under it two buttons side by side.
+	const name = box(0, 0, 460, 50), join = box(0, 62, 300, 50), rules = box(310, 62, 150, 50);
+	assert.equal(nextIn(join, [name, rules], 'right'), 1);
+	assert.equal(nextIn(rules, [name, join], 'left'), 1);
+	assert.equal(nextIn(name, [join, rules], 'down'), 0, 'the first of a row under it');
+	assert.equal(nextIn(rules, [name, join], 'up'), 0);
+	assert.equal(nextIn(join, [name, rules], 'up'), 0);
+	// With nothing in its row, the nearest that way still counts.
+	assert.equal(nextIn(rules, [name, join], 'right'), -1);
+	assert.equal(nextIn(join, [name], 'right'), 0);
+});
+
 test('left and right go through all the screens, then each alone, around the ends', () => {
 	const choices = [0, 3, 7];
 	assert.deepEqual([turnTo(choices, 0, 1), turnTo(choices, 3, 1), turnTo(choices, 7, 1)], [3, 7, 0]);

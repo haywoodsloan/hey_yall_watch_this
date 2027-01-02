@@ -116,8 +116,13 @@ export class RoomView {
 			this.render();
 			this.layout(true);
 		}, () => this.render());
+		// On a TV (ui/tv-view.js): whether a chat message is from someone blocked there, and how
+		// many shared screens the person there left out.
+		this.hush = () => false;
+		this.leftOut = () => 0;
 		this.chat = new ChatView({changed: () => this.render(), preview: (message) => {
 			if (document.visibilityState !== 'visible' || this.chatOnScreen() || !this.room) return;
+			if (this.hush(message)) return;
 			toast(previewText(this.room.chat.nameOf(message), message.text));
 		}});
 		// The page's title, which carries the unread count while the tab is hidden.
@@ -574,7 +579,7 @@ export class RoomView {
 		}
 		set($('stage-empty'), 'hidden', keys.length > 0);
 		if (!keys.length) {
-			const words = stageEmpty(!!capture, hidden, onTv);
+			const words = stageEmpty(!!capture, hidden, onTv, this.leftOut());
 			set($('stage-empty-title'), 'textContent', words.title);
 			set($('stage-empty-hint'), 'textContent', words.hint);
 		}

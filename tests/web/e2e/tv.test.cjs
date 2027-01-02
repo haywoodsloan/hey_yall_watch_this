@@ -1,5 +1,6 @@
 // The page on a TV, driven with a remote's keys alone: joining by the code, the menu, several
-// screens, the voices, and what a stick's chip plays deciding what the room is sent. The app
+// screens, the voices, People (a screen hidden, someone blocked), the room rules, and what a stick's
+// chip plays deciding what the room is sent. The app
 // around it is tested on an emulator (tv/android, .github/workflows/tv.yml).
 
 const assert = require('node:assert/strict');
@@ -11,8 +12,11 @@ const {
 
 let server, browser;
 const open = [];
-// A TV's app draws the page as 960 pixels across.
-const TV = {viewport: {width: 960, height: 540}};
+// A TV's app draws the page as 960 pixels across. `TV` agreed to the room rules on an earlier
+// visit, as every TV but a new one has (its `storage` is set once the server has an address), and
+// `NEW_TV` has not.
+const NEW_TV = {viewport: {width: 960, height: 540}};
+const TV = {...NEW_TV};
 const visit = async (where = '', options = {}) => {
 	const visitor = await person(browser, server.url + where, options);
 	open.push(visitor);
@@ -29,6 +33,8 @@ const scene = (name, run) => test(name, async () => {
 before(async () => {
 	server = await startServer();
 	browser = await launch();
+	TV.storage = {cookies: [], origins: [{origin: new URL(server.url).origin,
+		localStorage: [{name: 'hywt.rules.v1', value: '1'}]}]};
 });
 after(() => closeAll(browser, server));
 
@@ -108,7 +114,7 @@ scene('a TV joins by the code, fills itself with the screen, and leaves, all by 
 	assert.ok(await page.evaluate(() => document.getElementById('room').classList.contains('immersive')),
 		'Escape did not bring the toolbar back');
 	// Once from the menu, and once by Back pressed twice.
-	await press(page, 'Enter', 'ArrowDown', 'ArrowDown');
+	await press(page, 'Enter', 'ArrowDown', 'ArrowDown', 'ArrowDown');
 	assert.equal(await focused(page), 'tv-leave');
 	await press(page, 'Enter');
 	await page.waitForSelector('#lobby:not([hidden])');
@@ -172,6 +178,211 @@ scene('left and right show one screen at a time, and the voices can be turned of
 	await press(page, 'Enter', 'ArrowDown', 'Enter', 'Escape');
 	await watches(page, 'Ana', 'mic');
 	assert.deepEqual(await shown(page), ['Ana', 'Ben']);
+});
+
+// What a People page says: its title, its text, and its buttons.
+const paged = (page) => page.evaluate(() => {
+	const text = document.getElementById('tv-panel-text');
+	return [document.getElementById('tv-panel-title').textContent, text.hidden ? '' : text.textContent,
+		[...document.querySelectorAll('#tv-panel-list button')].map((node) => node.textContent)];
+});
+const toasts = (page) => page.locator('#toasts .toast').allTextContents();
+const toasted = (page, text) => page.waitForFunction((words) =>
+	[...document.querySelectorAll('#toasts .toast')].some((node) => node.textContent === words), text);
+const say = async (page, text) => {
+	await page.waitForSelector('#chat-input:not([aria-disabled])');
+	await page.fill('#chat-input', text);
+	await page.press('#chat-input', 'Enter');
+};
+// Which of `name`'s streams the page takes now, as [screen, microphone].
+const takes = (page, name) => page.evaluate((who) => {
+	const room = window.__hywtTest.room();
+	const member = [...room.members.values()].find((each) => each.name === who);
+	return ['screen', 'mic'].map((kind) => {
+		const watcher = room.streams.watchers.get(`${member.id}:${kind}`);
+		return !!watcher && !watcher.aside;
+	});
+}, name);
+
+scene('People hides a screen and blocks someone, and a block holds for the person', async () => {
+	const ana = await visit('', {init: fakeMic}), code = await create(ana.page, 'Ana');
+	const ben = await visit(`#${code}`, {init: fakeMic});
+	await ben.page.fill('#lobby-name', 'Ben');
+	await ben.page.click('#lobby-join');
+	await inRoom(ben.page);
+	const {page} = await visit(`?tv#${code}`, TV);
+	await inRoom(page);
+	for (const {page: theirs} of [ana, ben]) {
+		await pickQuality(theirs, '720p · 30 fps');
+		await theirs.click('#tool-screen');
+	}
+	await ben.page.click('#tool-mic');
+	await Promise.all([watches(page, 'Ana'), watches(page, 'Ben'), watches(page, 'Ben', 'mic')]);
+	await shows(page, ['Ana', 'Ben']);
+
+	// OK opens the menu, and People is two down from Keep watching.
+	await press(page, 'Enter', 'ArrowDown', 'ArrowDown');
+	assert.equal(await focused(page), 'tv-who');
+	await press(page, 'Enter');
+	assert.deepEqual(await paged(page), ['People', '', ['Ana', 'Ben', 'Back']]);
+	assert.equal(await page.isVisible('#tv-stay'), false, 'the page takes the menu\'s place');
+	await press(page, 'ArrowDown', 'Enter');
+	assert.deepEqual(await paged(page), ['Ben', '', ['Hide Ben\'s screen', 'Block Ben', 'Back']]);
+
+	// Hidden: the picture goes and the voice stays, and the remote stays on its button.
+	const on = () => page.evaluate(() => document.activeElement.textContent);
+	await press(page, 'Enter');
+	await shows(page, ['Ana']);
+	assert.deepEqual(await takes(page, 'Ben'), [false, true]);
+	assert.equal(await on(), 'Show Ben\'s screen');
+	await press(page, 'Enter');
+	await shows(page, ['Ana', 'Ben']);
+	assert.equal(await on(), 'Hide Ben\'s screen');
+
+	// Blocked: the screen and the voice go, and only Ben's.
+	await press(page, 'ArrowDown', 'Enter');
+	await shows(page, ['Ana']);
+	assert.deepEqual(await paged(page), ['Ben', 'Ben is blocked on this TV.', ['Unblock Ben', 'Back']]);
+	assert.equal(await on(), 'Unblock Ben');
+	assert.deepEqual([await takes(page, 'Ben'), await takes(page, 'Ana')],
+		[[false, false], [true, false]]);
+	// Back goes up a page at a time, and the menu says what became of Ben's screen.
+	await press(page, 'Escape');
+	assert.deepEqual(await paged(page), ['People', '', ['Ana', 'Ben (blocked)', 'Back']]);
+	await press(page, 'Escape');
+	assert.equal(await focused(page), 'tv-who');
+	assert.deepEqual(await page.$$eval('#tv-screens li', (lines) => lines.map((line) =>
+		[...line.children].map((node) => node.textContent)).filter(([who]) => who.startsWith('Ben'))),
+	[['Ben\'s screen', 'Blocked']]);
+	await press(page, 'Escape');
+	assert.equal(await page.isHidden('#tv-menu'), true);
+	// Their messages and the notices that name them go too.
+	await say(ana.page, 'the first from Ana');
+	await toasted(page, 'Ana: the first from Ana');
+	await say(ben.page, 'from Ben');
+	await ben.page.evaluate(() => window.__hywtTest.room().rename('Benny'));
+	await page.waitForFunction(() => window.__hywtTest.room().others()
+		.some((member) => member.name === 'Benny'));
+	await say(ana.page, 'the second from Ana');
+	await toasted(page, 'Ana: the second from Ana');
+	assert.deepEqual((await toasts(page)).filter((text) => /Ben/.test(text)), []);
+
+	// The page follows a new name, and nothing there reports anyone.
+	await press(page, 'Enter', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter');
+	assert.deepEqual(await paged(page),
+		['Benny', 'Benny is blocked on this TV.', ['Unblock Benny', 'Back']]);
+	await press(page, 'Escape', 'Escape', 'Escape');
+	assert.equal(await page.isHidden('#tv-menu'), true);
+
+	// The block is the person's, not the place's: after a reload nothing of Benny's ever shows.
+	await page.addInitScript(() => {
+		window.__tiles = new Set();
+		new window.MutationObserver(() => {
+			for (const node of document.querySelectorAll('#grid .tile-name > span:first-child')) {
+				window.__tiles.add(node.textContent);
+			}
+		}).observe(document, {childList: true, subtree: true, characterData: true});
+	});
+	await page.reload();
+	await inRoom(page);
+	await watches(page, 'Ana');
+	await page.waitForFunction(() => {
+		const room = window.__hywtTest.room();
+		return room.others().every((member) => room.cards.personOf(member.id));
+	});
+	await shows(page, ['Ana']);
+	assert.deepEqual(await takes(page, 'Benny'), [false, false]);
+	assert.deepEqual(await page.evaluate(() => [...window.__tiles]), ['Ana']);
+
+	// While a block is kept, someone new shows only once their card has said who they are.
+	await page.evaluate(() => {
+		const cards = window.__hywtTest.room().cards;
+		window.__personOf = cards.personOf;
+		cards.personOf = function personOf(id) {
+			const member = window.__hywtTest.room().members.get(id);
+			return member && member.name === 'Cy' ? '' : window.__personOf.call(this, id);
+		};
+	});
+	const cy = await visit(`#${code}`);
+	await cy.page.fill('#lobby-name', 'Cy');
+	await cy.page.click('#lobby-join');
+	await inRoom(cy.page);
+	await pickQuality(cy.page, '720p · 30 fps');
+	await cy.page.click('#tool-screen');
+	await page.waitForFunction(() => {
+		const room = window.__hywtTest.room();
+		const member = room.others().find((each) => each.name === 'Cy');
+		const watcher = member && room.streams.watchers.get(`${member.id}:screen`);
+		return !!watcher && watcher.live;
+	});
+	await sleep(1500);
+	assert.deepEqual([await takes(page, 'Cy'), await shown(page)], [[false, false], ['Ana']]);
+	await page.evaluate(() => { window.__hywtTest.room().cards.personOf = window.__personOf; });
+	await shows(page, ['Ana', 'Cy']);
+	assert.deepEqual(await takes(page, 'Cy'), [true, false]);
+
+	// With every screen left out, the TV says how to show one again.
+	await ana.page.click('#tool-screen');
+	await shows(page, ['Cy']);
+	await press(page, 'Enter', 'ArrowDown', 'ArrowDown', 'Enter');
+	assert.deepEqual(await paged(page), ['People', '', ['Ana', 'Benny (blocked)', 'Cy', 'Back']]);
+	await press(page, 'ArrowDown', 'ArrowDown', 'Enter', 'Enter', 'Escape', 'Escape', 'Escape');
+	assert.equal(await page.isHidden('#tv-menu'), true);
+	await shows(page, []);
+	assert.deepEqual([await page.textContent('#stage-empty-title'),
+		await page.textContent('#stage-empty-hint')],
+	['All 2 screens being shared are hidden on this TV', 'Press OK, then People, to show one again.']);
+});
+
+scene('a new TV agrees to the room rules before its first room, and can read them again', async () => {
+	const ana = await visit();
+	assert.equal(await ana.page.isVisible('#lobby-rules'), false, 'a TV\'s alone');
+	const code = await create(ana.page, 'Ana');
+	// The link would join at once: the rules come first, in the front page's place.
+	const {page} = await visit(`?tv#${code}`, NEW_TV);
+	await page.waitForSelector('#tv-rules:not([hidden])');
+	assert.equal(await focused(page), 'tv-rules-agree');
+	assert.deepEqual([await page.isVisible('#lobby-form'), await page.isVisible('#tv-rules-agreed')],
+		[false, false]);
+	const ends = await page.evaluate(() => document.querySelector('#lobby .card')
+		.getBoundingClientRect().bottom / window.innerHeight);
+	assert.ok(ends <= 0.95, `the rules end at ${Math.round(ends * 100)}% of the screen`);
+	// Back: no room, and the form again with the remote on Join.
+	await press(page, 'Escape');
+	assert.deepEqual([await page.isVisible('#tv-rules'), await page.isVisible('#lobby-form'),
+		await focused(page)], [false, true, 'lobby-join']);
+	await sleep(500);
+	assert.equal(await ana.page.evaluate(() => window.__hywtTest.room().others().length), 0);
+	assert.equal(await page.evaluate(() => window.__hywtBack()), false, 'Back is the app\'s again');
+	// Join asks again. The arrows find both buttons, and Back is one of them.
+	await press(page, 'Enter');
+	await page.waitForSelector('#tv-rules:not([hidden])');
+	await press(page, 'ArrowRight');
+	assert.equal(await focused(page), 'tv-rules-back');
+	await press(page, 'Enter');
+	assert.deepEqual([await page.isVisible('#tv-rules'), await focused(page)], [false, 'lobby-join']);
+	await press(page, 'Enter');
+	await page.waitForSelector('#tv-rules:not([hidden])');
+	await press(page, 'ArrowRight', 'ArrowLeft');
+	assert.equal(await focused(page), 'tv-rules-agree');
+	await press(page, 'Enter');
+	await inRoom(page);
+
+	// The TV remembers: the next room asks nothing, and Room rules shows them without the ask.
+	await press(page, 'Enter', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter');
+	await page.waitForSelector('#lobby:not([hidden])');
+	await press(page, 'ArrowDown', 'ArrowDown', 'ArrowRight');
+	assert.equal(await focused(page), 'lobby-rules');
+	await press(page, 'Enter');
+	assert.deepEqual([await page.isVisible('#tv-rules'), await page.isVisible('#tv-rules-agree'),
+		await page.isVisible('#tv-rules-agreed'), await focused(page)],
+	[true, false, true, 'tv-rules-back']);
+	await press(page, 'Escape');
+	assert.deepEqual([await page.isVisible('#tv-rules'), await focused(page)], [false, 'lobby-rules']);
+	await press(page, 'ArrowLeft', 'Enter');
+	await inRoom(page);
+	await page.reload();
+	await inRoom(page);
 });
 
 // The app's bridge alone: the boxes take typing only from OK on them.

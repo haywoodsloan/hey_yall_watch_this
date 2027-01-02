@@ -105,6 +105,16 @@ marks a decision that isn't yours to change.
     room-long, and keep the page from taking a screen lock of its own there (`inTvApp` in
     `awake.js`).
   - Never tell a held key by `event.repeat` alone: Android's WebView doesn't set it (`held`).
+  - What a TV leaves out (a hidden screen, a blocked person, a screen set aside, the voices) is
+    one rule, `asideFor` in `tv-view.js`, and each watch is marked as it's made
+    (`room.onWatcher`), not at the next tick: a blocked person's screen showed for a moment.
+    While the TV has anyone blocked, a member's streams wait for their card (`unsure`), which
+    comes after the first streams are asked for.
+  - A block is the TV's alone, by person ID (`person-prefs.js`), and nothing of it is sent.
+    There's no reporting in the TV app (Sloan, 2027-01-02): people in a room can tell its
+    owner, and anyone can be hidden or blocked.
+  - The room rules' words (`#tv-rules` in `index.html`) speak for Sloan, so a change to them
+    is his to approve. Raise `RULES` (`tv-rules.js`) with one that people should agree to anew.
   - The app is also in store form. A change under `tv/android` needs a new signed app on the
     site and the same version as a bundle for the stores (`tv/android/README.md`).
 

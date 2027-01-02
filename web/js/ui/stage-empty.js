@@ -3,13 +3,19 @@
 // screen shared. Words only, so they can be tested without a page.
 //
 // `sharing` is whether this person shares a screen they do not see here, and `hidden` how many
-// screens of others they have hidden. On a TV (`tv`), which shares and hides nothing, it says only
-// what the person there waits for. The words point at what brings a screen back: the stage's
+// screens of others they have hidden. On a TV (`tv`), which shares nothing, it says only what the
+// person there waits for, or with `aside` screens left out there (hidden, or of someone blocked:
+// ui/tv-people.js), how to show one again. The words point at what brings a screen back: the stage's
 // "Show" chip at the top right, and See my screen in the toolbar.
 
 const INVITE = 'invite people with the link above.';
 
-export const stageEmpty = (sharing = false, hidden = 0, tv = false) => {
+export const stageEmpty = (sharing = false, hidden = 0, tv = false, aside = 0) => {
+	if (tv && aside) {
+		return {title: aside === 1 ? 'The only screen being shared is hidden on this TV'
+			: `All ${aside} screens being shared are hidden on this TV`,
+		hint: 'Press OK, then People, to show one again.'};
+	}
 	if (tv) {
 		return {title: 'Nobody is sharing a screen yet',
 			hint: 'It shows here as soon as someone in the room shares theirs.'};

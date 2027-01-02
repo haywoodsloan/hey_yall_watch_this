@@ -38,6 +38,9 @@ export class Lobby {
 		this.create = $('lobby-create');
 		this.busy = false;
 		this.invited = '';
+		// On a TV, asked before every join: resolves false when the person did not agree to the
+		// room rules (ui/tv-rules.js).
+		this.gate = null;
 		this.name.value = remembered();
 		this.form.addEventListener('submit', (event) => {
 			event.preventDefault();
@@ -210,6 +213,11 @@ export class Lobby {
 	// shows the form, asking for what is missing.
 	async attempt({name, room, password, asking, straight = false}) {
 		const joining = !!room;
+		if (this.gate && !await this.gate()) {
+			// Back from the rules of a join nobody pressed a button for: the form, as after a refusal.
+			if (straight) this.join.focus();
+			return;
+		}
 		settings.set('name', name);
 		this.say('');
 		// The button that was pressed loses the focus while it can't be pressed.

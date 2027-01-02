@@ -81,6 +81,12 @@ export class Room {
 		this.handing = false;
 		// Whether this server lets the owner kick someone (`kick`).
 		this.kicks = false;
+		// Whether this person wants to hear nothing of member `id` (a TV's block, ui/tv-people.js):
+		// a notice that names one of them is not given.
+		this.muted = () => false;
+		// On a TV, called with each watch as it is made, to mark the ones left out there
+		// (`Watcher.aside`) before anything of them shows or sounds (ui/tv-view.js).
+		this.onWatcher = null;
 		this.locked = false;
 		this.ice = [];
 		this.mediaUrl = MEDIA_URL;
@@ -167,6 +173,9 @@ export class Room {
 		const self = this;
 		this.streams = new Streams({
 			get me() { return self.me; },
+			made: (watcher) => {
+				if (this.onWatcher) this.onWatcher(watcher);
+			},
 			get ice() { return self.ice; },
 			get mediaUrl() { return self.mediaUrl; },
 			// Whether every watch of this page is an end of the relay tree, read each tick. A
@@ -467,7 +476,7 @@ export class Room {
 			this.members.set(message.member.id, {...message.member});
 			this.syncKeys([message.member], false);
 			this.cards.joined(message.member);
-			this.onNotice(`${message.member.name} joined.`);
+			this.tell([message.member.id], `${message.member.name} joined.`);
 			// Someone whose page reloaded back into the room (`back`) makes no sound.
 			if (!message.back) this.chimeFor('join', message.member.name, true);
 			this.onChange();
@@ -481,10 +490,10 @@ export class Room {
 			this.syncKeys([], true);
 			if (member && message.kicked === true) {
 				// Not a coming and going: the same name back makes a sound like anyone's join.
-				this.onNotice(message.by === this.me ? `You kicked ${member.name} from the room.`
+				this.tell([message.id], message.by === this.me ? `You kicked ${member.name} from the room.`
 					: `${this.nameOf(message.by)} kicked ${member.name} from the room.`);
 			} else if (member) {
-				this.onNotice(`${member.name} left.`);
+				this.tell([message.id], `${member.name} left.`);
 				this.chimeFor('join', member.name, false);
 			}
 			this.onChange();
@@ -496,7 +505,7 @@ export class Room {
 			if (message.id === this.me) {
 				this.named(member.name);
 			} else if (old !== member.name) {
-				this.onNotice(`${old} is now ${member.name}.`);
+				this.tell([message.id], `${old} is now ${member.name}.`);
 			}
 			this.chat.namesChanged();
 			this.onChange();
@@ -621,6 +630,11 @@ export class Room {
 		const member = this.members.get(id);
 		if (!this.canKick || !member || member.away || id === this.me) return false;
 		return this.net.send({type: 'kick', to: id});
+	}
+
+	// Gives a notice that names the members `about`, unless this person hears nothing of one.
+	tell(about, text) {
+		if (!about.some((id) => this.muted(id))) this.onNotice(text);
 	}
 
 	// The owner, `was`, made someone else the owner: everyone is told, each in their own words.

@@ -21,7 +21,7 @@ const {chromium} = require('playwright');
 const APP = 'hywt.tv';
 const {HYWT_TV_APK: APK, HYWT_TV_SHOTS: SHOTS, HYWT_TV_BUNDLED: BUNDLED} = process.env;
 const WAIT_MS = 30000, ANSWER_MS = 10000, GONE_MS = 2000;
-const CENTER = 23, UP = 19, DOWN = 20, RIGHT = 22, BACK = 4, HOME = 3, ENTER = 66;
+const CENTER = 23, UP = 19, DOWN = 20, LEFT = 21, RIGHT = 22, BACK = 4, HOME = 3, ENTER = 66;
 
 const adb = (...args) => execFileSync('adb', args, {encoding: 'utf8', timeout: 120000,
 	maxBuffer: 1 << 26}).trim();
@@ -166,7 +166,7 @@ test('the app opens on the lobby, and the chip answers the page', async () => {
 	shot('1-lobby');
 });
 
-test('OK brings the keyboard up, and a code typed on it joins the room', async () => {
+test('OK brings the keyboard up, and a code typed on it joins the room once the rules are agreed to', async () => {
 	press(CENTER);
 	await until('showed the keyboard', typing);
 	shell('input', 'text', code);
@@ -180,6 +180,20 @@ test('OK brings the keyboard up, and a code typed on it joins the room', async (
 	await until('moved down', async () => await focused() === 'lobby-name');
 	press(DOWN);
 	await until('moved down', async () => await focused() === 'lobby-join');
+	// A new TV: the room rules come first. Back closes them and keeps the app, with no room joined.
+	press(CENTER);
+	await until('showed the rules', () => visible('tv-rules'));
+	assert.equal(await focused(), 'tv-rules-agree');
+	shot('2-rules');
+	press(BACK);
+	await until('closed the rules', async () => !(await visible('tv-rules')));
+	assert.ok(running(), 'Back closed the rules alone');
+	assert.equal(await focused(), 'lobby-join');
+	assert.deepEqual(await people(), []);
+	press(RIGHT);
+	await until('moved right', async () => await focused() === 'lobby-rules');
+	press(LEFT, CENTER);
+	await until('showed the rules again', () => visible('tv-rules'));
 	press(CENTER);
 	await until('joined', async () => (await people()).includes('TV'));
 });
@@ -213,6 +227,23 @@ test('the shared screen plays, edge to edge, and the menu opens and closes', asy
 	console.log(`The menu says ${says}`);
 	shot('3-menu');
 	assert.ok(awake(), 'the TV stays awake while it shows a screen');
+	// People, two down: Ana's page, and Back a page at a time.
+	press(DOWN);
+	await until('moved down', async () => await focused() === 'tv-voices');
+	press(DOWN);
+	await until('moved down', async () => await focused() === 'tv-who');
+	press(CENTER);
+	await until('listed the people', () => visible('tv-panel'));
+	press(CENTER);
+	await until('showed Ana\'s page', () => inApp(() =>
+		document.getElementById('tv-panel-title').textContent === 'Ana'));
+	shot('3-person');
+	press(BACK);
+	await until('went back to the list', () => inApp(() =>
+		document.getElementById('tv-panel-title').textContent === 'People'));
+	press(BACK);
+	await until('went back to the menu', async () => !(await visible('tv-panel')));
+	assert.equal(await focused(), 'tv-who');
 	press(BACK);
 	await until('closed the menu', async () => !(await visible('tv-menu')));
 	assert.deepEqual(await people(), ['TV']);

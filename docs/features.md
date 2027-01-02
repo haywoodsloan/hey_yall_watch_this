@@ -327,9 +327,9 @@ it is the same in every room (`crypto/person.js`). Members exchange it encrypted
 server never sees it ([how](security.md#identity-across-rooms)).
 
 That's what lets your choices follow someone. A screen's volume, mute, and hidden state,
-and a microphone's volume and mute, are remembered by person ID (`person-prefs.js`). Ana's
-microphone at 150% is still at 150% when she comes back under another name or in another
-room.
+a microphone's volume and mute, and a [TV's block](#on-a-tv) are remembered by person ID
+(`person-prefs.js`). Ana's microphone at 150% is still at 150% when she comes back under
+another name or in another room.
 
 Clearing the site's data makes you a new person.
 
@@ -373,18 +373,32 @@ It's a TV when the page runs in the [TV app](../tv/android/README.md), or at the
 - **The front page** asks for the room code and has a name filled in, "TV". A room's
   password takes the tagline's place, so that the whole card stays on the screen, and a join
   that fails leaves the remote on what to change.
+- **The room rules** come before a TV's first room, with **I agree** and **Back**
+  (`ui/tv-rules.js`). The TV remembers the answer and asks again only when the rules change.
+  **Room rules**, beside **Join room**, shows them at any time.
 - **The room** is the shared screens alone, edge to edge, as in [full screen](#full-screen).
   A chat message shows for a moment, as it does while the chat is out of sight.
 - **OK** opens a menu: who is there, the size, rate, and codec each screen is playing at,
-  **Mute voices** (remembered, for a TV in the same room as your computer), and **Leave the
-  room**. After the stick fell behind, **Try the best quality again** is there too. A key
-  held down counts once, so OK held a moment too long doesn't also press the menu's first
-  button.
+  **Mute voices** (remembered, for a TV in the same room as your computer), **People**, and
+  **Leave the room**. After the stick fell behind, **Try the best quality again** is there
+  too. A key held down counts once, so OK held a moment too long doesn't also press the
+  menu's first button.
+- **People** lists everyone else in the room (`ui/tv-people.js`). For each person:
+  - **Hide their screen** takes that picture and its sound off the TV until you show it
+    again or leave the room.
+  - **Block** takes everything of theirs off the TV: their screen, their voice, their chat
+    messages, and the notices that name them. The TV keeps a block
+    [by person](#the-same-person-across-names-and-rooms), so it holds in later rooms and
+    under other names. Nothing is sent to anyone, and the person isn't told. While a TV has
+    anyone blocked, a newcomer's streams wait until the TV knows who they are.
+
+  There's nothing to report someone with. The people in a room can tell its owner, who can
+  [kick anyone or set a password](#owner-controls).
 - **Left and right** go through the screens where several are shared: all together, then each
   alone. A screen left out gives no picture and no sound, but stays connected
   (`Watcher.aside`).
-- **Back** closes the menu, and pressed twice, leaves the room. On the front page it closes
-  the app.
+- **Back** closes the menu, a People page at a time, and pressed twice, leaves the room. On
+  the front page it closes the room rules, or the app.
 
 A TV always has the [bandwidth saver](#bandwidth-saver) on, so it never passes a stream on.
 It asks for the full picture whatever size its browser thinks the screen is, and [what its
