@@ -309,23 +309,32 @@ export const returns = (room, viewer) => {
 	viewer.probeUntil = sim.clock + 2000;
 	ask(room, viewer, 0, -1, true);
 };
+// Whether the connection between `viewer` and `source` (null: the sharer) runs through the TURN
+// server: one end's network lets nothing else through, or the two cannot reach each other.
+export const turned = (room, viewer, source) => {
+	if (viewer.turn || (source ? source.turn : room.sharerTurn)) return true;
+	const other = source ? source.name : 'sharer';
+	return viewer.apart.includes(other) || (!!source && source.apart.includes(viewer.name));
+};
 // A viewer joins. `takes`: the strong codecs its browser decodes (AV1 and HEVC unless said;
 // `plain` for neither), which the room's list knows of it; `caps`, what its GPU converts;
 // `wants`, it watches full screen; `leaf`, its bandwidth saver is on; `old`, a page from before
 // wide reports; `elsewhere`, what its GPU does besides this screen, in pixels a second (gpu.js's
 // `elsewhere`), or true on a page from before that number, whose report sets ELSE alone; `turn`,
 // its network lets nothing through but the TURN server, which the sharer's page sees of their
-// connection (peers.js's `relayed`); `id`, its member id where it watches another room's screen
+// connection (peers.js's `relayed`); `apart`, the names of those it reaches only through the TURN
+// server, and `'sharer'` for the sharer; `id`, its member id where it watches another room's screen
 // too (screens-sim.mjs). A test
 // sets `away` on a viewer whose page has been hidden for AWAY_MS; its report keeps OWN_FULL
 // from `wants`.
 export const join = (room, name, {plain = false, takes = plain ? 0 : AV1 | HEVC, caps = null,
-	wants = true, leaf = false, old = false, elsewhere = 0, turn = false, id = ids++} = {}) => {
-	const viewer = {id, name, takes, caps, wants, leaf, old, elsewhere, turn, stepped: false,
+	wants = true, leaf = false, old = false, elsewhere = 0, turn = false, apart = [],
+	id = ids++} = {}) => {
+	const viewer = {id, name, takes, caps, wants, leaf, old, elsewhere, turn, apart, stepped: false,
 		away: false, parent: -1, asked: 0, named: 0, says: 0, got: null, makes: null,
 		encodes: null, neededAt: -Infinity};
 	room.viewers.set(viewer.id, viewer);
-	peers.sawRoute(viewer.id, turn || !!room.sharerTurn);
+	peers.sawRoute(viewer.id, turned(room, viewer, null));
 	if (~takes & STRONG_CODECS) room.share.cannot.set(viewer.id, ~takes & STRONG_CODECS);
 	ask(room, viewer);
 	return viewer;
@@ -378,8 +387,7 @@ export const settle = (room) => {
 	// TURNED): one end's network lets nothing else through.
 	for (const viewer of room.viewers.values()) {
 		const source = viewer.parent > 0 ? room.viewers.get(viewer.parent) : null;
-		viewer.viaTurn = viewer.parent >= 0 && (!!viewer.turn
-			|| (source ? !!source.turn : !!room.sharerTurn));
+		viewer.viaTurn = viewer.parent >= 0 && turned(room, viewer, source);
 	}
 	for (let pass = 0; pass < 2; pass++) {
 		requests(room);
@@ -445,6 +453,25 @@ const hear = (room) => {
 	settle(room);
 	if (fresh.length > 1 && room.waiting.size) fresh.at(-1).tree = null;
 };
+// The sharer's page asks `viewer` to try a friend (direct.js's `try`), and it answers a second
+// later as its page does (friend.js): `reached` where the two reach each other directly. It tries
+// nobody it watches through already, or that watches through it. `room.tried` lists every `try`.
+const tried = (room) => {
+	const due = (room.trying || []).filter((one) => one.at <= sim.clock);
+	room.trying = (room.trying || []).filter((one) => one.at > sim.clock);
+	for (const {viewer, friend} of due) {
+		const source = room.viewers.get(friend);
+		if (!room.viewers.has(viewer.id) || !source || viewer.parent < 0 || viewer.parent === friend
+			|| below(room, source, viewer) || turned(room, viewer, source)) continue;
+		direct.serve(room.share, viewer.id, 'reached', {friend});
+	}
+};
+const below = (room, viewer, above) => {
+	for (let at = viewer; at && at.parent > 0; at = room.viewers.get(at.parent)) {
+		if (at.parent === above.id) return true;
+	}
+	return false;
+};
 // One second: requests and reports, the viewers without a source asking again, the worker's
 // plan, the planner, then its moves.
 // A `relay` from the sharer (a `demote`) puts that viewer on the relay.
@@ -467,6 +494,7 @@ export const pass = (room) => {
 	};
 	hear(room);
 	tell();
+	tried(room);
 	for (let round = 0; round < ROUNDS && asks(room); round++) {
 		hear(room);
 		tell();
@@ -488,6 +516,13 @@ export const pass = (room) => {
 			room.moves.push([viewer.name, 'relay']);
 			toRelay(room, viewer);
 			continue;
+		}
+		if (signal === 'try') {
+			const source = room.viewers.get(payload.friend);
+			(room.tried || (room.tried = [])).push({at: sim.clock, viewer: viewer.name,
+				friend: source && source.name});
+			(room.trying || (room.trying = [])).push({at: sim.clock + 1000, viewer,
+				friend: payload.friend});
 		}
 		if (signal !== 'forward') continue;
 		const [first] = payload.via, source = room.viewers.get(first);

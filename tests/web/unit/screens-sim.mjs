@@ -98,7 +98,8 @@ export const enter = (w, room, name) => {
 	room.who.set(person.id, person);
 	const viewer = as(room.owner, () => {
 		const made = S.join(room, name, {id: person.id, plain: !!person.plain, takes: person.takes,
-			caps: person.gpu || null, leaf: !!person.leaf, wants: wants(w, person)});
+			caps: person.gpu || null, leaf: !!person.leaf, wants: wants(w, person),
+			turn: !!person.turn, apart: person.apart || []});
 		say(room);
 		return made;
 	});
