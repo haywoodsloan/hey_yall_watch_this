@@ -50,8 +50,10 @@ server restarts. It is worth something only with the room's change count, which 
 someone goes for good, and when the password or the chosen owner changes (``_outdate``): on the
 disk first, then the others are told, then everyone present gets a new ticket. A count that
 cannot be written, or whose visitor has no DISK allowance left, takes the room's entry off the
-disk instead, until a later try. So no outdated ticket is ever worth anything after a restart.
-Without a folder for the counts there are no tickets, and a restart ends every room.
+disk instead, until the server tries again, which it does at its own cost and once a room in
+SAVE_RETRY_MS: nobody's spent allowance keeps others without tickets. So no outdated ticket is
+ever worth anything after a restart. Without a folder for the counts there are no tickets, and
+a restart ends every room.
 
 For RECOVERY_MS after its start the server takes the tickets from before it (``_restore``). The
 first opens the room again and the others join it, each with the number it had, and the room as
@@ -109,7 +111,8 @@ SPARE_SOCKETS: int = 64
 # a room with a password, typed again); a room remembers at most RETURNS_KEPT places that went.
 RETURN_MS: int = 60_000
 RETURNS_KEPT: int = 32
-# How often a change of the disk that failed, or that nobody's allowance covered, is tried again.
+# How often a change of the disk that failed, or that its visitor's allowance did not cover, is
+# tried again.
 SAVE_RETRY_MS: int = 5_000
 
 
@@ -200,8 +203,7 @@ class Room:
     check: str = ""
     # Whether the disk has that count. Until it does, the room gives no tickets.
     saved: bool = False
-    # Who caused the change not saved yet, and when it was last tried.
-    changer: bytes = b""
+    # When a count was last written, or tried to be.
     tried_ms: int = 0
     # Its entry went as the room emptied: whoever joins it next gives it a new label.
     retired: bool = False
@@ -1198,9 +1200,8 @@ class Rooms:
         if not self.signer:
             return
         room.count += 1
-        room.changer = visitor or b""
-        room.tried_ms = self.clock()
         if visitor is None or self.limits.take(DISK, visitor):
+            room.tried_ms = self.clock()
             room.saved = self.store.write(room.label, room.count)
         elif room.saved:
             # Once for each write, so this costs the disk no more than the allowance does.
@@ -1208,17 +1209,12 @@ class Rooms:
             self.store.drop(room.label)
 
     def _save_again(self, room: Room, now_ms: int) -> None:
-        """Tries again to write a count that is not on the disk, and gives out its tickets."""
-        if (
-            not self.signer
-            or room.saved
-            or room.retired
-            or now_ms - room.tried_ms < SAVE_RETRY_MS
-            or not self.limits.has(DISK, room.changer)
-        ):
+        """Tries again to write a count that is not on the disk, and gives out its tickets. The
+        server pays, at most once in SAVE_RETRY_MS: whoever caused the change may have nothing
+        left, and the others need their tickets all the same."""
+        if not self.signer or room.saved or room.retired or now_ms - room.tried_ms < SAVE_RETRY_MS:
             return
         room.tried_ms = now_ms
-        self.limits.use(DISK, room.changer, 1)
         room.saved = self.store.write(room.label, room.count)
         self._send_tickets(room)
 

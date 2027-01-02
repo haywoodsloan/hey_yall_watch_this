@@ -2204,6 +2204,25 @@ class DiskAllowanceTest(TicketsTestCase):
         self.assertEqual(self.changes - before, 3 * 5)
         self.assertNotIn("ticket", self.join().last("welcome"))
 
+    def test_someone_out_of_allowance_keeps_no_room_off_the_disk(self) -> None:
+        ann = self.create()
+        for second in range(4 * rooms.SAVE_RETRY_MS // 1000):
+            # Whatever bo's allowance gets back is spent at once, and bo never stops.
+            self.limits.use(DISK, b"bo", 5)
+            if second % 2:
+                self.join().send({"type": "leave"})
+            self.later(1000, ann)
+        self.assertGreaterEqual(ann.count("ticket"), 3)
+        self.limits.use(DISK, b"bo", 5)
+        self.join().send({"type": "leave"})
+        for _ in range(rooms.SAVE_RETRY_MS // 1000):
+            self.limits.use(DISK, b"bo", 5)
+            self.later(1000, ann)
+        self.assertEqual(self.on_disk(), {self.read(ann).label: self.read(ann).count})
+        # The server pays for no more than one try in that time.
+        self.assertLessEqual(self.changes, 2 + 3 * 6)
+        self.assertEqual(self.read(ann).count, self.rooms.room("HYWT22").count)
+
     def test_a_tick_counts_a_removal_against_the_one_who_dropped(self) -> None:
         ann = self.create()
         self.join().drop()

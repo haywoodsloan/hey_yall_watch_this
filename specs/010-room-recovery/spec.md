@@ -218,7 +218,8 @@ ticket. Accepted.
 - Every change on the disk is there before anyone is told, also through a power cut. So each
   one counts against an allowance of the visitor who caused it. Past it nothing is refused:
   the room's entry goes, as when a count can't be written, and comes back with new tickets
-  once the allowance does, within seconds. **(choice)**
+  within seconds. The server pays for that, once every few seconds a room at most, so one
+  visitor can't leave the others without tickets. **(choice)**
 
 ## Edge cases
 
