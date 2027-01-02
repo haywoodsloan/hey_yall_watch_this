@@ -129,6 +129,10 @@ export const highOf = (codec) => {
 // viewer's step.
 export const layerable = (withModes, hardware, hardwareModes) =>
 	!!withModes && !(hardware && !hardwareModes);
+// The rung a share at rung `index` goes out at while someone watching plays nothing larger than
+// 1080p: the same rate at 1080p for a 1440p one, and any other as it is.
+export const fullHd = (index) => RUNGS.findIndex((rung, at) => at >= index && rung.height <= 1080
+	&& rung.framerate === RUNGS[index].framerate);
 // The size and rate a screen is captured at for rung `index`.
 export const pickBox = (index) => {
 	const rung = rungOf(index);

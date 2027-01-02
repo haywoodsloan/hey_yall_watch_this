@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from . import protocol
-from .limits import DEFAULT_RELAY_MB_PER_DAY
+from .feedback import GITHUB_API
+from .limits import DEFAULT_RELAY_PERSON_MB
 from .turn import MIN_SECRET_CHARACTERS
 from .visitors import MAX_PROXY_HOPS
 
@@ -29,11 +30,14 @@ DEFAULTS: dict[str, str] = {
     "HYWT_ALLOWED_ORIGINS": "",
     "HYWT_PROXY_HOPS": "0",
     "HYWT_LIMITS": "1",
-    "HYWT_RELAY_PERSON_MB_PER_DAY": str(DEFAULT_RELAY_MB_PER_DAY),
+    "HYWT_RELAY_PERSON_MB": str(DEFAULT_RELAY_PERSON_MB),
     "HYWT_RELAY_SERVER_MB_PER_DAY": "0",
+    "HYWT_SPENT_DIR": "",
+    "HYWT_FEEDBACK_KEY_FILE": "",
+    "HYWT_FEEDBACK_API": GITHUB_API,
     "HYWT_DEV": "",
 }
-# The most megabytes a day either relay allowance takes: 10 TB.
+# The most megabytes either relay allowance takes: 10 TB.
 MAX_RELAY_MB: int = 10_000_000
 
 
@@ -56,11 +60,18 @@ class ServerConfig:
     # How many proxies stand in front and append to X-Forwarded-For: 0 behind none, 1 on Azure
     # Container Apps. It decides whose address a connection is counted under (visitors.py).
     proxy_hops: int = 0
-    # The limits one visitor is held to (limits.py), and the megabytes a day the relay sends
-    # one visitor and everyone together; 0 for no such allowance.
+    # The limits one visitor is held to (limits.py), and the megabytes relayed to one visitor in
+    # three days and to everyone together in one; 0 for no such allowance.
     limits: bool = True
-    relay_person_mb: int = DEFAULT_RELAY_MB_PER_DAY
+    relay_person_mb: int = DEFAULT_RELAY_PERSON_MB
     relay_server_mb: int = 0
+    # Where the machine's firewall says who has had that allowance (spent.py). None when
+    # nothing counts for the server, which then counts what it relays itself.
+    spent_dir: Path | None = None
+    # Where the key that posts feedback on GitHub is (feedback.py), or will be: None for no
+    # feedback. `feedback_api` is GitHub's own API, or a stand-in for the tests.
+    feedback_key_file: Path | None = None
+    feedback_api: str = GITHUB_API
     # Reads the site's files on every request instead of once at startup.
     dev: bool = False
     error: str = ""
@@ -115,7 +126,7 @@ def from_environment(values: Mapping[str, str]) -> ServerConfig:
     off = ("", "0", "false", "off")
     serve_site = values.get("HYWT_SITE", DEFAULTS["HYWT_SITE"]).strip().lower() not in off
     proxy_hops = _integer(values, "HYWT_PROXY_HOPS", 0, MAX_PROXY_HOPS)
-    relay_person_mb = _integer(values, "HYWT_RELAY_PERSON_MB_PER_DAY", 0, MAX_RELAY_MB)
+    relay_person_mb = _integer(values, "HYWT_RELAY_PERSON_MB", 0, MAX_RELAY_MB)
     relay_server_mb = _integer(values, "HYWT_RELAY_SERVER_MB_PER_DAY", 0, MAX_RELAY_MB)
     if port is None:
         config.error = "HYWT_PORT must be a port number."
@@ -136,8 +147,8 @@ def from_environment(values: Mapping[str, str]) -> ServerConfig:
         config.error = f"HYWT_PROXY_HOPS must be between 0 and {MAX_PROXY_HOPS}."
     elif relay_person_mb is None or relay_server_mb is None:
         config.error = (
-            "HYWT_RELAY_PERSON_MB_PER_DAY and HYWT_RELAY_SERVER_MB_PER_DAY must be whole numbers"
-            " of megabytes, 0 for no limit."
+            "HYWT_RELAY_PERSON_MB and HYWT_RELAY_SERVER_MB_PER_DAY must be whole numbers of"
+            " megabytes, 0 for no limit."
         )
     elif serve_site and not (web_root / "index.html").is_file():
         config.error = f"HYWT_WEB_ROOT has no index.html: {web_root}"
@@ -165,5 +176,11 @@ def from_environment(values: Mapping[str, str]) -> ServerConfig:
     config.limits = values.get("HYWT_LIMITS", DEFAULTS["HYWT_LIMITS"]).strip().lower() not in off
     config.relay_person_mb = relay_person_mb
     config.relay_server_mb = relay_server_mb
+    spent_dir = values.get("HYWT_SPENT_DIR", "").strip()
+    config.spent_dir = Path(spent_dir) if spent_dir else None
+    key_file = values.get("HYWT_FEEDBACK_KEY_FILE", "").strip()
+    config.feedback_key_file = Path(key_file) if key_file else None
+    api = values.get("HYWT_FEEDBACK_API", "").strip() or DEFAULTS["HYWT_FEEDBACK_API"]
+    config.feedback_api = api.rstrip("/")
     config.dev = values.get("HYWT_DEV", "").strip().lower() not in off
     return config

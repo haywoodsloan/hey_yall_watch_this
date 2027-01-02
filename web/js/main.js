@@ -13,11 +13,14 @@ import {NAMES, focusMode} from './focus.js';
 import {KICKED} from './net/protocol.js';
 import {Room, errorText} from './room.js';
 import {settings} from './settings.js';
+import {onTv} from './tv.js';
 import {$} from './ui/dom.js';
+import {FeedbackDialog} from './ui/feedback-dialog.js';
 import {Lobby} from './ui/lobby.js';
 import {RoomView} from './ui/room-view.js';
 import {SettingsDialog} from './ui/settings-dialog.js';
 import {JOIN_SHOWN_MS, toast} from './ui/toast.js';
+import {TvView} from './ui/tv-view.js';
 import {remember, updated} from './version.js';
 
 // How many 50 ms ticks pass between the page's own redraws.
@@ -25,6 +28,8 @@ const REFRESH_TICKS = 10;
 
 let room = null, ticks = 0;
 const view = new RoomView();
+// On a TV the page is for a remote, and only watches (ui/tv-view.js).
+const tv = onTv ? new TvView(view) : null;
 
 const TITLE = document.title;
 // What the lobby says once the page has reloaded to a new version, kept across the reload.
@@ -66,6 +71,7 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	next.onClosed = async (why) => {
 		room = null;
 		stayAwake(false);
+		if (tv) tv.closed();
 		view.close();
 		// Settings may stay open over the lobby: the room's recording goes with the room.
 		settingsDialog.selfCheck.drop();
@@ -92,6 +98,7 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 	document.title = `${next.code} · ${TITLE}`;
 	lobby.hide();
 	view.open(next);
+	if (tv) return tv.opened(next);
 	if (!code) toast('Room created. Copy the invite link to bring people in.', false, JOIN_SHOWN_MS);
 	else if (straight) toast(`Joined as ${name} (can be changed in Settings).`, false, JOIN_SHOWN_MS);
 	// The microphone as it was in this room before a reload, or a note that it is off.
@@ -107,6 +114,8 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 // It tells the lobby of a name changed outside a room; one changed in a room is the room's to
 // tell, once the server has taken it (`onNamed`).
 const settingsDialog = new SettingsDialog({room: () => room, renamed: (name) => lobby.rename(name)});
+const feedbackDialog = new FeedbackDialog({room: () => room});
+$('settings-feedback').addEventListener('click', () => feedbackDialog.open());
 $('room-settings').addEventListener('click', () => settingsDialog.open());
 $('lobby-settings').addEventListener('click', () => settingsDialog.open());
 
@@ -118,12 +127,16 @@ const upkeep = () => {
 	view.popouts.tick(now);
 	// Settings works in the lobby too.
 	if (settingsDialog.isOpen) settingsDialog.tick();
+	if (tv) tv.tick();
 	if (!room) return;
 	room.tick(now);
 	view.marks();
 	awakeTick(now);
 	// A window with a screen in it is showing while this page may not be.
-	if (++ticks % REFRESH_TICKS === 0 && (!document.hidden || view.popouts.any)) view.refresh();
+	if (++ticks % REFRESH_TICKS === 0 && (!document.hidden || view.popouts.any)) {
+		view.refresh();
+		if (tv) tv.refresh(now);
+	}
 };
 try {
 	const ticker = new Worker(new URL('./ticker.worker.js', import.meta.url));

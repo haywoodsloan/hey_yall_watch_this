@@ -1,6 +1,6 @@
 // The slash commands a chat message may start with, and the list of them that opens over the
 // chat's box while one is being typed: `/` alone lists every one, and each letter after it keeps
-// those that start so. Up and Down move through the list, Tab, Enter or a press writes the marked
+// those that start so. Up and Down move through the list, Tab, Enter, or a press writes the marked
 // one in the box, and Escape puts the list away until the text changes.
 //
 // The focus stays in the box throughout: the list is a listbox the box names
@@ -77,7 +77,8 @@ export class CommandList {
 		this.at = 0;
 		// The text the list was put away over with Escape: it stays away until that changes.
 		this.away = null;
-		this.node = el('div', {id: 'chat-commands', className: 'chat-commands', role: 'listbox',
+		// It looks as the toolbar's menus do (app.css's `.menu`).
+		this.node = el('div', {id: 'chat-commands', className: 'menu chat-commands', role: 'listbox',
 			'aria-label': 'Commands', hidden: true});
 		frame.append(this.node);
 		this.box.setAttribute('aria-autocomplete', 'list');
@@ -112,11 +113,11 @@ export class CommandList {
 		if (same) return;
 		this.found = found;
 		this.node.replaceChildren(...found.map(({name, note}, index) => el('div',
-			{id: `chat-command-${index}`, className: 'chat-command', role: 'option', on: {
+			{id: `chat-command-${index}`, className: 'menu-item chat-command', role: 'option', on: {
 				click: () => this.pick(index),
 				pointermove: () => this.mark(index),
-			}}, el('span', {className: 'chat-command-name', text: name}),
-			el('span', {className: 'chat-command-note', text: note}))));
+			}}, el('span', {className: 'menu-item-name chat-command-name', text: name}),
+			el('span', {className: 'menu-item-note chat-command-note', text: note}))));
 		set(this.node, 'hidden', !found.length);
 		if (found.length) this.mark(0);
 		else this.box.removeAttribute('aria-activedescendant');

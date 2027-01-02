@@ -91,7 +91,7 @@ Python on the `websockets` library: one process, one port.
 
 | Module | Role |
 | --- | --- |
-| `transport.py` | The listener: static files, the `/ws` and `/media` WebSockets, and `/healthz`. |
+| `transport.py` | The listener: static files, the `/ws`, `/media`, and `/feedback` WebSockets, and `/healthz`. |
 | `rooms.py` | Rooms, members, the owner, passwords, resuming after a dropped socket, and passing chat along. |
 | `media_signal.py` | Which members may ask which for a stream. |
 | `peer_signal.py` | The WebRTC handshake between two members. |
@@ -100,6 +100,8 @@ Python on the `websockets` library: one process, one port.
 | `static.py` | The page's files, served from memory with a strict Content-Security-Policy. |
 | `turn.py` | Day passes to the TURN server. |
 | `visitors.py`, `limits.py` | Who a connection belongs to (as a keyed hash, never an address) and what one visitor may use. |
+| `spent.py` | Who the machine's firewall says has had their allowance of relayed data. |
+| `feedback.py` | Posts feedback from the page as issues on GitHub. |
 | `logs.py` | The one log handler. |
 | `config.py`, `app.py` | Settings and the entry point. |
 
@@ -132,10 +134,11 @@ style, which is why it, workers, and audio worklets are separate files.
 | `mic-cleanup.js`, `self-check.js` | Your own microphone's switches, and recording what it sends to play it back. |
 | `voice-cleanup.js` | Friends' own cleanup switches, and whose voices get noise cancelling. |
 | `voice-places.js` | Where each friend's voice sits between left and right. |
-| `awake.js`, `version.js`, `chimes.js`, `muted-talk.js`, `report.js` | Small features: staying awake, reloading after a deployment, sounds, the muted-talk warning, and the connection report. |
+| `awake.js`, `version.js`, `chimes.js`, `muted-talk.js`, `report.js`, `feedback.js` | Small features: staying awake, reloading after a deployment, sounds, the muted-talk warning, the connection report, and feedback. |
 | `popout.html` | The empty page a popped-out screen's tile moves into. It has no script of its own. |
 | `ui/` | The lobby, the stage and its tiles (with zoom, marks, pop-outs, the rest timer, and the chips' rules), the people panel, the speaker queue (`hand-queue.js`), the topic line (`topic-bar.js`), chat (with slash commands, pasted code, reading aloud, polls, and pictures), settings and the theme picker (`theme-picker.js`), and full screen. |
 | `ui/robot/` | The robot voice, made in a worker. |
+| `tv.js`, `ui/tv-view.js`, `ui/spatial.js` | The page on a TV, for a remote. The app around it is in `tv/android`. |
 | `engine/` | The streaming engine, below. |
 
 ### Engine (`web/js/engine`)
@@ -144,16 +147,17 @@ style, which is why it, workers, and audio worklets are separate files.
 
 | Area | Modules |
 | --- | --- |
-| Sharing | `share.js`, `encoder.worker.js`, `tap.worklet.js`, `ladder.js`, `quality.js`, `content.js`, `boost.js` |
+| Sharing | `share.js`, `encoder.worker.js`, `tap.worklet.js`, `ladder.js`, `quality.js`, `content.js`, `last-picture.js`, `boost.js` |
 | Sound comfort | `comfort.js`, `comfort.worklet.js` |
 | Your own microphone | `mic-chain.js`, `record.worklet.js` |
 | Watching | `watch.js`, `audio.js`, `ceiling.worklet.js`, `sync.js`, `timing.js`, `rise.js` |
 | Connections | `peers.js`, `lane.js`, `pictures.js`, `call.js`, `call.worker.js`, `upload-check.js` |
 | The viewer tree | `direct.js`, `joins.js`, `capacity.js`, `seats.js`, `rescue.js`, `screens.js` |
 | Converting | `convert.js`, `cover.js`, `codecs.js`, `gpu.js` |
+| Streaming sticks | `reach.js`, `size.js` |
 | Encryption | `seal.js` |
 | Loading worklets | `worklet.js` |
-| Noise cancelling | `denoise.js`, `denoise.worklet.js`, `deepfilter.js`, `deepfilter.worker.js`, `deepfilter.worklet.js` |
+| Noise cancelling | `denoise.js`, `denoise.worklet.js`, `deepfilter.js`, `deepfilter.worker.js`, `deepfilter-stages.js`, `deepfilter.worklet.js` |
 
 Three files are large and central: `direct.js` (direct links, reports, and the planner's
 tick), `watch.js` (decoding and playback), and `encoder.worker.js` (the share's encoder).
@@ -174,8 +178,9 @@ The server can also serve the page itself (`HYWT_SITE=1`, the default). That's h
 on a developer's computer and in the tests.
 
 Because rooms live in memory, restarting the server ends every open room. A deployment
-restarts it only when the server's code changed, and the restarts that security updates
-need wait until no room is open. The [hosting guide](../infra/azure-vm/README.md) has the
+restarts it only when the server's code changed, and both that and the restarts security
+updates need wait until no room is open. GitHub deploys each commit on `main` once its tests
+pass. The [hosting guide](../infra/azure-vm/README.md) has the
 details.
 
 ## Glossary

@@ -749,6 +749,16 @@ scene('a slash lists the commands, letters narrow the list, and Tab, Enter or a 
 		assert.deepEqual(await listed(), ['/tts', '/code-aloud', '/poll', '/away', '/bathroom', '/eating',
 			'/busy', '/noisy', '/status', '/here']);
 		assert.equal(await marked(), '/tts');
+		// The list looks as the toolbar's menus do: one's name, and a line on what it does.
+		const look = (selector) => page.$eval(selector, (node) => {
+			const style = getComputedStyle(node);
+			return [style.padding, style.borderRadius, style.fontSize, style.fontWeight, style.color,
+				style.lineHeight].join(' ');
+		});
+		assert.equal(await look('.chat-command'), await look('#noise-menu .menu-item'));
+		assert.equal(await look('.chat-command-name'), await look('#noise-menu .menu-item-name'));
+		assert.equal(await look('.chat-command-note'), await look('#noise-menu .menu-item-note'));
+		assert.equal(await look('#chat-commands'), await look('#noise-menu'));
 		await page.keyboard.press('ArrowDown');
 		assert.equal(await marked(), '/code-aloud');
 		assert.equal(await page.getAttribute('#chat-input', 'aria-activedescendant'),
@@ -788,6 +798,32 @@ scene('a slash lists the commands, letters narrow the list, and Tab, Enter or a 
 		await page.press('#chat-input', 'Enter');
 		await shows(page, '/shrug');
 	});
+
+scene('only a message\'s first line makes room for its speaker button', async () => {
+	const ana = await visit();
+	const {page} = ana;
+	await create(page, 'Ana');
+	// One long word, which wraps wherever a line is full.
+	await say(page, 'x'.repeat(200));
+	const laid = await page.evaluate(() => {
+		const line = document.querySelector('#chat-list .chat-line');
+		const text = line.querySelector('.chat-text');
+		// The words themselves: one box for each line they take.
+		const range = document.createRange();
+		range.selectNodeContents(document.createTreeWalker(text, window.NodeFilter.SHOW_TEXT).nextNode());
+		const lines = [...range.getClientRects()].map((box) => box.right);
+		const list = document.getElementById('chat-list');
+		return {lines, button: line.querySelector('.chat-speak').getBoundingClientRect().left,
+			text: text.getBoundingClientRect().right,
+			edge: list.getBoundingClientRect().right - parseFloat(getComputedStyle(list).paddingRight)};
+	});
+	assert.ok(laid.lines.length > 2, 'the message takes a few lines');
+	assert.ok(laid.lines[0] <= laid.button, 'the first line stops short of the button');
+	assert.equal(laid.text, laid.edge, 'the message is as wide as the list');
+	for (const right of laid.lines.slice(1, -1)) {
+		assert.ok(right > laid.edge - 12, 'a line after the first runs the full width');
+	}
+});
 
 scene('pasted code goes in with a fence around it, which one undo takes off again', async () => {
 	const ana = await visit();

@@ -295,7 +295,9 @@ export class ChatView {
 		const button = this.buttons.get(message);
 		if (!button) return;
 		const on = this.reading === message;
-		relabel(button, on ? 'close' : 'sound', on ? 'Stop reading' : 'Read aloud', false);
+		relabel(button, on ? 'stop' : 'sound', on ? 'Stop reading' : 'Read aloud', false);
+		// It stays in sight while it reads (app.css).
+		button.classList.toggle('reading', on);
 	}
 
 	// A button for a message: pressed, it reads that message aloud; pressed again, it stops.

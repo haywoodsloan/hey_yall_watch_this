@@ -1,0 +1,150 @@
+# Builds the Android TV app and tries it on an emulated TV, with a screen shared from Chromium on
+# the same machine (tests/tv/app.test.cjs). Runs when the app, or the page's side of it, changes,
+# and apart from tests.yml, so that the emulator never holds up a deployment: the site is live
+# without the app, which hardly ever changes.
+#
+# The run keeps for a week: the debug build, the release build and the bundle for Google Play,
+# which are not signed (tv/android/README.md says how they are), and pictures of the TV's screen.
+name: TV app
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'tv/**'
+      - 'tests/tv/**'
+      - 'web/js/tv.js'
+      - 'web/js/ui/tv-view.js'
+      - 'web/js/engine/reach.js'
+      - 'web/tv.apk'
+      - '.github/workflows/tv.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tv-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  IMAGE: system-images;android-36;android-tv;x86_64
+  # Google's tool that makes the bundle, and the app a store makes from one. Change both together.
+  BUNDLETOOL_VERSION: 1.18.3
+  BUNDLETOOL_SHA256: a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
+
+jobs:
+  app:
+    name: Build, and try on an emulated TV
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Build
+        run: |
+          tv/android/build.sh debug out/hywt-tv-debug.apk
+          tv/android/build.sh release out/hywt-tv-unsigned.apk
+          export BUNDLETOOL="$RUNNER_TEMP/bundletool.jar"
+          curl -fsSL --retry 3 -o "$BUNDLETOOL" \
+            "https://github.com/google/bundletool/releases/download/$BUNDLETOOL_VERSION/bundletool-all-$BUNDLETOOL_VERSION.jar"
+          sha256sum "$BUNDLETOOL"
+          echo "$BUNDLETOOL_SHA256  $BUNDLETOOL" | sha256sum --check --quiet
+          tv/android/build.sh bundle out/hywt-tv-unsigned.aab
+          java -jar "$BUNDLETOOL" validate --bundle out/hywt-tv-unsigned.aab
+          # The app as a store hands it to a TV, signed with a key made on the spot.
+          keytool -genkeypair -keystore "$RUNNER_TEMP/key" -storepass testing -alias store \
+            -keyalg RSA -dname 'CN=Store' -validity 365 2> /dev/null
+          java -jar "$BUNDLETOOL" build-apks --bundle out/hywt-tv-unsigned.aab --mode universal \
+            --output "$RUNNER_TEMP/store.apks" --ks "$RUNNER_TEMP/key" --ks-pass pass:testing \
+            --ks-key-alias store
+          unzip -p "$RUNNER_TEMP/store.apks" universal.apk > out/hywt-tv-from-bundle.apk
+          sha256sum out/*
+          # For signing them on a computer that can't fetch a run's files.
+          for file in hywt-tv-unsigned.apk hywt-tv-unsigned.aab; do
+            echo "::group::$file, in base64"
+            base64 "out/$file"
+            echo '::endgroup::'
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk
+          path: out/*
+          retention-days: 7
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r server/requirements.txt
+          npm ci
+          npx playwright install --with-deps chromium
+          # Lets this user run the emulator on the processor's own virtualization.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null < <(yes)
+          # Both tools look for it here; by themselves they pick different folders on this machine.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$sdk/avdmanager" create avd -n tv -k "$IMAGE" -d tv_1080p
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Start the TV
+        run: |
+          # The emulator lets in only a key that is there as it starts, and this makes it. Without
+          # it the two race, and the TV now and then refuses every command.
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 3 > emulator.log 2>&1 &
+          tv=$!
+          booted() { [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; }
+          until booted; do
+            if [ "$SECONDS" -gt 240 ] || ! kill -0 "$tv" 2> /dev/null; then
+              cat emulator.log
+              exit 1
+            fi
+            sleep 2
+          done
+          tail -25 emulator.log
+          adb devices
+          # A TV that has only just started now and then closes a command's connection.
+          for _ in 1 2 3 4 5; do
+            adb shell settings put global window_animation_scale 0 && break
+            sleep 3
+          done
+          adb shell dumpsys webviewupdate | head -20 || true
+      - name: Try the app
+        run: |
+          HYWT_TV_APK=out/hywt-tv-debug.apk HYWT_TV_SHOTS=shots \
+            HYWT_TV_BUNDLED=out/hywt-tv-from-bundle.apk \
+            node --test --test-timeout=240000 tests/tv/app.test.cjs
+      - name: Print what the TV showed
+        if: ${{ !cancelled() }}
+        run: |
+          # For looking at the pictures on a computer that can't fetch a run's files.
+          for file in shots/*.png; do
+            [ -e "$file" ] || continue
+            echo "::group::$(basename "$file"), in base64"
+            base64 "$file"
+            echo '::endgroup::'
+          done
+      - name: Keep what the TV showed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: shots
+          path: |
+            shots
+            emulator.log
+          retention-days: 7

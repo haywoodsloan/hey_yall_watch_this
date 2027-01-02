@@ -4,14 +4,19 @@
 //
 // `sharing` is whether this person shares a screen they do not see here, `hidden` how many
 // screens of others they have hidden, and `popped` how many are in windows of their own, with
-// which the stage holds only its chips and says nothing: any of these words would be wrong.
+// which the stage holds only its chips and says nothing: any of these words would be wrong. On a
+// TV (`tv`), which shares and hides nothing, it says only what the person there waits for.
 // The words point at what brings a screen back: the stage's
 // "Show" chip at the top right, and See my screen in the toolbar.
 
 const INVITE = 'invite people with the link above.';
 
-export const stageEmpty = (sharing = false, hidden = 0, popped = 0) => {
+export const stageEmpty = (sharing = false, hidden = 0, popped = 0, tv = false) => {
 	if (popped) return {title: '', hint: ''};
+	if (tv) {
+		return {title: 'Nobody is sharing a screen yet',
+			hint: 'It shows here as soon as someone in the room shares theirs.'};
+	}
 	if (!hidden && !sharing) {
 		return {title: 'Nobody is sharing a screen yet', hint: `Share yours, or ${INVITE}`};
 	}

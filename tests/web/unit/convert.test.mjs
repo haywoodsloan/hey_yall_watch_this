@@ -83,8 +83,8 @@ const {steerState} = await import('../../../web/js/engine/sync.js');
 const {lagging, wallNow} = await import('../../../web/js/engine/timing.js');
 
 const {
-	BALANCE, BUSY, ELSE, GUESS, MOVABLE, MOVES, SAID, STEPPED, TAKES, TOLD, TREE, TREE_ENTRY,
-	TREE_WIDE, WIDE_ENTRY,
+	BALANCE, BUSY, ELSE, GUESS, MOVABLE, MOVES, PLAIN_IN, SAID, SHRINKS, SIZED_ENTRY, SIZES, STEPPED,
+	TAKES, TOLD, TREE, TREE_ENTRY, TREE_WIDE, WIDE_ENTRY,
 } = direct;
 const {CONVERTED, HOLD_MS} = convert;
 const {
@@ -93,6 +93,7 @@ const {
 } = state;
 
 const EVERY = 0xff, R1080 = RUNGS.findIndex((rung) => rung.id === '1080p60');
+const R1080_30 = RUNGS.findIndex((rung) => rung.id === '1080p30');
 const GPU = {dec: AV1 | HEVC, enc: {[H264]: EVERY}};
 const GPU_ALL = {dec: AV1 | HEVC, enc: {[H264]: EVERY, [HEVC]: EVERY, [AV1]: EVERY}};
 const SOURCE = {width: 1920, height: 1080, framerate: 60, kind: 'strong', codec: AV1, text: false};
@@ -284,15 +285,15 @@ test('a wide report says what a viewer takes and converts, and reads back the sa
 	assert.equal(own[5], AV1 | HEVC | (AV1 | HEVC) << 2,
 		'takes both strong codecs, and its GPU decodes both');
 	assert.deepEqual(own.slice(6, 9), [0xfc, 0x3c, 0x0c]);
-	assert.deepEqual(direct.entryCaps(own),
-		{dec: AV1 | HEVC, enc: {[H264]: 0xfc, [HEVC]: 0x3c, [AV1]: 0x0c}});
+	assert.deepEqual(direct.entryCaps(own), {dec: AV1 | HEVC, shrinks: false,
+		enc: {[H264]: 0xfc, [HEVC]: 0x3c, [AV1]: 0x0c}}, 'a source from before sizes is told none');
 	// A viewer that sends no wide report: its source says what its request said.
 	assert.deepEqual(first.slice(0, 2), [old.id, 77]);
 	assert.equal(first[4], TOLD);
 	assert.equal(first[5], HEVC);
 	assert.equal(direct.entryCaps(first), null);
 	// One that does is passed on as it said it.
-	assert.deepEqual(second.slice(4), [SAID | STEPPED, 0, 0, 0, 0, 37]);
+	assert.deepEqual(second.slice(4), [SAID | STEPPED, 0, 0, 0, 0, 37, 0]);
 	// While it converts, and for a viewer that needs pictures it may skip.
 	link.conv = {state: 'ready', bitrate: 1};
 	link.form = 3;
@@ -341,8 +342,29 @@ test('a wide report is only read from a viewer that was offered one, and a narro
 	assert.equal(narrow[1], TREE);
 	assert.equal(narrow.length, 4 + TREE_ENTRY);
 	const [entry] = direct.readTree({id: 5, caps: BALANCE | MOVES | CONVERTS}, narrow);
-	assert.deepEqual(entry.slice(4), [0, 0, 0, 0, 0, 0]);
+	assert.deepEqual(entry.slice(4), [0, 0, 0, 0, 0, 0, 0]);
 	assert.equal(direct.entryCaps(entry), null);
+});
+
+test('a report says that a page makes pictures smaller, to a source that reads it', () => {
+	convert.setCaps({dec: AV1 | H264, enc: {[H264]: 0xfc}});
+	const link = watch({caps2: SIZES}), below = viewer(link);
+	below.tree = [[below.id, 0, 0, TAKES | MOVABLE, SAID, HEVC << 2, 4, 0, 0, 0, SHRINKS]];
+	const source = {id: 77, caps: BALANCE | MOVES | CONVERTS}, bytes = direct.treeBytes(link);
+	assert.equal(bytes.length, 4 + 2 * SIZED_ENTRY);
+	const [own, kid] = direct.readTree(source, bytes);
+	assert.equal(own[5], AV1 | HEVC | AV1 << 2, 'the codecs as ever: no bit of H.264 among them');
+	assert.equal(own[10], SHRINKS | PLAIN_IN);
+	assert.deepEqual(direct.entryCaps(own), {dec: AV1 | H264, shrinks: true,
+		enc: {[H264]: 0xfc, [HEVC]: 0, [AV1]: 0}});
+	assert.deepEqual(direct.entryCaps(kid), {dec: HEVC, shrinks: true,
+		enc: {[H264]: 4, [HEVC]: 0, [AV1]: 0}}, 'passed on as it said it');
+	// One that converts nothing now says nothing of sizes, and bits nobody knows are dropped.
+	link.form = 2;
+	assert.equal(direct.readTree(source, direct.treeBytes(link))[0][10], 0);
+	bytes[4 + SIZED_ENTRY - 1] = 0xff;
+	assert.equal(direct.readTree(source, bytes)[0][10], SHRINKS | PLAIN_IN);
+	assert.equal(direct.readTree(source, bytes.subarray(0, bytes.length - 1)), null);
 });
 
 test('a wide report carries a finer upload than the bucket', () => {
@@ -422,7 +444,7 @@ test('a conversion starts with its first viewer, in H.264 at the picture\'s rung
 	direct.fanout(link, message(VIDEO, FULL | START | END | KEY, 1));
 	assert.equal(fine.dc.sent.length, 2);
 	assert.equal(needy.dc.sent.length, 0, 'held back from a layer it cannot take');
-	assert.equal(direct.holdsBack(link, needy), true);
+	assert.equal(convert.holdsBack(link, needy), true);
 	await tick(link);
 	const conv = link.conv, [encoder] = coders;
 	assert.equal(conv.state, 'ready');
@@ -766,4 +788,123 @@ test('a GPU without the encoder after all is a converter that broke, never the C
 	assert.equal(link.conv, null);
 	assert.equal(coders.length, 0);
 	assert.ok(link.convBroken);
+});
+
+// A 1440p share, and a viewer that plays nothing over 1080p (a streaming stick: `link.no1440`).
+const BIG = {...SOURCE, width: 2560, height: 1440};
+const TAKES_ALL = {dec: AV1 | HEVC | H264, enc: {[H264]: EVERY, [HEVC]: EVERY, [AV1]: EVERY}};
+const stickOf = (link, more = {}) => {
+	const stick = viewer(link, {layer: 1, want: 1, ...more});
+	link.no1440 = new Set([...(link.no1440 || []), stick.id]);
+	return stick;
+};
+
+test('a converter makes a 1440p share smaller for a stick, in the best codec it takes', async () => {
+	convert.setCaps(TAKES_ALL);
+	const link = watch({fullVideo: {...BIG}}), fine = viewer(link, {layer: 1, want: 1});
+	const stick = stickOf(link);
+	asks(fine, 1, STRONG_CODECS);
+	asks(stick, 1, STRONG_CODECS);
+	direct.fanout(link, message(CONFIG, FULL | STRONG, 9));
+	direct.fanout(link, message(VIDEO, FULL | START | END | KEY, 1));
+	assert.equal(fine.dc.sent.length, 2);
+	assert.equal(stick.dc.sent.length, 0, 'never a picture larger than it plays');
+	assert.deepEqual([convert.needs(link, fine), convert.needs(link, stick)], [false, true]);
+	await tick(link);
+	assert.deepEqual([link.conv.codec, link.conv.rung, link.conv.width, link.conv.height],
+		[AV1, R1080, 1920, 1080], 'the share\'s own codec, smaller');
+	assert.equal(direct.targetLayer(link, stick), CONVERTED);
+	assert.equal(direct.targetLayer(link, fine), 1, 'everyone else keeps 1440p');
+	// One that takes only HEVC beside H.264, and a picture of text.
+	asks(stick, ASK_PLAIN, HEVC);
+	await tick(link);
+	assert.deepEqual([link.conv.codec, link.conv.rung], [HEVC, R1080]);
+	link.fullVideo = {...BIG, text: true};
+	await tick(link);
+	await tick(link, HOLD_MS);
+	assert.deepEqual([link.conv.codec, link.conv.rung], [H264, R1080]);
+});
+
+test('a converter with no 1080p60 makes 1080p30 for a stick', async () => {
+	convert.setCaps({dec: AV1, enc: {[H264]: EVERY & ~(1 << R1080), [AV1]: 1 | 1 << R1080_30}});
+	const link = watch({fullVideo: {...BIG}}), stick = stickOf(link);
+	asks(stick, 1, AV1);
+	await tick(link);
+	assert.deepEqual([link.conv.codec, link.conv.rung, link.conv.framerate, link.conv.height],
+		[AV1, R1080_30, 30, 1080]);
+});
+
+test('a 1440p share in H.264 is converted for its size alone', async () => {
+	convert.setCaps(TAKES_ALL);
+	const link = watch({fullVideo: {...BIG, kind: 'plain', codec: H264}});
+	link.layers[1].strong = false;
+	const fine = viewer(link, {layer: 1, want: 1}), stick = stickOf(link);
+	asks(fine, ASK_PLAIN);
+	asks(stick, ASK_PLAIN);
+	assert.equal(convert.holdsBack(link, fine), false);
+	assert.equal(convert.holdsBack(link, stick), true);
+	assert.equal(convert.absorbs(link, clock), false, 'requests climb as in any H.264 share');
+	await tick(link);
+	assert.deepEqual([link.conv.codec, link.conv.rung], [H264, R1080]);
+	assert.equal(direct.targetLayer(link, stick), CONVERTED);
+	assert.equal(direct.targetLayer(link, fine), 1, 'a viewer without AV1 takes it as it is');
+	convert.convertFrame(link, frame(40), clock);
+	await settle();
+	const said = JSON.parse(new TextDecoder().decode(link.layers[CONVERTED].config.subarray(3)));
+	assert.equal(said.video.from, 'avc1');
+	// The sharer's fallback to H.264 (`held`) is one too.
+	link.fullVideo = {...BIG, kind: 'held', codec: AV1};
+	await tick(link);
+	assert.deepEqual([link.conv.from, link.conv.codec, link.conv.rung], [H264, H264, R1080]);
+	// At 1080p nobody needs it, and a GPU that does not decode H.264 makes nothing of it.
+	link.fullVideo = {...SOURCE, kind: 'plain', codec: H264};
+	await tick(link);
+	assert.equal(link.conv, null);
+	convert.setCaps(GPU_ALL);
+	link.fullVideo = {...BIG, kind: 'plain', codec: H264};
+	await tick(link);
+	assert.equal(link.conv, null);
+	assert.equal(convert.holdsBack(link, stick), true, 'the stick waits at the small picture');
+	assert.equal(convert.holdsBack(link, fine), false);
+});
+
+test('a converter counts the sticks under a viewer, unless a converter between sees to them', () => {
+	convert.setCaps(TAKES_ALL);
+	const link = watch({fullVideo: {...BIG}, no1440: new Set([9001])});
+	const between = viewer(link, {layer: 1, want: 1});
+	asks(between, 1, STRONG_CODECS);
+	const entry = (id, parent, sizes = 0) => [id, parent, 0, MOVABLE, SAID,
+		STRONG_CODECS | (sizes ? AV1 << 2 : 0), sizes ? EVERY : 0, 0, 0, 0, sizes];
+	between.tree = [entry(between.id, 0), entry(9001, between.id)];
+	assert.equal(convert.needs(link, between), true, 'it passes on what it is sent');
+	between.tree = [entry(between.id, 0, SHRINKS), entry(9001, between.id)];
+	assert.equal(convert.needs(link, between), false, 'it makes the stick\'s picture itself');
+	between.tree = [entry(between.id, 0), entry(9000, between.id, SHRINKS), entry(9001, 9000)];
+	assert.equal(convert.needs(link, between), false);
+	between.tree = [entry(between.id, 0), entry(9000, between.id), entry(9001, 9000)];
+	assert.equal(convert.needs(link, between), true);
+	// A share that fits the stick, or one converted above, is nobody's to make smaller.
+	link.fullVideo = {...SOURCE};
+	assert.equal(convert.needs(link, between), false);
+	link.fullVideo = {...BIG, kind: 'converted'};
+	assert.equal(convert.needs(link, between), false);
+});
+
+test('a converter goes back to the larger picture HOLD_MS after its stick left', async () => {
+	convert.setCaps(TAKES_ALL);
+	const link = watch({fullVideo: {...BIG}}), plain = viewer(link, {layer: 1, want: 1});
+	const stick = stickOf(link);
+	asks(plain, ASK_PLAIN);
+	asks(stick, 1, STRONG_CODECS);
+	await tick(link);
+	assert.deepEqual([link.conv.codec, link.conv.rung], [H264, R1080]);
+	link.peers.delete(stick.id);
+	await tick(link);
+	assert.equal(link.conv.rung, R1080, 'what it makes still suits the viewer it has');
+	await tick(link, HOLD_MS);
+	assert.deepEqual([link.conv.codec, link.conv.rung], [H264, 0]);
+	// A stick that comes is served at once.
+	stickOf(link, {asked: 1, named: 1, takes: AV1});
+	await tick(link);
+	assert.equal(link.conv.rung, R1080);
 });

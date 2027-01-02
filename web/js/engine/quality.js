@@ -30,9 +30,10 @@ const roomFor = (link) => {
 // converted (`converted`), and what it converts itself for its own viewers (`converts`,
 // convert.js: null while it converts nothing). A share adds whether the
 // room's converters cover everyone that does not take its codec (`absorb`, cover.js) and who
-// they cover (`covered`, ids), and what the page's measured upload carries of the full layer
-// for one viewer (`room`, bits a second; 0 while it is unmeasured), and how many times its
-// planned bits the full layer is given (`boost`, boost.js).
+// they cover (`covered`, ids), whether it has to go out at 1080p for a stick nobody covers
+// (`tight`, size.js; null until that is known), and what the page's measured upload carries of the
+// full layer for one viewer (`room`, bits a second; 0 while it is unmeasured), and how many times
+// its planned bits the full layer is given (`boost`, boost.js).
 export const qualityStatus = (link) => {
 	const sharing = link.role === 'share', plan = sharing ? link.plan : null;
 	const lost = sharing ? (link.fullLost || 0) + (link.directLost || 0) : 0;
@@ -42,8 +43,8 @@ export const qualityStatus = (link) => {
 			alias: !!plan.alias, lost, codec: plan.codec || '', strong: !!plan.strong,
 			hint: plan.hint || '', slow, broken, plain: !!plan.plain,
 			instead: plan.plain ? plan.instead || 'av01' : '', layers: plan.layers || 1,
-			absorb: !!link.absorb, covered: [...(link.covered || [])], room: roomFor(link),
-			boost: boostOf(link)};
+			absorb: !!link.absorb, covered: [...(link.covered || [])], tight: link.tight ?? null,
+			room: roomFor(link), boost: boostOf(link)};
 	}
 	const status = {rung: -1, width: 0, height: 0, rate: 0, alias: false, lost, codec: '',
 		strong: false, hint: '', slow, broken, plain: false, instead: '', layers: 1};

@@ -24,6 +24,9 @@ export const RETRY_MS = 5000;
 
 let wanted = false, listening = false;
 
+// In the TV app the app holds the screen instead, and only while a screen shows (`wake` in
+// ui/tv-view.js): an app store asks that of a TV app. Its WebView may grant a lock too.
+const inTvApp = () => !!globalThis.HywtTV;
 const locksOf = (nav) => {
 	const from = nav ? nav.wakeLock : null;
 	return from && typeof from.request === 'function' ? from : null;
@@ -39,7 +42,8 @@ const holder = (doc, nav, want) => {
 	let lock = null, asking = false, askedAt = -Infinity;
 	const ask = async (now) => {
 		const from = locksOf(nav()), page = doc();
-		if (!want() || lock || asking || !from || !page || page.visibilityState !== 'visible') return;
+		if (!want() || lock || asking || !from || !page || page.visibilityState !== 'visible'
+			|| inTvApp()) return;
 		asking = true;
 		askedAt = now;
 		let got = null;

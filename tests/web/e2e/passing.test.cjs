@@ -157,7 +157,7 @@ scene('an owner makes someone else the owner, and the streams and the keys carry
 	await watches(cy.page, 'Ana');
 	// Only the owner has the way to do it, on everyone's row but their own.
 	const ways = (page) => page.locator('.person-hand:not([hidden])').evaluateAll((buttons) =>
-		buttons.map((button) => button.title));
+		buttons.map((button) => button.getAttribute('aria-label')));
 	assert.deepEqual(await ways(ana.page), ['Make Ben the room owner', 'Make Cy the room owner']);
 	assert.deepEqual(await ways(ben.page), []);
 	const epoch = () => room(cy.page, () => window.__hywtTest.room().keys.epoch);
@@ -174,7 +174,7 @@ scene('an owner makes someone else the owner, and the streams and the keys carry
 	assert.deepEqual(await ways(ben.page), ['Make Ana the room owner', 'Make Cy the room owner']);
 	for (const {page} of [ana, ben, cy]) {
 		assert.deepEqual(await page.locator('.person', {has: page.locator('.owner')})
-			.locator('.person-name').allTextContents(), [page === ben.page ? 'Ben (you)' : 'Ben']);
+			.locator('.person-name').allTextContents(), ['Ben']);
 	}
 	// Nobody's picture stopped for it, and no key changed.
 	await sleep(1500);
@@ -259,14 +259,14 @@ scene('an owner kicks someone, whom only a password keeps out, and the streams a
 	// Nobody keeps a connection to him, and what is shared from now on is under a new key.
 	for (const {page} of [ana, cy]) {
 		assert.deepEqual(await page.locator('.person-name').allTextContents(),
-			page === ana.page ? ['Ana (you)', 'Cy'] : ['Cy (you)', 'Ana']);
+			page === ana.page ? ['Ana', 'Cy'] : ['Cy', 'Ana']);
 		assert.ok(!(await connected(page)));
 	}
 	await cy.page.waitForFunction((was) => window.__hywtTest.room().keys.epoch > was, held);
 	// His page does not come back by itself.
 	await sleep(1500);
 	assert.ok(await ben.page.isVisible('#lobby'));
-	assert.deepEqual(await ana.page.locator('.person-name').allTextContents(), ['Ana (you)', 'Cy']);
+	assert.deepEqual(await ana.page.locator('.person-name').allTextContents(), ['Ana', 'Cy']);
 	// Cy still gets pictures, under the new key too.
 	const then = await watching(cy.page, 'Ana');
 	await cy.page.waitForFunction((shown) =>
@@ -285,7 +285,7 @@ scene('an owner kicks someone, whom only a password keeps out, and the streams a
 	await ben.page.waitForSelector('#lobby:not([hidden])');
 	assert.match(await join(ben.page, 'Ben', {code}), /password/);
 	assert.match(await join(ben.page, 'Ben', {password: 'a guess'}), /password is not right/);
-	assert.deepEqual(await ana.page.locator('.person-name').allTextContents(), ['Ana (you)', 'Cy']);
+	assert.deepEqual(await ana.page.locator('.person-name').allTextContents(), ['Ana', 'Cy']);
 });
 
 scene('a full sharer passes viewers on: one viewer forwards the stream to the next', async () => {

@@ -207,6 +207,40 @@ class JoiningTest(RoomsTestCase):
             self.assertEqual(refused.last("error")["reason"], "invalid_join", value)
         self.assertEqual(len(self.rooms.room("HYWT22").members), 1)
 
+    def test_a_hello_may_say_its_device_plays_nothing_larger_than_1080p(self) -> None:
+        ann = self.create()
+        tv = self.join(name="TV", key=pub("B"), no_av1=True, no_1440=True)
+        entry = {"id": 2, "name": "TV", "pub": pub("B"), "no_av1": True, "no_1440": True}
+        self.assertEqual(ann.last("member_joined")["member"], entry)
+        token = tv.last("welcome")["resume"]
+        tv.drop()
+        back = self.join(name="TV", key=pub("B"), resume=token, no_av1=True, no_1440=True)
+        self.assertEqual(back.last("welcome")["members"][1], entry, "a resume keeps it")
+        self.assertNotIn("no_1440", back.last("welcome")["members"][0])
+
+    def test_a_hello_may_say_it_is_a_tv(self) -> None:
+        ann = self.create()
+        tv = self.join(name="TV", key=pub("B"), tv=True)
+        entry = {"id": 2, "name": "TV", "pub": pub("B"), "tv": True}
+        self.assertEqual(ann.last("member_joined")["member"], entry)
+        token = tv.last("welcome")["resume"]
+        tv.drop()
+        back = self.join(name="TV", key=pub("B"), resume=token, tv=True)
+        self.assertEqual(back.last("welcome")["members"][1], entry, "a resume keeps it")
+        self.assertNotIn("tv", back.last("welcome")["members"][0])
+        for value in (False, 1, "true", None):
+            refused = self.join(key=pub("C"), tv=value)
+            self.assertEqual(refused.last("error")["reason"], "invalid_join", value)
+
+    def test_no_1440_is_only_ever_true(self) -> None:
+        self.create()
+        for value in (False, 1, "true", None):
+            joiner = self.join(key=pub("B"), no_1440=value)
+            self.assertEqual(joiner.last("error")["reason"], "invalid_join", value)
+            refused = self.create(no_1440=value)
+            self.assertEqual(refused.last("error")["reason"], "invalid_join", value)
+        self.assertEqual(len(self.rooms.room("HYWT22").members), 1)
+
     def test_a_room_and_the_server_have_a_size(self) -> None:
         self.create()
         for _ in range(3):

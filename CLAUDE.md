@@ -21,6 +21,7 @@ Read the guide for an area before changing it, and update it in the same change.
 | [docs/security.md](docs/security.md) | Encryption, privacy, logs, and per-visitor limits. |
 | [docs/testing.md](docs/testing.md) | The test suites, hooks, and CI. |
 | [infra/azure-vm/README.md](infra/azure-vm/README.md) | Hosting and deploying. |
+| [tv/android/README.md](tv/android/README.md) | The TV app: installing, building, and signing. |
 
 ## Commands
 
@@ -38,10 +39,11 @@ cd server && ../.venv/bin/python -m hywt --set HYWT_DEV=1   # run locally on :80
 ```
 
 GitHub runs all of them on each push and pull request (`.github/workflows/tests.yml`, about
-six minutes), and `deploy.py` deploys a commit only once its run has passed. After a push to
-`main`, look at that run. A red one is yours to fix. `nightly.yml` plays 40 random evenings
-a night. When `deploy.py` says the last ones went wrong, replay the evening it names and
-find out why.
+six minutes). **A push to `main` goes live**: once its tests pass, `deploy.yml` puts it on the
+site and shares a screen there. After a push to `main`, look at both runs. A red one is yours
+to fix. `nightly.yml` plays 40 random evenings a night and runs the TURN tests on coturn's
+newest release. When a deployment warns that the last night went wrong, find out why: replay
+the evening it names, or see the coturn rules below.
 
 ## Writing docs
 
@@ -109,6 +111,21 @@ marks a decision that isn't yours to change.
   its headers come from `SECURITY_HEADERS` in `static.py`, which the deploy copies to the
   Static Web App. A new address or header goes through those two.
 
+- **On a TV.** A TV only watches and listens (Sloan, 2027-01-01), with a remote: four arrows,
+  OK, and Back. Whatever a TV shows must be reachable by those or left out (`ui/tv-view.js`,
+  `.tv` in `app.css`). A new thing on the page that a person must click, such as a dialog, needs
+  a look with `?tv`.
+  - A TV never keeps a room it can't run: its hello says `tv`, and it hands the room on
+    (`heir`). Anything new that only the owner can do needs a thought for a room whose other
+    members are all TVs.
+  - The app keeps the TV awake only while a screen shows (`wake` in `tv-view.js`), and stops
+    when its page is gone. Google's rules for a TV app ask for that, so don't make it
+    room-long, and keep the page from taking a screen lock of its own there (`inTvApp` in
+    `awake.js`).
+  - Never tell a held key by `event.repeat` alone: Android's WebView doesn't set it (`held`).
+  - The app is also in store form. A change under `tv/android` needs a new signed app on the
+    site and the same version as a bundle for the stores (`tv/android/README.md`).
+
 ### Protocol, server, and privacy
 
 - **Protocol mirror.** `web/js/net/protocol.js` and `web/js/engine/state.js` copy
@@ -133,6 +150,12 @@ marks a decision that isn't yours to change.
   comes from an address of their own (`person` in `helpers.cjs`), and a file whose server
   refused a page anything fails and says so. Open pages through `person`, or they share
   one visitor's allowances.
+- **Relay allowance.** TURN and the WebSocket relay share one allowance, 15 GB in three days
+  for each address (Sloan, 2027-01-01), and the machine's firewall is the only one that counts
+  it (`quota_rules` in `setup.sh`). Never give either path a limit of its own again. What the
+  firewall hashes an address to must stay what `mark` in `visitors.py` makes, or the relay never
+  stops: `test_turn_and_the_relay_draw_on_one_allowance` holds both to a real kernel. Anything
+  new that relays streams from the machine has to be counted there too, and has to stop.
 - **Kicking someone.** The owner's kick ends a place through `_remove(by=)` in `rooms.py`,
   never `_refuse` or a bare close, which hold the place for a resume. The page stays out
   only because it's told a fatal error first (`KICKED`). A kicked person may join again as
@@ -161,6 +184,13 @@ marks a decision that isn't yours to change.
   - Every box goes through `post` in `cards.js`, which holds a page to `MOST_A_SECOND`, and
     anything asked or sent again runs from `tick`, never a timer. `signals-cost.test.mjs`
     holds what that costs.
+- **Feedback.** What the form sends becomes a public issue, posted by a bot for anyone at all
+  (`feedback.py`).
+  - Everything a person or a page wrote stays in a fenced block in the issue, or a note could
+    mention people, link, or show pictures in the project's name.
+  - The connection report goes along, so it never holds a name, a room code, or an address.
+    Anything new in `report.js` has to be fit for strangers to read.
+  - Its key may write issues in this one repository. Never give the app another permission.
 - **Chat box.** `#chat-input` is an editable element, not a textarea (`ui/plain-box.js`),
   so its last line can wrap around Send. Read and set its text through `value`
   (`plainOf`), never `textContent` or `innerText`: a browser keeps a line break as a line
@@ -237,17 +267,45 @@ marks a decision that isn't yours to change.
   or a watch's `outlet`, so it goes through the ceiling (`audio.js`). Nothing else may reach
   a clock's `destination` or play in an element (`sound-paths.test.mjs` lists the ones
   allowed).
+- **Streaming sticks.** A stick gets the most its chip plays: the same size and rate in another
+  codec, by a converter or a switch of the whole room, and 30 fps only as the fallback (Sloan,
+  2027-01-01). What it plays is the chip's answer (`engine/reach.js`), never the browser's, which
+  counts its processor. `no_1440` may only ever be said by a stick whose chip answered: with no
+  converter it lowers the picture for the whole room.
+  - A converter makes a 1440p picture smaller for the stick alone (Sloan, 2027-01-01). The
+    planner counts that as a codec: compare forms (`formOf`, `formsOf` in `codecs.js`) where a
+    size matters, and families (`formFamily`) where only the codec does.
+  - With no stick in the room, every choice must stay exactly as it was. Play a change through
+    `size.test.mjs`, and random rooms without sticks, new against old.
+  - The room's picture only grows once every stick has sat under a converter for `SETTLE_MS`
+    (`planSize` in `size.js`). Grown first, the stick loses its picture until it's moved.
 - **Sound clock.** A stream is stamped and played on the page's `AudioContext`, and
   Chromium runs a context that has been silent for 30 seconds from a timer, which on
   Windows can be a third slow. While any share or watch exists the page keeps an analyser
   with nothing after it, which stops that (`steady` in `audio.js`, from `create` to `drop`
   in `state.js`). Take a link out of `links` only through `drop`, and never connect that
   analyser to anything.
+- **Awake speakers.** The same holders play a sound nobody hears (`hum` in `audio.js`), or a
+  wireless headset dozes off between words and misses the start of the next one. Keep it under
+  -72 dBFS after the limiter, or Chromium marks the tab as playing sound, and well over one
+  16-bit step, or the device gets zeros. A sound that must be heard whole outside a room waits
+  for `wakingFor`.
+- **Advanced's stages.** DeepFilterNet's own limits skip a stage on clear speech, which then
+  comes out 12 dB too quiet. `openStages` (`deepfilter-stages.js`) opens them before the first
+  frame. Check a change to Advanced with speech (`said` in `deepfilter.test.mjs`): made-up
+  vowels hardly show it.
 - **Decoder queues.** A long `decodeQueueSize` isn't a slow decoder while the page holds
   decoded pictures (`HELD_FREE` in `watch.js`). A GPU's decoder lends out a few pictures
   and stops until the page closes one, and the page keeps them for the room's delay. Every
   decoded `VideoFrame` must be closed, or that decoder stops for good. The browser tests
   have no GPU, so `pooled` in `tests/web/e2e/helpers.cjs` stands in for one.
+
+- **Captured pictures.** Close every captured `VideoFrame` as soon as its bitmaps and its copy
+  are made, and never keep one or a clone of one (`last-picture.js`). Chromium gives a page two
+  pictures of a shared screen or window at a time, over all its readers, and sometimes loses one
+  itself. A share that kept the other got no new picture and repeated its last one twice a second,
+  which looks alive to `live`, `stats.frames`, and the recorder. A test that a share moves counts
+  its pictures over time (`losesPicture` in `room.test.cjs`).
 
 ### Connections
 
@@ -555,16 +613,36 @@ marks a decision that isn't yours to change.
   while no room is open, or at 3 AM Eastern once one has waited a night (Sloan,
   2026-12-22). Never let needrestart restart those services or unattended-upgrades restart
   the machine.
-- **coturn.** The machine runs coturn's own release, pinned at the top of `setup.sh`
-  (`COTURN_VERSION` and `COTURN_SHA256`, changed together) and built there once per pin.
-  Ubuntu's package (4.6.1, never patched) is installed only for its unit and its
-  `turnserver` user, which the allowance counts by.
+- **coturn.** The machine runs coturn's own release, built there, and takes later ones by
+  itself as the OS does (Sloan, 2026-12-28; `hywt-turn-update`). The pin at the top of
+  `setup.sh` (`COTURN_VERSION` and `COTURN_SHA256`, changed together) is only the oldest it
+  runs, and a deployment never takes it back to that. Ubuntu's package (4.6.1, never
+  patched) is installed only for its unit and its `turnserver` user, which the allowance
+  counts by.
+  - The trial (`turn_accepts`, `turn_relays`) is all that stands between a new release and
+    the site. Anything the site comes to need from coturn, or needs it never to do, goes in
+    the trial and in `turn_machine.test.cjs`'s list of what fails it.
   - coturn only warns about an option it doesn't know and runs without it, and it drops
     options between releases. After changing the pin or `turn_config`, build it
     (`setup.sh turn-build <folder>`) and run `turn_machine.test.cjs` against it
-    (`HYWT_TURNSERVER`), which fails on any complaint.
+    (`HYWT_TURNSERVER`), which fails on any complaint. Do the same with the newest release
+    (`HYWT_COTURN`), which the machine may already run.
+  - `hywt-turn-update` is made of `setup.sh`'s own functions (`declare -f` in
+    `turn_update_script`). A function they come to call has to be named there too.
   - The log lines stay first in `turn_config`: coturn reads from the top and writes a
     complaint about an earlier line to a file.
-  - Changing the pin restarts coturn alone. A change under `server/` in the same commit
-    would restart the room server too and end its rooms.
-- **Deploy only when asked.** `infra/azure-vm/deploy.py` creates billable Azure resources.
+  - A pin later than the running release restarts coturn alone. A change under `server/` in
+    the same commit would restart the room server too and end its rooms.
+- **GitHub deploys `main`** (Sloan, 2026-12-28; `deploy.yml` runs `release.py`). Push to
+  `main` only what may go live.
+  - It never runs Terraform. After a change to a `.tf` file, `deploy.py` has to run where
+    Terraform's state is, and the deployment stays red until it has.
+  - A release that restarts the room server waits until no room is open. The machine decides
+    that (`HYWT_KEEP_ROOMS`, `room_server_stale`), before it changes anything of the running
+    server. Anything new that needs the restart goes in `room_server_stale`.
+  - A new name in `host_settings` (`outputs.tf`) goes in `KEPT_SETTINGS` (`setup.sh`) too, or
+    a release from GitHub runs without it.
+  - `deploy.yml` can run anything on the machine, as root. It only ever runs code that's on
+    `main`: never start it for a pull request, and never give another workflow
+    `id-token: write`. What Azure lets it do (`github.tf`) stays as narrow as it is.
+- **Run `deploy.py` only when asked.** It creates billable Azure resources.

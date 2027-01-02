@@ -187,6 +187,85 @@ scene('the people switch says which way it moves the panel, and the choice is ke
 	assert.deepEqual(await people(ben.page), out);
 });
 
+scene('the top bar\'s words never run into each other, however wide the window', async () => {
+	const ana = await visit();
+	await create(ana.page, 'Ana');
+	// The bar at its fullest: the longest words each button takes, a count of unread messages,
+	// and the notice that the room is being reached again.
+	const plain = {lock: 'Set a password', people: 'People · 4'};
+	const states = [
+		{lock: 'Set a password', people: 'Just you'},
+		plain,
+		{lock: 'Password protected', people: 'People · 12', unread: '9+'},
+		{...plain, lost: true},
+		{lock: 'Password protected', people: 'People · 12', unread: '9+', lost: true},
+	];
+	// Puts the bar in a state and says how far, in pixels, anything in it reaches into its
+	// neighbour or past the bar's edge (`over`), and which of the two room buttons' words are
+	// cut short (`cut`). `wide` stands in for a computer whose font is wider than this one's.
+	const look = (state, wide = false) => ana.page.evaluate(([state, wide]) => {
+		const $ = (id) => document.getElementById(id);
+		const bar = document.querySelector('.topbar');
+		bar.style.letterSpacing = wide ? '.08em' : '';
+		$('room-lock-text').textContent = state.lock;
+		$('room-people-count').textContent = state.people;
+		$('room-connection').hidden = !state.lost;
+		$('room-chat-unread').hidden = !state.unread;
+		$('room-chat-unread').textContent = state.unread || '';
+		const shown = [bar.querySelector('.brand-bar'), bar.querySelector('.room-id-label'),
+			$('room-code'), $('room-copy'), $('room-lock'), $('room-connection'), $('room-settings'),
+			$('room-people-toggle'), $('room-leave')].filter((each) => each.getClientRects().length);
+		const boxes = shown.map((each) => each.getBoundingClientRect());
+		let over = boxes[boxes.length - 1].right - bar.getBoundingClientRect().right;
+		for (let at = 1; at < boxes.length; at += 1) {
+			over = Math.max(over, boxes[at - 1].right - boxes[at].left);
+		}
+		// An icon or a word that reaches out of its own button counts too.
+		for (const button of bar.querySelectorAll('.button')) {
+			for (const part of button.children) {
+				if (!part.getClientRects().length) continue;
+				over = Math.max(over, part.getBoundingClientRect().right
+					- button.getBoundingClientRect().right);
+			}
+		}
+		const cut = [...bar.querySelectorAll('.room-id .button span')].filter((span) =>
+			span.getClientRects().length && span.scrollWidth > span.clientWidth)
+			.map((span) => span.textContent);
+		return {over: Math.round(over), cut,
+			name: bar.querySelector('.brand-bar').getClientRects().length > 0};
+	}, [state, wide]);
+	// The same, as what a person sees: whether everything fits, the words cut short, and
+	// whether the site's name shows.
+	const seen = async (state, wide) => {
+		const {over, cut, name} = await look(state, wide);
+		return {fits: over <= 0, cut, name};
+	};
+	// Every width from a small window to a wide one, and each side of the widths the layout
+	// changes at, in this computer's font and in a wider one.
+	const widths = [860, 861, 1200, 1201];
+	for (let width = 600; width <= 1400; width += 24) widths.push(width);
+	for (const width of widths.sort((a, b) => a - b)) {
+		await ana.page.setViewportSize({width, height: 700});
+		for (const state of states) {
+			for (const wide of [false, true]) {
+				const {over} = await look(state, wide);
+				assert.ok(over <= 0, `${over} px over at ${width} px wide${wide ? ', in a wider font,' : ''} `
+					+ `with ${JSON.stringify(state)}`);
+			}
+		}
+	}
+	// A window with room for them shows the site's name and every word whole.
+	await ana.page.setViewportSize({width: 1280, height: 700});
+	assert.deepEqual(await seen(plain), {fits: true, cut: [], name: true});
+	// Half a screen drops the site's name first and keeps the words whole.
+	await ana.page.setViewportSize({width: 960, height: 700});
+	assert.deepEqual(await seen(plain), {fits: true, cut: [], name: false});
+	// Only a bar with no room left cuts the two room buttons' words short, and nothing else.
+	await ana.page.setViewportSize({width: 861, height: 700});
+	assert.deepEqual(await seen(states[4], true),
+		{fits: true, cut: ['Copy invite link', 'Password protected'], name: false});
+});
+
 scene('a room everyone left stays open for a while, for them to come back to', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
@@ -460,6 +539,14 @@ scene('the owner is asked before the room gets a new owner', async () => {
 	const page = ana.page, star = page.locator('[aria-label="Make Ben the room owner"]');
 	const title = () => page.textContent('#owner-title');
 	const gone = () => page.waitForSelector('#owner-dialog', {state: 'hidden'});
+	// The star says what it does, in the page's own words and not the browser's, until pressed.
+	await star.hover();
+	assert.equal(await page.textContent('#tip'), 'Make Ben the room owner');
+	assert.ok(!(await star.getAttribute('title')));
+	await page.mouse.down();
+	assert.ok(!(await page.isVisible('#tip')), 'a press takes its words away');
+	await page.mouse.move(400, 300);
+	await page.mouse.up();
 	// The question names who it is about, and starts on Cancel: Enter there changes nothing.
 	await star.focus();
 	await page.keyboard.press('Enter');
@@ -506,10 +593,13 @@ scene('the owner is asked before someone is kicked from the room', async () => {
 	const page = ana.page, way = page.locator('[aria-label="Kick Ben from the room"]');
 	const gone = () => page.waitForSelector('#kick-dialog', {state: 'hidden'});
 	const ways = (where) => where.locator('.person-kick:not([hidden])').evaluateAll((buttons) =>
-		buttons.map((button) => button.title));
+		buttons.map((button) => button.getAttribute('aria-label')));
 	// Only the owner has the way to do it, on everyone's row but their own.
 	assert.deepEqual(await ways(page), ['Kick Ben from the room', 'Kick Cy from the room']);
 	assert.deepEqual(await ways(ben.page), []);
+	await way.hover();
+	assert.equal(await page.textContent('#tip'), 'Kick Ben from the room');
+	assert.ok(!(await way.getAttribute('title')));
 	// The question names who it is about, and starts on Cancel: Enter there changes nothing.
 	await way.focus();
 	await page.keyboard.press('Enter');
@@ -665,10 +755,16 @@ scene('a screen is shared with its sound, and Stream audio turns the sound off',
 	await ben.page.locator('.tile .volume .icon-button').click();
 	await sleep(500);
 	assert.ok(await loudness(ben.page) < 0.001, 'muted here');
-	await ben.page.locator('.tile .volume input').fill('100');
+	await ben.page.locator('.tile .volume input[type=range]').fill('100');
 	await sleep(500);
 	const normal = await loudness(ben.page);
-	await ben.page.locator('.tile .volume input').fill('300');
+	// Its percentage takes a number typed over it, and two quick clicks there are no request for
+	// full screen.
+	await ben.page.locator('.tile .volume-value').dblclick();
+	await ben.page.keyboard.press('ControlOrMeta+a');
+	await ben.page.keyboard.type('300');
+	await ben.page.keyboard.press('Enter');
+	assert.equal(await ben.page.evaluate(() => document.fullscreenElement), null);
 	await sleep(500);
 	assert.ok(await loudness(ben.page) > normal * 1.5, 'louder past 100%');
 });
@@ -683,18 +779,56 @@ scene('anyone can talk: a microphone is heard, muted and turned up to 500%', asy
 	assert.ok(await loudness(ana.page) > 0.01, 'the voice is heard');
 	assert.equal(await ana.page.locator('.tile').count(), 0, 'a voice has no tile');
 	const row = ana.page.locator('.person', {hasText: 'Ben'}).locator('.person-row');
+	const value = row.locator('.volume-value');
+	const level = () => room(ana.page, () =>
+		[...window.__hywtTest.room().streams.watchers.values()][0].level);
 	await row.locator('input[type=range]').fill('500');
-	assert.equal((await row.locator('.volume-value').textContent()).trim(), '500%');
-	assert.equal(await room(ana.page, () =>
-		[...window.__hywtTest.room().streams.watchers.values()][0].level), 5);
+	assert.equal(await value.inputValue(), '500%');
+	assert.equal(await level(), 5);
+	// A number typed over the percentage, kept by Enter or by leaving the box.
+	await value.click();
+	await ana.page.keyboard.type('137');
+	await ana.page.keyboard.press('Enter');
+	assert.equal(await value.inputValue(), '137%');
+	assert.equal(await level(), 1.37);
+	await value.click();
+	await ana.page.keyboard.type('9000');
+	await ana.page.click('.person-name');
+	assert.equal(await value.inputValue(), '500%');
+	assert.equal(await level(), 5);
+	// Escape keeps what was there, and so does anything that is no number.
+	await value.click();
+	await ana.page.keyboard.type('20');
+	await ana.page.keyboard.press('Escape');
+	await value.click();
+	await ana.page.keyboard.type('loud');
+	await ana.page.keyboard.press('Enter');
+	assert.equal(await value.inputValue(), '500%');
+	assert.equal(await level(), 5);
 	// Muting a voice stops receiving it; unmuting brings it back.
 	await row.locator('.icon-button').click();
 	await ana.page.waitForFunction(() =>
 		![...window.__hywtTest.room().streams.watchers.values()][0].link);
-	assert.equal((await row.locator('.volume-value').textContent()).trim(), 'Muted');
-	await row.locator('.icon-button').click();
+	assert.equal(await value.inputValue(), 'Muted');
+	// Looking at the number of a muted one leaves it muted.
+	await value.click();
+	assert.equal(await value.inputValue(), '500%');
+	await ana.page.click('.person-name');
+	assert.equal(await value.inputValue(), 'Muted');
+	// Entering one is asking to hear it: with its sign or without, another or the same, typed or
+	// only confirmed.
+	for (const [typed, shown] of [['80%', '80%'], ['120', '120%'], ['120%', '120%'], ['', '120%']]) {
+		if (await value.inputValue() !== 'Muted') await row.locator('.icon-button').click();
+		assert.equal(await value.inputValue(), 'Muted');
+		await value.click();
+		if (typed) await ana.page.keyboard.type(typed);
+		await ana.page.keyboard.press('Enter');
+		assert.equal(await value.inputValue(), shown, `typed "${typed}"`);
+	}
 	await watches(ana.page, 'Ben', 'mic');
-	// Turning the microphone off takes its controls away.
+	// Turning the microphone off takes its controls away, also while someone types in them.
+	await value.click();
+	await ana.page.keyboard.type('60');
 	await ben.page.click('#tool-mic');
 	await ana.page.waitForFunction(() => !document.querySelector('.person-row'));
 });
@@ -823,26 +957,29 @@ scene('whether a sharer sees their own screen is a remembered choice', async () 
 	await again.page.waitForSelector('.tile.mine');
 });
 
+// What a page's shared screen goes out at in its full layer, as the share's encoder reports it.
+const sending = (sharer) => room(sharer.page, () => {
+	const share = window.__hywtTest.room().streams.shares.get('screen');
+	const quality = share.stats ? share.stats.quality : {};
+	return [quality.rung, quality.width, quality.height, quality.rate];
+});
+// Waits until `viewer` shows the one screen it watches, `sharer`'s, in the full layer `width` wide.
+const showsWide = (viewer, sharer, width) => viewer.page.waitForFunction((wide) => {
+	const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+	return watcher.live && watcher.stats.layer === 1 && watcher.canvas.width === wide;
+}, width).catch(async () => {
+	// What each page had says where it stuck.
+	const got = await room(viewer.page, () => {
+		const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
+		return [watcher.live, watcher.stats.layer, watcher.canvas.width, watcher.stats.frames];
+	});
+	assert.fail(`The picture never came ${width} wide: sent ${await sending(sharer)}, shown ${got}`);
+});
+
 scene('a sharer changes the resolution and frame rate while sharing', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
-	// What the full layer goes out at, as the share's encoder reports it.
-	const sent = () => room(ana.page, () => {
-		const share = window.__hywtTest.room().streams.shares.get('screen');
-		const quality = share.stats ? share.stats.quality : {};
-		return [quality.rung, quality.width, quality.height, quality.rate];
-	});
-	const shown = (width) => ben.page.waitForFunction((wide) => {
-		const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
-		return watcher.live && watcher.stats.layer === 1 && watcher.canvas.width === wide;
-	}, width).catch(async () => {
-		// Seen once in some 250 tries, on GitHub (Dec 24): what each page had says where it stuck.
-		const got = await room(ben.page, () => {
-			const watcher = [...window.__hywtTest.room().streams.watchers.values()][0];
-			return [watcher.live, watcher.stats.layer, watcher.canvas.width, watcher.stats.frames];
-		});
-		assert.fail(`Ben never got ${width}: Ana sends ${await sent()}, Ben shows ${got}`);
-	});
+	const sent = () => sending(ana), shown = (width) => showsWide(ben, ana, width);
 	// The smallest quality, chosen before sharing, is what the share starts at.
 	await pickQuality(ana.page, '540p · 30 fps');
 	await ana.page.click('#tool-screen');
@@ -880,6 +1017,43 @@ scene('a sharer changes the resolution and frame rate while sharing', async () =
 		/share again/i.test(text)));
 	assert.equal(await ana.page.evaluate(() =>
 		JSON.parse(localStorage.getItem('hywt.settings.v1')).quality), 4);
+});
+
+// Takes one of the two pictures of a shared screen that Chromium lets a page have open at once,
+// and never gives it back. Chromium loses one itself now and then, as a share starts or changes
+// its quality.
+const losesPicture = () => {
+	const pick = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
+	navigator.mediaDevices.getDisplayMedia = async (options) => {
+		const stream = await pick(options), track = stream.getVideoTracks()[0].clone();
+		const reader = new MediaStreamTrackProcessor({track}).readable.getReader();
+		window.__hywtLost = (await reader.read()).value;
+		track.stop();
+		return stream;
+	};
+};
+
+scene('a share keeps moving, also at a new quality, once the browser has lost a picture', async () => {
+	const ana = await visit({init: losesPicture});
+	const code = await create(ana.page, 'Ana');
+	await pickQuality(ana.page, '540p · 30 fps');
+	await ana.page.click('#tool-screen');
+	const ben = await visit({hash: code, viewport: {width: 1920, height: 1200}});
+	await join(ben.page, 'Ben');
+	await watches(ben.page, 'Ana');
+	// A share that gets no new pictures repeats its last one twice a second.
+	const moves = async (when) => {
+		const from = (await watching(ben.page, 'Ana')).frames;
+		await sleep(2000);
+		const got = (await watching(ben.page, 'Ana')).frames - from;
+		assert.ok(got >= 10, `Ben got ${got} pictures in two seconds ${when}`);
+	};
+	await showsWide(ben, ana, 960);
+	await moves('at first');
+	await pickQuality(ana.page, '1080p · 60 fps');
+	await showsWide(ben, ana, 1920);
+	await moves('after the change');
+	assert.ok(await ana.page.evaluate(() => window.__hywtLost.format), 'the lost picture is still open');
 });
 
 scene('a share\'s sound and preview are set before or during a share, and remembered', async () => {
@@ -945,6 +1119,74 @@ scene('a share\'s sound and preview are set before or during a share, and rememb
 		assert.equal(await again.page.getAttribute(tool, 'aria-pressed'), 'false', tool);
 	}
 	assert.ok(await again.page.isChecked('#settings-level-off'), 'noise cancelling');
+});
+
+scene('Stream audio turns amber, and says why, while a share has no sound to send', async () => {
+	const words = 'Audio wasn\'t enabled for the current screen share, to enable audio restart the '
+		+ 'screen share with audio toggled on';
+	const {page} = await visit({init: fakeTabWithSound});
+	await create(page, 'Ana');
+	// The browser's picker, with its own audio switch left off until `__hywtSwitch` is set.
+	await page.evaluate(() => {
+		const pick = navigator.mediaDevices.getDisplayMedia;
+		navigator.mediaDevices.getDisplayMedia = async () => {
+			const stream = await pick();
+			if (!window.__hywtSwitch) stream.removeTrack(stream.getAudioTracks()[0]);
+			return stream;
+		};
+	});
+	const tool = () => page.evaluate(() => {
+		const button = document.getElementById('tool-audio');
+		return {warns: button.classList.contains('warning'), title: !!button.title,
+			icon: document.getElementById('tool-audio-icon').getAttribute('href'),
+			on: button.getAttribute('aria-pressed') === 'true'};
+	});
+	const fine = {warns: false, title: true, icon: '#i-sound', on: true};
+	const warned = {warns: true, title: false, icon: '#i-warning', on: true};
+	const share = async () => {
+		await page.click('#tool-screen');
+		await page.waitForFunction(() =>
+			document.getElementById('tool-screen-text').textContent === 'Stop sharing');
+	};
+	// Nothing is shared, so there is nothing to warn of.
+	assert.deepEqual(await tool(), fine);
+	await page.hover('#tool-audio');
+	assert.equal(await tipText(page), '');
+	await share();
+	assert.deepEqual(await tool(), warned);
+	// Its note opens for a pointer and for the keyboard, and closes as they leave.
+	assert.equal(await tipText(page), '');
+	await page.hover('#tool-audio');
+	assert.equal(await tipText(page), words);
+	await page.hover('#tool-mic');
+	assert.equal(await tipText(page), '');
+	await page.focus('#tool-quality');
+	await page.keyboard.press('Tab');
+	assert.equal(await tipText(page), words);
+	assert.equal(await page.getAttribute('#tool-audio', 'aria-describedby'), 'tip');
+	await page.keyboard.press('Tab');
+	assert.equal(await tipText(page), '');
+	// The button still turns the sound off, which is then no mistake, and on again, which says so
+	// at once under the pointer.
+	await page.click('#tool-audio');
+	assert.deepEqual(await tool(), {warns: false, title: true, icon: '#i-sound-off', on: false});
+	assert.equal(await tipText(page), '');
+	await page.click('#tool-audio');
+	assert.deepEqual(await tool(), warned);
+	assert.equal(await tipText(page), words);
+	// The share ends, and the warning with it.
+	await room(page, () => window.__hywtTest.room().stopCapture('screen'));
+	await page.waitForFunction(() =>
+		document.getElementById('tool-screen-text').textContent === 'Share screen');
+	assert.deepEqual(await tool(), fine);
+	assert.equal(await tipText(page), '');
+	// Shared again with its sound, there is none.
+	await page.evaluate(() => { window.__hywtSwitch = true; });
+	await share();
+	assert.deepEqual(await tool(), fine);
+	// The button said it all: no toast did.
+	assert.deepEqual((await page.locator('#toasts .toast').allTextContents())
+		.filter((text) => /sound|audio/i.test(text)), []);
 });
 
 scene('a share with nothing playing sends next to no sound, and it comes back whole', async () => {

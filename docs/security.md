@@ -150,6 +150,7 @@ person.
 | A room's password | Never. Only a SHA-256 of its verifier, while the room exists. | Never |
 | Network addresses | Never kept. Only a keyed hash of each, for the limits below. | Never |
 | Names, room codes, key boxes, WebRTC descriptions | While the room exists. | Never |
+| Feedback | While it's posted to GitHub, [where it's public](features.md#issues-and-feedback). | Never |
 | How much is going on | Counts. | Counts |
 
 ### Addresses
@@ -158,6 +159,10 @@ person.
 address by its /64), and only the hash is kept. The key is random, lives only in the
 process's memory, and is new at every start, so a hash can't be turned back into an
 address or matched to one later.
+
+On the virtual machine, the firewall counts under a [hash of its own](#the-relay-allowance),
+whose key is also random, kept in memory, and new each time the machine starts. The server
+makes the same hash to match the two.
 
 Behind a proxy, the visitor's address is the last entry of `X-Forwarded-For`, which the
 proxy appends. Anything a client wrote before it is ignored (`HYWT_PROXY_HOPS`).
@@ -232,8 +237,11 @@ steadily:
 | Renames, owner changes, and kicks | 30 | One every 10 seconds | `too_many_renames`, `owner_too_often`, `kick_too_often` |
 | Chat: a message's bytes times its recipients | 1 MB | 4 KB a second | `chat_too_fast` |
 | Marks: a message's bytes plus every copy (counted in signaling too) | 1 MB | 1.5 KB a second | `marks_too_fast` |
-| Relayed stream data received | 15 GB | 5 GB a day | Not relayed until 5% is back |
-| Stream data received through TURN | 15 GB | All of it, three days after the first byte | Dropped. The page carries on over the relay. |
+| Notes of feedback | 5 | One every 12 minutes | `feedback_too_often` |
+| Data received through TURN and the relay together | 15 GB | All of it, three days after the first byte | [Not relayed](#the-relay-allowance) |
+
+Feedback also has one allowance for everyone together, 40 notes a day, because each becomes a
+public issue that someone has to read.
 
 A visitor also holds at most 6 rooms with people in them, 32 signaling sockets, and 128
 relay sockets at once.
@@ -243,17 +251,13 @@ How the costs are assigned:
 - **Signaling is charged to whoever caused it.** A message the server passes on or
   broadcasts costs its sender every copy, so a room's broadcasts can't be used to multiply
   what someone sends.
-- **The relay is charged to whoever receives.** Sharing is never counted. A viewer out of
-  allowance is closed and gets no ticket until some is back, while its page keeps trying
-  the direct route, which costs the server nothing. A day's allowance is about 1.8 hours
-  of relayed 1080p60, and three days' worth can be saved up.
-- **TURN is counted by the machine's firewall,** because coturn can't count by address. An
-  nftables rule drops what coturn sends one address past 15 GB in three days.
+- **Relayed streams are charged to whoever receives.** Watching directly and sharing cost
+  the server next to nothing and aren't held back.
 
 A few more things worth knowing:
 
 - **What one address can cost.** Spending every allowance around the clock for a month
-  draws about 240 GB through the relay and 150 GB through TURN, roughly $34.
+  draws about 175 GB, roughly $15. Most of it is relayed streams.
 - **No server-wide relay cap by default.** `HYWT_RELAY_SERVER_MB_PER_DAY` adds one. Without
   it, the hosting's budget alert is what gives notice of an attack from many addresses.
 - **The host's own health check is always answered.** Refusing it would make the host
@@ -262,6 +266,34 @@ A few more things worth knowing:
   small server busy. Someone who keeps at it from one address can be
   [blocked at the network](../infra/azure-vm/README.md#blocking-an-address).
 - **Every new thing a visitor can make the server do needs an allowance.**
+
+### The relay allowance
+
+A stream that can't go directly leaves the machine through TURN or through the WebSocket
+relay. Both cost the same, so each address has one allowance for the two: 15 GB in three
+days, about five hours of 1080p60. The three days start with the first byte, and when they
+end the whole allowance is back.
+
+Only the machine's firewall sees what both send, so it does the counting (`quota_rules` in
+`infra/azure-vm/host/setup.sh`). It adds up every byte that coturn and Caddy send an address.
+Caddy also carries the room's messages, which are a tiny part of it. Once an address is past
+its allowance:
+
+- **TURN stops at the firewall,** which drops what coturn sends that address. Only coturn's
+  STUN answers still go through, at up to 10 a second, because browsers need them to find a
+  direct route.
+- **The WebSocket relay stops in the room server.** `hywt-spent.service` lists the addresses
+  that are past it, as hashes, every 5 seconds, and the server closes their relayed streams
+  and gives them no new ones (`spent.py`).
+- **Everything else carries on.** The page keeps trying the direct route, and the person can
+  still talk, chat, share, and watch whatever reaches them directly.
+
+A server with no such firewall, such as one on your own computer, counts only what its own
+relay sends. That allowance is as large and comes back steadily over three days, and a stream
+starts again once 5% is back. The machine's server does the same if the list is ever more than
+a minute old.
+
+### TURN passes
 
 TURN passes are an HMAC-SHA1 of the pass's name under the shared secret, which is the only
 kind coturn checks. Code scanners flag SHA-1 as weak hashing, but its broken collision

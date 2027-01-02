@@ -70,13 +70,18 @@ scene('Settings opens from the lobby and the room, and closes every way', async 
 	assert.ok(await isOpen(page));
 	assert.deepEqual(await page.locator('.settings-title').allTextContents(),
 		['You', 'Appearance', 'Sound', 'Focus', 'Streaming']);
-	assert.deepEqual(await page.locator('.switch-label').allTextContents(),
+	assert.deepEqual(await page.locator('#settings-dialog .switch-label').allTextContents(),
 		['Always ask for my name before joining', 'Post a chat note when I pick a status',
 			'Only send my voice', 'Spread voices left and right', 'Quieter screen sound while someone talks',
 			'Join and stream sounds', 'Chat message sound', 'Play /tts messages', 'Even out loudness',
 			'Gentler sound', 'Clearer speech', 'Voice gate', 'Extra noise cancelling', 'Join and chat chimes',
 			'Pop-up notices', 'Pointing ripples', 'Drawings on screens', 'Reading messages aloud', 'Motion',
 			'Bandwidth saver', 'Stronger compression']);
+	// Each sound's switch says what it does in one line.
+	assert.equal(await page.textContent('#settings-chat-sound-note'),
+		'Play a soft sound when someone else sends a message.');
+	assert.equal(await page.textContent('#settings-tts-play-note'),
+		'Read a message that starts with /tts aloud when it arrives.');
 	// With no name remembered, the note says so.
 	assert.equal(await page.textContent('#settings-ask-name-note'),
 		'When off, an invite link takes you straight into the room under the last name you used.');
@@ -156,7 +161,7 @@ scene('a name changed in Settings reaches the room and the next visit, and an em
 	await page.click('#settings-done');
 	assert.ok(!(await isOpen(page)));
 	assert.equal(await remembered(page, 'name'), 'Benjamin');
-	assert.deepEqual((await names(ana.page)).sort(), ['Ana (you)', 'Benjamin']);
+	assert.deepEqual((await names(ana.page)).sort(), ['Ana', 'Benjamin']);
 	// Another visit's lobby has it.
 	const again = await visit({storage: await ben.context.storageState()});
 	assert.equal(await again.page.inputValue('#lobby-name'), 'Benjamin');
@@ -185,7 +190,7 @@ scene('a name the server does not take stays typed, with why, until one is taken
 	assert.ok(await page.isVisible('#settings-name-error'));
 	assert.equal(await page.inputValue('#settings-name'), 'Benjamin');
 	assert.equal(await remembered(page, 'name'), 'Ben');
-	assert.deepEqual((await names(ana.page)).sort(), ['Ana (you)', 'Ben']);
+	assert.deepEqual((await names(ana.page)).sort(), ['Ana', 'Ben']);
 	// Asked again once the server will take it: the line goes and the name is theirs.
 	await spoil(false);
 	await page.press('#settings-name', 'Enter');
@@ -203,7 +208,7 @@ scene('a name the server does not take stays typed, with why, until one is taken
 	// Settings opens on the name they still have.
 	await page.click('#room-settings');
 	assert.equal(await page.inputValue('#settings-name'), 'Benjamin');
-	assert.deepEqual((await names(ana.page)).sort(), ['Ana (you)', 'Benjamin']);
+	assert.deepEqual((await names(ana.page)).sort(), ['Ana', 'Benjamin']);
 });
 
 scene('an invite link with a remembered name joins straight away, unless asked not to', async () => {
@@ -419,6 +424,45 @@ scene('every list draws the page\'s own arrow, clear of its text', async () => {
 		assert.ok(list.room >= 20, `${list.id} keeps its text off the arrow`);
 	}
 });
+
+scene('settings sit evenly apart, each heading by its own section, and a slider is as wide as a field',
+	async () => {
+		const {page} = await visit();
+		await page.click('#lobby-settings');
+		// The space above each heading and each setting shown, with the line about the device
+		// names and without it.
+		const spaces = (noted) => page.evaluate((shown) => {
+			document.getElementById('settings-devices-note').hidden = !shown;
+			const parts = [...document.querySelectorAll('.settings-section > *')]
+				.filter((node) => !node.hidden);
+			return parts.slice(1).map((node, index) => ({
+				kind: node.className,
+				after: parts[index].className,
+				space: node.getBoundingClientRect().top - parts[index].getBoundingClientRect().bottom,
+			}));
+		}, noted);
+		for (const noted of [false, true]) {
+			const found = await spaces(noted);
+			assert.equal(found.filter(({kind}) => kind === 'settings-note').length, noted ? 1 : 0);
+			assert.ok(found.length >= 8, JSON.stringify(found));
+			for (const {kind, after, space} of found) {
+				const wanted = kind === 'settings-title' ? 36
+					: after === 'settings-title' || after === 'settings-note' ? 12 : 20;
+				assert.ok(Math.abs(space - wanted) < 0.1, `${kind} after ${after}: ${space}`);
+			}
+		}
+		const laid = await page.evaluate(() => {
+			const box = (id) => document.getElementById(id).getBoundingClientRect();
+			const right = (part) => document.querySelector(`#settings-tts-volume-field ${part}`)
+				.getBoundingClientRect().right;
+			return {
+				slider: box('settings-tts-volume-field').right - right('.volume'),
+				value: box('settings-tts-volume-field').right - right('.volume-value'),
+				wide: box('settings-tts-volume').width > box('settings-mic').width * 0.8,
+			};
+		});
+		assert.deepEqual(laid, {slider: 0, value: 0, wide: true});
+	});
 
 scene('the bandwidth saver is remembered and makes every watch an end of the tree', async () => {
 	const ana = await visit();

@@ -322,7 +322,7 @@ class ServedPrivacyTest(ListenerCase, ConfiguredCase):
             r"^WARNING: py\.warnings: message withheld \(",
             r"^WARNING: visitors held back by a limit in the last minute: 1 \(requests 8,"
             r" page files 0, signaling 0, joins 0, new rooms 0, renames 0, chat messages 0,"
-            r" marks 0, relayed streams 0, sockets 0\)$",
+            r" marks 0, feedback 0, relayed streams 0, sockets 0\)$",
         ):
             self.assertRegex(log, re.compile(expected, re.M))
         self.assertEqual(log.count("signaling message failed"), 5)

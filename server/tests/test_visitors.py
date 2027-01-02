@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from hywt.visitors import UNKNOWN, Visitors
+from hywt.visitors import UNKNOWN, Visitors, mark, mark_of
 
 PROXY = ("10.0.0.7", 44321)
 
@@ -62,6 +62,16 @@ class VisitorsTest(unittest.TestCase):
         visitors = Visitors()
         for peer in (None, "/run/hywt.sock", (), ("",), 7):
             self.assertEqual(visitors.of(peer), UNKNOWN, peer)
+
+    def test_with_the_firewalls_seed_a_key_ends_in_the_firewalls_mark(self) -> None:
+        visitors = Visitors(proxy_hops=1, seed=12345)
+        ann = visitors.of(("127.0.0.1", 1), ["203.0.113.9"])
+        self.assertEqual(mark_of(ann), mark(bytes([203, 0, 113, 9]), 12345))
+        self.assertEqual(ann, visitors.of(("127.0.0.1", 2), ["203.0.113.9"]))
+        # The firewall counts only IPv4, and without its seed there is nothing to match.
+        self.assertEqual(mark_of(visitors.of(("127.0.0.1", 1), ["2001:db8::1"])), b"")
+        self.assertEqual(mark_of(Visitors().of(("203.0.113.9", 1))), b"")
+        self.assertEqual(mark_of(UNKNOWN), b"")
 
     def test_a_key_holds_no_address_and_differs_every_start(self) -> None:
         key = Visitors().of(("203.0.113.9", 1))

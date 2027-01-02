@@ -1,10 +1,13 @@
-# Plays random busy evenings each night: rooms where people join, leave, reload, share, and talk at
-# once (tests/web/e2e/evening.test.cjs), new ones every time, so each night looks where no test
-# has yet. A failure names the evening, which plays again with HYWT_EVENING=<number>.
+# Two things each night that a push does not test:
+# - Random busy evenings: rooms where people join, leave, reload, share, and talk at once
+#   (tests/web/e2e/evening.test.cjs), new ones every time, so each night looks where no test has
+#   yet. A failure names the evening, which plays again with HYWT_EVENING=<number>.
+# - The TURN tests against coturn's newest release. The virtual machine takes a release by itself
+#   once it has been out for three nights, so it is tested here before it gets there.
 #
 # It holds nothing up: what it finds may be as old as the site. infra/azure-vm/deploy.py asks for
 # this workflow by its file name and says so when its last run went wrong.
-name: Random evenings
+name: Nightly tests
 
 on:
   schedule:
@@ -45,3 +48,36 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Random evenings
         run: HYWT_EVENINGS=40 node --test tests/web/e2e/evening.test.cjs
+
+  coturn:
+    name: The newest coturn
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r server/requirements.txt
+          npm ci
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y -q libssl-dev libevent-dev libsystemd-dev
+      - name: Build coturn's newest release
+        run: |
+          HYWT_COTURN="$(bash infra/azure-vm/host/setup.sh turn-newest)"
+          echo "coturn $HYWT_COTURN"
+          export HYWT_COTURN
+          bash infra/azure-vm/host/setup.sh turn-build "$RUNNER_TEMP/coturn"
+          echo "HYWT_COTURN=$HYWT_COTURN" >> "$GITHUB_ENV"
+          echo "HYWT_TURNSERVER=$RUNNER_TEMP/coturn/bin/turnserver" >> "$GITHUB_ENV"
+      - name: TURN tests
+        run: |
+          node --test --test-concurrency=1 \
+            tests/web/e2e/turn_machine.test.cjs tests/web/e2e/turn.test.cjs

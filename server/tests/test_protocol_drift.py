@@ -15,6 +15,7 @@ MIRRORED = (
     "VERSION",
     "SIGNAL_PATH",
     "MEDIA_PATH",
+    "FEEDBACK_PATH",
     "STREAM_KINDS",
     "MIN_ROOM_CODE_LENGTH",
     "MAX_ROOM_CODE_LENGTH",
@@ -45,6 +46,11 @@ MIRRORED = (
     "KICKED",
     "CHAT_ERRORS",
     "MARK_ERRORS",
+    "FEEDBACK_KINDS",
+    "FEEDBACK_ERRORS",
+    "FEEDBACK_REPO",
+    "MAX_FEEDBACK_LENGTH",
+    "MAX_FEEDBACK_DETAILS",
 )
 
 
@@ -57,7 +63,7 @@ def _constants(path: Path) -> dict[str, object]:
             found[name] = int(value)
         elif re.fullmatch(r"'[^']*'(\s*\+ '[^']*')*", value):
             found[name] = "".join(re.findall(r"'([^']*)'", value))
-        elif re.fullmatch(r"\[('[^']*'(, )?)*\]", value):
+        elif re.fullmatch(r"\[('[^']*'(,\s+)?)*\]", value):
             found[name] = tuple(re.findall(r"'([^']*)'", value))
     return found
 
@@ -79,6 +85,7 @@ def test_every_reason_the_server_can_refuse_someone_for_has_words_for_the_person
     assert set(protocol.KICK_ERRORS) <= worded
     assert set(protocol.CHAT_ERRORS) <= worded
     assert set(protocol.MARK_ERRORS) <= worded
+    assert set(protocol.FEEDBACK_ERRORS) <= worded
     assert {"rate", "unreachable", protocol.KICKED} <= worded
 
 

@@ -24,6 +24,8 @@ no accounts and nothing to install.
   change their name or you meet them in another room.
 - **Up to 1440p at 60 fps.** Pick the quality before or during a share. The stream steps
   down by itself when a connection or a computer can't keep up, and climbs back when it can.
+- **On a TV.** An app for Google TV and Android TV sticks shows a room's screens, for a
+  remote.
 - **AV1 and HEVC.** Where the sharer's graphics card can encode them, a stream takes about
   half the data H.264 would. Viewers that can't play the codec get H.264 instead.
 - **Peer to peer.** Streams travel directly between browsers, and viewers pass them on to
@@ -75,7 +77,8 @@ python infra/azure-vm/deploy.py
 ```
 
 The script shows its plan and asks before it changes anything. It creates resources that
-cost money, about $33 a month at rest. The [hosting guide](infra/azure-vm/README.md) covers
+cost money, about $33 a month at rest. Once the site exists, GitHub can deploy each commit
+on `main` that passes its tests. The [hosting guide](infra/azure-vm/README.md) covers
 what gets created, what it costs, custom domains, and how updates work.
 
 ## Configuration
@@ -96,8 +99,10 @@ command line.
 | `HYWT_SITE` | `1` | Set to `0` to serve no files, for a page hosted somewhere else. |
 | `HYWT_WEB_ROOT` | `web/` | Where the page's files are. |
 | `HYWT_PROXY_HOPS` | `0` | Number of proxies in front that append to `X-Forwarded-For`. Use `1` behind Caddy, as on the virtual machine. |
-| `HYWT_RELAY_PERSON_MB_PER_DAY` | `5000` | Megabytes a day the relay sends one address. `0` removes the limit. |
+| `HYWT_RELAY_PERSON_MB` | `15000` | Megabytes one address is relayed in three days. `0` removes the limit. |
 | `HYWT_RELAY_SERVER_MB_PER_DAY` | `0` (no limit) | Megabytes a day the relay sends everyone together. |
+| `HYWT_SPENT_DIR` | none | Folder where the virtual machine's firewall, which counts TURN too, says [who has had that much](docs/security.md#the-relay-allowance). Without it, the server counts only what its own relay sends. |
+| `HYWT_FEEDBACK_KEY_FILE` | none | File with the id and the private key of the [GitHub App that posts feedback](infra/azure-vm/README.md#feedback). Without it, the feedback form offers GitHub's own. |
 | `HYWT_LIMITS` | on | Set to `0` to turn off every per-visitor limit. |
 | `HYWT_DEV` | off | Read the page's files on every request. |
 
@@ -118,8 +123,8 @@ npm run test:unit                              # the page's pure modules
 HYWT_NO_TURN=1 npm run test:e2e                # real pages in Chromium, through the real server
 ```
 
-GitHub runs every test on each push and pull request, and the deploy script refuses a
-commit whose run hasn't passed. The [testing guide](docs/testing.md) explains the other
+GitHub runs every test on each push and pull request, and puts a commit on `main` on the live
+site once they pass. The [testing guide](docs/testing.md) explains the other
 suites (the TURN tests, real network outages, real Firefox) and what each one needs.
 
 | Folder | Contents |
@@ -129,6 +134,7 @@ suites (the TURN tests, real network outages, real Firefox) and what each one ne
 | `web/vendor/` | Prebuilt noise suppressors and the robot voice's engine, each with a README and its license. |
 | `server/hywt/` | The server: rooms, signaling, and the relay. `server/Dockerfile` builds it and the page into one image. |
 | `tests/web/` | The page's tests: `unit/`, `e2e/`, `net/`, and `browsers/`. |
+| `tv/android/` | The app for Google TV and Android TV, which shows the page on a stick. |
 | `infra/azure-vm/` | Terraform, the machine's setup script, and the deploy script. |
 | `docs/` | Design and reference documentation. |
 
@@ -140,6 +146,7 @@ suites (the TURN tests, real network outages, real Firefox) and what each one ne
 | Firefox on a computer | No | Yes | Yes |
 | Safari | No | Yes, untested | Yes, untested |
 | Chrome on Android | No | Yes | Yes |
+| Google TV and Android TV, with [the app](tv/android/README.md) | No | Yes | No |
 | iPhone and iPad (every browser there is Safari underneath) | No | Yes, untested | Yes, untested |
 
 Screen sharing needs Chromium because it relies on capturing a tab's or a screen's sound and
@@ -165,6 +172,7 @@ sharing controls are switched off. A few details:
 | [Codecs](docs/codecs.md) | AV1, HEVC, the fallbacks for viewers, and viewers that convert a stream for others. |
 | [Security and privacy](docs/security.md) | Encryption, what the server knows, logs, and per-visitor limits. |
 | [Testing](docs/testing.md) | The test suites, what each covers, and how to run them. |
+| [TV app](tv/android/README.md) | Putting the app on a TV, and building and signing it. |
 | [Hosting](infra/azure-vm/README.md) | The Azure deployment. |
 
 ## Acknowledgments

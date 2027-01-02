@@ -21,7 +21,7 @@ isn't, and pip refuses to mix them.
 
 | Suite | Command | Needs |
 | --- | --- | --- |
-| Server and deploy script | `.venv/bin/python -m pytest` | |
+| Server and deploy script | `.venv/bin/python -m pytest` | For one test, which is skipped without them: Linux, `nft`, `ip`, and root or `sudo` without a password |
 | Python lint | `.venv/bin/ruff check server infra && .venv/bin/ruff format --check server infra` | |
 | JavaScript lint | `npm run lint` | |
 | Page unit tests | `npm run test:unit` | Node.js 22 |
@@ -45,6 +45,13 @@ export HYWT_TURNSERVER=~/.cache/hywt-coturn/bin/turnserver
 or leave those tests out on purpose with `HYWT_NO_TURN=1 npm run test:e2e`. They fail and
 don't skip, because a skipped test is one nobody looks at.
 
+To test coturn's newest release, set this before both the build (in another folder) and the
+tests:
+
+```sh
+export HYWT_COTURN="$(bash infra/azure-vm/host/setup.sh turn-newest)"
+```
+
 ### One file, or one evening
 
 ```sh
@@ -60,7 +67,7 @@ node tests/web/e2e/live.cjs https://<the page>
 
 This opens two browser pages on the deployed site and shares a screen between them three
 ways: as any visitors would, with only relayed routes allowed (which the TURN server has
-to carry), and with stronger compression on.
+to carry), and with stronger compression on. GitHub runs it after each deployment.
 
 ## What each suite covers
 
@@ -74,7 +81,9 @@ contracts:
 - `test_privacy.py` fails when anyone's data reaches the logs, or when a log call in the
   source passes anything but a literal sentence.
 
-`infra/tests` covers the deploy script.
+`infra/tests` covers the deploy scripts and the machine's setup. One test loads the machine's
+firewall rules in a network namespace of its own and sends real packets past the
+[relay allowance](security.md#the-relay-allowance), which leaves your own firewall alone.
 
 ### Page unit tests (`tests/web/unit`)
 
@@ -91,7 +100,7 @@ by second rarely reach the rarer rules:
 | Files | What they do |
 | --- | --- |
 | `room-sim.mjs`, `screens-sim.mjs` | Simulators. They run the real planning code over made-up viewers that join, leave, fall behind, and come back, and count moves, codec changes, and time spent behind. |
-| `seats.test.mjs`, `cover.test.mjs`, `screens-rooms.test.mjs`, `gpu-rooms.test.mjs`, `scenarios.test.mjs` | Whole rooms played through the simulators. |
+| `seats.test.mjs`, `cover.test.mjs`, `size.test.mjs`, `screens-rooms.test.mjs`, `gpu-rooms.test.mjs`, `scenarios.test.mjs` | Whole rooms played through the simulators. |
 | `*-rules.test.mjs`, built with `planned.mjs` | One rule each, in a room written down for a single tick of the planner. A ranking is tried with the viewers listed both ways round, and a limit at the last moment before it holds and the first after. |
 
 `simulator.test.cjs` holds the simulator to real pages: it plays the same rooms both ways,
@@ -145,6 +154,16 @@ What Playwright's Chromium can't show:
 - `hidden.test.cjs` leaves a page behind another tab for over two minutes, in a browser
   started without Playwright's switches (which would keep its timers running). Someone who
   only sits in the room must never be marked away, and a share must keep its pace.
+
+### The TV app (`tests/tv`)
+
+`app.test.cjs` installs the Android TV app on an emulated TV and uses it with key presses
+alone: it types the code on the TV's keyboard, watches a screen shared from Chromium, leaves
+with Home and comes back, and leaves with Back. It also ends the page's process, as Android
+does to one that takes too much memory, opens a site whose certificate the TV doesn't trust,
+and installs the signed app and the app a store makes from the bundle. The rest of the TV view
+is in the browser tests (`tv.test.cjs`). An emulator has no video chip, so how fast a stick
+plays is only ever checked on a real one: its menu says the size, rate, and codec.
 
 ## What every page is held to
 
@@ -247,11 +266,31 @@ is the workflow's last job (`passed`), which passes only when every other job di
 on `main` asks for it by name, so if you rename the job, change the ruleset too. Repository
 admins can bypass the rule, which is how they push straight to `main`.
 
-`infra/azure-vm/deploy.py` asks GitHub for the run of the commit it's deploying, waits for
-one still going, and stops unless it passed. It also says when last night's evenings went
-wrong, which stops nothing: what they found may be on the site already.
+Once a run on `main` passes, `.github/workflows/deploy.yml`
+[puts that commit on the site](../infra/azure-vm/README.md#from-github). `deploy.py`, run by
+hand, asks GitHub for the run of its commit too, and stops unless it passed.
 
-After a push to `main`, look at the run. A red one is yours to fix.
+After a push to `main`, look at both runs. A red one is yours to fix.
+
+### The TV app's run
+
+`.github/workflows/tv.yml` builds the [TV app](../tv/android/README.md) and runs its tests when
+the app, or the page's side of it, changes. It's apart from the other tests, so a deployment
+never waits for an emulator. The run keeps pictures of the TV's screen (`shots`), and prints
+them in its log for a computer that can't fetch a run's files.
+
+### Nightly tests
+
+`.github/workflows/nightly.yml` runs once a night:
+
+- 40 random [busy evenings](#busy-evenings).
+- The TURN tests against coturn's newest release. The virtual machine
+  [updates coturn by itself](../infra/azure-vm/README.md#updating-coturn) once a release has
+  been out for three nights, so you have that long to act on a failure:
+  set `HYWT_COTURN_UPDATES` to `no` and push.
+
+Each deployment says when the last run went wrong (on GitHub, as a warning on its run). That
+stops nothing: what the run found may be on the site already.
 
 ## Writing tests
 

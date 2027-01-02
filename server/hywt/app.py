@@ -17,8 +17,10 @@ from collections.abc import Sequence
 
 from . import logs
 from .config import ServerConfig, from_environment
+from .feedback import Feedback
 from .limits import UNLIMITED, Limits, Policy, relay_policy
 from .rooms import Clock, Rooms
+from .spent import Spent
 from .static import StaticSite
 from .transport import Transport
 from .turn import Turn
@@ -49,7 +51,8 @@ class Service:
                 if config.limits
                 else UNLIMITED
             )
-        self.limits = Limits(clock, policy)
+        spent = Spent(config.spent_dir, clock) if config.spent_dir else None
+        self.limits = Limits(clock, policy, spent.over if spent else None)
         turn = Turn(config.turn_urls, config.turn_secret) if config.turn_urls else None
         self.rooms = Rooms(
             clock, config.ice_servers, config.max_rooms, config.max_members, self.limits, turn
@@ -58,7 +61,8 @@ class Service:
             self.rooms,
             StaticSite(config.web_root if config.serve_site else None, config.dev),
             config.allowed_origins,
-            Visitors(config.proxy_hops),
+            Visitors(config.proxy_hops, spent.seed if spent else None),
+            Feedback(self.limits, config.feedback_key_file, config.feedback_api),
         )
 
     async def start(self) -> bool:

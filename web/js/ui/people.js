@@ -3,7 +3,9 @@
 // its warnings, compact icons with notes (Relayed, the viewer's lowered screen, and the sharer's
 // own H.264), then its tags (sharing a screen, microphone on, and last, at the row's right end,
 // owns the room), and for the room's owner, two buttons on everyone else's: a star that makes
-// them the owner instead, and one that kicks them from the room.
+// them the owner instead, and one that kicks them from the room. A status is a sign by the name
+// (ui/status-badge.js), and this person's own row has the list to pick theirs from. That row is
+// told apart by its avatar, in the site's amber.
 
 import {el, icon, iconButton, relabel, set} from './dom.js';
 import {loweredBadge} from './lowered-badge.js';
@@ -13,6 +15,7 @@ import {relayBadge} from './relay.js';
 import {statusBadge} from './status-badge.js';
 import {onChange as onComfort, state as comfortState, unable} from '../engine/comfort.js';
 import {settings} from '../settings.js';
+import {hint} from './tip.js';
 import {CUSTOM, HERE, MAX_STATUS_TEXT, STATUSES, customStatus, statusOf} from '../status.js';
 import {volumeControl} from './volume.js';
 
@@ -31,7 +34,7 @@ class Person {
 		this.changed = changed;
 		this.avatar = el('div', {className: 'avatar'});
 		this.name = el('span', {className: 'person-name'});
-		this.status = statusBadge('person-status');
+		this.status = statusBadge('person-status', {compact: true});
 		// Their raised hand, beside their status.
 		this.raised = el('span', {className: 'person-raised', hidden: true},
 			el('span', {className: 'sign-mark', text: '\u270b'}));
@@ -39,7 +42,7 @@ class Person {
 		this.tags = el('div', {className: 'person-tags'});
 		// This person's own row has the picker: their status is theirs to say, by hand.
 		this.picker = null;
-		this.note = el('p', {className: 'person-note'});
+		this.note = el('p', {className: 'person-note', text: 'Reconnecting…', hidden: true});
 		// Warnings, each a compact icon whose note says what it means: Relayed while any of this
 		// member's streams reaches the person here through the relay (a relayed microphone has
 		// no tile to show it on); the viewer's badge while this page gets this member's screen
@@ -83,12 +86,13 @@ class Person {
 		button.classList.add(className);
 		button.hidden = true;
 		button.setAttribute('aria-haspopup', 'dialog');
+		hint(button);
 		return button;
 	}
 
-	// Shows one of those while `shown`, saying what it does.
-	showOwnerButton(button, name, label, shown) {
-		if (shown) relabel(button, name, label);
+	// Shows one of those while `shown`, named for what it does.
+	showOwnerButton(button, label, shown) {
+		if (shown) set(button, 'ariaLabel', label);
 		// A browser may leave the focus in a button that is gone, and full screen would hold this
 		// panel out for it.
 		else if (document.activeElement === button) button.blur();
@@ -292,7 +296,6 @@ class Person {
 	// The select on this person's own row: Here and the signs others see by their name, their own
 	// message while it is their status, and "Custom…", which opens a box to type one.
 	pick(status) {
-		if (!this.picker) this.makePicker();
 		const {code, sign, label} = statusOf(status);
 		const own = code === CUSTOM;
 		if (own) {
@@ -303,8 +306,17 @@ class Person {
 		set(this.picker, 'value', status);
 	}
 
+	// What only this person's own row has.
+	makeOwn() {
+		this.avatar.classList.add('me');
+		this.avatar.setAttribute('role', 'img');
+		this.avatar.setAttribute('aria-label', 'You');
+		hint(this.avatar);
+		this.makePicker();
+	}
+
 	makePicker() {
-		this.picker = el('select', {id: 'person-status', className: 'person-status-pick', title: 'Your status'});
+		this.picker = el('select', {id: 'person-status', className: 'person-status-pick'});
 		this.picker.setAttribute('aria-label', 'Your status');
 		for (const each of STATUSES) {
 			this.picker.append(el('option', {value: each.code,
@@ -320,6 +332,11 @@ class Person {
 			this.room.setStatus(this.picker.value);
 			this.changed();
 		});
+		// Chromium takes a click's focus on a list for the keyboard's. The list says which it has
+		// (app.css), so that one picked from by pointer goes back to plain words.
+		this.picker.addEventListener('pointerdown', () => this.pointed(true));
+		this.picker.addEventListener('keydown', () => this.pointed(false));
+		this.picker.addEventListener('blur', () => this.pointed(false));
 		this.text = el('input', {type: 'text', id: 'person-status-text', hidden: true,
 			maxLength: MAX_STATUS_TEXT, placeholder: 'Your message', autocomplete: 'off'});
 		this.text.setAttribute('aria-label', 'Your status message');
@@ -329,6 +346,7 @@ class Person {
 			event.stopPropagation();
 			this.written(event.key === 'Enter');
 			this.picker.focus();
+			this.pointed(this.byPointer);
 		});
 		// Leaving the box keeps what was typed. Another window taking the focus is not leaving it.
 		this.text.addEventListener('blur', () => {
@@ -337,12 +355,18 @@ class Person {
 			}
 		});
 		this.root.insertBefore(el('div', {className: 'person-status-row'},
-			el('span', {className: 'person-row-label', text: 'Status'}), this.picker, this.text),
-			this.note);
+			el('label', {className: 'person-row-label', htmlFor: 'person-status', text: 'Status:'}),
+			this.picker, this.text), this.note);
+	}
+
+	// Notes whether the focus on the select is a pointer's.
+	pointed(on) {
+		this.picker.classList.toggle('pointed', on);
 	}
 
 	// The box for a message of one's own, in the select's place while it is typed.
 	write() {
+		this.byPointer = this.picker.classList.contains('pointed');
 		const {code, label} = statusOf(this.room.statusOf(this.id));
 		this.text.value = code === CUSTOM ? label : '';
 		this.picker.hidden = true;
@@ -359,13 +383,6 @@ class Person {
 		this.changed();
 	}
 
-	// A sign sits by the name; a message has a line to itself, where all of it shows.
-	placeStatus(line) {
-		if (line === (this.status.node.parentNode === this.root)) return;
-		if (line) this.root.insertBefore(this.status.node, this.head.nextSibling);
-		else this.head.insertBefore(this.status.node, this.raised);
-	}
-
 	showHand(up, name) {
 		set(this.raised, 'hidden', !up);
 		const label = name ? `${name}: hand raised` : 'Your hand is raised';
@@ -379,12 +396,14 @@ class Person {
 		const room = this.room, me = this.id === room.me;
 		const screen = room.sharing(this.id, 'screen'), mic = room.sharing(this.id, 'mic');
 		set(this.avatar, 'textContent', [...member.name][0] || '?');
-		set(this.name, 'textContent', me ? `${member.name} (you)` : member.name);
+		set(this.name, 'textContent', member.name);
 		this.root.classList.toggle('away', !!member.away);
 		const status = room.statusOf(this.id);
-		this.status.show(status, me ? '' : member.name);
-		this.placeStatus(statusOf(status).code === CUSTOM);
-		if (me) this.pick(status);
+		this.status.show(status);
+		if (me) {
+			if (!this.picker) this.makeOwn();
+			this.pick(status);
+		}
 		this.showHand(room.queue().some((each) => each.id === this.id), me ? '' : member.name);
 		const owner = this.id === room.owner;
 		const tagged = `${owner}|${screen}|${mic}`;
@@ -403,9 +422,9 @@ class Person {
 			if (owner) tag('star', 'owner', 'Room owner: sets the password and can pick a new owner');
 		}
 		const here = !me && !member.away;
-		this.showOwnerButton(this.hand, 'star', `Make ${member.name} the room owner`,
-			room.canHandOver && here);
-		this.showOwnerButton(this.kick, 'kick', `Kick ${member.name} from the room`,
+		this.showOwnerButton(this.hand, `Make ${member.name} the room owner`,
+			room.canHandOver && here && !member.tv);
+		this.showOwnerButton(this.kick, `Kick ${member.name} from the room`,
 			room.canKick && here);
 		if (!me) {
 			this.sync('screen', 'screen', 'Screen', screen);
@@ -417,11 +436,7 @@ class Person {
 			this.lowered.show(member.name, this.screen && this.screen.watcher.lowered);
 		}
 		this.plain.show(me && room.plainSent, room.plainFor, room.behindFor, room.plainCodec);
-		const notes = [];
-		if (member.away) notes.push('Reconnecting…');
-		else if (!screen && !mic) notes.push(me ? 'Not sharing anything' : 'Watching');
-		set(this.note, 'textContent', notes.join(' · '));
-		set(this.note, 'hidden', !notes.length);
+		set(this.note, 'hidden', !member.away);
 	}
 }
 

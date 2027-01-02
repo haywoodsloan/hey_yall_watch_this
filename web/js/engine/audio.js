@@ -66,8 +66,12 @@ export const existingContext = () => context;
 //
 // Sound going to the device is also what keeps a computer from going to sleep while the page
 // is hidden, where a browser gives it no wake lock: so the room holds this from joining to
-// leaving as well (`who`: awake.js), and a test sound in Settings holds it while it plays, so
-// that nothing rests the clock under it. It lasts until the last of its holders lets go.
+// leaving as well (`who`: awake.js), and it lasts until the last of its holders lets go.
+//
+// The same holders keep the speakers awake (`hum`): many wireless headsets, and speakers on a
+// screen's cable, doze off while they are handed nothing but zeros and miss the first half
+// second or so of the next sound. A room is that silent between words: noise cancelling takes
+// a quiet microphone below what 16 bits can hold, and a message read aloud starts from nothing.
 let keeper = null;
 const holders = new Set();
 export const steady = (on, who = 'streams') => {
@@ -75,10 +79,12 @@ export const steady = (on, who = 'streams') => {
 	else holders.delete(who);
 	const ctx = holders.size ? audioContext() : null;
 	if (keeper && keeper.context !== ctx) {
-		try {
-			keeper.source.stop();
-			keeper.source.disconnect();
-		} catch (e) { /* already over */ }
+		for (const each of [keeper.source, keeper.hum]) {
+			try {
+				each.stop();
+				each.disconnect();
+			} catch (e) { /* already over, or never made */ }
+		}
 		keeper = null;
 	}
 	if (!ctx || keeper) return;
@@ -86,9 +92,39 @@ export const steady = (on, who = 'streams') => {
 		const source = ctx.createConstantSource(), node = ctx.createAnalyser();
 		source.connect(node);
 		source.start();
-		keeper = {context: ctx, source, node};
+		keeper = {context: ctx, source, node, hum: null, since: ctx.currentTime};
+		keeper.hum = hum(ctx);
 	} catch (e) { /* a browser without one: its clock is its own */ }
 };
+
+// What the speakers get while nothing plays: a tone too low to hear (Hz) under a hiss too quiet
+// to, as the RMS of each in dBFS. Together, once through the limiter, they stay under the
+// -72.2 dBFS from which Chromium calls a page one that plays sound and marks its tab, and still
+// move a device's 16-bit samples by several steps.
+const TONE_HZ = 20, TONE_DB = -76, HISS_DB = -88;
+const hum = (ctx) => {
+	// One second, played over and over: a whole number of the tone's waves, so it joins up.
+	const buffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+	const samples = buffer.getChannelData(0);
+	const tone = Math.SQRT2 * 10 ** (TONE_DB / 20), hiss = Math.sqrt(3) * 10 ** (HISS_DB / 20);
+	for (let at = 0; at < samples.length; at++) {
+		samples[at] = tone * Math.sin(2 * Math.PI * TONE_HZ * at / ctx.sampleRate)
+			+ hiss * (2 * Math.random() - 1);
+	}
+	const source = ctx.createBufferSource();
+	source.buffer = buffer;
+	source.loop = true;
+	source.connect(output(ctx));
+	source.start();
+	return source;
+};
+// How long speakers that dozed off are given to wake.
+export const WAKE_MS = 1000;
+// How much of that is left (ms): what must be heard from its first word waits this long. All of
+// it while nothing keeps them awake (`steady`), and none in a room that has been open a second.
+export const wakingFor = () => (keeper
+	? Math.max(0, WAKE_MS - (keeper.context.currentTime - keeper.since) * 1000) : WAKE_MS);
+
 // Whether that source runs now.
 export const steadied = () => !!keeper;
 

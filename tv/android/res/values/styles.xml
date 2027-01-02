@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<style name="Screen" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+		<item name="android:windowBackground">@color/page</item>
+		<item name="android:colorAccent">@color/accent</item>
+	</style>
+	<!-- The page's own colours (web/css/app.css), so nothing flashes before it has loaded. -->
+	<color name="page">#0e1014</color>
+	<color name="accent">#ffb020</color>
+	<color name="accent_ink">#1c1400</color>
+	<color name="text">#e9ebf0</color>
+</resources>

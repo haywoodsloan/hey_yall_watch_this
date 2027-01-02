@@ -9,8 +9,9 @@ An allowance is a token bucket: up to ``burst`` saved up, coming back at ``per_s
 shape lets a real person do a lot at once (load the page, join a busy room, watch a film through
 the relay) while bounding what any one address can draw over a day or a month.
 
-The sizes are `Policy`'s defaults. A visitor that spent every allowance around the clock for
-a month would draw about 240 GB, some $21 at $0.087 a GB, most of it relayed video.
+The sizes are `Policy`'s defaults. On the virtual machine, a visitor that spent every allowance
+around the clock for a month would draw about 175 GB, some $15 at $0.087 a GB, most of it
+relayed video.
 
 | Allowance | Counts | Past it |
 | --- | --- | --- |
@@ -24,8 +25,14 @@ a month would draw about 240 GB, some $21 at $0.087 a GB, most of it relayed vid
 | | and members the owner kicked, told likewise | `kick_too_often` |
 | CHAT | A chat message's bytes times everyone it is sent to | `chat_too_fast` |
 | MARKS | A mark message's bytes plus every copy sent on | `marks_too_fast` |
-| RELAY | Stream bytes the relay sends the visitor | not relayed until some comes back |
+| FEEDBACK | Notes of feedback posted on GitHub | `feedback_too_often` |
+| FEEDBACK_ALL | Notes of feedback posted for anyone | `feedback_too_often` |
+| RELAY | Stream bytes relayed to the visitor | not relayed until some comes back |
 | RELAY_ALL | Stream bytes the relay sends anyone (off unless configured) | nobody is relayed |
+
+RELAY covers what the TURN server sends a visitor too, which only the machine's firewall sees.
+Where it counts, its word is the one that holds (``spent.py``). The count here is of the relay's
+own bytes, for a server with no such firewall and for a moment when it says nothing.
 
 A visitor also holds only so many signaling sockets, relay sockets and rooms at once.
 
@@ -48,6 +55,8 @@ NEW_ROOMS: str = "new_rooms"
 RENAMES: str = "renames"
 CHAT: str = "chat"
 MARKS: str = "marks"
+FEEDBACK: str = "feedback"
+FEEDBACK_ALL: str = "feedback_all"
 RELAY: str = "relay"
 RELAY_ALL: str = "relay_all"
 SIGNAL_SOCKETS: str = "signal_sockets"
@@ -61,12 +70,13 @@ KINDS: tuple[str, ...] = (
     RENAMES,
     CHAT,
     MARKS,
+    FEEDBACK,
     RELAY,
     SIGNAL_SOCKETS,
     MEDIA_SOCKETS,
 )
 
-# RELAY_ALL's one bucket.
+# The one bucket of RELAY_ALL, and of FEEDBACK_ALL.
 EVERYONE: bytes = b"everyone"
 # Whom a table that is full counts every newcomer as: a shared, and so stricter, allowance.
 _CROWD: bytes = b"crowd"
@@ -79,8 +89,9 @@ FULL_SWEEP_MS: int = 1000
 # A visitor whose relay allowance ran out is relayed again once this share of it is back, so
 # its streams do not start and stop every few seconds.
 RELAY_RESUME: float = 0.05
-# How many days of unused relay allowance a visitor, and the server as a whole, save up.
-RELAY_DAYS_SAVED: float = 3.0
+# The days one visitor's relay allowance is for, and how many days of the server's as a whole
+# are saved up.
+RELAY_DAYS: float = 3.0
 RELAY_ALL_DAYS_SAVED: float = 6.0
 _DAY_SECONDS: float = 86_400.0
 
@@ -93,13 +104,15 @@ class Allowance:
     per_second: float
 
     @classmethod
-    def daily(cls, per_day: float, days_saved: float) -> Allowance:
-        return cls(per_day * days_saved, per_day / _DAY_SECONDS)
+    def over_days(cls, burst: float, days: float) -> Allowance:
+        """One that comes back whole in so many days."""
+        return cls(burst, burst / (days * _DAY_SECONDS))
 
 
-# 5 GB a day, saved up to 15 GB: about five hours of relayed 1080p60 in one sitting.
-DEFAULT_RELAY_MB_PER_DAY: int = 5000
-_DEFAULT_RELAY = Allowance.daily(DEFAULT_RELAY_MB_PER_DAY * 1e6, RELAY_DAYS_SAVED)
+# 15 GB in three days: about five hours of relayed 1080p60.
+DEFAULT_RELAY_PERSON_MB: int = 15_000
+_DEFAULT_RELAY = Allowance.over_days(DEFAULT_RELAY_PERSON_MB * 1e6, RELAY_DAYS)
+_DEFAULT_FEEDBACK_ALL = Allowance.over_days(40, 1)
 
 
 @dataclass(frozen=True)
@@ -137,6 +150,11 @@ class Policy:
     # limit that closes the socket. The page keeps the same count and slows down before it runs
     # out (`web/js/marks-send.js`).
     marks: Allowance | None = Allowance(protocol.MARKS_BURST, protocol.MARKS_PER_SECOND)
+    # Each one is an issue anyone can read, and someone has to. A few at once from one address,
+    # then one every 12 minutes; and 40 a day from everyone, since a script with many addresses
+    # could otherwise bury the project in them.
+    feedback: Allowance | None = Allowance(5, 1 / 720)
+    feedback_all: Allowance | None = _DEFAULT_FEEDBACK_ALL
     relay: Allowance | None = _DEFAULT_RELAY
     relay_all: Allowance | None = None
     signal_sockets: int = 32
@@ -146,27 +164,35 @@ class Policy:
     rooms: int = 6
 
 
-UNLIMITED = Policy(None, None, None, None, None, None, None, None, None, None, 0, 0, 0)
+UNLIMITED = Policy(*(None,) * 12, 0, 0, 0)
 
 
-def relay_policy(mb_per_visitor_day: int, mb_per_day: int, base: Policy | None = None) -> Policy:
-    """`base` (the defaults) with the relay's two daily allowances, in megabytes; 0 is none."""
+def relay_policy(person_mb: int, server_mb_per_day: int, base: Policy | None = None) -> Policy:
+    """`base` (the defaults) with the relay's two allowances, in megabytes: a visitor's for
+    RELAY_DAYS and the whole server's for a day; 0 is none."""
+    saved_mb = server_mb_per_day * RELAY_ALL_DAYS_SAVED
     return replace(
         base or Policy(),
-        relay=Allowance.daily(mb_per_visitor_day * 1e6, RELAY_DAYS_SAVED)
-        if mb_per_visitor_day
-        else None,
-        relay_all=Allowance.daily(mb_per_day * 1e6, RELAY_ALL_DAYS_SAVED) if mb_per_day else None,
+        relay=Allowance.over_days(person_mb * 1e6, RELAY_DAYS) if person_mb else None,
+        relay_all=Allowance.over_days(saved_mb * 1e6, RELAY_ALL_DAYS_SAVED) if saved_mb else None,
     )
 
 
 class Limits:
-    def __init__(self, clock: Callable[[], int], policy: Policy = UNLIMITED) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], int],
+        policy: Policy = UNLIMITED,
+        spent: Callable[[bytes], bool | None] | None = None,
+    ) -> None:
+        """`spent` is whether the machine counted a visitor past RELAY, or None when it has no
+        word on them (`Spent.over`)."""
         self.clock = clock
         self.policy = policy
+        self._spent = spent if policy.relay is not None else None
         self._allowances: dict[str, Allowance] = {
             kind: allowance
-            for kind in (*KINDS, RELAY_ALL)
+            for kind in (*KINDS, FEEDBACK_ALL, RELAY_ALL)
             if isinstance(allowance := getattr(policy, kind), Allowance)
         }
         # kind -> visitor -> [tokens, when they were last counted]. No entry means a full
@@ -208,7 +234,7 @@ class Limits:
 
     def refuse(self, kind: str, visitor: bytes) -> None:
         """Counts a refusal, here or one a caller decided (a visitor's rooms)."""
-        self._refused[RELAY if kind == RELAY_ALL else kind] += 1
+        self._refused[kind] += 1
         if len(self._refusers) < MAX_VISITORS:
             self._refusers.add(visitor)
 
@@ -239,17 +265,24 @@ class Limits:
 
     def relay_open(self, visitor: bytes) -> bool:
         """Whether the relay may start sending to `visitor`: it, and the server as a whole,
-        have RELAY_RESUME of their allowance."""
-        for kind, who in ((RELAY, visitor), (RELAY_ALL, EVERYONE)):
-            allowance = self._allowances.get(kind)
-            if allowance and not self.has(kind, who, allowance.burst * RELAY_RESUME):
-                self.refuse(kind, visitor)
-                return False
-        return True
+        have RELAY_RESUME of their allowance, or the machine says the visitor has some left."""
+        over = self._spent(visitor) if self._spent else None
+        mine = self._resumes(RELAY, visitor) if over is None else not over
+        if mine and self._resumes(RELAY_ALL, EVERYONE):
+            return True
+        self.refuse(RELAY, visitor)
+        return False
+
+    def _resumes(self, kind: str, who: bytes) -> bool:
+        allowance = self._allowances.get(kind)
+        return allowance is None or self.has(kind, who, allowance.burst * RELAY_RESUME)
 
     def relay_sent(self, visitor: bytes, size: int) -> bool:
         """Counts `size` bytes the relay sent `visitor`; False, a refusal, once it must stop."""
         mine = self.use(RELAY, visitor, size)
+        over = self._spent(visitor) if self._spent else None
+        if over is not None:
+            mine = not over
         everyone = self.use(RELAY_ALL, EVERYONE, size)
         if mine and everyone:
             return True

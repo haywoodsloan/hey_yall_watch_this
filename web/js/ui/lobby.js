@@ -11,10 +11,16 @@ import {engine} from '../engine/index.js';
 import {cleanName, cleanRoomCode, validRoomCode} from '../net/protocol.js';
 import {errorText} from '../room.js';
 import {settings} from '../settings.js';
+import {onTv} from '../tv.js';
 import {$, el} from './dom.js';
 import {toast} from './toast.js';
 
+// The name a TV joins as until someone gives it another: typing with a remote is slow.
+const TV_NAME = 'TV';
+const remembered = () => cleanName(settings.get('name')) || (onTv ? TV_NAME : '');
 const NEEDS_PASSWORD = ['password_required', 'wrong_password', 'try_later'];
+// The refusals that are about the code, which the person then changes.
+const WRONG_CODE = ['room_not_found', 'invalid_join'];
 
 export class Lobby {
 	// `enter({name, room, password, straight})` joins or creates and resolves once in the room;
@@ -32,7 +38,7 @@ export class Lobby {
 		this.create = $('lobby-create');
 		this.busy = false;
 		this.invited = '';
-		this.name.value = cleanName(settings.get('name'));
+		this.name.value = remembered();
 		this.form.addEventListener('submit', (event) => {
 			event.preventDefault();
 			this.submit(true);
@@ -49,7 +55,7 @@ export class Lobby {
 		window.addEventListener('hashchange', () => {
 			if (this.root.hidden || this.busy) return;
 			this.invite(cleanRoomCode(location.hash));
-			if (cleanName(this.name.value) === cleanName(settings.get('name'))) this.straight();
+			if (cleanName(this.name.value) === remembered()) this.straight();
 		});
 		// A browser that cannot even watch is turned away; one that can do everything but share
 		// a screen is told so before it joins, and one that cannot decode AV1 what its watching
@@ -116,7 +122,7 @@ export class Lobby {
 	// Joins the invited room under the remembered name, without asking, where the person has
 	// not asked to be asked. Returns whether it started.
 	straight() {
-		const name = cleanName(settings.get('name'));
+		const name = remembered();
 		if (!this.invited || !name || settings.get('askName') || !canWatch || this.busy) return false;
 		this.name.value = name;
 		this.attempt({name, room: this.invited, password: '', asking: false, straight: true});
@@ -158,6 +164,8 @@ export class Lobby {
 
 	askPassword(on) {
 		$('lobby-password-field').hidden = !on;
+		// On a TV the password takes the tagline's place, so that all of it still fits the screen.
+		this.root.classList.toggle('asking', on);
 		if (!on) this.password.value = '';
 	}
 
@@ -182,7 +190,9 @@ export class Lobby {
 		}
 		const room = joining ? cleanRoomCode(this.invited || this.code.value) : '';
 		if (joining && !validRoomCode(room)) {
-			this.say('Enter the room code or paste the invite link you were sent.');
+			// A remote pastes nothing.
+			this.say(onTv ? 'Enter the room code.'
+				: 'Enter the room code or paste the invite link you were sent.');
 			this.code.focus();
 			return;
 		}
@@ -202,6 +212,8 @@ export class Lobby {
 		const joining = !!room;
 		settings.set('name', name);
 		this.say('');
+		// The button that was pressed loses the focus while it can't be pressed.
+		const from = document.activeElement;
 		this.setBusy(true);
 		if (straight) this.joining({room, name});
 		try {
@@ -218,7 +230,10 @@ export class Lobby {
 				return;
 			}
 			this.say(errorText(reason));
-			if (straight) this.join.focus();
+			// The focus goes where the person carries on: a keyboard or a remote can't act without one.
+			if (joining && WRONG_CODE.includes(reason) && !this.invited) this.code.focus();
+			else if (straight) this.join.focus();
+			else if (from && this.root.contains(from)) from.focus();
 		}
 	}
 }

@@ -11,6 +11,7 @@
 // Which moments an evening has comes from its number, so the same evening can be played again.
 // Every push plays EVENINGS. HYWT_EVENING=<number> plays that one, and HYWT_EVENINGS=<count>
 // that many new ones, as the nightly run does. A failure says the number and what had happened.
+// Every fourth evening a TV (ui/tv-view.js) is in the room too, which only watches and listens.
 
 const assert = require('node:assert/strict');
 // Named for the functions that run in the page.
@@ -113,7 +114,7 @@ const lacking = (page, wanted, lines) => page.evaluate(([everyone, said]) => {
 const evening = async (number) => {
 	const next = dice(number), pick = (list) => list[Math.floor(next() * list.length)];
 	const names = [...NAMES], everyone = [];
-	let code = '', lines = 0;
+	let code = '', lines = 0, tv = null;
 	tell(`Evening ${number}, again with HYWT_EVENING=${number}:`);
 
 	const distance = () => 10 + Math.floor(next() * 140);
@@ -291,9 +292,10 @@ const evening = async (number) => {
 		show: (one) => [`${one.name} shows a picture`, () => press(one, '#chat-list .chat-cover')],
 	};
 	const whole = async () => {
-		const wanted = everyone.map(({name, screen, mic}) => ({name, screen, mic}));
+		const there = tv ? [...everyone, tv] : everyone;
+		const wanted = there.map(({name, screen, mic}) => ({name, screen, mic}));
 		const until = Date.now() + WAIT_MS;
-		await Promise.all(everyone.map(async ({name, page, lines: said}) => {
+		await Promise.all(there.map(async ({name, page, lines: said}) => {
 			for (;;) {
 				const lacks = await lacking(page, wanted, said);
 				if (!lacks) return;
@@ -307,7 +309,13 @@ const evening = async (number) => {
 		for (const name of names.splice(0, 3)) await arrive(name, distance());
 		await everyone[0].page.click('#tool-screen');
 		everyone[0].screen = true;
-		tell('Ana, Ben and Cy, Ana sharing');
+		if (number % 4 === 2) {
+			const {page, close} = await person(browser, `${server.url}?tv#${code}`,
+				{init: `(${lag})(${distance()});`});
+			tv = {name: 'TV', page, close, screen: false, mic: false, lines: []};
+			await page.waitForSelector('#room:not([hidden])');
+		}
+		tell(`Ana, Ben and Cy${tv ? ' and a TV' : ''}, Ana sharing`);
 		await whole();
 		for (let moment = 0; moment < MOMENTS; moment++) {
 			// One thing, or two or three within 0.3 seconds, to different people.
@@ -351,7 +359,7 @@ const evening = async (number) => {
 		await sleep(2000);
 		await whole();
 	} finally {
-		await Promise.all(everyone.map((one) => one.close()));
+		await Promise.all([...everyone, ...(tv ? [tv] : [])].map((one) => one.close()));
 	}
 };
 

@@ -51,6 +51,14 @@ size only for a track that's alone on its source, so the page ends the worker's 
 track, applies the new size to the one that's left, and hands the worker a new copy. The
 browser's picker doesn't open again, and the stream stays up.
 
+**A screen where nothing moves.** The browser gives a picture only when something on the
+screen changes, so the worker keeps the last one and encodes it again twice a second.
+What it keeps is a copy of its own (`last-picture.js`). Chromium lets a page have only two
+pictures of a shared screen or window open at once, and gives no new one until one of them
+closes. Now and then, as a share starts or changes quality, Chromium loses track of one
+itself. If the worker held the other, no new picture could come, and viewers would be left
+with a still one.
+
 ### Encoder settings
 
 - **H.264 profile.** Constrained Baseline by default. Where the browser lists the GPU's
@@ -257,6 +265,15 @@ Chromium never does this to an audio graph that has an analyser with sound comin
 nothing connected after it. So the page keeps exactly such an analyser, fed by a source no
 speaker hears, for as long as any share or watch exists (`steady` in `audio.js`). Never
 connect that analyser to anything.
+
+### Awake speakers
+
+Many wireless headsets, and speakers on a screen's cable, doze off while they get nothing but
+zeros, and then miss up to a second of the next sound. A quiet room is nothing but zeros:
+noise cancelling takes the pauses in a voice below what 16-bit sound can hold. So for as long
+as the page keeps that analyser, it also plays a sound nobody can hear (`hum` in `audio.js`):
+a 20 Hz tone and a faint hiss, about -74 dBFS as they reach the device. Any louder than
+-72 dBFS and Chromium marks the tab as playing sound.
 
 ### Decoders that fall behind
 

@@ -63,11 +63,17 @@ The page checks each download against the sizes and hashes in `FILES`
 keeps the unpacked program and the model in Cache Storage under a name made of their
 hashes, so packing the same program again downloads nothing new.
 
+The worker also changes three limits in the running program (`web/js/engine/deepfilter-stages.js`).
+The WebAssembly build starts with the library's own, which skip a stage on clear speech and
+make it about 12 dB too quiet, and it has no call to set them.
+
 ## Updating
 
 1. Build as above, and replace `df.js` and the model.
 2. Pack the new `df_bg.wasm`.
 3. Update the table above and `FILES` in `deepfilter.js`, including the program's
    `unpacked` size and hash. Browsers then download the new build once.
-4. Check that `deepfilter.worker.js` still imports only what the new `df.js` exports.
+4. Check that `deepfilter.worker.js` still imports only what the new `df.js` exports, and
+   that `deepfilter-stages.js` still finds the limits. If the new build has a call for them,
+   use that instead.
 5. Run `npm run test:unit`, which checks the files against both, and the browser tests.

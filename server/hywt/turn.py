@@ -12,8 +12,8 @@ without asking anyone, so nothing here knows who used one.
 
 What a pass is worth is bounded elsewhere: the TURN server relays only between its own relay
 addresses, so a pass cannot reach anything on the internet, and the host's firewall counts
-what the TURN server sends each address and drops the rest once a visitor's allowance is
-spent (``infra/azure-vm/README.md``).
+what the TURN server and the relay send each address and drops the TURN server's share of it
+once the visitor's allowance is spent (``spent.py``).
 """
 
 from __future__ import annotations

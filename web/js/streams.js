@@ -50,7 +50,7 @@
 import {AutoQuality} from './auto-quality.js';
 import {SPARE_MS} from './engine/cover.js';
 import {engine} from './engine/index.js';
-import {DEFAULT, ladder, validRung} from './engine/ladder.js';
+import {DEFAULT, fullHd, ladder, validRung} from './engine/ladder.js';
 import {Journal} from './report.js';
 import {Return} from './return.js';
 
@@ -117,6 +117,9 @@ export class Watcher {
 		this.clean = null;
 		// Whether it wants noise cancelling that the limit of four leaves it without.
 		this.limited = false;
+		// Left out for now by a TV (ui/tv-view.js): a screen while another one fills the TV, or
+		// a voice while it plays none. Never one of the person's remembered choices.
+		this.aside = false;
 		// The picture: one canvas for the stream, whichever link draws on it.
 		this.canvas = this.voice ? null : document.createElement('canvas');
 		if (this.canvas) {
@@ -180,9 +183,10 @@ export class Watcher {
 	}
 
 	// Whether the person wants this stream at all: a muted voice, or a screen with its picture
-	// off and its sound muted, is not received.
+	// off and its sound muted, is not received. A screen a TV leaves out for now still is, without
+	// its picture, so that it is back as soon as it is asked for.
 	get wanted() {
-		return this.voice ? !this.muted : !(this.videoOff && this.muted);
+		return this.voice ? !(this.muted || this.aside) : !(this.videoOff && this.muted);
 	}
 
 	get live() {
@@ -232,10 +236,12 @@ export class Watcher {
 	}
 
 	// A probe takes no viewers, and nor does any watch while the person saves their upload
-	// (Settings' bandwidth saver).
+	// (Settings' bandwidth saver) or the page is on a TV.
 	options(probe, now) {
-		return {level: probe || this.muted ? 0 : this.level, full: this.full && !this.voice,
-			videoOff: this.videoOff, tree: !this.voice, leaf: !!probe || !!this.env.bandwidthSaver,
+		return {level: probe || this.muted || this.aside ? 0 : this.level,
+			full: this.full && !this.voice, videoOff: this.videoOff || this.aside,
+			tree: !this.voice, leaf: !!probe || !!this.env.bandwidthSaver,
+			no1440: !this.voice && this.env.no1440 ? this.env.no1440() : undefined,
 			spared: now - this.coveredAt < SPARE_MS, view: this.view, place: this.place,
 			slide: this.slide, clean: probe ? null : this.clean};
 	}
@@ -246,7 +252,7 @@ export class Watcher {
 		this.ret.stats = this.ret.link ? engine.tick(this.ret.link, this.options(true, now)) : null;
 		if (this.stats && this.stats.quality && this.stats.quality.converted) this.coveredAt = now;
 		this.journal.note(now, Date.now(), {link: this.link, stats: this.stats, route: this.route,
-			seen: !this.voice && !this.videoOff && (this.view ? this.view.shown : !document.hidden)
+			seen: !this.voice && !this.videoOff && !this.aside && (this.view ? this.view.shown : !document.hidden)
 				&& this.wanted
 				&& this.env.sharing(this.sharer, this.kind)});
 		if (!this.wanted || !this.env.sharing(this.sharer, this.kind)) {
@@ -760,9 +766,29 @@ export class Share {
 		this.auto.reset();
 	}
 
-	// The rung sent now: the choice, or below it while the share steps down.
+	// The members here, by id, on a stick that plays nothing larger than 1080p (`no_1440`).
+	get sticks() {
+		const here = this.env.here ? this.env.here() : null;
+		return (this.env.no1440 ? this.env.no1440() : []).filter((id) => !here || here.includes(id));
+	}
+
+	// The most this share goes out at: the choice, or 1080p while nobody in the room makes the
+	// picture smaller for a stick that is here (engine/size.js's `tight`). Until that is known, it
+	// is a guess: whether anyone else here has a browser that could.
+	get top() {
+		const {sticks} = this;
+		if (!sticks.length) return this.choice;
+		const tight = this.stats && this.stats.quality ? this.stats.quality.tight : null;
+		const list = (ids) => (ids ? ids() : []);
+		const noAv1 = list(this.env.noAv1), noHevc = list(this.env.noHevc);
+		const held = typeof tight === 'boolean' ? tight : !list(this.env.here).some((id) =>
+			!sticks.includes(id) && !(noAv1.includes(id) && noHevc.includes(id)));
+		return held ? fullHd(this.choice) : this.choice;
+	}
+
+	// The rung sent now: the most it goes out at, or below it while the share steps down.
 	get rung() {
-		return Math.max(this.choice, this.auto.cap);
+		return Math.max(this.top, this.auto.cap);
 	}
 
 	update(now) {
@@ -771,11 +797,14 @@ export class Share {
 		for (const [id, at] of this.behind) if (now - at >= BEHIND_HOLD_MS) this.behind.delete(id);
 		if (this.link) {
 			const quality = this.voice ? undefined
-				: this.auto.tick(delta, this.choice, this.stats);
-			const options = {tree: !this.voice, quality, choice: this.choice};
+				: this.auto.tick(delta, this.top, this.stats);
+			const options = {tree: !this.voice, quality, choice: this.top};
 			if (!this.voice) options.strong = this.strong;
 			if (!this.voice && this.env.noAv1) options.plain = this.env.noAv1();
 			if (!this.voice && this.env.noHevc) options.noHevc = this.env.noHevc();
+			if (!this.voice && this.env.no1440) {
+				Object.assign(options, {no1440: this.env.no1440(), wish: this.choice});
+			}
 			if (!this.voice && this.env.here) options.here = this.env.here();
 			if (!this.voice && this.env.screens) options.sharers = this.env.screens();
 			this.stats = engine.tick(this.link, options);

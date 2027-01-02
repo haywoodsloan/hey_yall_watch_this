@@ -4,6 +4,7 @@
 export const VERSION = 4;
 export const SIGNAL_PATH = '/ws';
 export const MEDIA_PATH = '/media';
+export const FEEDBACK_PATH = '/feedback';
 export const STREAM_KINDS = ['screen', 'mic'];
 export const MIN_ROOM_CODE_LENGTH = 5;
 export const MAX_ROOM_CODE_LENGTH = 12;
@@ -44,6 +45,14 @@ export const KICK_ERRORS = ['kick_away', 'kick_too_often'];
 export const KICKED = 'kicked';
 export const CHAT_ERRORS = ['chat_too_fast'];
 export const MARK_ERRORS = ['marks_too_fast'];
+// Feedback (feedback.js): what a note is, why one was not posted, the repository whose issues
+// hold it, and the most characters of what the person wrote and of their connection details.
+export const FEEDBACK_KINDS = ['problem', 'idea'];
+export const FEEDBACK_ERRORS = ['feedback_invalid', 'feedback_closed', 'feedback_too_often',
+	'feedback_failed'];
+export const FEEDBACK_REPO = 'haywoodsloan/hey_yall_watch_this';
+export const MAX_FEEDBACK_LENGTH = 4000;
+export const MAX_FEEDBACK_DETAILS = 16000;
 
 // A room code as typed or pasted: spaces and dashes dropped, letters upper-cased. A whole
 // invite link gives its code too.
@@ -93,6 +102,10 @@ export const ERROR_TEXT = {
 	kick_too_often: 'Too many people kicked. Wait a minute and try again.',
 	chat_too_fast: 'You are sending messages too fast. Wait a moment and try again.',
 	marks_too_fast: 'Too many marks. Wait a moment.',
+	feedback_invalid: 'The server did not take that.',
+	feedback_closed: 'The site cannot post this for you right now.',
+	feedback_too_often: 'A lot was sent already. Try again in a while.',
+	feedback_failed: 'GitHub did not take it just now.',
 	rate: 'The server closed the connection: too many messages.',
 	unreachable: 'The server could not be reached.',
 };

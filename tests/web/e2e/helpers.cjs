@@ -498,7 +498,6 @@ const rgb = (color) => {
 	return /^rgba?\((\d+), (\d+), (\d+)/.exec(color).slice(1).map(Number);
 };
 
-module.exports = {WAIT_MS, asFirefox, closeAll, create, fakeGame, fakeMic, fakeNoisyMic, fakeTabWithSound,
-	firefoxSpeakers, join, launch, loudness, meterStage, person, pickLevel, pickQuality, pictured, pooled,
-	rgb, room, sleep,
-	stagePeak, stagePeaks, startServer, turnServer, watches, watching};
+module.exports = {PYTHON, ROOT, WAIT_MS, asFirefox, closeAll, create, fakeGame, fakeMic, fakeNoisyMic,
+	fakeTabWithSound, firefoxSpeakers, join, launch, loudness, meterStage, person, pickLevel, pickQuality,
+	pictured, pooled, rgb, room, sleep, stagePeak, stagePeaks, startServer, turnServer, watches, watching};

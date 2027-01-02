@@ -50,6 +50,7 @@ import {browserName, reportText, shareLines, watchLines} from './report.js';
 import {keepSeat, seatIn, seatTaken} from './seat-memory.js';
 import {settings, strongOn} from './settings.js';
 import {Streams, streamKey} from './streams.js';
+import {onTv} from './tv.js';
 
 // A returning owner waits this long for whoever stood in to hand the secrets back.
 const HANDOVER_MS = 1000;
@@ -103,7 +104,7 @@ export class Room {
 		this.ice = [];
 		this.mediaUrl = MEDIA_URL;
 		this.maxMembers = 0;
-		// id -> {id, name, pub, away, no_av1, no_hevc}
+		// id -> {id, name, pub, away, no_av1, no_hevc, no_1440, tv}
 		this.members = new Map();
 		this.connection = 'idle';
 		// For the connection report: when this page was first in the room (performance.now()),
@@ -165,7 +166,7 @@ export class Room {
 		});
 		this.onChange = () => {};
 		this.onNotice = () => {};
-		// Someone else joined ('join'), started sharing a screen ('screen') or wrote ('chat'):
+		// Someone else joined ('join'), started sharing a screen ('screen'), or wrote ('chat'):
 		// a sound to play.
 		this.onChime = () => {};
 		// Until when (performance.now) messages arriving are the server's replay after a resume.
@@ -197,14 +198,20 @@ export class Room {
 		// ui/plain-badge.js).
 		if (!await engine.decodesStrong()) hello.noAv1 = true;
 		if (!await engine.decodesHevc()) hello.noHevc = true;
+		// And who plays nothing larger than 1080p, a stick in the TV app alone (`no1440`).
+		if (engine.no1440) hello.no1440 = true;
+		// A TV only watches, so nobody makes it the room's owner (ui/tv-view.js, ui/people.js).
+		if (onTv) hello.tv = true;
 		this.keys = new RoomKeys(this.identity, (message) => this.net.send(message));
 		const self = this;
 		this.streams = new Streams({
 			get me() { return self.me; },
 			get ice() { return self.ice; },
 			get mediaUrl() { return self.mediaUrl; },
-			// Whether every watch of this page is an end of the relay tree: read each tick.
-			get bandwidthSaver() { return settings.get('bandwidthSaver'); },
+			// Whether every watch of this page is an end of the relay tree, read each tick. A
+			// TV's always is: a stick has its hands full with playing the picture, and it's often on
+			// the far end of a weak Wi-Fi.
+			get bandwidthSaver() { return settings.get('bandwidthSaver') || onTv; },
 			// The members here whose browsers cannot play AV1 (their join said `no_av1`), and
 			// those that cannot play HEVC (`no_hevc`), by id: a screen share places them where
 			// another viewer converts it for them.
@@ -212,6 +219,9 @@ export class Room {
 				.map((member) => member.id),
 			noHevc: () => this.others().filter((member) => !member.away && member.no_hevc)
 				.map((member) => member.id),
+			// Those who play nothing larger than 1080p (`no_1440`), a viewer makes the picture smaller
+			// for, or a screen goes out at that.
+			no1440: () => this.others().filter((member) => member.no_1440).map((member) => member.id),
 			// The members here, by id: a screen share waits for a converter only while it is
 			// in the room (engine/cover.js's SPARE_MS). `away` is the server's word for a member
 			// whose connection it holds open for a while, not a hidden page.
@@ -374,6 +384,15 @@ export class Room {
 		return this.others().filter((member) => !member.away && !this.cannotPlay(member)
 			&& behind.includes(member.id) && !covered.includes(member.id))
 			.map((member) => member.name);
+	}
+
+	// The names of the members whose TV plays nothing larger than 1080p, while this page's
+	// screen goes out at that for them instead of the 1440p chosen here (`Share.top`): nobody here
+	// makes it smaller for them alone.
+	get heldFor() {
+		const screen = this.streams && this.streams.shares.get('screen');
+		if (!screen || screen.top === screen.choice) return [];
+		return screen.sticks.map((id) => this.nameOf(id));
 	}
 
 	others() {
@@ -1113,10 +1132,11 @@ export class Room {
 		this.onChange();
 	}
 
-	// The connection report (report.js): how each stream this page shares or has watched went,
-	// naming people as the page shows them.
+	// The connection report (report.js): how each stream this page shares or has watched went.
+	// It may end up where anyone can read it (feedback.js), so it numbers people by their place
+	// in the room, the same on everyone's page, and never names them.
 	report(now = performance.now()) {
-		const name = (id) => (this.members.get(id) || {}).name || 'someone who left';
+		const name = (id) => `Person ${id}`;
 		const shares = [...this.streams.shares].filter(([, share]) => share.journal.since !== null)
 			.map(([kind, share]) => shareLines(share.journal, {kind, now}));
 		const watches = [...this.streams.watchers.values()]

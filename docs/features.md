@@ -26,7 +26,8 @@ invite link.
 The owner's row in the people panel has a filled star. On everyone else's row the owner
 sees an empty star, which makes that person the owner, and a kick button. Both ask first,
 and the question starts on Cancel. A kicked person can rejoin unless the room has a
-password they don't know, and the question says so.
+password they don't know, and the question says so. A [TV](#on-a-tv) has no star: it can't
+run a room.
 
 The password dialog can generate a strong password: twenty random letters and digits in
 four groups, copied to the clipboard. The page doesn't keep a password once it's set. The
@@ -49,8 +50,9 @@ edge.
   nobody is sharing while someone is.
 - A sharer chooses whether their own screen shows as a tile (**See my screen**).
 
-Volume runs from 0% to 500% per stream. Everything plays through a limiter, so 500% is
-loud and not clipped.
+Volume runs from 0% to 500% per stream. Drag the slider, or click the percentage and type a
+number, which also unmutes the stream. Everything plays through a limiter, so 500% is loud and
+not clipped.
 
 On a tile 200 pixels tall or less, the bar has mute without the volume slider (the people
 panel has it), and **Reset zoom** reads **Reset**. It stays on one row where the tile is at
@@ -150,7 +152,8 @@ The toolbar groups what belongs together:
 
 - **Screen:** Share screen, Quality, Stream audio, and See my screen. Each works before a
   share, as what the next share starts with, and during one, where it takes effect at
-  once.
+  once. Stream audio turns amber with a warning sign while it's on but the share has no
+  sound, because audio was left off in the browser's picker. Its note says how to fix it.
 - **Microphone:** Mic. [How it sounds](#noise-cancelling) is set in Settings.
 - **Full screen** stands apart.
 
@@ -204,14 +207,25 @@ what you see until you choose: the page doesn't follow the computer's light or d
 - With the system asking for more contrast, muted text and borders are stronger. With forced
   colors, the system's colors win.
 
-### The connection report
+### Issues and feedback
 
-In a room, Settings has **Copy connection report**. It's plain text for pasting to whoever
-is looking into a problem (`report.js`). For each stream it gives the route, codec, size,
-frame rate, delay, freezes, route changes, keyframes asked for, and how the sound fared.
+**Report an issue or feedback**, at the foot of Settings, opens a form
+(`ui/feedback-dialog.js`). What you write becomes an issue in the project's repository on
+GitHub, labeled `bug` or `feedback`, and you get a link to it. You don't need a GitHub
+account: the [server posts it](protocol.md#feedback-feedback). Issues are public, and the form
+says so.
 
-The report lives in memory only. It names people as the page shows them and holds no room
-code, password, address, or chat.
+- **When the server can't post it,** the form says why and links to GitHub's own form with
+  your note filled in, for anyone with an account.
+- **Closing the form keeps what you wrote** until the page closes.
+- **Connection details** go along unless you turn them off. Outside a room, that's the browser
+  and the system.
+
+In a room, the details are the **connection report** (`report.js`), as it was when the form
+opened. For each stream it gives the route, codec, size, frame rate, delay, freezes, route
+changes, keyframes asked for, and how the sound fared. It lives in memory only. It numbers
+people ("Person 2", the same number on everyone's page) and holds no name, room code,
+password, address, or chat.
 
 ## Focus
 
@@ -438,7 +452,7 @@ microphone over without a new share.
 | Advanced | [DeepFilterNet 3](../web/vendor/deepfilternet/README.md), for loud places like a TV, a crowd, or traffic. Much stronger, and the voice can come out a little thinner. | A 10 MB download the first time, more CPU, and 60 to 70 ms. |
 
 Measured with a spoken sentence under noise 9 dB louder, Standard removed 22 dB of the
-noise and Advanced 36 dB.
+noise and Advanced 34 dB.
 
 - **Standard** runs in an audio worklet (`engine/denoise.js`, `denoise.worklet.js`).
 - **Advanced** runs in a worker, because the audio thread must never wait for it
@@ -448,6 +462,9 @@ noise and Advanced 36 dB.
 - **Quiet voices.** DeepFilterNet mutes anything quieter than about -47 dBFS outright. So
   the worker lifts quiet sound toward -30 dBFS before the network sees it and lowers the
   result by the same amount.
+- **Clear voices.** DeepFilterNet's library skips its second stage on clear speech unless
+  told otherwise, which takes about 12 dB out of the voice. So the page has both stages run
+  on every frame (`deepfilter-stages.js`), as the project's own command line does.
 - **Too slow.** If Advanced can't keep up on this computer, the microphone moves to
   Standard and says so.
 - **Fallback.** Where neither can run, the browser's own noise suppression stands in.
@@ -603,10 +620,12 @@ text alone, so shell commands and YAML mostly stay as they are.
 
 ### Reading aloud
 
-Every message has a speaker button. Press it to hear the message, and press it again to
-stop. A message that starts with `/tts` is read on every page as it arrives, unless **Play
-/tts messages** is off or [Focus](#focus) quiets reading. Messages are read one at a time, and
-each starts with who sent it, as in "Bill says" (`ui/speech.js`).
+Every message has a speaker button in its top right corner. Press it to hear the message,
+and press it again to stop. Only the message's first line makes room for the button, so the
+rest runs the panel's full width. A message that starts with `/tts` is read on every page as
+it arrives, unless **Play /tts
+messages** is off or [Focus](#focus) quiets reading. Messages are read one at a time, and each
+starts with who sent it, as in "Bill says" (`ui/speech.js`).
 
 - **Markdown shapes the voice.** Bold is louder, italic is higher, headings are louder and
   slower, and quotes are lower and slower. Struck text is skipped, and a link is read by its
@@ -615,8 +634,11 @@ each starts with who sent it, as in "Bill says" (`ui/speech.js`).
 - **The voice** is a robot one by default (`ui/robot/`): Flite, in a worker on your computer,
   in English only. It's about 3 MB, downloaded the first time it speaks, and it plays on the
   speakers chosen in Settings.
+- **The first word** is heard whole on headsets that doze off in silence, because a room
+  [keeps the speakers awake](streaming.md#awake-speakers). Outside a room, as for the sample
+  in Settings, the robot voice first gives them a second to wake.
 - **Your computer's voices** can be chosen instead. They play on the computer's default
-  output, because the browser can't move them.
+  output, because the browser can't move them, and Settings says so while one is chosen.
 - A poll's speaker button reads its question and choices, never the counts. A poll is never
   read by itself, and a picture has no button.
 
@@ -659,11 +681,14 @@ too, only the text goes in.
 
 ## Status
 
-Pick a status from your row under People: Here, Away, Bathroom, Eating, Busy, or Noisy room
-(`status.js`). Everyone sees its sign by your name and on your screen. Here shows nothing.
+Pick a status from your row under People, the one with the amber icon: Here, Away, Bathroom,
+Eating, Busy, or Noisy room (`status.js`). Everyone sees its sign by your name and on your
+screen, and pointing at the sign, or tapping it, says what it means. Here shows nothing. The
+list looks like plain text until you point at it or reach it with the keyboard.
 
 Or pick **Custom…** and type your own message, up to 32 characters. Enter or clicking away
-sets it, and Escape cancels. The people panel shows all of it on its own line.
+sets it, and Escape cancels. The people panel shows a speech bubble by your name, and pointing
+at it shows the message. A tile keeps your name whole and cuts the message short beside it.
 
 You set it yourself, and nothing detects or checks it. It survives a reload, and leaving the
 room clears it. It travels in your [card](security.md#chat-cards-and-marks), so the server never
@@ -742,7 +767,8 @@ A tile's own full-screen button shows that one screen alone.
 
 From joining a room until leaving it, the computer and its screen don't go to sleep by
 themselves (`awake.js`). This is deliberate: someone in a room wants its streams, even
-with the page minimized for a while. To get your sleep timers back, leave the room.
+with the page minimized for a while. To get your sleep timers back, leave the room. The
+[TV app](#on-a-tv) is the exception.
 
 A page has no single call for that, so it does two things:
 
@@ -754,6 +780,46 @@ A page has no single call for that, so it does two things:
 
 Leaving releases both at once. Every way out of a room has to go through `onClosed`, or
 the computer never sleeps again.
+
+## On a TV
+
+On a TV the page only watches and listens, and a remote does everything (`ui/tv-view.js`).
+It's a TV when the page runs in the [TV app](../tv/android/README.md), or at the address with
+`?tv` in a TV's own browser (`tv.js`).
+
+- **The front page** asks for the room code and has a name filled in, "TV". A room's
+  password takes the tagline's place, so that the whole card stays on the screen, and a join
+  that fails leaves the remote on what to change.
+- **The room** is the shared screens alone, edge to edge, as in [full screen](#full-screen).
+  A chat message shows for a moment, as it does while the chat is out of sight.
+- **OK** opens a menu: who is there, the size, rate, and codec each screen is playing at,
+  **Mute voices** (remembered, for a TV in the same room as your computer), and **Leave the
+  room**. After the stick fell behind, **Try the best quality again** is there too. A key
+  held down counts once, so OK held a moment too long doesn't also press the menu's first
+  button.
+- **Left and right** go through the screens where several are shared: all together, then each
+  alone. A screen left out gives no picture and no sound, but stays connected
+  (`Watcher.aside`).
+- **Back** closes the menu, and pressed twice, leaves the room. On the front page it closes
+  the app.
+
+A TV always has the [bandwidth saver](#bandwidth-saver) on, so it never passes a stream on.
+It asks for the full picture whatever size its browser thinks the screen is, and [what its
+chip plays](codecs.md#streaming-sticks) decides what it's sent.
+
+A TV's view has nothing to set a password with, kick anyone, or pick a new owner. So its
+hello says `tv`, and a TV that is left as the owner hands the room by itself to the first
+person there who isn't a TV (`heir`), who is told "TV made you the room owner."
+
+The app differs from a TV's browser in three ways:
+
+- **It leaves the room when you leave the app,** and goes back in when you return. A room
+  with a password asks for it again, as after any reload.
+- **It keeps the TV awake only while a screen shows.** With none shared, the TV's screen
+  saver may start, as app stores ask of a TV app. Voices alone don't hold it.
+- **A page that stops working is opened again,** in its room. One that stops twice within a
+  minute shows a button to try again instead, so a page that can't run on a stick doesn't
+  loop.
 
 ## After a deployment
 

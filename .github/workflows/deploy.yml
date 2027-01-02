@@ -1,0 +1,93 @@
+# Puts main on the site once its tests have passed (tests.yml): the server's code and the page, by
+# infra/azure-vm/release.py. infra/azure-vm/README.md says how it is set up and what it leaves to
+# deploy.py.
+#
+# Azure believes only a run of this repository's main branch (infra/azure-vm/github.tf), so a copy
+# of this file on another branch or in a fork gets no further than the sign-in.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, and never stopped halfway. Of those waiting for their turn GitHub keeps only the
+# last, so a run with nothing to deploy (red tests, or a fork's branch that is called main too)
+# gets a group of its own and pushes nobody out.
+concurrency:
+  group: deploy-${{ (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')) && 'main' || github.run_id }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deploy:
+    name: Put main on the site
+    if: ${{ github.repository == 'haywoodsloan/hey_yall_watch_this' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')) }}
+    runs-on: ubuntu-24.04
+    # A release that restarts the room server waits up to five hours for open rooms to end.
+    timeout-minutes: 345
+    permissions:
+      contents: read
+      actions: read
+      # Lets this job, and no other, ask GitHub to vouch for it to Azure.
+      id-token: write
+    outputs:
+      commit: ${{ steps.pick.outputs.commit }}
+      url: ${{ steps.release.outputs.url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 100
+      - name: Pick the newest commit of main that passed
+        # Not the one this run came for: two commits are tested side by side, and the older one
+        # may finish last. It must not take the newer one off the site.
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CAME_FOR: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?branch=main&event=push&status=success&per_page=100" --jq '.workflow_runs[].head_sha')"
+          commit="$(grep -m 1 -x -F -e "$CAME_FOR"$'\n'"$passed" <(git rev-list --first-parent HEAD))"
+          git checkout -q "$commit"
+          git log -1 --format='%h %s'
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Deploy
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          HYWT_FEEDBACK_APP: ${{ secrets.FEEDBACK_APP_ID }}
+          HYWT_FEEDBACK_KEY: ${{ secrets.FEEDBACK_APP_KEY }}
+        run: python3 -u infra/azure-vm/release.py
+
+  check:
+    name: Share a screen on the site
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.deploy.outputs.commit }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Share a screen on the site
+        run: node tests/web/e2e/live.cjs "$SITE"
+        env:
+          SITE: ${{ needs.deploy.outputs.url }}

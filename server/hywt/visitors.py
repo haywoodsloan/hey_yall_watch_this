@@ -7,6 +7,9 @@ this process's memory alone: a new one is made at every start, nothing derived f
 written anywhere, and without it a hash cannot be turned back into an address or matched
 against one. Nothing in the server logs an address or a visitor's hash.
 
+On the virtual machine the firewall counts what each address is sent (``spent.py``), under a
+hash of its own. There a visitor's hash ends in the firewall's, so that the two can be matched.
+
 Behind a proxy every connection comes from the proxy, and the visitor's address is in
 ``X-Forwarded-For``. A client can put anything in that header; each proxy on the way appends
 the address it heard from, so only the last ``proxy_hops`` entries are trustworthy and the
@@ -29,6 +32,31 @@ MAX_PROXY_HOPS: int = 4
 # The visitor of a connection whose address could not be read: all such share one allowance.
 UNKNOWN: bytes = b"unknown"
 _KEY_BYTES: int = 8
+_WORD: int = 0xFFFFFFFF
+
+
+def mark(address: bytes, seed: int) -> bytes:
+    """An IPv4 address as the machine's firewall knows it: nftables' `jhash ip daddr mod
+    4294967295 seed <seed>`, which is Linux's `jhash` scaled by `reciprocal_scale`."""
+
+    def rolled(word: int, by: int) -> int:
+        return (word << by | word >> (32 - by)) & _WORD
+
+    b = c = (0xDEADBEEF + len(address) + seed) & _WORD
+    a = (b + int.from_bytes(address, "little")) & _WORD
+    c = ((c ^ b) - rolled(b, 14)) & _WORD
+    a = ((a ^ c) - rolled(c, 11)) & _WORD
+    b = ((b ^ a) - rolled(a, 25)) & _WORD
+    c = ((c ^ b) - rolled(b, 16)) & _WORD
+    a = ((a ^ c) - rolled(c, 4)) & _WORD
+    b = ((b ^ a) - rolled(a, 14)) & _WORD
+    c = ((c ^ b) - rolled(b, 24)) & _WORD
+    return (c * _WORD >> 32).to_bytes(4, "big")
+
+
+def mark_of(visitor: bytes) -> bytes:
+    """The firewall's hash in a visitor's key; empty when the firewall doesn't count them."""
+    return visitor[_KEY_BYTES:]
 
 
 def _prefix(text: str) -> bytes | None:
@@ -54,8 +82,10 @@ def _prefix(text: str) -> bytes | None:
 class Visitors:
     """Turns a connection's address into the anonymous key its limits are counted under."""
 
-    def __init__(self, proxy_hops: int = 0) -> None:
+    def __init__(self, proxy_hops: int = 0, seed: int | None = None) -> None:
+        """`seed` is the one the machine's firewall hashes addresses with, where there is one."""
         self.proxy_hops = max(0, min(proxy_hops, MAX_PROXY_HOPS))
+        self._seed = seed
         self._secret = secrets.token_bytes(32)
 
     def of(self, peer: object, forwarded: Iterable[str] = ()) -> bytes:
@@ -71,4 +101,7 @@ class Visitors:
             prefix = _prefix(host) if isinstance(host, str) else None
         if prefix is None:
             return UNKNOWN
-        return hashlib.blake2b(prefix, key=self._secret, digest_size=_KEY_BYTES).digest()
+        key = hashlib.blake2b(prefix, key=self._secret, digest_size=_KEY_BYTES).digest()
+        if self._seed is None or prefix[:1] != b"4":
+            return key
+        return key + mark(prefix[1:], self._seed)

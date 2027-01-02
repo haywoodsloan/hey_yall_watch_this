@@ -4,6 +4,7 @@
 
 import {SMALL_TILE_HEIGHT, SMALL_TILE_WIDTH} from '../engine/ladder.js';
 import {focusMode, still} from '../focus.js';
+import {onTv} from '../tv.js';
 import {$, clearTimer, el, icon, iconButton, relabel, set} from './dom.js';
 import {DEFAULT_ASPECT, contain} from './grid.js';
 import {loweredBadge} from './lowered-badge.js';
@@ -25,6 +26,8 @@ const NOTICE_MS = 3000;
 // A tile this short is small (and in the room, only one this narrow too): no room for Draw.
 const SMALL_HEIGHT = 200, SMALL_WIDTH = 320;
 const NOTICES = {down: 'Reconnecting. Marks aren\'t sent.', fast: 'Too many marks. Wait a moment.'};
+
+const TV_WIDTH = 1920;
 
 // One tile fills the screen, or with anything already full screen (this tile, or the whole
 // stage: ui/immersive.js) leaves it. A tile may be in a window of its own (ui/popouts.js), so
@@ -231,8 +234,8 @@ class Tile {
 	}
 
 	// The sharer's status beside their name (status.js); nothing while it is Here.
-	showStatus(code, who) {
-		this.status.show(code, who);
+	showStatus(code) {
+		this.status.show(code);
 	}
 
 	// The size the picture is drawn at, in CSS pixels, inside a `width` by `height` cell.
@@ -449,13 +452,14 @@ export class ScreenTile extends Tile {
 	}
 
 	// Whether the tile is large enough to ask the sharer for the full-quality picture: one drawn
-	// larger than the largest tile left to the small picture.
+	// larger than the largest tile left to the small picture. A TV's page is often told of fewer
+	// pixels than the TV has, and counts as Full HD at least.
 	sized(width, height) {
 		this.cell = {width, height};
 		const win = this.root.ownerDocument.defaultView;
 		const drawn = this.out ? this.drawn(win.innerWidth, win.innerHeight)
 			: this.drawn(width, height);
-		const ratio = (win.devicePixelRatio || 1)
+		const ratio = Math.max(win.devicePixelRatio || 1, onTv ? TV_WIDTH / win.innerWidth : 0)
 			* this.screen.zoom.level;
 		this.watcher.full = drawn.width * ratio > SMALL_TILE_WIDTH + 1
 			|| drawn.height * ratio > SMALL_TILE_HEIGHT + 1;
@@ -534,11 +538,14 @@ export class SelfTile extends Tile {
 
 	// `plain` while the share goes out as H.264; `plainFor` names who cannot play its stronger
 	// codec (`codec`, 'AV1' or 'HEVC'), and `behindFor` whose computers cannot keep up with it.
-	update(viewers, sound, plain, plainFor, behindFor, codec) {
+	// `heldFor` names those whose TV keeps a 1440p share to 1080p.
+	update(viewers, sound, plain, plainFor, behindFor, codec, heldFor) {
 		this.plain.show(!!plain, plainFor, behindFor, codec);
 		this.frame.classList.toggle('plain', !!plain);
 		const watching = viewers === 1 ? '1 person watching' : `${viewers} people watching`;
-		set(this.watching, 'textContent', `${watching}${sound ? '' : ' · no sound sent'}`);
+		const held = heldFor.length ? ` · 1080p for ${heldFor.length > 1 ? `${heldFor.length} TVs`
+			: heldFor[0]}` : '';
+		set(this.watching, 'textContent', `${watching}${held}${sound ? '' : ' · no sound sent'}`);
 		// The preview stops playing when it is moved between the stage and the parking spot.
 		if (this.capture.el.paused && !this.capture.stopped) this.capture.el.play().catch(() => {});
 	}

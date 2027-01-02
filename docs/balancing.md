@@ -186,7 +186,7 @@ the first that's due:
 | Promotion, swap | A seat can go to someone who uses it better. |
 | Peak | Someone sends more than 10 Mbit/s over all screens, or the same share of a measured upload. One of their viewers moves. |
 | Lift | The deepest level can be emptied by moving everyone on it two levels up. |
-| Late cover | A viewer gets a conversion it doesn't need, or a converter's GPU is busier than another's. |
+| Late cover | A viewer gets a conversion it doesn't need, a converter's GPU is busier than another's, or a [stick](codecs.md#streaming-sticks) can go under a converter so that the room's picture can grow. |
 
 The first six fix something that's wrong. The last five wait while a full-screen choice is
 still settling. A peak move, a lift, and a late cover move are **calm moves**: nothing is

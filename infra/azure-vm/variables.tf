@@ -45,13 +45,13 @@ variable "max_members" {
   default     = 16
 }
 
-variable "relay_gb_per_person_day" {
-  description = "How much stream data, in GB a day, reaches one address through this machine when it cannot connect directly. It sets two allowances of the same size: the TURN server's (three days' worth in any three days, held by the machine's firewall) and the room server's own relay's (three days' worth saved up). Outbound data is billed per GB, so this bounds what one person can cost. 0 means no limit."
+variable "relay_gb_per_person" {
+  description = "How much data, in GB, this machine sends one address in three days, through the TURN server and the room server's own relay together, before it stops relaying streams to it. Outbound data is billed per GB, so this bounds what one person can cost. 0 means no limit."
   type        = number
-  default     = 5
+  default     = 15
 
   validation {
-    condition     = var.relay_gb_per_person_day >= 0
+    condition     = var.relay_gb_per_person >= 0
     error_message = "Use 0 for no limit, or a positive number of GB."
   }
 }
@@ -109,6 +109,17 @@ variable "blocked_addresses" {
   validation {
     condition     = length(var.blocked_addresses) <= 800 && alltrue([for range in var.blocked_addresses : can(cidrhost(range, 0)) && !strcontains(range, ":")])
     error_message = "Each entry must be an IPv4 range in CIDR notation, such as 203.0.113.9/32."
+  }
+}
+
+variable "github_repository" {
+  description = "The GitHub repository whose main branch may put releases on the site, as GitHub names it to Azure: owner@owner-id/name@repository-id (owner/name for a repository made before July 15, 2026). Empty gives GitHub no access."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.github_repository == "" || can(regex("^[A-Za-z0-9-]+(@[0-9]+)?/[A-Za-z0-9._-]+(@[0-9]+)?$", var.github_repository))
+    error_message = "Use owner@owner-id/name@repository-id, or owner/name for an older repository."
   }
 }
 

@@ -52,6 +52,8 @@ const DEFAULTS = {
 	// The voice a chat message is read aloud in (ui/speech.js): '' for the robot voice, 'system'
 	// for the computer's default, else a speech voice's URI.
 	voiceId: '',
+	// Whether a TV plays the room's voices along with the screens (ui/tv-view.js).
+	tvVoices: true,
 };
 
 // A remembered string is kept only while it is a string of at most 256 characters, and a
@@ -99,6 +101,7 @@ export const settings = (() => {
 		ttsPlay: flag(stored.ttsPlay, DEFAULTS.ttsPlay),
 		ttsVolume: share(stored.ttsVolume, DEFAULTS.ttsVolume),
 		voiceId: text(stored.voiceId, DEFAULTS.voiceId),
+		tvVoices: flag(stored.tvVoices, DEFAULTS.tvVoices),
 	};
 	return {
 		get: (name) => values[name],

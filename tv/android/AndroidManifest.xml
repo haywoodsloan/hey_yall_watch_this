@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app for Google TV and Android TV: one screen, the live site. README.md says how it is
+     built, and how to put it on a TV. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+	package="hywt.tv"
+	android:versionCode="3"
+	android:versionName="1.2">
+
+	<!-- 26 is Android 8, whose WebView still got versions with everything the page needs. -->
+	<uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+	<uses-permission android:name="android.permission.INTERNET" />
+	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+	<!-- The app is for a remote alone, so Google Play offers it only to TVs. Android itself never
+	     refuses an install for this. -->
+	<uses-feature android:name="android.software.leanback" android:required="true" />
+	<uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+	<application
+		android:allowBackup="false"
+		android:banner="@drawable/banner"
+		android:hardwareAccelerated="true"
+		android:icon="@drawable/icon"
+		android:label="@string/name"
+		android:networkSecurityConfig="@xml/network"
+		android:theme="@style/Screen">
+		<!-- Every change a TV can go through is the page's to lay out again: a new activity would
+		     drop the room. -->
+		<activity
+			android:name=".MainActivity"
+			android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+			android:exported="true"
+			android:launchMode="singleTask"
+			android:windowSoftInputMode="stateHidden|adjustResize">
+			<intent-filter>
+				<action android:name="android.intent.action.MAIN" />
+				<category android:name="android.intent.category.LAUNCHER" />
+				<category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+			</intent-filter>
+		</activity>
+	</application>
+</manifest>

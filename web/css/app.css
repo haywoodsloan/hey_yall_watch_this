@@ -348,7 +348,7 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .field-label { color: var(--muted); font-size: 13px; font-weight: 550; }
 .field-row { display: flex; gap: 8px; }
 .field-row input { flex: 1; min-width: 0; }
-input[type="text"], select {
+input[type="text"], textarea, select {
 	width: 100%;
 	border: 1px solid var(--control-border);
 	border-radius: var(--radius);
@@ -369,7 +369,7 @@ select {
 	background-size: 16px;
 }
 input::placeholder { color: var(--muted); }
-input[type="text"]:focus, select:focus {
+input[type="text"]:focus, textarea:focus, select:focus {
 	outline: var(--ring) solid var(--accent);
 	outline-offset: 2px;
 	border-color: var(--accent);
@@ -484,6 +484,10 @@ input[type="text"]:focus, select:focus {
 	min-width: 0;
 }
 .room-id-label { color: var(--muted); font-size: 13px; }
+/* A bar still short of room, in a wide font or while it says "Reconnecting…", cuts these two
+   buttons' words short before anything in it runs into anything else. */
+.room-id .button { flex: 0 1 auto; min-width: 0; }
+.room-id .button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .room-code {
 	margin: 0 6px;
 	color: var(--accent);
@@ -863,6 +867,34 @@ input[type="text"]:focus, select:focus {
 .tip .tip-names { margin: 10px 0 12px; padding-left: 22px; color: var(--text); font-weight: 600; }
 .tip .tip-names li { margin: 4px 0; }
 .tip > :last-child { margin-bottom: 0; }
+/* A few words, as a label: over the middle of what it names, with an arrow to it that
+   ui/tip.js keeps there (`--arrow`). It waits a moment, so a pointer on its way past shows none. */
+.tip.small {
+	max-width: min(260px, calc(100vw - 16px));
+	padding: 5px 10px;
+	border-color: var(--edge);
+	border-radius: 8px;
+	background: var(--hover);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
+	font-size: 12.5px;
+	font-weight: 550;
+	overflow-wrap: anywhere;
+	animation: tip-in .12s ease-out .08s both;
+}
+.tip.small::after {
+	content: '';
+	position: absolute;
+	left: var(--arrow);
+	bottom: -5px;
+	width: 8px;
+	height: 8px;
+	border: solid var(--edge);
+	border-width: 0 1px 1px 0;
+	background: var(--hover);
+	transform: translateX(-50%) rotate(45deg);
+}
+.tip.small.under::after { top: -5px; bottom: auto; border-width: 1px 0 0 1px; }
+@keyframes tip-in { from { opacity: 0; } }
 /* A note with a button in it (ui/tip.js) takes the pointer, so the button can be pressed. */
 .tip.acts { pointer-events: auto; }
 /* That button: the site's plain button, smaller, a shade lighter than the note behind it, and
@@ -915,6 +947,20 @@ input[type="text"]:focus, select:focus {
 	text-align: right;
 }
 .tile .volume-value { color: #fff; }
+/* A stream's percentage can be typed over: plain words, as a status is on a person's own row,
+   until it is pointed at or typed in. Its box is as wide as "500%" in any font (a % is about one
+   and a half digits), and "Muted", which is wider, takes the difference from the gap before it. */
+input.volume-value {
+	width: calc(4.6ch + 10px);
+	padding: 3px 4px;
+	border-radius: 6px;
+	color: var(--muted);
+	font-size: 12px;
+	transition: background-color .12s, border-color .12s;
+}
+input.volume-value.words { width: calc(5.5ch + 10px); margin-left: -.9ch; }
+input.volume-value:is(:hover, :focus) { color: var(--text); }
+input.volume-value:not(:is(:hover, :focus)) { border-color: transparent; background: transparent; }
 input[type="range"] {
 	appearance: none;
 	height: 4px;
@@ -1116,6 +1162,8 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	font-weight: 700;
 	text-transform: uppercase;
 }
+/* This person's own (ui/people.js). */
+.avatar.me { background: var(--accent); color: var(--accent-ink); }
 .person.away .avatar { opacity: .45; }
 .person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 /* The head's right end: the warnings (ui/people.js), then the tags. Either may be empty. */
@@ -1142,18 +1190,49 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .person-tags .owner .icon { fill: currentColor; }
 .person-tags .live { color: var(--on); }
 /* A status sign (status.js) is an emoji: beside a name it keeps its own size. */
-.status-sign { flex: none; font-size: 14px; line-height: 1; }
-.status-sign[hidden] { display: none; }
-/* A message of the person's own is words: cut short by a tile's name, and whole on a line of its
-   own in the people panel. */
-.person > .status-sign.custom {
-	display: block; margin: 2px 0 0 40px; color: var(--muted); font-size: 12px; line-height: 1.4;
-	overflow-wrap: anywhere;
+.status-sign {
+	flex: none;
+	border-radius: 6px;
+	font-size: 14px;
+	line-height: 1;
+	cursor: default;
+	user-select: none;
+}
+/* Its padding makes it easier to point at and tap, and takes no room. */
+.person-status { margin: -5px; padding: 5px; }
+/* A tile's name lets the pointer through to the picture. Its sign has a note to show. */
+.tile-name .status-sign { pointer-events: auto; }
+/* A message of the person's own is words, on a tile: the name keeps its place and the message is
+   cut short beside it, lighter than the name, with room always left for its sign. */
+.tile-name .status-sign.custom {
+	flex: 0 1000 auto;
+	min-width: 3em;
+	color: #c9cedb;
+	font-size: inherit;
+	font-weight: 500;
+	line-height: inherit;
 }
 .person-status-row input { flex: 1; min-width: 0; padding: 3px 6px; font-size: 12px; }
+/* The list is as wide as its status, and reads as plain words with a faint arrow after them until
+   it is pointed at, open, or reached by the keyboard. Then it is a list like any other, in the
+   same place. The focus a click left (`.pointed`: ui/people.js) does not keep it so. */
 .person-status-pick {
-	flex: 1; min-width: 0; padding: 3px 24px 3px 6px; font-size: 12px;
-	background-position: right 6px center; background-size: 14px;
+	flex: 0 1 auto;
+	width: auto;
+	min-width: 0;
+	field-sizing: content;
+	padding: 3px 24px 3px 6px;
+	font-size: 12px;
+	text-overflow: ellipsis;
+	/* In the middle of the words, which sit a little below the middle of the box. */
+	background-position: right 6px top calc(50% + 1px);
+	background-size: 14px;
+	transition: background-color .12s, border-color .12s;
+}
+.person-status-pick:not(:is(:hover, :open, :focus-visible:not(.pointed))) {
+	border-color: transparent;
+	background-color: transparent;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235f6878' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
 }
 /* An emoji sign keeps its own colors, so where the theme's fill would swallow one it sits on a
    solid backing of Dark's note-bg (`.sign-mark` holds Dark's palette): everywhere in Solarized
@@ -1210,9 +1289,19 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	margin: 4px 0 0 34px;
+	margin: 4px 0 0 40px;
 }
-.person-row-label { width: 46px; flex: none; color: var(--muted); font-size: 12px; }
+.person-status-row { margin-top: 6px; }
+.person-row-label { flex: none; color: var(--muted); font-size: 12px; }
+/* A stream's buttons sit near its label, so that the slider gets the rest, and a microphone's
+   first one is in line with a screen's: the label's width is set, with room for "Screen" in a wide
+   font. The percentage's words end where the row does, and its box a little past that. */
+.person-row { gap: 2px; }
+.person-row .person-row-label { width: 45px; }
+.person-row .icon-button { width: 26px; height: 28px; }
+.person-row .icon-button .icon { width: 16px; height: 16px; }
+.person-row .volume { gap: 4px; }
+.person-row .volume-value { margin-right: -5px; }
 
 /* A voice's place between left and right (ui/people.js), with a mark in the middle. */
 .place-track { position: relative; flex: 1; display: flex; min-width: 40px; max-width: 220px; }
@@ -1319,14 +1408,31 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .chat-text :is(p, ul, ol, blockquote, pre) { margin: 6px 0; }
 .chat-text :is(p, ul, ol, blockquote, pre, hr):first-child { margin-top: 0; }
 .chat-text :is(p, ul, ol, blockquote, pre, hr):last-child { margin-bottom: 0; }
-/* A message's speaker button (chat-view.js): small, in the message's top right corner, faint
-   until the pointer or the keyboard is on the message, and plain while it reads. */
-.chat-line { position: relative; padding-right: 24px; }
-.chat-speak { position: absolute; top: -2px; right: 0; width: 22px; height: 22px; opacity: 0; }
-.chat-line:hover .chat-speak, .chat-speak:focus-visible, .chat-speak[title="Stop reading"],
-.chat-speak.tts { opacity: 1; }
+/* A message's speaker button (chat-view.js): small, in the message's top right corner. Only the
+   message's first line makes room for it (the float), so every line after runs the list's full
+   width, as the box's lines do above Send. It is out of sight until the pointer or the keyboard
+   is on the message, and stays in sight while it reads (`reading`) and on a message read to
+   everyone (`tts`). */
+.chat-line { position: relative; }
+.chat-line:has(.chat-speak)::before { content: ''; float: right; width: 24px; height: 20px; }
+/* A message shorter than the float (a rule alone) still holds all of it. */
+.chat-line:has(.chat-speak)::after { content: ''; display: block; clear: right; }
+.chat-speak {
+	position: absolute;
+	top: -2px;
+	right: 0;
+	width: 22px;
+	height: 22px;
+	border-radius: 6px;
+	opacity: 0;
+	transition: opacity .14s ease, background-color .14s ease;
+}
+.chat-speak .icon { width: 15px; height: 15px; }
 @media (hover: none) { .chat-speak { opacity: .6; } }
 .chat-note { font-style: italic; }
+.chat-line:hover .chat-speak, .chat-speak:focus-visible, .chat-speak.reading, .chat-speak.tts {
+	opacity: 1;
+}
 .chat-text a { color: var(--accent); }
 .chat-text a:hover { color: var(--accent-strong); }
 .chat-text s { color: var(--muted); }
@@ -1465,24 +1571,12 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .chat-box.scrolls.more-above .chat-scroll { --above: 8px; }
 .chat-box.scrolls.more-below .chat-scroll { --below: 8px; }
 .chat-thumb:hover, .chat-thumb.held { background: var(--muted); }
-/* The slash commands that fit what is typed (ui/commands.js), over the box's top edge: each
-   one's name, then what it does, and the one Enter picks marked. */
-.chat-commands {
-	position: absolute;
-	left: -1px;
-	right: -1px;
-	bottom: calc(100% + 6px);
-	z-index: 2;
-	padding: 4px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--raised);
-	box-shadow: 0 10px 34px rgba(0, 0, 0, .55);
-}
-.chat-command { padding: 6px 8px; border-radius: 6px; line-height: 1.35; cursor: pointer; }
-.chat-command[aria-selected='true'] { background: var(--hover); }
-.chat-command-name { display: block; color: var(--accent); font-size: 14px; font-weight: 600; }
-.chat-command-note { display: block; color: var(--muted); font-size: 12px; }
+/* The slash commands that fit what is typed (ui/commands.js): a menu (`.menu`, below) over the
+   box, as wide as it. The focus stays in the box, so the one Enter picks is marked as a menu's
+   item under the pointer is, and the pointer marks one by moving onto it. */
+.menu.chat-commands { left: -1px; right: -1px; width: auto; max-width: none; }
+.chat-command.menu-item:hover { background: transparent; }
+.chat-command.menu-item[aria-selected='true'] { background: var(--hover); }
 /* Send, beside the last line: its icon level with that line and 6px from the box's right
    edge, with the text wrapping around it (a 3px gap; `fit` in chat-view.js). The box never
    grows for it. While the text is scrolled up from its end, lines scrolling past run under it,
@@ -1572,6 +1666,9 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .tool[aria-pressed="true"]:hover { background: var(--on-hover); }
 .tool.sharing, .tool.muted { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger-text); }
 .tool.sharing:hover, .tool.muted:hover { background: var(--danger-hover); }
+/* On, but not doing what it says: Stream audio while the share has no sound (ui/tip.js's `warn`). */
+.tool.warning { border-color: var(--accent); background: var(--note-bg); color: var(--note-text); }
+.tool.warning:hover { background: var(--note-btn-hover); }
 /* Quality: its name in the muted colour, the quality in use, a mark for what encodes it here
    (the GPU or the CPU), and an arrow for the menu it opens. */
 .tool.quality { gap: 6px; padding-right: 10px; }
@@ -1804,6 +1901,14 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 }
 .noscript { padding: 24px; text-align: center; }
 
+/* The top bar holds all its words from about 1,100 px, a little more or less with the
+   computer's font. Under 1,200 the site's name and "Room" go first. */
+
+@media (max-width: 1200px) {
+	.brand-bar, .room-id-label { display: none; }
+	.room-id { margin-left: 0; padding-left: 0; border-left: 0; }
+}
+
 /* Narrow screens: the people panel covers the stage instead of squeezing it. */
 
 /* A window too narrow for the toolbar's one row at its usual size, before the words go. */
@@ -1812,8 +1917,7 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 }
 
 @media (max-width: 860px) {
-	.brand-bar, .room-id-label, .topbar .button span:not(.unread, .sign-mark), .divider { display: none; }
-	.room-id { margin-left: 0; padding-left: 0; border-left: 0; }
+	.topbar .button span:not(.unread, .sign-mark), .divider { display: none; }
 	.people {
 		position: absolute;
 		right: 0;
@@ -1871,16 +1975,20 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
-.dialog.settings form { gap: 22px; }
+.dialog.settings form { gap: 24px; }
 /* In a wide font on a narrow window, Done goes under the report's button. */
 .dialog.settings .dialog-actions { flex-wrap: wrap; }
 .dialog.settings .dialog-actions .primary { margin-left: auto; }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; }
 .dialog-close { background: transparent; color: var(--muted); margin: -4px -6px -4px 0; }
 .dialog-close:hover { background: var(--raised); color: var(--text); }
-.settings-section { display: grid; gap: 12px; }
+/* Every setting is 20px from the next, whichever kinds they are. A heading and a line under it
+   stay close to what they are about (12px), and well clear of the section before (36px). */
+.settings-section { display: grid; gap: 20px; }
+.settings-section + .settings-section { margin-top: 12px; }
+.settings-title, .settings-section > .settings-note { margin-bottom: -8px; }
 .settings-title {
-	margin: 12px 0;
+	margin-top: 0;
 	color: var(--muted);
 	font-size: 12px;
 	font-weight: 700;
@@ -1963,11 +2071,13 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .theme-dot { width: 12px; height: 12px; flex: none; border-radius: 50%; background: var(--accent); }
 .theme-choice .icon { width: 15px; height: 15px; margin-left: auto; visibility: hidden; }
 .theme-choice:has(:checked) .icon { visibility: visible; }
+/* Its words start where the settings do, and wrap on a phone rather than widen the dialog. */
+#settings-feedback { min-width: 0; margin-left: -15px; text-align: left; white-space: normal; }
 
 /* A switch (`addSwitch`): the button, then its name and a dimmer line on what it does. */
 .switch-row { display: flex; align-items: flex-start; gap: 12px; }
-/* Under a field, clear of its box. */
-.field + .switch-row { margin-top: 8px; }
+/* A slider runs the dialog's width, as its fields do, with its figure at the right end. */
+.dialog .volume input[type="range"] { max-width: none; }
 .switch-text { display: grid; gap: 2px; min-width: 0; }
 .switch-label { font-weight: 550; cursor: pointer; }
 .switch-note { color: var(--muted); font-size: 13px; line-height: 1.4; text-wrap: pretty; }
@@ -2142,6 +2252,100 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 @media (prefers-contrast: more) {
 	.chat-choice-bar { outline: 1px solid var(--control-border); outline-offset: -1px; }
 }
+
+/* Feedback (ui/feedback-dialog.js), which opens over Settings */
+
+.dialog.feedback {
+	width: min(460px, calc(100% - 32px));
+	max-height: calc(100% - 32px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.dialog.feedback form, .feedback-writing { display: grid; gap: 20px; }
+.feedback textarea { display: block; min-height: 6em; max-height: 40vh; resize: vertical; line-height: 1.4; }
+/* One of a few, side by side: radio buttons drawn as one control. */
+.choice {
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: 1fr;
+	gap: 4px;
+	padding: 4px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--bg);
+}
+.choice label { position: relative; cursor: pointer; }
+.choice input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.choice span {
+	display: block;
+	padding: 7px 4px;
+	border-radius: 7px;
+	color: var(--muted);
+	font-size: 14px;
+	font-weight: 550;
+	text-align: center;
+}
+.choice label:hover span { color: var(--text); }
+.choice input:checked + span { background: var(--raised); color: var(--text); }
+.choice input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* On a TV (ui/tv-view.js): read from across a room, with a remote. Sizes go by the screen's
+   width (--u is a 960th of it), because a TV's app draws it as 960 pixels and a TV's browser as
+   1,920. The outer 5% stays clear of words, which some TVs cut off. */
+
+.tv { --u: calc(100vw / 960); }
+.tv body { font-size: calc(var(--u) * 16); cursor: none; }
+.tv :is(button, input):focus { outline: calc(var(--u) * 3) solid var(--accent); outline-offset: calc(var(--u) * 3); }
+.tv .icon:not(.big) { width: 1.2em; height: 1.2em; }
+.tv .lobby { justify-content: flex-start; padding: 5vh 5vw; gap: calc(var(--u) * 10); }
+.tv .card { width: calc(var(--u) * 520); padding: calc(var(--u) * 22) calc(var(--u) * 28); }
+.tv .brand { font-size: calc(var(--u) * 28); }
+.tv .tagline { margin: calc(var(--u) * 6) 0 calc(var(--u) * 14); }
+/* A room's password takes the tagline's place, and the card closes up a little, or the button
+   under it would leave the screen. */
+.tv .lobby.asking .tagline { display: none; }
+.tv .lobby.asking .brand { margin-bottom: calc(var(--u) * 12); }
+.tv .lobby.asking .card { padding-block: calc(var(--u) * 16); }
+.tv .lobby.asking .lobby-form { gap: calc(var(--u) * 8); }
+.tv .lobby-form { gap: calc(var(--u) * 12); }
+.tv .lobby input { padding: .5em .7em; font-size: calc(var(--u) * 20); }
+.tv :is(.field-label, .fine, .error, .dialog-text, .notice) { font-size: calc(var(--u) * 14); }
+.tv .fine { max-width: none; }
+.tv .actions .button { padding: .6em 1em; font-size: calc(var(--u) * 18); }
+/* The code first: it's what the person came to type. Their name has one already. */
+.tv .lobby-form > * { order: 2; }
+.tv :is(#lobby-code-field, #lobby-invited, #lobby-password-field) { order: 1; }
+/* What is for sharing, for another browser, or for a mouse. */
+.tv :is(#lobby-settings, #lobby-create, #lobby-or, #lobby-no-screen, #lobby-no-av1,
+	#lobby-get-hevc, #lobby-gpu-off, .toolbar, .people) { display: none; }
+.tv .empty h2 { font-size: calc(var(--u) * 24); }
+.tv .tile-name { left: 5vw; top: auto; bottom: 5vh; font-size: calc(var(--u) * 16); }
+.tv .tile-badges { right: 5vw; top: 5vh; font-size: calc(var(--u) * 14); }
+/* On the right, clear of the menu. */
+.tv .toasts { left: auto; right: 5vw; bottom: 7vh; width: 50vw; transform: none; justify-items: end; }
+.tv .toast { font-size: calc(var(--u) * 16); }
+.tv-menu {
+	position: fixed;
+	left: 5vw;
+	top: 50%;
+	z-index: 8;
+	display: grid;
+	gap: calc(var(--u) * 10);
+	width: calc(var(--u) * 340);
+	max-height: 90vh;
+	padding: calc(var(--u) * 20);
+	overflow: auto;
+	transform: translateY(-50%);
+	border: 1px solid var(--border);
+	border-radius: 16px;
+	background: color-mix(in srgb, var(--surface) 94%, transparent);
+	box-shadow: 0 16px 48px rgba(0, 0, 0, .6);
+}
+.tv-menu h2 { font-size: calc(var(--u) * 20); }
+.tv-menu .button { justify-content: flex-start; padding: .6em .9em; font-size: calc(var(--u) * 16); }
+.tv-screens { display: grid; gap: calc(var(--u) * 8); margin: 0; padding: 0; list-style: none; }
+.tv-screens li { display: grid; overflow-wrap: anywhere; }
+.tv-playing { color: var(--muted); font-size: calc(var(--u) * 14); }
 
 /* Forced colors replace every fill with the system's, so what a fill alone said gets an edge or
    a system color of its own. Last in the file, so that no rule of the same weight comes after

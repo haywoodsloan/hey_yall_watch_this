@@ -3,8 +3,13 @@
 // out loud rather than left to look like a broken one. Run with `npm run test:e2e`.
 
 const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const {test} = require('node:test');
-const {create, join, launch, person, startServer} = require('./helpers.cjs');
+const {PYTHON, ROOT, closeAll, create, join, launch, person, startServer, watches,
+	watching} = require('./helpers.cjs');
 
 test('each person has an address of their own, for the page and its sockets', async () => {
 	const server = await startServer();
@@ -36,4 +41,42 @@ test('a page past its allowance fails the file it is in, by name', async () => {
 	}
 	assert.ok(refused > 0, 'the server refuses in the end');
 	await assert.rejects(server.stop(), /A page went past its allowance .* requests \d+ times/);
+});
+
+test('who has had their allowance is relayed nothing until it is back, and watches directly', async () => {
+	// What the machine's firewall leaves the room server (infra/azure-vm/host/setup.sh).
+	const machine = fs.mkdtempSync(path.join(os.tmpdir(), 'hywt-spent-'));
+	fs.writeFileSync(path.join(machine, 'seed'), '12345\n');
+	const say = (marks) => fs.writeFileSync(path.join(machine, 'spent'), marks);
+	say('');
+	const everyone = execFileSync(PYTHON, ['-c', `from hywt.visitors import mark
+for last in range(1, 100): print(mark(bytes([10, 0, 0, last]), 12345).hex())`],
+	{cwd: path.join(ROOT, 'server')});
+	let server, browser;
+	try {
+		server = await startServer({HYWT_SPENT_DIR: machine});
+		browser = await launch();
+		const ana = await person(browser, server.url);
+		const code = await create(ana.page, 'Ana');
+		await ana.page.click('#tool-screen');
+		const cy = await person(browser, `${server.url}#${code}`,
+			{rough: ['freeze'], init: () => { delete window.RTCPeerConnection; }});
+		await join(cy.page, 'Cy');
+		await watches(cy.page, 'Ana', 'screen', 'relay');
+		say(everyone);
+		await cy.page.waitForFunction(() => ![...window.__hywtTest.room().streams.watchers.values()]
+			.some((watcher) => watcher.live));
+		const ben = await person(browser, `${server.url}#${code}`);
+		await join(ben.page, 'Ben');
+		await watches(ben.page, 'Ana', 'screen', 'direct');
+		const counts = await (await fetch(`${server.url}healthz`)).json();
+		assert.ok(counts.refused_relay > 0, 'the server says so');
+		assert.equal((await watching(cy.page, 'Ana')).live, false, 'and keeps to it');
+		say('');
+		await watches(cy.page, 'Ana', 'screen', 'relay');
+		assert.deepEqual([...ana.errors, ...ben.errors, ...cy.errors], [], 'no page threw');
+	} finally {
+		await closeAll(browser, server);
+		fs.rmSync(machine, {recursive: true, force: true});
+	}
 });

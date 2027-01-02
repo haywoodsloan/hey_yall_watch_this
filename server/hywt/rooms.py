@@ -121,9 +121,13 @@ class Member:
     connection_id: int = 0  # 0 while away
     away_since_ms: int = -1
     media_held: bool = False
-    # The hello said this browser cannot decode AV1, or HEVC; a resume keeps what the join said.
+    # The hello said this browser cannot decode AV1, or HEVC, that the device plays nothing
+    # larger than 1080p, or that it is a TV, which only watches; a resume keeps what the join
+    # said.
     no_av1: bool = False
     no_hevc: bool = False
+    no_1440: bool = False
+    tv: bool = False
 
     @property
     def away(self) -> bool:
@@ -137,6 +141,10 @@ class Member:
             entry["no_av1"] = True
         if self.no_hevc:
             entry["no_hevc"] = True
+        if self.no_1440:
+            entry["no_1440"] = True
+        if self.tv:
+            entry["tv"] = True
         return entry
 
 
@@ -388,16 +396,19 @@ class Rooms:
     # Joining ----------------------------------------------------------------------------------
 
     def _valid_hello(self, message: Message, required: list[str], optional: list[str]) -> bool:
-        # `no_av1` and `no_hevc`, when there, say the browser cannot decode AV1 or HEVC, and each
-        # is only ever `true`.
+        # `no_av1` and `no_hevc`, when there, say the browser cannot decode AV1 or HEVC,
+        # `no_1440` that the device plays nothing larger than 1080p, and `tv` that the page is on
+        # a TV. Each is only ever `true`.
         return (
             protocol.has_keys(
                 message,
                 ["type", "v", "name", "pub", *required],
-                [*optional, "no_av1", "no_hevc"],
+                [*optional, "no_av1", "no_hevc", "no_1440", "tv"],
             )
             and message.get("no_av1", True) is True
             and message.get("no_hevc", True) is True
+            and message.get("no_1440", True) is True
+            and message.get("tv", True) is True
             and protocol.valid_name(message.get("name"))
             and protocol.safe_token(
                 message.get("pub"), protocol.PUBLIC_KEY_LENGTH, protocol.PUBLIC_KEY_LENGTH
@@ -526,6 +537,8 @@ class Rooms:
             connection_id,
             no_av1="no_av1" in message,
             no_hevc="no_hevc" in message,
+            no_1440="no_1440" in message,
+            tv="tv" in message,
         )
         room.next_id += 1
         room.members[member.id] = member

@@ -11,6 +11,7 @@ import {ERROR_TEXT} from '../net/protocol.js';
 import {noSignals} from '../pad.js';
 import {settings} from '../settings.js';
 import {streamKey} from '../streams.js';
+import {onTv} from '../tv.js';
 import {ChatView, previewText, unreadWords} from './chat-view.js';
 import {$, el, icon, set, swap} from './dom.js';
 import {bestGrid} from './grid.js';
@@ -22,7 +23,7 @@ import {Menu} from './menu.js';
 import {People} from './people.js';
 import {stageEmpty} from './stage-empty.js';
 import {ScreenTile, SelfTile} from './tiles.js';
-import {tip} from './tip.js';
+import {tip, warn} from './tip.js';
 import {TopicBar} from './topic-bar.js';
 import {dropUnder, liftOver, pickFocus} from './chips.js';
 import {Popouts} from './popouts.js';
@@ -44,8 +45,10 @@ const QUALITY_TITLE = 'The most your screen is sent at, before or while you shar
 const PLACE_WORDS = {gpu: 'GPU', cpu: 'CPU'};
 // Who does the encoding: a quality's tooltip ends `at this quality.`, the button's names one.
 const PLACE_WHO = {gpu: 'Your graphics card (GPU)', cpu: 'Your processor (CPU)'};
-const NO_SOUND = 'This share has no sound. To send sound, share a tab or a whole screen and '
-	+ 'turn on "Also share audio" in the browser\'s picker.';
+// Stream audio's note while it is on and the browser gave the share no sound, in Sloan's words
+// (2026-12-31).
+const NO_SOUND = 'Audio wasn\'t enabled for the current screen share, to enable audio restart the '
+	+ 'screen share with audio toggled on';
 
 // The stronger codecs a quality's strong plan can be in here (engine.encodePlaces), by name.
 const STRONG_NAMES = {av01: 'AV1', hvc1: 'HEVC'};
@@ -168,9 +171,8 @@ export class RoomView {
 		$('tool-audio').addEventListener('click', () => {
 			if (!this.room || !mayShareScreen) return;
 			this.room.setStreamAudio(!settings.get('streamAudio'));
-			const capture = this.room.captures.get('screen');
-			if (settings.get('streamAudio') && capture && !capture.hasSound) toast(NO_SOUND);
 		});
+		this.warnSilent = warn($('tool-audio'), () => [el('p', {text: NO_SOUND})]);
 		$('tool-self').addEventListener('click', () => {
 			if (!mayShareScreen) return;
 			settings.set('selfView', !settings.get('selfView'));
@@ -523,10 +525,13 @@ export class RoomView {
 		swap($('tool-screen-icon'), sharing ? 'screen-off' : 'screen');
 		set($('tool-screen-text'), 'textContent', sharing ? 'Stop sharing' : 'Share screen');
 		// A share's sound and its preview here are remembered choices, set before a share (the
-		// next one starts with them) or during one (it changes at once).
+		// next one starts with them) or during one (it changes at once). Sound that is on and was
+		// not shared in the browser's picker is a warning on its button.
 		const audio = settings.get('streamAudio');
+		const silent = audio && sharing && !room.captures.get('screen').hasSound;
 		$('tool-audio').setAttribute('aria-pressed', String(audio));
-		swap($('tool-audio-icon'), audio ? 'sound' : 'sound-off');
+		swap($('tool-audio-icon'), silent ? 'warning' : audio ? 'sound' : 'sound-off');
+		this.warnSilent(silent);
 		// Off, it is red, as a share that is on is: the room cannot hear this person.
 		const mic = room.captures.has('mic');
 		$('tool-mic').setAttribute('aria-pressed', String(mic));
@@ -607,7 +612,7 @@ export class RoomView {
 		let hidden = 0;
 		for (const watcher of room.streams.remote('screen')) {
 			if (watcher.videoOff) hidden++;
-			else wanted.set(streamKey(watcher.sharer, 'screen'), watcher);
+			else if (!watcher.aside) wanted.set(streamKey(watcher.sharer, 'screen'), watcher);
 		}
 		const capture = room.captures.get('screen');
 		const mine = capture && settings.get('selfView') ? capture : null;
@@ -657,7 +662,7 @@ export class RoomView {
 			const shown = this.tiles.get(key);
 			if (!this.popouts.shows(key)) shown.rest = this.immersive.overlays;
 			this.popouts.rename(key, `${name}'s screen · Hey Y'all Watch This`);
-			this.tiles.get(key).showStatus(room.statusOf(watcher.sharer), name);
+			this.tiles.get(key).showStatus(room.statusOf(watcher.sharer));
 		}
 		if (mine && !this.tiles.has('me')) {
 			this.tiles.set('me', new SelfTile(mine, () => {
@@ -673,10 +678,10 @@ export class RoomView {
 		if (capture && capture.el.paused && !capture.stopped) capture.el.play().catch(() => {});
 		const me = this.tiles.get('me'), share = room.streams.shares.get('screen');
 		if (me) {
-			me.showStatus(room.statusOf(room.me), '');
+			me.showStatus(room.statusOf(room.me));
 			const stats = share && share.stats;
 			me.update(stats ? stats.viewers : 0, capture.hasSound && settings.get('streamAudio'),
-				room.plainSent, room.plainFor, room.behindFor, room.plainCodec);
+				room.plainSent, room.plainFor, room.behindFor, room.plainCodec, room.heldFor);
 		}
 		// Other people's screens in the order they joined, this person's own last.
 		const popped = [...this.tiles.keys()].filter((key) => this.popouts.shows(key));
@@ -696,7 +701,7 @@ export class RoomView {
 		}
 		set($('stage-empty'), 'hidden', keys.length > 0 || popped.length > 0);
 		if (!keys.length && !popped.length) {
-			const words = stageEmpty(!!capture, hidden);
+			const words = stageEmpty(!!capture, hidden, 0, onTv);
 			set($('stage-empty-title'), 'textContent', words.title);
 			set($('stage-empty-hint'), 'textContent', words.hint);
 		}
@@ -883,9 +888,7 @@ export class RoomView {
 		if (room.captures.has('screen')) return room.stopCapture('screen');
 		this.busy.add('screen');
 		try {
-			const capture = await room.startScreen();
-			if (this.room !== room) return;
-			if (settings.get('streamAudio') && !capture.hasSound) toast(NO_SOUND);
+			await room.startScreen();
 		} catch (error) {
 			const trouble = captureTrouble(error, 'screen');
 			if (trouble) toast(trouble, true);

@@ -8,6 +8,12 @@
 // page), Shift+Tab goes back, Tab from its last button goes on past the element, and Escape
 // closes it. A plain note is only read: it lets the pointer through and closes as it leaves.
 //
+// Two smaller things look like a label instead of a note, over the middle of their element with
+// an arrow to it: a `small` note, a few words that a sign stands for (ui/status-badge.js), and a
+// `hint`, the name of something that is only an icon. A hint shows for a pointer or the keyboard's
+// focus and leaves pressing the button to the button. So does a `warn`, a full note on a button
+// whose warning comes and goes.
+//
 // The note is placed with `element.style` (the page's CSP allows no style attributes), and
 // it lives inside whatever is full screen, or nothing outside that element would be drawn.
 // With the whole page full screen (ui/immersive.js) that is the page's body as usual.
@@ -19,7 +25,7 @@ const GAP = 8, EDGE = 8, CHECK_MS = 250;
 // the pointer can cross the gap between them.
 const LEAVE_MS = 250;
 const note = el('div', {className: 'tip', id: 'tip', role: 'tooltip', hidden: true});
-let anchor = null, pinned = false, timer = 0, acts = false, leaving = 0;
+let anchor = null, pinned = false, timer = 0, acts = false, tiny = false, leaving = 0;
 // The window whose timers run the note: a screen may be in one of its own (ui/popouts.js).
 let clock = window, clockDoc = document;
 // Set while the note hands the keyboard's focus back to its element, which then does not open
@@ -27,18 +33,23 @@ let clock = window, clockDoc = document;
 let quiet = false;
 
 // Under the anchor if there is room, else above it; along it from whichever of its sides is
-// nearer the window's edge, and always inside the window.
+// nearer the window's edge, and always inside the window. A small one goes over the anchor's
+// middle instead, above it if there is room, and its arrow (app.css) stays on that middle.
 const place = () => {
 	const win = anchor.ownerDocument.defaultView;
 	const box = anchor.getBoundingClientRect();
 	const width = note.offsetWidth, height = note.offsetHeight;
 	const middle = (box.left + box.right) / 2;
-	const along = middle > win.innerWidth / 2 ? box.right - width : box.left;
-	const left = Math.max(EDGE, Math.min(along, win.innerWidth - width - EDGE));
+	const along = tiny ? middle - width / 2
+		: middle > win.innerWidth / 2 ? box.right - width : box.left;
+	const left = Math.round(Math.max(EDGE, Math.min(along, win.innerWidth - width - EDGE)));
 	const below = box.bottom + GAP, above = box.top - GAP - height;
-	const top = below + height + EDGE <= win.innerHeight || above < EDGE ? below : above;
-	note.style.left = `${Math.round(left)}px`;
-	note.style.top = `${Math.round(Math.max(EDGE, top))}px`;
+	const under = tiny ? above < EDGE
+		: below + height + EDGE <= win.innerHeight || above < EDGE;
+	note.style.left = `${left}px`;
+	note.style.top = `${Math.round(Math.max(EDGE, under ? below : above))}px`;
+	note.classList.toggle('under', under);
+	note.style.setProperty('--arrow', `${Math.round(middle - left)}px`);
 };
 
 const stay = () => {
@@ -66,7 +77,7 @@ export const closeTip = (from) => {
 	const was = anchor, focused = note.contains(note.ownerDocument.activeElement);
 	anchor.removeAttribute('aria-describedby');
 	anchor.removeAttribute('aria-controls');
-	anchor.setAttribute('aria-expanded', 'false');
+	if (anchor.hasAttribute('aria-expanded')) anchor.setAttribute('aria-expanded', 'false');
 	anchor = null;
 	pinned = false;
 	acts = false;
@@ -79,7 +90,7 @@ export const closeTip = (from) => {
 };
 
 // False where the note has nothing to say, and so does not open.
-const open = (node, content) => {
+const open = (node, content, small) => {
 	const nodes = content();
 	if (!nodes.length) return false;
 	if (anchor !== node) closeTip();
@@ -90,15 +101,18 @@ const open = (node, content) => {
 	clockDoc = doc;
 	note.replaceChildren(...nodes);
 	acts = !!note.querySelector('button');
+	tiny = small;
 	note.classList.toggle('acts', acts);
+	note.classList.toggle('small', small);
 	note.setAttribute('role', acts ? 'group' : 'tooltip');
 	const full = doc.fullscreenElement;
 	const home = full && full !== doc.documentElement ? full : doc.body;
 	if (note.parentNode !== home) home.append(note);
 	note.hidden = false;
 	node.removeAttribute(acts ? 'aria-describedby' : 'aria-controls');
-	node.setAttribute(acts ? 'aria-controls' : 'aria-describedby', note.id);
-	node.setAttribute('aria-expanded', 'true');
+	// A small one says what its element is already named, so it describes nothing.
+	if (!small) node.setAttribute(acts ? 'aria-controls' : 'aria-describedby', note.id);
+	if (node.hasAttribute('aria-expanded')) node.setAttribute('aria-expanded', 'true');
 	place();
 	// The anchor can move, or go, while the note is open.
 	clearTimer(clock, timer);
@@ -171,19 +185,20 @@ note.addEventListener('focusout', (event) => {
 });
 
 // Gives `node` a note; `content` returns the nodes to show, read each time the note opens. A
-// button in them that has acted can close the note with `closeTip()`.
-export const tip = (node, content) => {
+// button in them that has acted can close the note with `closeTip()`. With `small` they are a
+// few words, the same as the element's own name for a screen reader.
+export const tip = (node, content, {small = false} = {}) => {
 	node.tabIndex = 0;
 	node.setAttribute('role', 'button');
 	node.setAttribute('aria-expanded', 'false');
-	node.addEventListener('pointerenter', () => open(node, content));
+	node.addEventListener('pointerenter', () => open(node, content, small));
 	node.addEventListener('pointerleave', (event) => {
 		if (pinned || anchor !== node) return;
 		if (!acts) closeTip(node);
 		else if (!note.contains(event.relatedTarget)) leaveSoon();
 	});
 	node.addEventListener('focus', () => {
-		if (!quiet) open(node, content);
+		if (!quiet) open(node, content, small);
 	});
 	node.addEventListener('blur', (event) => {
 		if (!note.contains(event.relatedTarget)) closeTip(node);
@@ -192,7 +207,7 @@ export const tip = (node, content) => {
 		event.stopPropagation();
 		const pin = !(anchor === node && pinned);
 		if (pin) {
-			if (open(node, content)) pinned = true;
+			if (open(node, content, small)) pinned = true;
 		} else {
 			closeTip(node);
 			pinned = false;
@@ -211,4 +226,54 @@ export const tip = (node, content) => {
 			first.focus();
 		}
 	});
+};
+
+// Calls `show` as a pointer comes onto `button` or the keyboard's focus reaches it, and `hide` as
+// they leave or on Escape. A finger only presses it.
+const reached = (button, show, hide) => {
+	button.addEventListener('pointerenter', (event) => {
+		if (event.pointerType !== 'touch') show();
+	});
+	button.addEventListener('focus', () => {
+		if (button.matches(':focus-visible')) show();
+	});
+	button.addEventListener('pointerleave', hide);
+	button.addEventListener('blur', hide);
+	button.addEventListener('keydown', (event) => {
+		if (event.key === 'Escape') hide();
+	});
+};
+
+// Shows the name of `button`, or of anything else that is only an icon (its `aria-label`, read
+// each time), while the pointer is on it or the keyboard's focus is, until it is pressed. It must
+// have no `title`, or the browser shows its own as well.
+export const hint = (button) => {
+	const hide = () => closeTip(button);
+	reached(button, () => open(button, () => [button.getAttribute('aria-label') || ''], true), hide);
+	button.addEventListener('pointerdown', hide);
+	button.addEventListener('click', hide);
+};
+
+// Gives `button` a warning that comes and goes: call what this returns with whether it holds now.
+// While it does, the button is a `warning` (app.css), and a note with `content`'s nodes takes the
+// place of its `title`, at once if the pointer or the keyboard's focus is already there. Pressing
+// the button is left to the button.
+export const warn = (button, content) => {
+	const {title} = button;
+	let on = false;
+	const show = () => {
+		if (on) open(button, content, false);
+	};
+	// The button may have another note (`tip`), which is not this one's to close.
+	reached(button, show, () => {
+		if (on) closeTip(button);
+	});
+	return (now) => {
+		if (now === on) return;
+		on = now;
+		button.classList.toggle('warning', on);
+		button.title = on ? '' : title;
+		if (!on) closeTip(button);
+		else if (button.matches(':hover, :focus-visible')) show();
+	};
 };

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import {afterEach, test} from 'node:test';
 
-import {GPU, GPU_HEVC, direct, sim} from './room-sim.mjs';
+import {GPU, GPU_HEVC, GPU_SIZES, direct, sim} from './room-sim.mjs';
 import {MBIT, mirrored, planned} from './planned.mjs';
 
 const capacity = await import('../../../web/js/engine/capacity.js');
@@ -16,7 +16,9 @@ const cover = await import('../../../web/js/engine/cover.js');
 const screens = await import('../../../web/js/engine/screens.js');
 const {coverView} = await import('../../../web/js/engine/joins.js');
 const {rungWork} = await import('../../../web/js/engine/gpu.js');
-const {AV1, H264, HEVC} = await import('../../../web/js/engine/codecs.js');
+const {
+	AV1, H264, HEVC, formFamily, isLarge,
+} = await import('../../../web/js/engine/codecs.js');
 const {DEFAULT} = await import('../../../web/js/engine/ladder.js');
 const {links} = await import('../../../web/js/engine/state.js');
 
@@ -941,4 +943,84 @@ test('while someone may yet turn out to convert, a joiner waits for that', () =>
 	assert.equal(at({A: {}}, (link) => { link.here = new Set([55]); }), false);
 	assert.equal(at({}, (link) => { link.here = new Set([55]); }), true);
 	assert.equal(at({}, (link) => { link.cannot = undefined; link.here = new Set([55]); }), true);
+});
+
+// A share at 1440p, with S a stick, which plays nothing over 1080p, as the sharer's own viewer.
+const LARGE = {width: 2560, height: 1440, rung: 0};
+const PLAIN = {...LARGE, strong: false};
+const SIZES = {gpu: GPU_SIZES}, stick = {...watches, stick: true};
+
+test('what reaches a stick, and whoever shares a converter with it', () => {
+	const read = (tree, options) => {
+		const {nodes, ids} = covered(tree, options);
+		const found = Object.fromEntries(Object.entries(ids).map(([name, id]) => {
+			const {fed, by, open} = nodes.get(id);
+			return [name, [{[AV1]: 'AV1', [HEVC]: 'HEVC', [H264]: 'H.264'}[formFamily(fed)],
+				isLarge(fed) ? '1440p' : '1080p', by ? 'converted' : '', open ? 'open' : '']
+				.filter(Boolean).join(' ')];
+		}));
+		links.clear();
+		return found;
+	};
+	assert.deepEqual(read({G: {...SIZES, under: {S: stick, A: watches}}, B: {under: {T: stick}}},
+		LARGE), {G: 'AV1 1440p', S: 'AV1 1080p converted', A: 'AV1 1440p', B: 'AV1 1440p',
+		T: 'AV1 1440p open'});
+	assert.deepEqual(read({G: {...SIZES, under: {S: stick, Q: plain}}}, LARGE),
+		{G: 'AV1 1440p', S: 'H.264 1080p converted', Q: 'H.264 1080p converted'},
+		'one stream for both');
+	// In H.264 too, where nobody else needs anything converted.
+	assert.deepEqual(read({G: {...SIZES, under: {S: stick, Q: plain}}}, PLAIN),
+		{G: 'H.264 1440p', S: 'AV1 1080p converted', Q: 'H.264 1440p'});
+	// A converter answers for the sticks under it, and a page from before sizes does not.
+	assert.deepEqual(read({G: {...SIZES, under: {H: {...SIZES, under: {S: stick}}}}}, LARGE).H,
+		'AV1 1440p');
+	const older = {gpu: {...GPU_SIZES, shrinks: false}};
+	assert.deepEqual(read({G: {...SIZES, under: {H: {...older, under: {S: stick}}}}}, LARGE),
+		{G: 'AV1 1440p', H: 'AV1 1080p converted', S: 'AV1 1080p converted'});
+	assert.deepEqual(read({G: {under: {S: stick}}}, {}), {G: 'AV1 1080p', S: 'AV1 1080p'},
+		'a share of 1080p is for everyone');
+});
+
+test('where a stick is covered, and where others keep their 1440p', () => {
+	const Q = {...watches, ...plain};
+	// An idle GPU before one whose viewer would lose its larger picture to the stick.
+	bothWays(places, {S: stick, G: {...SIZES, under: {Q}}, H: {...SIZES, work: HD60}}, ['H', 'G'],
+		{...LARGE, who: 'S'}, 'nobody else pays');
+	// One that needs H.264 goes where it gets it at 1440p, though that starts a conversion.
+	bothWays(places, {P, G: {...SIZES, under: {S: {...stick, plays: 0}}}, H: {...SIZES, work: HD60}},
+		['H', 'G'], LARGE, 'the larger picture');
+	bothWays(places, {S: stick, G: {...SIZES}, K: {gpu: {...GPU_SIZES, shrinks: false}}}, ['G'],
+		{...LARGE, who: 'S'}, 'only a page that makes pictures smaller');
+	bothWays(places, {S: stick, G: {...SIZES}, K: {gpu: {...GPU_SIZES, dec: AV1}}}, ['G'],
+		{...PLAIN, who: 'S'}, 'and decodes the codec the share is in');
+});
+
+test('a stick is moved under a converter, and never off one', () => {
+	assert.deepEqual(covered({S: stick, G: SIZES}, LARGE).move, ['S', 'G']);
+	assert.deepEqual(covered({S: stick, G: SIZES}, PLAIN).move, ['S', 'G'], 'in H.264 as well');
+	const {got, nodes, ids} = covered({G: {...SIZES, under: {S: stick, A: watches}}, B: {},
+		H: SIZES}, PLAIN);
+	const veto = (name, target) => got.veto(nodes.get(ids[name]), target && nodes.get(ids[target]));
+	assert.deepEqual([veto('S', 'B'), veto('S', null), veto('A', 'B')], [true, true, false]);
+	assert.equal(got.fits, true);
+});
+
+test('a viewer whose picture shrank for a stick goes where it gets the larger one', () => {
+	const Q = {...watches, ...plain}, S = {...stick, plays: 0};
+	assert.deepEqual(lately({G: {...SIZES, under: {S, Q}}, H: SIZES}, LARGE), ['Q', 'H']);
+	assert.equal(lately({G: {...SIZES, under: {S, Q}}, H: {gpu: GPU}}, LARGE), null,
+		'not to one that encodes no 1440p');
+	assert.equal(lately({G: {...SIZES, under: {S, Q: {...Q, moved: 1}}}, H: SIZES}, LARGE), null);
+});
+
+test('a stick nobody covers keeps the share in its codec: only its size gives way', () => {
+	const room = covered({S: stick, A: watches}, LARGE);
+	assert.equal(room.got.fits, false, 'nobody converts');
+	const full = {...SIZES, under: {X: {...watches, without: MOVABLE}, Y: {...watches,
+		without: MOVABLE}}};
+	const late = covered({S: stick, G: full, Q: {...SIZES, takes: false, under: {
+		R: {...watches, ...plain}}}}, LARGE);
+	assert.deepEqual([late.got.absorb, late.got.fits], [true, true]);
+	again(late, GRACE_MS);
+	assert.deepEqual([late.got.absorb, late.got.fits], [true, false]);
 });

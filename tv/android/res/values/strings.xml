@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="name">Hey Y\'all Watch This</string>
+	<string name="unreachable">This TV can\'t reach watchthis.mywire.org. Check its internet connection, then try again.</string>
+	<string name="unsafe">This TV can\'t make a safe connection to watchthis.mywire.org. Check its date and time, then try again.</string>
+	<string name="stopped">The page stopped working on this TV, twice in a row. You can try again.</string>
+	<string name="no_webview">This TV has no working Android System WebView, which the app needs. Install or update it in the TV\'s app store, then try again.</string>
+	<string name="again">Try again</string>
+</resources>
