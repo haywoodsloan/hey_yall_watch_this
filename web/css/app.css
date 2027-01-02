@@ -844,7 +844,6 @@ input[type="text"]:focus, select:focus {
 	padding: 3px 9px;
 	border-radius: 999px;
 	background: var(--backing);
-	color: #fff;
 	font-size: 12px;
 	line-height: 1.45;
 }

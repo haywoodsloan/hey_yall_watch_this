@@ -282,7 +282,7 @@ export class ScreenTile extends Tile {
 		this.seen = false;
 		// Who sends this screen, where it came through TURN before (engine/friend.js): words, where
 		// Relayed was, that are no control.
-		this.via = el('span', {className: 'tile-via', hidden: true});
+		this.via = el('span', {className: 'tile-badge tile-via', hidden: true});
 		this.via.dataset.theme = 'dark';
 		this.badges.append(this.via);
 		// The cell the tile was last sized for, and the timer of the words said of the zoom.
