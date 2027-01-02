@@ -56,7 +56,10 @@ const hidden = ({ file, lines }) => {
       locals = null;
       return;
     }
-    const set = /^\s*(\w+)[%&#!$]?\s*=[^=]/.exec(line) || /^\s*for\s+(?:each\s+)?(\w+)/i.exec(line);
+    const set =
+      /^\s*(\w+)[%&#!$]?\s*=[^=]/.exec(line) ||
+      /^\s*for\s+(?:each\s+)?(\w+)/i.exec(line) ||
+      /^\s*catch\s+(\w+)/i.exec(line);
     if (set) locals.add(set[1].toLowerCase());
     for (const call of line.matchAll(/(^|[^.\w])(\w+)\(/g)) calls.push([call[2], index + 1]);
   });

@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<!-- The app's network thread (Work.brs). The screen asks it with `ask` and hears with `told`. -->
+<!-- The app's network thread (Work.brs). The screen asks it with `ask`, and hears of a room
+     with `told` and of the test mode with `tested`. -->
 <component name="Work" extends="Task">
     <interface>
         <field id="site" type="string" />
         <field id="ask" type="assocarray" alwaysNotify="true" />
         <field id="told" type="assocarray" />
+        <field id="tested" type="assocarray" />
     </interface>
     <script type="text/brightscript" uri="pkg:/components/Work.brs" />
     <script type="text/brightscript" uri="pkg:/lib/bytes.brs" />
@@ -27,4 +29,7 @@
     <script type="text/brightscript" uri="pkg:/lib/serve.brs" />
     <script type="text/brightscript" uri="pkg:/lib/stage.brs" />
     <script type="text/brightscript" uri="pkg:/lib/site.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/problem.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/bench.brs" />
+    <script type="text/brightscript" uri="pkg:/lib/clip.brs" />
 </component>

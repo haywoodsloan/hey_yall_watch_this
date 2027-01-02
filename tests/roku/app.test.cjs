@@ -244,3 +244,38 @@ test('a server that takes sockets from its own site alone takes the app\'s', asy
 	await tv.heard(/^told view=room /);
 	assert.deepEqual(await others(ana.page), ['Roku']);
 });
+
+test('Test this Roku measures it and gives its player the test clip', async () => {
+	const tv = await app();
+	// The button is under the grid's last two columns.
+	for (const name of ['Down', 'Down', 'Down', 'Down', 'Right', 'Select']) await tv.key(name);
+	await tv.heard(/^test started$/);
+	// The simulator's player plays nothing, so the clip is tried with its sound and then
+	// without, and ffmpeg reads each where the player would.
+	const [, first] = await tv.heard(/^play (http\S+)$/, 90000);
+	const loud = await read(first, 'clip', 5);
+	assert.deepEqual([loud.codec, loud.width, loud.height, loud.sound], ['h264', 1280, 720, 'opus']);
+	// Five seconds of a clip that lasts four: it goes round without a break.
+	assert.ok(loud.pictures > 130 && loud.sounds > 220, JSON.stringify(loud));
+	const [, second] = await tv.heard(/^play (http\S+)$/, 30000);
+	assert.notEqual(second, first);
+	const silent = await read(second, 'silent', 3);
+	assert.deepEqual([silent.codec, silent.sound], ['h264', '']);
+	assert.ok(silent.pictures > 70, JSON.stringify(silent));
+	await tv.heard(/^test done$/, 40000);
+	const lines = tv.lines.filter((line) => line.startsWith('test: ')).map((line) => line.slice(6));
+	assert.equal(lines.length, 9, lines.join('\n'));
+	assert.ok(!lines.some((line) => line.includes('failed')), lines.join('\n'));
+	assert.match(lines[0], /^Roku \S+ \(.+\), OS \d+\.\d+\.\d+, showing /);
+	assert.match(lines[3], /^Keys for a connection: a key pair \d+\.\d s, a shared secret \d+\.\d s, a signature checked \d+\.\d s\.$/);
+	assert.match(lines[4], /^A room's password: about \d+\.\d s to join\.$/);
+	assert.match(lines[5], /^Opening a stream: \d+ kilobits a second\. A checked piece: \d+ ms\. Roku's own GCM: (yes|no)\.$/);
+	assert.match(lines[6], /^The site: page read in \d+\.\d s, and the server took the socket in \d+\.\d s\.$/);
+	assert.match(lines[7], /^Roku's player, picture and sound: still \w+ after 1\d\.\d s\.$/);
+	assert.match(lines[8], /^Roku's player, picture alone: still \w+ after 1\d\.\d s\.$/);
+	// Back leaves the test, and the app joins a room as before.
+	await tv.key('Back');
+	for (const char of 'ABCDE') await tv.key(`Lit_${char}`);
+	await tv.key('Play');
+	await tv.heard(/^told view=refused reason=room_not_found /);
+});

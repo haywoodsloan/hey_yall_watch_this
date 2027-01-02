@@ -5,6 +5,10 @@
 ' The network thread (Work) does the rest. It is asked through its `ask` and tells through
 ' its `told` (lib/stage.brs lists what). The player reads the share from the address the
 ' thread gives, which is on this Roku itself.
+'
+' "Test this Roku" measures what nobody knows until a Roku runs the app: how fast it does
+' the app's arithmetic, and whether its player takes the app's stream (the thread's
+' `tested`). It plays a clip of four seconds, with its sound and, if that fails, without.
 
 sub init()
     m.top.backgroundUri = ""
@@ -22,7 +26,12 @@ sub init()
     m.LONGEST = 12
     m.HINT = "Ask someone in the room for its code."
 
+    ' How long the player has to start the test clip, and how long it is then watched.
+    m.START_MS = 15000
+    m.WATCH_MS = 12000
+
     m.home = m.top.FindNode("home")
+    m.test = m.top.FindNode("test")
     m.busy = m.top.FindNode("busy")
     m.room = m.top.FindNode("room")
     m.empty = m.top.FindNode("empty")
@@ -40,6 +49,9 @@ sub init()
     style("emptyHint", 36, false, m.MUTED)
     style("roomLine", 30, false, m.MUTED)
     style("captionWords", 36, false, m.TEXT)
+    style("testTitle", 48, true, m.ACCENT)
+    style("testLines", 29, false, m.TEXT)
+    style("testFoot", 29, false, m.MUTED)
     m.top.FindNode("codeBack").color = m.RAISED
 
     m.view = "home"
@@ -53,6 +65,14 @@ sub init()
     m.told = invalid
     m.details = false
     m.noted = ""
+    m.cameFrom = 0
+    m.measured = []
+    m.played = []
+    m.phase = ""
+    m.fed = 0
+    m.playedAt = -1
+    m.startedAt = 0
+    m.clock = CreateObject("roTimespan")
     buildKeys()
     showHome(m.HINT, false)
 
@@ -61,9 +81,12 @@ sub init()
     m.retryTimer = m.top.FindNode("retryTimer")
     m.retryTimer.ObserveField("fire", "onRetry")
     m.player.ObserveField("state", "onPlayerState")
+    m.testTimer = m.top.FindNode("testTimer")
+    m.testTimer.ObserveField("fire", "onTestTimer")
 
     m.work = CreateObject("roSGNode", "Work")
     m.work.ObserveField("told", "onTold")
+    m.work.ObserveField("tested", "onTested")
     m.work.control = "RUN"
     m.top.SetFocus(true)
 end sub
@@ -109,7 +132,8 @@ sub buildKeys()
         end for
         m.keys.Push(list)
     end for
-    m.keys.Push([makeKey(holder, "Join", 40, 0, 424, 1044)])
+    ' Under the grid: Join, six keys wide, and the test, two.
+    m.keys.Push([makeKey(holder, "Join", 40, 0, 424, 780), makeKey(holder, "Test this Roku", 26, 792, 424, 252)])
 end sub
 
 function makeKey(holder as object, text as string, size as integer, x as integer, y as integer, width as integer) as object
@@ -156,6 +180,7 @@ sub showHome(words as string, wrong as boolean)
     m.home.visible = true
     m.busy.visible = false
     m.room.visible = false
+    m.test.visible = false
     m.say.text = words
     m.say.color = m.MUTED
     if wrong then m.say.color = m.DANGER
@@ -201,26 +226,32 @@ sub showBusy(title as string, hint as string)
     m.view = "busy"
     m.home.visible = false
     m.room.visible = false
+    m.test.visible = false
     m.busy.visible = true
     m.top.FindNode("busyTitle").text = title
     m.top.FindNode("busyHint").text = hint
 end sub
 
-' Moves around the grid. Its last row is the one wide Join.
+' Moves around the grid. Under its four rows are two buttons: Join below the first six
+' columns, and the test below the last two.
 sub moved(rows as integer, columns as integer)
+    last = m.keys.Count() - 1
     row = m.at.row + rows
-    if row < 0 or row >= m.keys.Count() then return
-    column = m.at.column
-    if row = m.keys.Count() - 1 then
-        ' Up from Join goes back to the column it was come down from.
-        if m.at.row <> row then m.cameFrom = column
+    column = m.at.column + columns
+    if row < 0 or row > last then return
+    if m.at.row = last and row = last then
+        if column < 0 or column > 1 then return
+    else if row = last then
+        m.cameFrom = m.at.column
         column = 0
-    else if m.at.row = m.keys.Count() - 1 then
-        column = 0
-        if m.cameFrom <> invalid then column = m.cameFrom
-    else
-        column = column + columns
-        if column < 0 or column > 7 then return
+        if m.at.column > 5 then column = 1
+    else if m.at.row = last then
+        ' Up goes back to the column it was come down from, if that is above this button.
+        column = m.cameFrom
+        if m.at.column = 0 and column > 5 then column = 5
+        if m.at.column = 1 and column < 6 then column = 6
+    else if column < 0 or column > 7 then
+        return
     end if
     m.at = {row: row, column: column}
     paint()
@@ -230,6 +261,8 @@ sub pressed()
     key = m.keys[m.at.row][m.at.column]
     if key.text = "Join" then
         join()
+    else if key.text = "Test this Roku" then
+        startTest()
     else if key.text = "Delete" then
         erased()
     else
@@ -271,7 +304,11 @@ sub onTold()
     m.noted = line
     view = told.view
     if view = "broken" then
-        showHome("This Roku gave the app no network connection. Close the app and open it again.", true)
+        words = "This Roku gave the app no network connection. Close the app and open it again."
+        if told.reason <> "" then words = "The app stopped on an error: " + told.reason
+        m.wanted = false
+        play("")
+        showHome(words, true)
     else if not m.wanted then
         ' Word of a room this screen has left already.
     else if view = "room" then
@@ -309,6 +346,7 @@ sub showRoom(told as object)
     m.view = "room"
     m.home.visible = false
     m.busy.visible = false
+    m.test.visible = false
     m.room.visible = true
     m.told = told
     if told.address <> m.playing then play(told.address)
@@ -392,6 +430,15 @@ sub play(address as string)
 end sub
 
 sub start()
+    ' The whole screen in a room, and a corner of it in the test.
+    m.player.translation = [0, 0]
+    m.player.width = 1920
+    m.player.height = 1080
+    if m.view = "test" then
+        m.player.translation = [1184, 630]
+        m.player.width = 640
+        m.player.height = 360
+    end if
     content = CreateObject("roSGNode", "ContentNode")
     content.url = m.playing
     content.streamFormat = "mkv"
@@ -406,6 +453,11 @@ end sub
 
 sub onPlayerState()
     state = m.player.state
+    if m.view = "test" then
+        note("player " + state)
+        if state = "playing" and m.playedAt < 0 then m.playedAt = m.clock.TotalMilliseconds()
+        return
+    end if
     if state = "error" then
         note("player error " + m.player.errorCode.ToStr())
         again()
@@ -438,6 +490,134 @@ sub onRetry()
     if m.playing <> "" and m.view = "room" and m.tries <= 5 then start()
 end sub
 
+' ---- The test of this Roku ----
+
+sub startTest()
+    m.view = "test"
+    m.home.visible = false
+    m.busy.visible = false
+    m.room.visible = false
+    m.test.visible = true
+    m.measured = []
+    m.played = []
+    m.phase = "measuring"
+    note("test started")
+    paintTest()
+    m.work.ask = {op: "test"}
+end sub
+
+sub endTest()
+    m.testTimer.control = "stop"
+    m.phase = ""
+    play("")
+    m.work.ask = {op: "clip", play: false}
+end sub
+
+sub paintTest()
+    text = ""
+    for each line in m.measured
+        text = text + line + Chr(10)
+    end for
+    for each line in m.played
+        text = text + line + Chr(10)
+    end for
+    m.top.FindNode("testLines").text = text
+    foot = "Measuring" + Chr(8230)
+    if m.phase = "sound" or m.phase = "silent" then
+        foot = "Now the player. A bar should cross the small picture every 2 seconds"
+        if m.phase = "sound" then foot = foot + ", with a beep as it sets off"
+        foot = foot + "."
+    else if m.phase = "done" then
+        foot = "Done. A photo of this screen says it all. Back returns."
+    end if
+    m.top.FindNode("testFoot").text = foot
+end sub
+
+sub onTested()
+    tested = m.work.tested
+    if tested = invalid or m.view <> "test" then return
+    if tested.lines.Count() <> m.measured.Count() then
+        for i = m.measured.Count() to tested.lines.Count() - 1
+            note("test: " + tested.lines[i])
+        end for
+        m.measured = tested.lines
+        paintTest()
+    end if
+    m.fed = tested.fed
+    if m.phase = "measuring" and tested.done then
+        tryPlayer("sound")
+    else if (m.phase = "sound" or m.phase = "silent") and tested.address <> m.playing then
+        if tested.address = "none" then
+            m.played.Push("The player: the test clip is missing from this copy of the app.")
+            note("test: no clip")
+            finishTest()
+        else if tested.address <> "" then
+            m.playedAt = -1
+            m.startedAt = m.clock.TotalMilliseconds()
+            play(tested.address)
+        end if
+    end if
+end sub
+
+' Gives the player the clip, with its sound or without.
+sub tryPlayer(phase as string)
+    m.phase = phase
+    m.startedAt = m.clock.TotalMilliseconds()
+    m.playedAt = -1
+    play("")
+    m.work.ask = {op: "clip", play: true, sound: phase = "sound"}
+    m.testTimer.control = "start"
+    paintTest()
+end sub
+
+' Twice a second while the player has the clip: whether it started, and once it has played
+' for a while, how far behind what it was given it plays.
+sub onTestTimer()
+    if m.phase <> "sound" and m.phase <> "silent" then return
+    if m.playing = "" then return
+    now = m.clock.TotalMilliseconds()
+    state = m.player.state
+    what = "Roku's player, picture and sound: "
+    if m.phase = "silent" then what = "Roku's player, picture alone: "
+    line = ""
+    if state = "error" then
+        line = what + "error " + m.player.errorCode.ToStr() + ", " + m.player.errorMsg + "."
+    else if m.playedAt < 0 and now - m.startedAt > m.START_MS then
+        line = what + "still " + state + " after " + seconds(now - m.startedAt) + "."
+    else if m.playedAt >= 0 and now - m.playedAt > m.WATCH_MS then
+        behind = m.fed - Int(m.player.position * 1000)
+        line = what + "plays. It started after " + seconds(m.playedAt - m.startedAt) + " and runs " + seconds(behind) + " behind."
+        if state <> "playing" then line = line + " It is " + state + " now."
+        formats = m.player.videoFormat + " " + m.player.audioFormat
+        if formats <> " " then line = line + " It reads: " + formats + "."
+    end if
+    if line = "" then return
+    m.played.Push(line)
+    note("test: " + line)
+    ' Without its sound the clip is tried only where it failed with it.
+    if m.phase = "sound" and (state = "error" or m.playedAt < 0) then
+        tryPlayer("silent")
+    else
+        finishTest()
+    end if
+end sub
+
+sub finishTest()
+    m.testTimer.control = "stop"
+    m.phase = "done"
+    play("")
+    m.work.ask = {op: "clip", play: false}
+    note("test done")
+    paintTest()
+end sub
+
+' Milliseconds as "1.2 s".
+function seconds(ms as integer) as string
+    tenths = (ms + 50) \ 100
+    if tenths < 0 then tenths = 0
+    return (tenths \ 10).ToStr() + "." + (tenths mod 10).ToStr() + " s"
+end function
+
 ' ---- The remote ----
 
 function onKeyEvent(key as string, press as boolean) as boolean
@@ -465,7 +645,12 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return true
     end if
     if key = "back" then
-        leave()
+        if m.view = "test" then
+            endTest()
+            showHome(m.HINT, false)
+        else
+            leave()
+        end if
     else if m.view = "room" then
         if key = "left" then
             m.work.ask = {op: "another", by: -1}

@@ -111,6 +111,8 @@ const launch = async ({site}) => {
 			await app.key('Select');
 		}
 		for (; app.at[0] < 4; app.at[0]++) await app.key('Down');
+		// Under the last two columns is another button.
+		await app.key('Left');
 	};
 	app.close = async () => {
 		child.kill('SIGKILL');
