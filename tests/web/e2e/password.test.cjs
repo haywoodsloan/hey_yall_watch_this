@@ -15,6 +15,9 @@ const visit = async (options = {}) => {
 	open.push(visitor);
 	return visitor;
 };
+// A page that waits for the password shows no screen until it is typed, on purpose: the
+// recorder would take that for a freeze.
+const PAUSED = {rough: ['freeze']};
 const scene = (name, run) => test(name, async () => {
 	try {
 		await run();
@@ -75,6 +78,21 @@ const sending = (page) => page.evaluate(() => {
 const says = (page, words) => page.waitForFunction((wanted) =>
 	[...document.querySelectorAll('.chat-message, #chat-list p')]
 		.some((each) => each.textContent.includes(wanted)), words);
+// The line under `name` in the people panel, and whether the star that hands them the room
+// shows.
+const row = (page, name) => page.evaluate((who) => {
+	const person = [...document.querySelectorAll('.person')]
+		.find((each) => each.querySelector('.person-name').textContent === who);
+	const note = person.querySelector('.person-note');
+	return {line: note.hidden ? '' : note.textContent,
+		star: !person.querySelector('.person-hand').hidden};
+}, name);
+const rowShows = (page, name, line) => page.waitForFunction(([who, words]) => {
+	const person = [...document.querySelectorAll('.person')]
+		.find((each) => each.querySelector('.person-name').textContent === who);
+	const note = person && person.querySelector('.person-note');
+	return !!note && (note.hidden ? '' : note.textContent) === words;
+}, [name, line]);
 const chat = async (page, words) => {
 	await page.click('#chat-input');
 	await page.keyboard.type(words);
@@ -84,7 +102,7 @@ const chat = async (page, words) => {
 scene('a password set with people in the room is typed by each, and everything comes back',
 	async () => {
 		const {pages: [ana, ben, cy]} = await party(['Ana', 'Ben', 'Cy'],
-			[{init: fakeTabWithSound}, {init: fakeMic}]);
+			[{init: fakeTabWithSound}, {...PAUSED, init: fakeMic}, PAUSED]);
 		await ana.click('#tool-screen');
 		await ben.click('#tool-mic');
 		await watches(cy, 'Ana');
@@ -100,10 +118,18 @@ scene('a password set with people in the room is typed by each, and everything c
 		}
 		assert.deepEqual(await sending(ben), {shares: [], captures: ['mic']});
 		assert.equal(await text(ana, '#room-lock-text'), 'Password on');
+		for (const name of ['Ben', 'Cy']) {
+			await rowShows(ana, name, 'Hasn\'t typed the password yet');
+			assert.equal((await row(ana, name)).star, false);
+		}
 		for (const page of [ben, cy]) {
 			await type(page, 'correct horse');
 			await answered(page);
 			assert.equal(await text(page, '#room-lock-text'), 'Password protected');
+		}
+		for (const name of ['Ben', 'Cy']) {
+			await rowShows(ana, name, '');
+			assert.equal((await row(ana, name)).star, true);
 		}
 		await watches(cy, 'Ana');
 		await watches(cy, 'Ben', 'mic');
@@ -114,13 +140,15 @@ scene('a password set with people in the room is typed by each, and everything c
 	});
 
 scene('a removed password has the others leave and join again by a new link', async () => {
-	const {code, pages: [ana, ben]} = await party(['Ana', 'Ben'], [{init: fakeTabWithSound}]);
+	const {code, pages: [ana, ben]} = await party(['Ana', 'Ben'],
+		[{init: fakeTabWithSound}, PAUSED]);
 	await ana.click('#tool-screen');
 	await setPassword(ana, 'correct horse');
 	await asked(ben);
 	await type(ben, 'correct horse');
 	await watches(ben, 'Ana');
 	await setPassword(ana, '');
+	await rowShows(ana, 'Ben', 'Hasn\'t joined again yet');
 	await ben.waitForFunction(() => document.getElementById('question-title').textContent
 		=== 'The password may have been removed');
 	await ben.waitForFunction(() => [...window.__hywtTest.room().streams.watchers.values()]
@@ -244,6 +272,20 @@ scene('while waiting, Mic and Share screen stay off, and a microphone on can be 
 		assert.equal(await ben.getAttribute('#tool-screen', 'aria-disabled'), null);
 		assert.deepEqual(await sending(ben), {shares: [], captures: []});
 	});
+
+scene('nobody who joins is named for the password, with one or without', async () => {
+	const {code, pages: [ana]} = await party(['Ana', 'Ben']);
+	// Past the moment a missing proof is named.
+	await sleep(4000);
+	assert.equal((await row(ana, 'Ben')).line, '');
+	await setPassword(ana, 'correct horse');
+	const cy = await visit({hash: `-${code}`});
+	assert.equal(await join(cy.page, 'Cy', {password: 'correct horse'}), '');
+	await cy.page.waitForFunction(() => window.__hywtTest.room().chat.ready);
+	await sleep(4000);
+	assert.equal((await row(ana, 'Cy')).line, '');
+	assert.equal((await row(cy.page, 'Ana')).line, '');
+});
 
 scene('the question works by keyboard alone, and is announced and labelled', async () => {
 	const {pages: [ana, ben]} = await party(['Ana', 'Ben']);

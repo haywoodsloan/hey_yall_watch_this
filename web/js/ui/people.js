@@ -5,7 +5,8 @@
 // owns the room), and for the room's owner, two buttons on everyone else's: a star that makes
 // them the owner instead, and one that kicks them from the room. A status is a sign by the name
 // (ui/status-badge.js), and this person's own row has the list to pick theirs from. That row is
-// told apart by its avatar, in the site's amber.
+// told apart by its avatar, in the site's amber. With a password, someone who has not shown that
+// they typed it (cards.js) is named for it under their name, and gets no star.
 
 import {el, icon, iconButton, relabel, set} from './dom.js';
 import {loweredBadge} from './lowered-badge.js';
@@ -238,8 +239,10 @@ class Person {
 			if (owner) tag('star', 'owner', 'Room owner: sets the password and can pick a new owner');
 		}
 		const here = !me && !member.away;
+		// A page that waits for the password can't tell who has it.
+		const named = here && !room.keys.waiting && room.cards.unproven(this.id);
 		this.showOwnerButton(this.hand, `Make ${member.name} the room owner`,
-			room.canHandOver && here && !member.tv);
+			room.canHandOver && here && !member.tv && !room.cards.lacksProof(this.id));
 		this.showOwnerButton(this.kick, `Kick ${member.name} from the room`,
 			room.canKick && here);
 		if (!me) {
@@ -250,7 +253,9 @@ class Person {
 			this.lowered.show(member.name, this.screen && this.screen.watcher.lowered);
 		}
 		this.plain.show(me && room.plainSent, room.plainFor, room.behindFor, room.plainCodec);
-		set(this.note, 'hidden', !member.away);
+		set(this.note, 'textContent', member.away ? 'Reconnecting…' : room.keys.removed
+			? 'Hasn\'t joined again yet' : 'Hasn\'t typed the password yet');
+		set(this.note, 'hidden', !member.away && !named);
 	}
 }
 
