@@ -1157,12 +1157,14 @@ class Rooms:
 
     def _label(self, room: Room, visitor: bytes) -> None:
         """Gives a room its first entry on the disk, or a new one, with a label that no ticket
-        from before has."""
-        room.label = new_label()
-        room.count = 0
+        from before has. While the server knows the password only by its check, the label it
+        was made with has to stay, and the higher count outdates those tickets."""
         room.retired = False
         room.saved = False
-        self._set_check(room)
+        if room.auth_digest is not None or not room.check:
+            room.label = new_label()
+            room.count = 0
+            self._set_check(room)
         self._outdate(room, visitor)
 
     def _set_check(self, room: Room) -> None:
@@ -1178,7 +1180,7 @@ class Rooms:
         self._recovered = True
         for room in list(self._rooms.values()):
             self._at_start.pop(room.label, None)
-            if room.restored:
+            if room.restored and not room.retired:
                 if room.chosen not in room.members:
                     room.chosen = 0
                 self._outdate(room)

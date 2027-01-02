@@ -2736,6 +2736,31 @@ class RecoveryEndTest(TicketsTestCase):
         self.assertEqual(self.on_disk(), {})
         self.assertIsNone(self.rooms.room("HYWT22"))
 
+    def test_a_room_emptied_between_the_end_and_its_step_has_no_entry(self) -> None:
+        ann = self.create()
+        self.restart()
+        first = self.back(ann, PUB)
+        self.later(protocol.RECOVERY_MS - 1, first)
+        self.clock.now_ms += 1
+        first.send({"type": "leave"})
+        self.assertEqual(self.on_disk(), {})
+        self.rooms.tick()
+        self.assertEqual(self.on_disk(), {})
+
+    def test_a_restored_room_never_loses_its_password_with_its_label(self) -> None:
+        ann = self.create()
+        ann.send({"type": "set_password", "auth": AUTH})
+        self.restart()
+        first = self.back(ann, PUB)
+        room = self.rooms.room("HYWT22")
+        # Nobody has typed the password since, so the server has only its check.
+        self.assertIsNone(room.auth_digest)
+        self.rooms._retire(room)
+        self.rooms._label(room, b"ann")
+        self.assertEqual(self.reason(self.join()), "password_required")
+        self.assertEqual(self.join(auth=AUTH).count("welcome"), 1)
+        self.assertGreater(self.on_disk()[self.read(first).label], 2)
+
     def test_the_rooms_that_would_come_back_are_counted(self) -> None:
         self.assertEqual(self.rooms.stats()["recoverable"], 0)
         ann = self.create()

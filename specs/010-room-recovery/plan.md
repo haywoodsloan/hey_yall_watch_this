@@ -1,6 +1,6 @@
 # Room recovery: implementation plan
 
-Plan for [spec.md](spec.md), checked against `5cdefb9` on `room-recovery`. Nothing here is built yet.
+Plan for [spec.md](spec.md), checked against `5cdefb9` on `room-recovery`. Groups A and B are built.
 
 ## Before you start
 
@@ -91,17 +91,18 @@ No `VERSION` change: every field is additive, and a page ignores a type it doesn
 
 | Direction | Change |
 | --- | --- |
-| Server to page | `welcome` adds `boot`, `ticket` (when tickets are on), `restored` (true for a place brought back by ticket), and `recovery` (milliseconds left of the recovery time). |
+| Server to page | `welcome` adds `boot`, `ticket` (when tickets are on and the count is on the disk, so a page without one in its welcome waits for the `ticket` message), `restored` (true for a place brought back by ticket), and `recovery` (milliseconds left of the recovery time). |
 | Server to page | Every fatal `error` adds `boot`. |
 | Server to page | New `{"type": "ticket", "ticket": ...}` and `{"type": "stopping"}`. |
-| Page to server | `join` takes an optional `ticket`, at most 1024 characters, beside `auth`. |
-| Refusals | `not_back_yet`: no room under that code during the recovery time (counted, as `room_not_found` is). `bad_ticket`: wrong signature (counted). |
+| Page to server | `join` takes an optional `ticket`, at most 1024 characters, beside `auth` and `replaces`, never beside `resume`. |
+| Refusals | `not_back_yet`: no room under that code during the recovery time (counted, as `room_not_found` is). `bad_ticket`: wrong signature, or a server without tickets, which can't tell (counted). |
 
 A join with a ticket:
 
 | Ticket | Result |
 | --- | --- |
-| Good | The place, with `restored`. |
+| Good | The place, with `restored`. The others hear `member_joined` with `back`. |
+| Good, from another page key | A new number, with the password if there is one. `restored` is false. |
 | Genuine but outdated, late, place spent, or another label | A plain join with `auth` into the open room, through the failed-join gate where it reaches the password check. With no open room, `not_back_yet` or `room_not_found`, not counted. |
 | Forged, changed, or sent with another code | `bad_ticket`, counted. The signature is checked before the failed-join gate. |
 
