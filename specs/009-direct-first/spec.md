@@ -54,6 +54,8 @@ too, and a connection that was still settling isn't counted.
   TURN rule (see [Owner decisions needed](#owner-decisions-needed)).
 - They don't watch through the viewer being moved, and the tree stays within five levels.
 - The viewer keeps a codec it can play, and nobody loses theirs (`veto`).
+- Where the viewer's GPU can convert, the friend and everyone above them get the screen in a
+  codec they play. Otherwise a cover move would lift the viewer straight back.
 
 So the move gives nobody a smaller layer, a lower frame rate, or a lesser codec. Of several friends,
 the one that gives the shallowest tree comes first, then the least loaded. The tree may get a
@@ -102,6 +104,7 @@ planned move.
   someone new. A dropped connection that resumes doesn't.
 - A friend whose direct route is lost after a move has failed too, and waits the same.
 - A viewer moved under a friend and found on TURN there counts as a failed try for the pair.
+- A later planned move that takes the viewer off the friend is a failure of the pair too.
 - If `reached` arrived but other moves used the time, the pair is tried again after the shortest wait, which doesn't double.
 - The waits are forgotten when either person leaves or the share stops.
 
@@ -116,7 +119,7 @@ planned move.
   one that takes a viewer off a seat is noted as such (`kind`, `noted`).
 - A layer move, promotion, swap, peak move, lift, or late cover move never puts a viewer that
   isn't on TURN now back on it: not on a seat that the sharer's page reaches through TURN, nor
-  under a friend while that pair's wait runs. Otherwise the seat it left would call it straight
+  under a friend while that pair's wait runs, or after the two have failed. Otherwise the seat it left would call it straight
   back. Needed moves stay free. **(choice)**
 - That veto isn't part of `light` or `sure`, which needed moves use, and `swapMove` vetoes the promoted forwarder too.
 - In a room where nobody is on TURN, every choice stays exactly as it is now.
@@ -290,10 +293,12 @@ run anywhere.
 9. Random rooms with nobody on TURN play move for move as before, with one screen and with
    several.
 10. Over at least 200 random rooms from fixed seeds, with some viewers on TURN, new against
-    old: fewer streams cross the server (`crossing`), no move gives anyone a smaller layer or a
+    old, with the upload check working: fewer streams cross the server (`crossing`), no move gives anyone a smaller layer or a
     lesser codec, the sharer never serves more than it did, no forwarder's measured upload is
     filled past 80%, and the total time spent behind grows by no more than 2%. Report the
-    numbers, with the count of moves, the depth, and the room's delay.
+    numbers, with the count of moves, the depth, and the room's delay. The 2% bar holds only
+    with the upload check: without it time behind grows by 8.8%, and the forwarder and
+    sharer bars fail too.
 11. `simulator.test.cjs`, `scenarios.test.mjs`, and the `*-rules` tests pass.
 
 ### The try (unit tests)

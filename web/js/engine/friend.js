@@ -105,6 +105,11 @@ export const able = (room, node, friend, sub = subtree(node, room.nodes)) => {
 		|| (carries > needs && !holds(uploadFor(link), sharer + bits[1] - bits[0]))
 		|| friend.level + sub.height > MAX_DEPTH || (veto && veto(node, friend))
 		|| crowds(room, friend)) return null;
+	// A converter is never put where the friend, or anyone above it, is left without a codec it
+	// plays: a cover move would lift it straight back (cover.js's `raiseMove`).
+	for (let up = node.able ? friend : null; up; up = room.nodes.get(up.parent)) {
+		if (up.open) return null;
+	}
 	// Where `node` or someone it brings does not take the share's codec and the friend is fed, or
 	// would make, a conversion, it must be a place that covers them.
 	if (share && share.codec && !(node.all & share.codec) && (friend.by
@@ -213,15 +218,24 @@ export const needed = (link, now) => {
 // A planned move is sent: it ends the viewer's own try, and where it puts the viewer under
 // someone, whether it stays there directly is watched (`friendWatch`).
 export const issued = ({link, now}, {node, target, tried}) => {
-	const kept = friendsOf(link);
+	const kept = friendsOf(link), put = kept.under.get(node.id);
+	// One that takes a viewer off the friend a try put it under: the two wait.
+	if (put && put.tried && node.parent === put.friend && (!target || target.id !== put.friend)) {
+		wait(kept, node.id, put.friend, now, true);
+	}
 	if (kept.trying && kept.trying.viewer === node.id) kept.trying = null;
 	if (target) kept.under.set(node.id, {friend: target.id, at: now, tried: !!tried});
 	else kept.under.delete(node.id);
 };
 // For a calm move's `veto`: a viewer that is not on TURN is never put back on it, on a seat the
-// sharer's page reaches through TURN, or under a friend while their pair waits.
-export const keepOff = ({link, now}) => (node, target) => !onTurn(node)
-	&& (target ? waits(link, node.id, target.id, now) : peers.relayed(node.id) === true);
+// sharer's page reaches through TURN, or under a friend it failed with. Only a try goes back to
+// such a pair, once its wait is over.
+export const keepOff = ({link, now}) => (node, target) => {
+	if (onTurn(node)) return false;
+	if (!target) return peers.relayed(node.id) === true;
+	const failed = link.friends && link.friends.waits.get(pairOf(node.id, target.id));
+	return !!failed && (failed.step > 0 || now < failed.until);
+};
 // A member left: what was kept about it goes.
 export const memberLeft = (link, id) => {
 	const kept = link.friends;

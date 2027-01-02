@@ -330,3 +330,39 @@ test('a sharer behind a strict network keeps one viewer, and friends gather unde
 	assert.ok(crossing(room).turn >= 1);
 	assert.ok(crossing(room).turn < 3, picture(room));
 });
+
+// Jordan plays only H.264. Under Ann or Bo it is fed as it should be, but a converter moved under
+// it would be left with no codec it plays, and a cover move would lift it back at once.
+test('no move to a friend and cover move undo each other again and again', () => {
+	const room = makeRoom({strong: true});
+	join(room, 'Ann');
+	join(room, 'Bo');
+	join(room, 'Jordan', {plain: true});
+	const you = join(room, 'You', {caps: GPU, apart: ['sharer', 'Ann', 'Bo']});
+	run(room, 30 * MINUTE);
+	assert.ok(room.moves.length < 10, `${room.moves.length} moves\n${picture(room)}`);
+	assert.equal(you.parent, 0, picture(room));
+});
+
+test('a planned move that takes a viewer off its friend makes the pair wait, doubling', () => {
+	const room = tried();
+	const key = `${room.ids.You}:${room.ids.Jordan}`;
+	const node = {id: room.ids.You, parent: room.ids.Jordan};
+	const move = {link: room.link, now: sim.clock};
+	friend.issued(move, {node: {...node, parent: 0}, target: {id: room.ids.Jordan}, tried: true});
+	friend.issued(move, {node, target: null});
+	assert.deepEqual(room.link.friends.waits.get(key), {until: sim.clock + FIRST_WAIT_MS,
+		step: FIRST_WAIT_MS});
+	friend.issued(move, {node: {...node, parent: 0}, target: {id: room.ids.Jordan}, tried: true});
+	friend.issued(move, {node, target: {id: 99}});
+	assert.equal(room.link.friends.waits.get(key).step, 2 * FIRST_WAIT_MS);
+});
+
+test('no calm move puts a viewer under a friend it failed with, even after the wait', () => {
+	const room = planned({You: {}, Jordan: {}});
+	const {nodes, ids, link} = room;
+	for (const id of Object.values(ids)) peers.sawRoute(id, false);
+	link.friends = {since: new Map(), trying: null, under: new Map(),
+		waits: new Map([[`${ids.You}:${ids.Jordan}`, {until: 0, step: FIRST_WAIT_MS}]])};
+	assert.equal(friend.keepOff(room)(nodes.get(ids.You), nodes.get(ids.Jordan)), true);
+});

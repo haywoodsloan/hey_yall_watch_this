@@ -453,8 +453,8 @@ marks a decision that isn't yours to change.
   (`accepting`): a room of TURN-only viewers then leaves people on the relay for good. The
   sharer's own look counts only while it reaches someone directly (`anyDirect`).
   - A viewer on TURN moves to a friend only after its own try of the route says it's direct
-    (`friend.js`), never on another's word. No calm move puts a viewer back on TURN
-    (`keepOff`).
+    (`friend.js`), never on another's word. No calm move puts a viewer back on TURN, or
+    under a friend the two failed with (`keepOff`).
 - **Upload measure.**
   - What a page sends is read off the wire (`wireRate` in `peers.js`), never off what its
     channels drain, which swings from a third to one and a half times of it on a full

@@ -71,6 +71,7 @@ deeper one by its report (`node.more & TURNED`).
   full layer, `holds(uploadFor(link), sharer + bits[1] - bits[0])`, as in `rescueMove`.
 - `friend.level + height <= MAX_DEPTH`.
 - Not `room.veto(node, friend)` (`cover.veto`), and not `crowds(room, friend)`.
+- Where `node.able`, neither `friend` nor anyone above it is `open` (`cover.model`).
 
 The viewer must be on TURN for `TURN_MS` (15,000), reported for `SETTLE_MS`, `movable`
 (`DIRECT_MOVE` for a direct viewer, else `MOVABLE`), and not in `moved`.
@@ -124,6 +125,7 @@ The first wait is 60 seconds, then doubles to 480.
 | It passes, reached, and `able` didn't hold | The pair waits, doubling. |
 | `under`: on TURN beneath the friend, `ANSWER_MS` after the move | The pair waits, doubling. |
 | `under` and `tried`: no longer beneath the friend, not moved by the sharer, after `ANSWER_MS` | The pair waits, doubling. |
+| `under` and `tried`: a planned move takes it off the friend | The pair waits, doubling. |
 | Either member leaves | Its waits, `trying`, and `under` go. |
 
 A viewer missing from the reports is judged when it's back.
@@ -131,7 +133,7 @@ A viewer missing from the reports is judged when it's back.
 ### Never back onto TURN
 
 `keepOff(room)` is a veto: for a node not `onTurn`, a `null` target whose
-`relayed(node.id) === true`, or a friend whose pair is waiting. `balance` adds it to the rooms
+`relayed(node.id) === true`, or a friend whose pair is waiting or has failed. `balance` adds it to the rooms
 given to `layerMove`, `promoteMove`, `swapMove`, `peakMove`, and `liftMove`, and to the `bars`
 and final check of `late`. It isn't part of `light` or `sure`. `swapMove` passes its room to
 `rises`, so the promoted forwarder is vetoed too.

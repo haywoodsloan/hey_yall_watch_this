@@ -84,9 +84,9 @@ const random = (seed, count, turn) => {
 						const was = before.get(room).get(one.id), now = quality(room, one);
 						if (was && ((now.small && !was.small) || (was.strong && !now.strong))) sum.worse++;
 					}
-					// And the friend's measured upload holds what it then sends.
+					// And the friend is left under 80% of its measured upload.
 					const helper = room.who.get(put.friend), upload = helper && helper.page.measure.upload;
-					if (upload && helper.wanted > upload) sum.full++;
+					if (upload && helper.wanted > SAFE * upload) sum.full++;
 				}
 			}
 			for (const person of w.people.values()) {
@@ -131,6 +131,8 @@ test('with nobody on TURN every move is as before, with one screen and with seve
 	}
 });
 
+// AC 10, with the upload check working (`checks` above). Without it the time behind grows by
+// 8.8%, past the 2% bar, and the forwarder and sharer bars fail too.
 test('with some on TURN, fewer streams cross the server and nobody pays for it', (t) => {
 	const ROOMS = 200;
 	const add = () => ({moves: 0, late: 0, turn: 0, relay: 0, seconds: 0, depth: 0, watched: 0,
@@ -157,6 +159,7 @@ test('with some on TURN, fewer streams cross the server and nobody pays for it',
 	assert.ok(now.turn + now.relay < old.turn + old.relay, said);
 	assert.equal(now.worse, 0, said);
 	assert.deepEqual(more, [], `${said}\nseeds where the sharer served more`);
+	// No try's move fills the friend past 80%.
 	assert.equal(now.full, 0, said);
 	assert.ok(now.over <= old.over, said);
 	assert.ok(now.late <= old.late * 1.02, said);

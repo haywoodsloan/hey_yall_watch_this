@@ -264,12 +264,14 @@ A viewer on TURN may reach another viewer directly. The sharer's page finds out
 2. The viewer connects to the friend beside its stream. If the route is direct within 8
    seconds, it says `reached`.
 3. The move is an ordinary planned move. The friend must still have a place, by its upload,
-   the depth of the tree, and the codecs.
+   the depth of the tree, and the codecs. A viewer whose GPU can convert isn't moved to a
+   friend who, or anyone above whom, gets the screen in no codec they play.
 
 The friend with the shallowest resulting tree comes first, then the least loaded. A pair
 that fails waits a minute, then twice as long after each further failure, up to eight
-minutes. A move that can't wait ends the try under way. No calm move puts a viewer that
-left TURN back on it.
+minutes. A later planned move that takes the viewer off that friend is a failure too. A
+move that can't wait ends the try under way. No calm move puts a viewer that left TURN
+back on it, or under a friend the two failed with. Only a new try does that.
 
 ## The bandwidth saver
 
