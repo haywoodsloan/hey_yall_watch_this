@@ -24,11 +24,13 @@
 // the secrets it holds, or starts over if it holds none.
 
 import {
-	KEPT_SECRETS, OPEN_KEX, SECRET_BYTES, fromBase64, mediaKey, newKeyId, openBox, randomBytes,
-	sealBox, toBase64,
+	KEPT_SECRETS, OPEN_KEX, REKEY_BOX, SECRET_BYTES, boxKind, fromBase64, mediaKey, newKeyId,
+	openBox, randomBytes, sealBox, toBase64,
 } from './crypto/keys.js';
 
 const REQUEST_MS = 2000, REPAIR_MS = 6000;
+
+export const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
 export class RoomKeys {
 	// `send` posts a signaling message; `identity` is this page's ECDH identity.
@@ -41,6 +43,10 @@ export class RoomKeys {
 		// Who owned the room before the owner there is now.
 		this.before = 0;
 		this.kex = OPEN_KEX;
+		// The values `kex` had before, in this visit.
+		this.earlier = [];
+		// Counts the new lists of secrets. Work begun under the list before is thrown away.
+		this.cut = 0;
 		// id -> 32 bytes, oldest first; `current` seals, and this page has had it since `since`.
 		this.secrets = new Map();
 		this.current = 0;
@@ -53,6 +59,8 @@ export class RoomKeys {
 		this.repairedAt = -Infinity;
 		this.chain = Promise.resolve();
 		this.onChange = () => {};
+		// `cut` rose: whatever was sealed or opened with the keys before must stop at once.
+		this.onCut = () => {};
 	}
 
 	// Starts a membership: `kex` from the password the member joined with, if any.
@@ -67,6 +75,7 @@ export class RoomKeys {
 		this.epoch = 0;
 		this.derived.clear();
 		this.version++;
+		this.newList();
 		// The owner sends a join box unasked; asking starts only if that one is late.
 		this.requestedAt = performance.now();
 		this.repairedAt = -Infinity;
@@ -80,6 +89,17 @@ export class RoomKeys {
 	queue(step) {
 		this.chain = this.chain.then(step).catch(() => { /* the next step */ });
 		return this.chain;
+	}
+
+	newList() {
+		this.cut++;
+		this.onCut();
+	}
+
+	// Whether `cut` or `kex` moved on since a step noted them, so what it worked out is stale.
+	noted() {
+		const cut = this.cut, kex = this.kex;
+		return () => this.cut !== cut || this.kex !== kex;
 	}
 
 	// A new secret becomes the current one; the oldest past KEPT_SECRETS is forgotten.
@@ -102,17 +122,18 @@ export class RoomKeys {
 	}
 
 	payload() {
-		return {epoch: this.epoch, current: this.current, kex: toBase64(this.kex),
+		return {epoch: this.epoch, current: this.current,
 			keys: [...this.secrets].map(([id, secret]) => [id, toBase64(secret)])};
 	}
 
-	// Sends `member` ({id, pub}) the secrets: sealed under `salt`, a secret it already holds,
-	// or without one under `kex`, as a join box.
-	async give(member, salt) {
+	// Sends `member` ({id, pub}) the secrets in a join box: sealed under `kex`, which the box
+	// never carries.
+	async give(member) {
 		if (!this.ready || !member || member.id === this.me) return;
+		const stale = this.noted();
 		const box = await sealBox(this.identity, member.pub, this.room, this.me, member.id,
-			salt || {kex: this.kex}, this.payload());
-		this.send({type: 'key', to: member.id, box});
+			{kex: this.kex}, this.payload());
+		if (!stale()) this.send({type: 'key', to: member.id, box});
 	}
 
 	// The roster or the owner changed. `members` are the others in the room ({id, pub});
@@ -126,14 +147,9 @@ export class RoomKeys {
 			if (was !== owner && !this.ready) this.requestedAt = -Infinity;
 			if (was !== this.me) return;
 			// The owner is back, or this member made someone else the owner: it gets what
-			// changed while this one owned the room, as a join box and sealed under the oldest
-			// secret kept, whichever it can still open.
+			// changed while this one owned the room.
 			const back = members.find((member) => member.id === owner);
-			this.queue(async () => {
-				const [oldest] = this.secrets.keys();
-				await this.give(back);
-				if (oldest) await this.give(back, {id: oldest, secret: this.secrets.get(oldest)});
-			});
+			this.queue(() => this.give(back));
 			return;
 		}
 		this.queue(async () => {
@@ -145,27 +161,28 @@ export class RoomKeys {
 				return;
 			}
 			if (left) {
-				const fresh = new Set(joined.map((member) => member.id));
-				const salt = {id: this.current, secret: this.secrets.get(this.current)};
 				this.rotate();
-				for (const member of members) {
-					await this.give(member, fresh.has(member.id) ? null : salt);
-				}
+				for (const member of members) await this.give(member);
 				return;
 			}
 			for (const member of joined) await this.give(member);
 		});
 	}
 
-	// The owner changed the password: a new `kex`, and a new secret under it.
+	// The owner changed the password: a new `kex`, and a new list of secrets under it. That
+	// happens before anything is queued, so nothing is sealed under an old secret from here on.
 	repassword(kex, members) {
 		if (this.owner !== this.me) return;
+		const next = kex || OPEN_KEX;
+		if (this.ready && sameBytes(next, this.kex)) return;
+		this.earlier.push(this.kex);
+		this.kex = next;
+		this.secrets = new Map();
+		this.current = 0;
+		this.newList();
+		this.rotate();
 		this.queue(async () => {
-			const salt = this.ready
-				? {id: this.current, secret: this.secrets.get(this.current)} : null;
-			this.kex = kex || OPEN_KEX;
-			this.rotate();
-			for (const member of members) await this.give(member, salt);
+			for (const member of members) await this.give(member);
 		});
 	}
 
@@ -180,9 +197,16 @@ export class RoomKeys {
 		if (!sender || sender.id === this.me) return;
 		const owner = this.owner, owned = owner === this.me;
 		this.queue(async () => {
+			// A rekey box, which only an older page sends, is never opened. Its sender answers a
+			// request with a join box.
+			if (boxKind(text) === REKEY_BOX) {
+				if (sender.id === owner && !owned) this.send({type: 'key_request'});
+				return;
+			}
+			let stale = this.noted();
 			const payload = await openBox(this.identity, sender.pub, this.room, sender.id,
-				this.me, this.kex, this.secrets, text);
-			if (!payload || !Array.isArray(payload.keys)) return;
+				this.me, this.kex, new Map(), text);
+			if (stale() || !payload || !Array.isArray(payload.keys)) return;
 			const epoch = Number.isInteger(payload.epoch) ? payload.epoch : 0;
 			if (sender.id !== owner && !(owned && epoch > this.epoch)) return;
 			const secrets = new Map();
@@ -197,20 +221,17 @@ export class RoomKeys {
 					&& secret.length === SECRET_BYTES) secrets.set(id, secret);
 			}
 			if (!secrets.has(payload.current)) return;
-			try {
-				const kex = fromBase64(String(payload.kex || ''));
-				if (kex.length === SECRET_BYTES) this.kex = kex;
-			} catch (e) { /* the kex it joined with stands */ }
 			this.secrets = secrets;
 			if (this.current !== payload.current) this.since = performance.now();
 			this.current = payload.current;
 			this.epoch = epoch;
 			this.changed();
+			stale = this.noted();
 			// The others heard that the room changed hands before this came, and took it from
 			// nobody.
 			if (!owned || sender.id !== this.before) return;
 			for (const member of members) {
-				if (member.id !== sender.id) await this.give(member);
+				if (member.id !== sender.id && !stale()) await this.give(member);
 			}
 		});
 	}
