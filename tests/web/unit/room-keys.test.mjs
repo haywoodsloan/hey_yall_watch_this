@@ -893,3 +893,18 @@ test('a page says it removed the password until one is set again', async () => {
 	await password('two', room, ana);
 	assert.ok(!ana.keys.removed);
 });
+
+for (const [when, after, waiting] of [['inside', 5900, true], ['past', 6100, false]]) {
+	test(`a member's box that a new owner cannot open, ${when} its first 6 seconds`, async (t) => {
+		const room = hub();
+		const ana = await room.join(1), ben = await room.join(2);
+		let clock = 500000;
+		t.mock.method(performance, 'now', () => clock);
+		await room.hand(2);
+		assert.equal(room.owner(), 2);
+		clock += after;
+		await give(room, ana, ben, await handMade(ana, ben, {epoch: 99, era: newEra()},
+			(await passwordKeys('unknown', ROOM)).kex));
+		assert.equal(!!ben.keys.waiting, waiting);
+	});
+}

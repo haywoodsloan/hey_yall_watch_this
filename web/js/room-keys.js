@@ -29,6 +29,10 @@ import {
 } from './crypto/keys.js';
 
 const REQUEST_MS = 2000, REPAIR_MS = 6000;
+// A returning owner waits this long for whoever stood in to hand the secrets back.
+export const HANDOVER_MS = 1000;
+// How long, past that, a box from a member that a new owner cannot open still makes it wait.
+const RETURN_MS = HANDOVER_MS + 5000;
 // An owner that is behind is sent this page's box at most this often.
 const ANSWER_MS = 5000;
 const ERA_BYTES = 16;
@@ -84,6 +88,9 @@ export class RoomKeys {
 		// this page's when the wait began.
 		this.waiting = null;
 		this.highest = 0;
+		// {until} from when this page became the room's owner, while it is: until then a
+		// member's box counts as one that stood in for it.
+		this.returning = null;
 		// Whether this page ever held secrets.
 		this.had = false;
 		// Whether this page removed the password, and none has been set since.
@@ -116,6 +123,7 @@ export class RoomKeys {
 		this.me = me;
 		this.owner = owner;
 		this.before = 0;
+		this.returning = null;
 		if (!this.begun) this.kex = kex || OPEN_KEX;
 		this.begun = true;
 		this.secrets = new Map();
@@ -198,6 +206,8 @@ export class RoomKeys {
 		const was = this.owner;
 		this.owner = owner;
 		if (was !== owner) this.before = was;
+		if (owner !== this.me) this.returning = null;
+		else if (was !== this.me) this.resumed();
 		this.see(members);
 		if (this.waiting && left) this.waiting.someoneLeft = true;
 		if (owner !== this.me) {
@@ -231,6 +241,19 @@ export class RoomKeys {
 		});
 	}
 
+	// This page took its place back and the server names it the owner, or it became the owner
+	// just now. `owner` may still name a stand-in until the roster says otherwise.
+	resumed() {
+		this.returning = {until: performance.now() + RETURN_MS};
+	}
+
+	// A returning owner with no password, told the room is locked: someone set one meanwhile.
+	// The one wait on the server's word, which can only make this page say less.
+	wait(members) {
+		this.see(members);
+		this.hold(null, false, true);
+	}
+
 	see(members) {
 		for (const {id} of members) this.highest = Math.max(this.highest, id);
 	}
@@ -239,7 +262,7 @@ export class RoomKeys {
 	// happens before anything is queued, so nothing is sealed under an old secret from here on.
 	// A waiting owner starts over so.
 	repassword(kex, members) {
-		if (this.owner !== this.me) return;
+		if (this.owner !== this.me && !this.returning) return;
 		const next = kex || OPEN_KEX;
 		if (this.ready && sameBytes(next, this.kex)) return;
 		const waited = !!this.waiting;
@@ -272,7 +295,11 @@ export class RoomKeys {
 	// A box arrived from `sender` ({id, pub}); `members` are the others in the room now.
 	received(sender, text, members = []) {
 		if (!sender || sender.id === this.me) return;
-		const owner = this.owner, owned = owner === this.me;
+		// Who owned the room is read as the box arrives: by the time it is open it may have
+		// changed hands.
+		const owner = this.owner;
+		const back = !!this.returning && performance.now() < this.returning.until;
+		const owned = owner === this.me || back;
 		this.see(members);
 		this.queue(async () => {
 			// A rekey box, which only an older page sends, is never opened. Its sender answers a
@@ -330,7 +357,7 @@ export class RoomKeys {
 			if (old && old.era && this.left.has(old.era)) return this.answer(sender, owner);
 			// An older page that is behind.
 			if (old && !old.era && !sameBytes(this.kex, OPEN_KEX) && this.ready) return;
-			if (sender.id === owner) this.hold(box, removed, owned);
+			if (sender.id === owner || back) this.hold(box, removed, owned);
 		});
 	}
 
@@ -372,7 +399,7 @@ export class RoomKeys {
 				this.removed = false;
 				this.take(box.pub, read);
 				this.onWaiting(false);
-				if (this.owner !== this.me) return true;
+				if (this.owner !== this.me && !this.returning) return true;
 				if (someoneLeft) this.rotate();
 				const moved = this.noted();
 				for (const member of members) if (!moved()) await this.give(member);

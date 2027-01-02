@@ -276,3 +276,244 @@ test('a waiting owner who types the password tells the server to ask for it', as
 	const {auth} = await passwordKeys('correct horse', CODE);
 	assert.equal(world.auth, auth);
 });
+
+const lost = (world, page) => (message) => message.from === page.id;
+// Two passwords the server knows, and a room where Ana owns, with Ben there.
+const authOf = async (words) => (words ? (await passwordKeys(words, CODE)).auth : null);
+const pair = async (words = '') => {
+	const world = server();
+	const ana = await world.join('Ana');
+	if (words) await setPassword(world, ana, words);
+	const ben = await world.join('Ben', {password: words || undefined});
+	return {world, ana, ben};
+};
+// Ana comes back, and every step a returning owner takes has its time.
+const back = async (world, page) => {
+	world.resume(page);
+	await world.settle();
+	await world.pass(9);
+};
+
+for (const [what, before, after] of [['set', '', 'two'], ['change', 'one', 'two'],
+	['removal', 'one', '']]) {
+	test(`an owner's ${what} lost with the socket goes out again`, async () => {
+		const {world, ana, ben} = await pair(before);
+		world.lose = lost(world, ana);
+		await setPassword(world, ana, after);
+		assert.equal(world.auth, await authOf(before));
+		await world.drop(ana);
+		assert.equal(world.owner(), ben.id);
+		world.lose = () => false;
+		await back(world, ana);
+		assert.ok(!waits(ana), 'she is asked for nothing');
+		assert.equal(world.auth, await authOf(after));
+		// Ben has her boxes: they make him wait, and the new password lets him in.
+		assert.ok(waits(ben));
+		assert.equal(ben.room.keys.waiting.removed, !after);
+		if (after) {
+			assert.ok(await type(world, ben, after));
+			assert.equal(secret(ben), secret(ana));
+		}
+	});
+}
+
+test('key boxes lost with the socket go out again, though the server had the password', async () => {
+	const {world, ana, ben} = await pair('one');
+	world.lose = (message) => message.from === ana.id && message.type === 'key';
+	await setPassword(world, ana, 'two');
+	await world.drop(ana);
+	world.lose = () => false;
+	await back(world, ana);
+	assert.ok(!waits(ana));
+	assert.equal(world.auth, await authOf('two'));
+	assert.ok(waits(ben));
+	assert.ok(await type(world, ben, 'two'));
+});
+
+for (const [what, theirs] of [['changed', 'three'], ['removed', '']]) {
+	test(`an owner whose stand-in ${what} the password waits, and sends nothing`, async () => {
+		const {world, ana, ben} = await pair('one');
+		await world.drop(ana);
+		await setPassword(world, ben, theirs);
+		const sent = world.sent.length;
+		await back(world, ana);
+		assert.ok(waits(ana));
+		assert.equal(world.auth, await authOf(theirs));
+		assert.deepEqual(world.sent.slice(sent).filter((message) => message.from === ana.id
+			&& ['set_password', 'key', 'set_owner'].includes(message.type)), []);
+	});
+}
+
+test('an owner who lost a change of her own types the stand-in\'s password', async () => {
+	const {world, ana, ben} = await pair('one');
+	world.lose = lost(world, ana);
+	await setPassword(world, ana, 'two');
+	await world.drop(ana);
+	world.lose = () => false;
+	await setPassword(world, ben, 'three');
+	assert.ok(ana.room.keys.epoch >= ben.room.keys.epoch);
+	const sent = world.sent.length;
+	await back(world, ana);
+	assert.ok(waits(ana));
+	assert.ok(!world.sent.slice(sent).some((message) => message.type === 'set_password'));
+	assert.equal(world.auth, await authOf('three'));
+	assert.ok(await type(world, ana, 'three'));
+	assert.equal(secret(ana), secret(ben));
+	assert.equal(secret(ben), secret(ana));
+});
+
+test('a stand-in who changed it and left leaves the change with whoever typed it', async () => {
+	const {world, ana, ben} = await pair('one');
+	const cy = await world.join('Cy', {password: 'one'});
+	await world.drop(ana);
+	await setPassword(world, ben, 'three');
+	assert.ok(await type(world, cy, 'three'));
+	await world.leave(ben);
+	await back(world, ana);
+	assert.ok(waits(ana));
+	assert.ok(await type(world, ana, 'three'));
+	assert.ok(!waits(ana) && !waits(cy));
+	await world.pass(3);
+	assert.equal(secret(ana), secret(cy));
+});
+
+test('a stand-in\'s box that comes two seconds late still keeps the old password out', async () => {
+	const {world, ana, ben} = await pair('one');
+	await world.drop(ana);
+	await setPassword(world, ben, 'two');
+	// Ben's box for her is on its way for two seconds.
+	const held = [];
+	const {send} = ben.room.net;
+	ben.room.net.send = (message) => {
+		if (message.type === 'key' && message.to === ana.id) {
+			held.push(message);
+			return true;
+		}
+		return send(message);
+	};
+	world.resume(ana);
+	await world.settle();
+	await world.pass(2);
+	assert.ok(held.length);
+	ben.room.net.send = send;
+	for (const message of held) send(message);
+	await world.settle();
+	await world.pass(8);
+	assert.ok(waits(ana));
+	assert.equal(world.from(ana.id, 'set_password').length, 1, 'only the one from before');
+	assert.equal(world.auth, await authOf('two'));
+	// Whoever still has the old one is let in by no one.
+	await assert.rejects(world.join('Cy', {password: 'one'}), /wrong_password/);
+});
+
+test('someone who joins while a stand-in is behind gets in when the owner is back', async () => {
+	const {world, ana, ben} = await pair('one');
+	world.lose = (message) => message.from === ana.id && message.type === 'key';
+	await setPassword(world, ana, 'two');
+	await world.drop(ana);
+	world.lose = () => false;
+	assert.ok(!waits(ben), 'Ben never heard');
+	const cy = await world.join('Cy', {password: 'two'});
+	assert.ok(waits(cy));
+	await back(world, ana);
+	assert.ok(!waits(cy));
+	assert.equal(secret(cy), secret(ana));
+	assert.ok(waits(ben));
+});
+
+test('an owner restores an earlier password over a stand-in\'s', async () => {
+	const {world, ana, ben} = await pair('one');
+	const cy = await world.join('Cy', {password: 'one'});
+	await world.drop(ana);
+	await setPassword(world, ben, 'two');
+	await back(world, ana);
+	assert.ok(waits(ana) && waits(cy));
+	await setPassword(world, ana, 'one');
+	await world.pass(2);
+	assert.ok(!waits(cy), 'Cy, who still waits with it, gets in by himself');
+	assert.equal(secret(cy), secret(ana));
+	assert.ok(waits(ben));
+	assert.ok(await type(world, ben, 'one'));
+});
+
+test('a page away as the password changes is asked as soon as it is back', async () => {
+	const {world, ana, ben} = await pair('one');
+	await world.drop(ben);
+	await setPassword(world, ana, 'two');
+	assert.ok(!waits(ben));
+	world.resume(ben);
+	await world.settle();
+	assert.ok(waits(ben));
+	assert.equal(world.from(ben.id, 'key_request').length, 1);
+	// And again after the next change, waiting as he is.
+	await world.drop(ben);
+	await setPassword(world, ana, 'three');
+	world.resume(ben);
+	await world.settle();
+	assert.equal(world.from(ben.id, 'key_request').length, 2);
+	await world.pass(6);
+	assert.equal(world.from(ben.id, 'key_request').length, 2);
+	assert.equal(await type(world, ben, 'two'), false);
+	assert.ok(await type(world, ben, 'three'));
+	assert.equal(secret(ben), secret(ana));
+});
+
+test('a page resumed under a new owner takes that owner\'s box', async () => {
+	const {world, ana, ben} = await pair('one');
+	const cy = await world.join('Cy', {password: 'one'});
+	await world.drop(cy);
+	await world.leave(ana);
+	assert.equal(world.owner(), ben.id);
+	world.resume(cy);
+	await world.settle();
+	assert.equal(cy.room.keys.owner, ben.id);
+	assert.equal(secret(cy), secret(ben));
+	assert.ok(!waits(cy));
+});
+
+test('a page that becomes owner while away, having missed a change, waits', async () => {
+	const {world, ana, ben} = await pair('one');
+	const cy = await world.join('Cy', {password: 'one'});
+	await world.drop(ben);
+	await setPassword(world, ana, 'two');
+	assert.ok(await type(world, cy, 'two'));
+	await world.drop(ana);
+	assert.equal(world.owner(), cy.id);
+	const sent = world.sent.length;
+	await back(world, ben);
+	assert.equal(world.owner(), ben.id);
+	assert.ok(waits(ben));
+	assert.ok(!world.sent.slice(sent).some((message) => message.from === ben.id
+		&& message.type === 'set_password'));
+	assert.equal(world.auth, await authOf('two'));
+});
+
+test('a returning owner told of a password she never had waits', async () => {
+	const {world, ana, ben} = await pair();
+	await world.drop(ana);
+	// Ben's boxes to her are lost, as a server could lose them.
+	world.lose = (message) => message.from === ben.id && message.type === 'key';
+	await setPassword(world, ben, 'two');
+	await back(world, ana);
+	assert.ok(waits(ana));
+	assert.equal(world.from(ana.id, 'set_password').length, 0);
+});
+
+test('an answer that does not fit is asked for again, no more than every 5 seconds', async () => {
+	const {world, ana} = await pair();
+	// The server keeps saying the room is open.
+	world.lose = (message) => message.type === 'set_password';
+	await setPassword(world, ana, 'one');
+	ana.room.receive({type: 'room', owner: ana.id, locked: false});
+	await world.pass(3);
+	assert.equal(world.from(ana.id, 'set_password').length, 1);
+	await world.pass(3);
+	assert.equal(world.from(ana.id, 'set_password').length, 2);
+	world.lose = () => false;
+	ana.room.receive({type: 'room', owner: ana.id, locked: false});
+	await world.pass(6);
+	assert.equal(world.auth, await authOf('one'));
+	const sent = world.from(ana.id, 'set_password').length;
+	await world.pass(12);
+	assert.equal(world.from(ana.id, 'set_password').length, sent);
+});
