@@ -191,10 +191,10 @@ test('a channel closes from either end', async () => {
 });
 
 test('the page learns at once that the stand-in left', async () => {
-	const {page, peer} = await pair();
+	const {page, peer, close} = await pair();
 	peer.close();
 	await until(() => page.evaluate(() => window.rig.closed.hywt === true), 3000, 'the page');
-	await page.close();
+	await close();
 });
 
 test("an idle connection stays up past the browser's checks", {timeout: 60000}, async () => {
