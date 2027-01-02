@@ -188,18 +188,25 @@ const more = (page) => page.evaluate(() => {
 	const node = document.getElementById('tv-panel-more');
 	return node.hidden ? '' : node.textContent;
 });
-const HELP = 'If it is child abuse material, report it to the authorities yourself, because this site '
-	+ 'can\'t see what is shared in a room. In the US, the National Center for Missing & Exploited '
-	+ 'Children takes reports at report.cybertip.org or 1-800-843-5678. Anywhere else, tell your local '
-	+ 'police. Do not save, record, or share what you saw, even to report it.';
+const HELP = 'If a child is in danger right now, call 911 or your local emergency number. This site '
+	+ 'can\'t see what is shared in a room, so report child sexual abuse material to the authorities '
+	+ 'yourself. In the US, the National Center for Missing & Exploited Children takes reports at '
+	+ 'report.cybertip.org or 1-800-843-5678. Anywhere else, tell your local police. Do not save, '
+	+ 'record, or share what you saw, even to report it: that can be a crime. Instead, write down the '
+	+ 'time and the names people used.';
 // Whether the menu is inside the part of the screen that every TV shows.
 const fits = async (page) => {
-	const box = await page.evaluate(() => {
-		const {left, right, top, bottom} = document.getElementById('tv-menu').getBoundingClientRect();
-		return [left / window.innerWidth, right / window.innerWidth, top / window.innerHeight,
-			bottom / window.innerHeight];
+	const [box, over] = await page.evaluate(() => {
+		const menu = document.getElementById('tv-menu');
+		const {left, right, top, bottom} = menu.getBoundingClientRect();
+		// The menu stops at the screen's edge and scrolls past it, which a remote can't do to
+		// words: all of them have to show at once.
+		return [[left / window.innerWidth, right / window.innerWidth, top / window.innerHeight,
+			bottom / window.innerHeight], [menu.scrollWidth - menu.clientWidth,
+			menu.scrollHeight - menu.clientHeight]];
 	});
 	assert.ok(box[0] >= 0.05 && box[1] <= 0.95 && box[2] >= 0.05 && box[3] <= 0.95, String(box));
+	assert.ok(over[0] <= 0 && over[1] <= 0, `the menu's words run ${over} px past what it shows (${box})`);
 };
 const toasts = (page) => page.locator('#toasts .toast').allTextContents();
 const toasted = (page, text) => page.waitForFunction((words) =>
@@ -367,7 +374,7 @@ scene('a TV reports someone to the room\'s owner, who is told, and nobody stands
 	await press(page, 'Enter');
 	assert.deepEqual(await paged(page), ['Report Ben', 'This tells Ana, the room\'s owner, that you '
 		+ 'reported Ben for breaking the room rules. The owner can remove Ben from the room.',
-	['Report Ben', 'Report child abuse material', 'Back']]);
+	['Report Ben', 'Report child sexual abuse material', 'Back']]);
 	assert.equal(await more(page), '');
 	// Back reports nobody and is one page up, with the arrows finding Report again.
 	await press(page, 'Escape');
@@ -380,9 +387,9 @@ scene('a TV reports someone to the room\'s owner, who is told, and nobody stands
 	await press(page, 'Enter');
 	await toasted(ana.page,
 		'TV reported Ben for breaking the room rules. You can kick Ben from the room in People.');
-	await page.waitForFunction(() => /was told/.test(document.getElementById('tv-panel-text').textContent));
-	assert.deepEqual(await paged(page), ['Report Ben', 'Ana, the room\'s owner, was told that you '
-		+ 'reported Ben. You can also block Ben on this TV.', ['Report child abuse material', 'Back']]);
+	await page.waitForFunction(() => /reached/.test(document.getElementById('tv-panel-text').textContent));
+	assert.deepEqual(await paged(page), ['Report Ben', 'Your report of Ben reached Ana, the room\'s '
+		+ 'owner. You can also block Ben on this TV.', ['Report child sexual abuse material', 'Back']]);
 	// The remote is on Back, not on the next thing to report.
 	assert.equal(await on(), 'Back');
 	await fits(page);
@@ -404,7 +411,7 @@ scene('a TV reports someone to the room\'s owner, who is told, and nobody stands
 	assert.deepEqual(await paged(page), ['People', '', ['Ana', 'Back']]);
 });
 
-scene('a TV reports child abuse material to the owner too, and is told how to reach the authorities', async () => {
+scene('a TV reports child sexual abuse material to the owner too, and is told how to reach the authorities', async () => {
 	const ana = await visit(), code = await create(ana.page, 'Ana');
 	const ben = await visit(`#${code}`);
 	await ben.page.fill('#lobby-name', 'Ben');
@@ -416,12 +423,12 @@ scene('a TV reports child abuse material to the owner too, and is told how to re
 	// OK, People, Ben, Report, and the button under the one that reports him for the rules.
 	await press(page, 'Enter', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter',
 		'ArrowDown');
-	assert.equal(await on(), 'Report child abuse material');
+	assert.equal(await on(), 'Report child sexual abuse material');
 	// It has a page of its own: what the owner is told, and how to reach the authorities, as
 	// words, since a TV's app opens nothing. Nothing is sent yet.
 	await press(page, 'Enter');
 	assert.deepEqual(await paged(page), ['Report Ben', 'This tells Ana, the room\'s owner, that you '
-		+ 'reported Ben for child abuse material. The owner can remove Ben from the room.',
+		+ 'reported Ben for child sexual abuse material. The owner can remove Ben from the room.',
 	['Report Ben', 'Back']]);
 	assert.equal(await more(page), HELP);
 	assert.equal(await page.locator('#tv-panel a').count(), 0);
@@ -431,23 +438,68 @@ scene('a TV reports child abuse material to the owner too, and is told how to re
 	// OK: the owner is told why, and how to reach the authorities too.
 	assert.equal(await on(), 'Report Ben');
 	await press(page, 'Enter');
-	await toasted(ana.page, 'TV reported Ben for child abuse material. You can kick Ben from the room in '
-		+ 'People. To report it to the authorities in the US, go to report.cybertip.org or call '
-		+ '1-800-843-5678. Do not save, record, or share it.');
-	await page.waitForFunction(() => /was told/.test(document.getElementById('tv-panel-text').textContent));
-	assert.deepEqual(await paged(page), ['Report Ben', 'Ana, the room\'s owner, was told that you '
-		+ 'reported Ben for child abuse material. You can also block Ben on this TV.', ['Back']]);
+	await toasted(ana.page, 'TV reported Ben for child sexual abuse material. You can kick Ben from the '
+		+ `room in People. ${HELP}`);
+	await page.waitForFunction(() => /reached/.test(document.getElementById('tv-panel-text').textContent));
+	assert.deepEqual(await paged(page), ['Report Ben', 'Your report of Ben for child sexual abuse material '
+		+ 'reached Ana, the room\'s owner. To stop seeing it, block Ben on this TV or leave the room.',
+	['Back']]);
+	await fits(page);
 	assert.equal(await more(page), HELP);
 	assert.equal(await ana.page.getAttribute('.person-tags .reported', 'title'),
-		'Reported by TV for child abuse material');
+		'Reported by TV for child sexual abuse material');
 	// Back is a page up each time: the page for the rules, which the owner now knows the worst
 	// of, and then Ben's own.
 	await press(page, 'Escape');
-	assert.deepEqual(await paged(page), ['Report Ben', 'Ana, the room\'s owner, was told that you '
-		+ 'reported Ben. You can also block Ben on this TV.', ['Report child abuse material', 'Back']]);
+	assert.deepEqual(await paged(page), ['Report Ben', 'Your report of Ben reached Ana, the room\'s '
+		+ 'owner. You can also block Ben on this TV.', ['Report child sexual abuse material', 'Back']]);
 	await press(page, 'Escape');
 	assert.deepEqual((await paged(page))[0], 'Ben');
 	assert.deepEqual((await toasts(ben.page)).filter((text) => /report/i.test(text)), []);
+});
+
+scene('a TV shows every word about a report at once, under the longest names', async () => {
+	// The longest names, of the widest letters: the room's owner in one word, which has to break
+	// somewhere, and the person reported in four, which fill the most lines.
+	const wide = 'W'.repeat(32), long = 'MMMMMMM MMMMMMM MMMMMMM MMMMMMMM';
+	const ana = await visit(), code = await create(ana.page, wide);
+	const ben = await visit(`#${code}`);
+	await ben.page.fill('#lobby-name', long);
+	await ben.page.click('#lobby-join');
+	await inRoom(ben.page);
+	const {page} = await visit(`?tv#${code}`, TV);
+	await inRoom(page);
+	const title = () => page.textContent('#tv-panel-title');
+	// OK, People, the person, and Report: what a report does, with nothing hidden.
+	await press(page, 'Enter', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter', 'ArrowDown', 'Enter');
+	assert.equal(await title(), `Report ${long}`);
+	await fits(page);
+	// The page for child sexual abuse material has the most to read, before and after.
+	await press(page, 'ArrowDown', 'Enter');
+	assert.equal(await more(page), HELP);
+	await fits(page);
+	await press(page, 'Enter');
+	await page.waitForFunction(() => /To stop seeing it/.test(document.getElementById('tv-panel-text').textContent));
+	await fits(page);
+	// A notice then keeps clear of the page, which is wider than the menu.
+	const clear = () => page.evaluate(() => {
+		const menu = document.getElementById('tv-menu').getBoundingClientRect();
+		const notices = document.getElementById('toasts').getBoundingClientRect();
+		return [Math.round(menu.width), notices.left >= menu.right];
+	});
+	const [reporting, apart] = await clear();
+	assert.equal(apart, true, 'the notices are beside the page');
+	// The owner's one page too. Its help is the same, and the menu is its own width again after.
+	await press(page, 'Escape', 'Escape', 'Escape', 'ArrowUp', 'Enter', 'ArrowDown', 'Enter');
+	assert.equal(await title(), `Report ${wide}`);
+	assert.equal(await more(page), HELP);
+	await fits(page);
+	assert.deepEqual(await clear(), [reporting, true]);
+	await press(page, 'Escape');
+	assert.equal(await title(), wide);
+	const [plain, beside] = await clear();
+	assert.ok(plain < reporting && beside, `a page about no report is the menu's own width (${plain})`);
+	await fits(page);
 });
 
 scene('a TV that owns a room of TVs has nobody to report anyone to', async () => {

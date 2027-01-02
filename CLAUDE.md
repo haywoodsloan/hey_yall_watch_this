@@ -105,6 +105,9 @@ marks a decision that isn't yours to change.
     room-long, and keep the page from taking a screen lock of its own there (`inTvApp` in
     `awake.js`).
   - Never tell a held key by `event.repeat` alone: Android's WebView doesn't set it (`held`).
+  - A remote can't scroll words. A page of the menu shows all of its words at once, under the
+    longest names with and without spaces (`fits` in `tv.test.cjs`), so a button's words wrap
+    and a page about a report is wider (`wide`), with the notices beside it.
   - What a TV leaves out (a hidden screen, a blocked person, a screen set aside, the voices) is
     one rule, `asideFor` in `tv-view.js`, and each watch is marked as it's made
     (`room.onWatcher`), not at the next tick: a blocked person's screen showed for a moment.
@@ -188,16 +191,22 @@ marks a decision that isn't yours to change.
     to the room owner so they can kick them if they want to"). It is a field of a card sealed
     for the owner alone (`reports.js`). Never send one to the server, to the room, to the
     feedback form (its issues are public), or to the person reported, and never keep one.
-  - Say a report arrived only once the owner's page answered (`heard`). A card can be lost,
-    and an older page never answers.
+  - Say a report arrived only once the owner's page answered (`heard`), and say no more than
+    that: not that the owner read it or will act. A card can be lost, and an older page never
+    answers.
   - Nobody stands over the owner, so the page says there is no one to report them to. Don't
     offer a Report that does nothing.
-  - A report for child abuse material also says how to reach the authorities, and that is all
-    the page does about the room's owner (Sloan, 2027-01-02: "the report page can help them
-    submit it to NCMEC too as well as the rooms owner, they should be able to report the room
-    owner too in that case"). The site never captures, keeps, or sends what was shared, not
+  - A report for child sexual abuse material also says how to reach the authorities, and that
+    is all the page does about the room's owner (Sloan, 2027-01-02: "the report page can help
+    them submit it to NCMEC too as well as the rooms owner, they should be able to report the
+    room owner too in that case"). The site never captures, keeps, or sends what was shared, not
     even to report it. The address and the number are NCMEC's own (`TIPLINE`): check them there
     before changing them. A TV shows them as words.
+  - That help (`HELP`) was checked against the law and the tip lines' own advice (Sloan,
+    2027-01-02: "legal text review"). It says the emergency number first, and that telling the
+    owner tells no authority. It never asks anyone to look again, to keep, send, or delete
+    anything, or promises what the owner or anyone else will do. The owner's notice carries
+    the same help, and says what was reported, never that it happened.
 - **Chat box.** `#chat-input` is an editable element, not a textarea (`ui/plain-box.js`),
   so its last line can wrap around Send. Read and set its text through `value`
   (`plainOf`), never `textContent` or `innerText`: a browser keeps a line break as a line

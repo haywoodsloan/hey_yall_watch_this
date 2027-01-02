@@ -1,6 +1,6 @@
-// Reporting someone to the room's owner: for breaking the room rules (RULES), or for child abuse
-// material (CHILD), which the person is also shown how to report to the authorities
-// (report-words.js; Sloan, 2027-01-02).
+// Reporting someone to the room's owner: for breaking the room rules (RULES), or for child
+// sexual abuse material (CHILD), which the person is also shown how to report to the
+// authorities (report-words.js; Sloan, 2027-01-02).
 //
 // A report goes to the owner alone, as fields of this page's card sealed for them (cards.js:
 // `report`, the member reported, and `why` with CHILD). The server passes the box along unread,

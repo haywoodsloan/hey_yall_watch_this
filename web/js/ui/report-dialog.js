@@ -1,10 +1,10 @@
 // On a computer, the question whether to report someone to the room's owner (reports.js), opened
 // from that person's row in the people panel. It asks what the report is about, says what one
-// does before it is made, and afterwards what came of it. For child abuse material it also says
-// how to reach the authorities, which is all it can do about the room's owner: nobody in the
-// room stands over them. What comes of a report made here is also said with a notice
+// does before it is made, and afterwards what came of it. For child sexual abuse material it
+// also says how to reach the authorities, which is all it can do about the room's owner: nobody
+// in the room stands over them. What comes of a report made here is also said with a notice
 // (`Room.reportAnswered`), so the question closes as soon as a report for breaking the rules is
-// on its way. One for child abuse material stays, with what to do next.
+// on its way. One for child sexual abuse material stays, with what to do next.
 
 import {$, el, set} from './dom.js';
 import {HELP, REASONS, TIPLINE, reportWords} from '../report-words.js';

@@ -1485,8 +1485,9 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tv .empty h2 { font-size: calc(var(--u) * 24); }
 .tv .tile-name { left: 5vw; top: auto; bottom: 5vh; font-size: calc(var(--u) * 16); }
 .tv .tile-badges { right: 5vw; top: 5vh; font-size: calc(var(--u) * 14); }
-/* On the right, clear of the menu. */
+/* On the right, clear of the menu, and of its wider pages (ui/tv-people.js). */
 .tv .toasts { left: auto; right: 5vw; bottom: 7vh; width: 50vw; transform: none; justify-items: end; }
+.tv .toasts.beside { width: 27vw; }
 .tv .toast { font-size: calc(var(--u) * 16); }
 .tv-menu {
 	position: fixed;
@@ -1512,5 +1513,10 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tv-playing { color: var(--muted); font-size: calc(var(--u) * 14); }
 /* The People menu's pages take the menu's own buttons' place (ui/tv-people.js). */
 .tv-menu.paging > :not(.tv-panel) { display: none; }
+/* A page about a report has the most to read, under names of any length. */
+.tv-menu.wide { width: calc(var(--u) * 600); }
 .tv-panel, .tv-panel-list { display: grid; gap: calc(var(--u) * 10); }
-.tv-panel-list .button { overflow-wrap: anywhere; text-align: left; }
+/* A name is up to 32 letters, with no space to break at if the person chose so, and a remote
+   can't scroll words: each breaks where it must, on a button too. */
+.tv-panel-list .button { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.tv-panel h2, .tv-panel .dialog-text { overflow-wrap: anywhere; }

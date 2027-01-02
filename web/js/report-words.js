@@ -8,22 +8,31 @@ import {CHILD, RULES} from './reports.js';
 // What a report is about: as a choice reads, and as a sentence names it.
 export const REASONS = {
 	[RULES]: {label: 'Breaking the room rules', named: 'breaking the room rules'},
-	[CHILD]: {label: 'Child abuse material', named: 'child abuse material'},
+	// The law's and the tip line's name for it, which is narrower than "child abuse": the tip
+	// line takes the sexual exploitation of children, and other abuse goes to the police.
+	[CHILD]: {label: 'Child sexual abuse material', named: 'child sexual abuse material'},
 };
 
-// Where child abuse material is reported in the US: the CyberTipline of the National Center for
-// Missing & Exploited Children, whose own pages give this address and this number.
+// Where child sexual abuse material is reported in the US: the CyberTipline of the National
+// Center for Missing & Exploited Children, whose own pages give this address and this number.
 export const TIPLINE = {address: 'report.cybertip.org', href: 'https://report.cybertip.org/',
 	phone: '1-800-843-5678'};
 
-// How to report child abuse material to the authorities. The site can't do that for anyone,
-// since it never sees what is shared in a room, and a picture of it must not be kept or passed
-// on, not even to report it. In three parts, the address in the middle, so a computer can make
-// it a link. A TV opens nothing outside its app, and shows it as words.
-export const HELP = ['If it is child abuse material, report it to the authorities yourself, because '
-	+ 'this site can\'t see what is shared in a room. In the US, the National Center for Missing '
-	+ '& Exploited Children takes reports at ', TIPLINE.address, ` or ${TIPLINE.phone}. Anywhere `
-	+ 'else, tell your local police. Do not save, record, or share what you saw, even to report it.'];
+// How to report child sexual abuse material to the authorities. Each sentence has a reason:
+// - A child in danger now is for the emergency number, as the tip line's own page says first.
+// - The site can't report for anyone, since it never sees what is shared in a room, so nobody
+//   may take telling the room's owner for telling the authorities.
+// - Keeping or passing on a picture of it is a crime in the US and elsewhere, even to report
+//   it, so the help asks for what a report needs instead: when, and under which names.
+// It never says to delete anything, to look again, or to send anything anywhere.
+// In three parts, the address in the middle, so a computer can make it a link. A TV opens
+// nothing outside its app, and shows it as words.
+export const HELP = ['If a child is in danger right now, call 911 or your local emergency number. '
+	+ 'This site can\'t see what is shared in a room, so report child sexual abuse material to the '
+	+ 'authorities yourself. In the US, the National Center for Missing & Exploited Children takes '
+	+ 'reports at ', TIPLINE.address, ` or ${TIPLINE.phone}. Anywhere else, tell your local police. `
+	+ 'Do not save, record, or share what you saw, even to report it: that can be a crime. Instead, '
+	+ 'write down the time and the names people used.'];
 
 // For a report of `name` for `why` that stands at `state` (reports.js), to `owner`, the room's
 // owner: what is said, whether the person can make the report now, and whether HELP goes with
@@ -31,32 +40,40 @@ export const HELP = ['If it is child abuse material, report it to the authoritie
 export const reportWords = (state, name, owner, tv, why = RULES) => {
 	const also = tv ? `block ${name} on this TV` : `hide ${name}'s screen or mute them`;
 	const told = why === CHILD ? ` for ${REASONS[CHILD].named}` : '';
+	// After a report for child sexual abuse material, the way to stop seeing it comes first.
+	const next = why === CHILD
+		? `To stop seeing it, ${tv ? `block ${name} on this TV` : `hide ${name}'s screen`} or leave `
+			+ 'the room.'
+		: `You can also ${also}.`;
 	return {...{
 		// Nobody stands over the room's owner, so nobody in the room is told, whatever it is.
 		'owner': {text: `${name} owns this room, so there is no one in it to report them to. `
 			+ `You can ${also}, or leave the room.`, offers: false},
 		'': {text: `This tells ${owner}, the room's owner, that you reported ${name} for `
 			+ `${REASONS[why].named}. The owner can remove ${name} from the room.`, offers: true},
-		'sending': {text: `Telling ${owner}, the room's owner…`, offers: false},
-		'told': {text: `${owner}, the room's owner, was told that you reported ${name}${told}. `
-			+ `You can also ${also}.`, offers: false},
-		'failed': {text: `${owner}, the room's owner, could not be told. Try again in a moment.`,
-			offers: true},
+		'sending': {text: `Sending your report to ${owner}, the room's owner…`, offers: false},
+		// Only what the page knows: the owner's page answered. Whether the owner read it, or
+		// acts on it, nobody here can say.
+		'told': {text: `Your report of ${name}${told} reached ${owner}, the room's owner. ${next}`,
+			offers: false},
+		'failed': {text: `Your report may not have reached ${owner}, the room's owner. Try again `
+			+ 'in a moment.', offers: true},
 	}[state], help: state === 'owner' || why === CHILD};
 };
 
 // The notice of what came of this person's report of `name`: the owner's page answered, or
 // never did.
 export const answerWords = (heard, name, owner) => (heard
-	? `${owner}, the room's owner, was told that you reported ${name}.`
-	: `${owner}, the room's owner, could not be told. Try again in a moment.`);
+	? `Your report of ${name} reached ${owner}, the room's owner.`
+	: `Your report of ${name} may not have reached ${owner}, the room's owner. Try again in a `
+		+ 'moment.');
 
 // What the room's owner is told when `reporter` reports `name` for `why`. A TV that owns a room
-// can't kick anyone (ui/tv-view.js), so it is only told.
+// can't kick anyone (ui/tv-view.js), so it is only told. For child sexual abuse material the
+// owner gets the same help as the person who reported it, whole: it says what was reported and
+// never that it happened, and it asks nothing of the owner that the law doesn't.
 export const ownerWords = (reporter, name, why, tv) => {
 	const kick = tv ? '' : ` You can kick ${name} from the room in People.`;
 	if (why !== CHILD) return `${reporter} reported ${name} for ${REASONS[RULES].named}.${kick}`;
-	return `${reporter} reported ${name} for ${REASONS[CHILD].named}.${kick} To report it to the `
-		+ `authorities in the US, go to ${TIPLINE.address} or call ${TIPLINE.phone}. Do not save, `
-		+ 'record, or share it.';
+	return `${reporter} reported ${name} for ${REASONS[CHILD].named}.${kick} ${HELP.join('')}`;
 };

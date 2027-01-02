@@ -301,15 +301,15 @@ test('People reports someone to the room\'s owner, who is told on their computer
 		await until('told the owner', () => ana.page.evaluate(() =>
 			[...document.querySelectorAll('#toasts .toast')].some((node) => node.textContent
 				=== 'TV reported Ben for breaking the room rules. You can kick Ben from the room in People.')));
-		await until('said the owner was told', async () => /was told/.test((await paged())[1]));
-		assert.deepEqual((await paged()).slice(1), ['Ana, the room\'s owner, was told that you reported '
-			+ 'Ben. You can also block Ben on this TV.', 'Back']);
+		await until('said the report arrived', async () => /reached/.test((await paged())[1]));
+		assert.deepEqual((await paged()).slice(1), ['Your report of Ben reached Ana, the room\'s owner. '
+			+ 'You can also block Ben on this TV.', 'Back']);
 		shot('5-reported');
-		// The page for child abuse material is one up from Back. It says how to reach the
+		// The page for child sexual abuse material is one up from Back. It says how to reach the
 		// authorities, inside the part of the screen that every TV shows. Nothing more is sent.
 		press(UP);
 		await until('moved to the graver report', async () =>
-			(await paged())[2] === 'Report child abuse material');
+			(await paged())[2] === 'Report child sexual abuse material');
 		press(CENTER);
 		await until('said how to reach the authorities', () => visible('tv-panel-more'));
 		const help = await inApp(() => {
@@ -317,6 +317,7 @@ test('People reports someone to the room\'s owner, who is told on their computer
 			return {words: document.getElementById('tv-panel-more').textContent,
 				top: top / window.innerHeight, bottom: bottom / window.innerHeight};
 		});
+		assert.match(help.words, /^If a child is in danger right now, call 911 or your local emergency number\. /);
 		assert.match(help.words, /report\.cybertip\.org or 1-800-843-5678/);
 		assert.ok(help.top >= 0.05 && help.bottom <= 0.95, `the page runs from ${
 			Math.round(help.top * 100)}% to ${Math.round(help.bottom * 100)}% of the screen`);

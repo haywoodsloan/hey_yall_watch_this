@@ -668,9 +668,10 @@ export class Room {
 	// owner can't kick anyone (ui/tv-view.js), so it is only told.
 	reportReceived(from, about, why) {
 		if (!this.reports.received(from, about, why)) return;
-		// The graver one says more, so it stays longer.
+		// The graver one says how to reach the authorities, so it stays long enough to write a
+		// number down.
 		this.tell([from, about], ownerWords(this.nameOf(from), this.nameOf(about), why, onTv),
-			why === CHILD ? 2 * REPORT_SHOWN_MS : REPORT_SHOWN_MS);
+			why === CHILD ? 4 * REPORT_SHOWN_MS : REPORT_SHOWN_MS);
 		this.onChange();
 	}
 

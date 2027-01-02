@@ -182,15 +182,15 @@ scene('someone reports another to the room\'s owner, who is told once and can ki
 	await page.click('#report-save');
 	await gone();
 	await says(ana.page, 'Ben reported Cy for breaking the room rules. You can kick Cy from the room in People.');
-	await says(page, 'Ana, the room\'s owner, was told that you reported Cy.');
+	await says(page, 'Your report of Cy reached Ana, the room\'s owner.');
 	assert.deepEqual(await marks(ana.page), [['Cy', 'Reported by Ben for breaking the room rules']]);
 	// The button shows it was done, and the question now says what came of it, with nothing to do.
 	await page.waitForSelector('.person-report.on');
 	assert.deepEqual(await ways(page), ['Report Ana', 'You reported Cy to the room\'s owner']);
 	await page.click('.person-report.on');
 	assert.equal(await page.textContent('#report-title'), 'Report Cy');
-	assert.equal(await page.textContent('#report-text'), 'Ana, the room\'s owner, was told that you '
-		+ 'reported Cy. You can also hide Cy\'s screen or mute them.');
+	assert.equal(await page.textContent('#report-text'), 'Your report of Cy reached Ana, the room\'s '
+		+ 'owner. You can also hide Cy\'s screen or mute them.');
 	assert.deepEqual([await page.isVisible('#report-save'), await page.textContent('#report-cancel')],
 		[false, 'Close']);
 	await page.click('#report-cancel');
@@ -242,7 +242,7 @@ scene('there is nobody to report the room\'s owner to, and whoever owns the room
 		['Cy', 'Reported by Ana for breaking the room rules']]);
 });
 
-scene('child abuse material is reported to the owner too, with how to reach the authorities, '
+scene('child sexual abuse material is reported to the owner too, with how to reach the authorities, '
 	+ 'which is all the page can do about the owner', async () => {
 	const ana = await visit();
 	const code = await create(ana.page, 'Ana');
@@ -251,40 +251,42 @@ scene('child abuse material is reported to the owner too, with how to reach the 
 	const cy = await visit({hash: code});
 	await join(cy.page, 'Cy');
 	const page = ben.page;
-	const help = 'If it is child abuse material, report it to the authorities yourself, because this '
-		+ 'site can\'t see what is shared in a room. In the US, the National Center for Missing & '
-		+ 'Exploited Children takes reports at report.cybertip.org or 1-800-843-5678. Anywhere else, '
-		+ 'tell your local police. Do not save, record, or share what you saw, even to report it.';
-	const grave = (from) => from.locator('#report-why label', {hasText: 'Child abuse material'}).click();
+	const help = 'If a child is in danger right now, call 911 or your local emergency number. This site '
+		+ 'can\'t see what is shared in a room, so report child sexual abuse material to the authorities '
+		+ 'yourself. In the US, the National Center for Missing & Exploited Children takes reports at '
+		+ 'report.cybertip.org or 1-800-843-5678. Anywhere else, tell your local police. Do not save, '
+		+ 'record, or share what you saw, even to report it: that can be a crime. Instead, write down '
+		+ 'the time and the names people used.';
+	const grave = (from) => from.locator('#report-why label', {hasText: 'Child sexual abuse material'}).click();
 	const why = (from) => from.evaluate(() => [...document.querySelectorAll('#report-why input')]
 		.map((input) => input.checked));
 	// The question asks what it is about, with breaking the rules chosen, which says nothing of
 	// the authorities.
 	await page.click('[aria-label="Report Cy"]');
 	assert.deepEqual(await page.locator('#report-why label').allTextContents(),
-		['Breaking the room rules', 'Child abuse material']);
+		['Breaking the room rules', 'Child sexual abuse material']);
 	assert.deepEqual([await why(page), await page.isVisible('#report-help')], [[true, false], false]);
 	// The other choice says what the owner is told, and how to reach the authorities: a link to
 	// the tip line, in a new tab that is told nothing of this one.
 	await grave(page);
 	assert.equal(await page.textContent('#report-text'), 'This tells Ana, the room\'s owner, that you '
-		+ 'reported Cy for child abuse material. The owner can remove Cy from the room.');
+		+ 'reported Cy for child sexual abuse material. The owner can remove Cy from the room.');
 	assert.equal(await page.textContent('#report-help'), help);
 	assert.deepEqual(await page.locator('#report-help a').evaluate((link) =>
 		[link.textContent, link.href, link.target, link.rel]),
 	['report.cybertip.org', 'https://report.cybertip.org/', '_blank', 'noopener noreferrer']);
-	// Nothing is sent by choosing. Report tells the owner why, and how to reach the authorities.
+	// Nothing is sent by choosing. Report tells the owner why, and how to reach the authorities,
+	// in the same words.
 	await sleep(500);
 	assert.deepEqual(await marks(ana.page), []);
 	await page.click('#report-save');
-	await says(ana.page, 'Ben reported Cy for child abuse material. You can kick Cy from the room in '
-		+ 'People. To report it to the authorities in the US, go to report.cybertip.org or call '
-		+ '1-800-843-5678. Do not save, record, or share it.');
-	assert.deepEqual(await marks(ana.page), [['Cy', 'Reported by Ben for child abuse material']]);
+	await says(ana.page, 'Ben reported Cy for child sexual abuse material. You can kick Cy from the '
+		+ `room in People. ${help}`);
+	assert.deepEqual(await marks(ana.page), [['Cy', 'Reported by Ben for child sexual abuse material']]);
 	// The question stays open, with what came of it and what is left to do.
-	await page.waitForFunction(() => /was told/.test(document.getElementById('report-text').textContent));
-	assert.equal(await page.textContent('#report-text'), 'Ana, the room\'s owner, was told that you '
-		+ 'reported Cy for child abuse material. You can also hide Cy\'s screen or mute them.');
+	await page.waitForFunction(() => /reached/.test(document.getElementById('report-text').textContent));
+	assert.equal(await page.textContent('#report-text'), 'Your report of Cy for child sexual abuse '
+		+ 'material reached Ana, the room\'s owner. To stop seeing it, hide Cy\'s screen or leave the room.');
 	assert.deepEqual([await page.isVisible('#report-help'), await page.isVisible('#report-save'),
 		await page.textContent('#report-cancel')], [true, false, 'Close']);
 	await page.click('#report-cancel');
@@ -301,9 +303,9 @@ scene('child abuse material is reported to the owner too, with how to reach the 
 	assert.equal(await cy.page.isVisible('#report-save'), true);
 	await cy.page.click('#report-save');
 	await ana.page.waitForFunction(() => [...document.querySelectorAll('#toasts .toast')]
-		.some((node) => node.textContent.startsWith('Cy reported Ben for child abuse material.')));
-	assert.deepEqual(await marks(ana.page), [['Ben', 'Reported by Cy for child abuse material'],
-		['Cy', 'Reported by Ben for child abuse material']]);
+		.some((node) => node.textContent.startsWith('Cy reported Ben for child sexual abuse material.')));
+	assert.deepEqual(await marks(ana.page), [['Ben', 'Reported by Cy for child sexual abuse material'],
+		['Cy', 'Reported by Ben for child sexual abuse material']]);
 
 	// The room's owner: nobody in the room is told, whatever it is about, so nothing is asked.
 	// The page says how to reach the authorities.
@@ -340,16 +342,16 @@ scene('a report the owner\'s page never answers is given up, said so, and can be
 	// Meanwhile the question says it is on its way, and offers nothing.
 	await page.waitForSelector('.person-report.on');
 	await page.click('.person-report.on');
-	assert.equal(await page.textContent('#report-text'), 'Telling Ana, the room\'s owner…');
+	assert.equal(await page.textContent('#report-text'), 'Sending your report to Ana, the room\'s owner…');
 	assert.equal(await page.isVisible('#report-save'), false);
 	await page.click('#report-cancel');
-	await says(page, 'Ana, the room\'s owner, could not be told. Try again in a moment.');
+	await says(page, 'Your report of Cy may not have reached Ana, the room\'s owner. Try again in a moment.');
 	assert.deepEqual([await ways(page), await marks(ana.page)], [['Report Ana', 'Report Cy'], []]);
 	// Again, to a page that hears it.
 	await ana.page.evaluate(() => { window.__hywtTest.room().cards.onReport = window.__heard; });
 	await page.click('[aria-label="Report Cy"]');
-	assert.match(await page.textContent('#report-text'), /could not be told/);
+	assert.match(await page.textContent('#report-text'), /may not have reached/);
 	await page.click('#report-save');
-	await says(page, 'Ana, the room\'s owner, was told that you reported Cy.');
+	await says(page, 'Your report of Cy reached Ana, the room\'s owner.');
 	assert.deepEqual(await marks(ana.page), [['Cy', 'Reported by Ben for breaking the room rules']]);
 });
