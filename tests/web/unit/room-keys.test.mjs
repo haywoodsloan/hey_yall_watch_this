@@ -1015,3 +1015,28 @@ test('an ex-owner who used the epochs up leaves the room able to change its pass
 	assert.equal(current(cy), changed);
 	assert.equal(current(ben), changed);
 });
+
+// No value an ex-owner could have picked leaves a mark on the counts of those who took it.
+test('a stand-in\'s changes are taken back after an ex-owner sent any epoch at all', async () => {
+	for (const sent of [2 ** 32 + 100, 2 ** 51, 2 ** 52, Number.MAX_SAFE_INTEGER]) {
+		const room = hub();
+		const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+		for (const to of [ben, cy]) {
+			await give(room, ana, to, await handMade(ana, to,
+				{epoch: sent, current: 77, keys: other()}));
+		}
+		await room.hand(3);
+		const kex = await password('one', room, cy);
+		for (const page of [ana, ben]) {
+			assert.ok(await page.keys.unlock(kex, room.others(page)), `${sent}`);
+		}
+		await room.settle();
+		await room.leave(1);
+		await room.away(3);
+		await room.join(4, kex);
+		await room.leave(4);
+		const changed = current(ben);
+		await room.back(3);
+		assert.equal(current(cy), changed, `${sent}`);
+	}
+});

@@ -42,10 +42,10 @@ const RETURN_MS = HANDOVER_MS + 5000;
 const ANSWER_MS = 5000;
 const ERA_BYTES = 16;
 // A page's epochs go on up from those it took, and past a safe integer nobody would take them.
-// No honest count comes near MOST_EPOCH: an owner takes nothing above it from someone else, and
-// a page that takes such a box counts on from EPOCH_FROM instead, well below it, so the changes
-// after are taken as ever.
-const EPOCH_FROM = 2 ** 51, MOST_EPOCH = 2 ** 52;
+// No honest count is EPOCH_JUMP ahead of another, so one that far ahead of a page's own is not
+// counted from, whatever it is: a sender can't push the count anywhere that matters. An owner
+// takes nothing above MOST_EPOCH from someone else.
+const EPOCH_JUMP = 2 ** 32, MOST_EPOCH = 2 ** 52;
 const newEra = () => toBase64(randomBytes(ERA_BYTES));
 
 export const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
@@ -437,7 +437,7 @@ export class RoomKeys {
 	take(pub, {epoch, era, secrets, current}) {
 		this.taken.set(pub, epoch);
 		// A page's own epoch never goes down.
-		this.epoch = Math.max(this.epoch, epoch > MOST_EPOCH ? EPOCH_FROM : epoch);
+		if (epoch - this.epoch <= EPOCH_JUMP) this.epoch = Math.max(this.epoch, epoch);
 		if (era && era !== this.era) {
 			if (this.era) this.left.add(this.era);
 			this.era = era;
