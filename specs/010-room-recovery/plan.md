@@ -129,6 +129,22 @@ In `setup.sh`, all safe to repeat:
 
 `deploy.py` needs no change: `bundle()` already takes every `server/hywt/**/*.py`.
 
+## Task groups
+
+Build the groups in order, each with a fresh agent, one at a time. Each group commits its work,
+updates `status.md`, and gets a review by a fresh Opus agent before the next one starts.
+
+| Group | Model | Tasks | Done when |
+| --- | --- | --- | --- |
+| A: tickets and the secret on disk | Opus | 1, 2 | `test_tickets.py`, all of `pytest`, and `ruff` pass, also in Linux for the file modes. |
+| B: server join, resume, and ownership | Opus | 3 to 7 | All of `pytest` and `ruff` pass, also in Linux (the infra tests skip on Windows). The existing browser tests still pass. |
+| C: page resume and room keys | Opus | 8 to 10 | `npm run test:unit`, `npm run lint`, and the existing browser tests pass. |
+| D: screens, browser tests, and docs | Sonnet | 11 to 13 | `restart.test.cjs`, `evening.test.cjs`, and every other suite pass. |
+
+Group D doesn't change the code of groups A to C. A bug it finds there goes to a fresh Opus
+agent. Criteria that need a browser (such as AC20 and AC21) are first proven in group D; until
+then group C's unit tests cover them.
+
 ## Tasks
 
 Each one: write the named tests, see them fail, make them pass, run `pytest`, `ruff`, and
