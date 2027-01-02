@@ -5,17 +5,33 @@ room, the member's place in it, and the room's change count, which goes up whene
 tickets must stop counting. The password is in it only as a check that takes the secret to
 test, so a ticket cannot be used to guess one.
 
+The secret and each open room's change count are kept in a folder (`Store`), since both have
+to outlast the server.
+
 ``rooms.py`` decides what a ticket is worth. Nothing here knows about sockets or rooms.
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
+import logging
+import os
+import re
 import secrets
 from dataclasses import astuple, dataclass
+from pathlib import Path
+
+SECRET_BYTES: int = 32
+
+_LABEL = re.compile(r"[0-9a-f]{32}")
+# A write that was cut off leaves one of these.
+_TEMPORARY = re.compile(r"(secret|[0-9a-f]{32})\.tmp")
+_MAX_COUNT_DIGITS = 18
+_log = logging.getLogger("hywt")
 
 
 @dataclass(frozen=True)
@@ -81,3 +97,128 @@ class Signer:
     def check(self, label: str, auth_digest: bytes) -> str:
         """Stands for a room's password in its tickets; only the secret's holder can test it."""
         return self._mac(b"password", label.encode("ascii") + auth_digest)
+
+
+def _private(path: str, flags: int) -> int:
+    """Opens a file only this server's user can read."""
+    return os.open(path, flags, 0o600)
+
+
+def _count(data: bytes) -> int | None:
+    """The count in an entry, or None for one that a crash left empty or broken."""
+    return int(data) if data.isdigit() and len(data) <= _MAX_COUNT_DIGITS else None
+
+
+class Store:
+    """The folder that outlasts the server: the secret, and for each open room a file named by
+    its label that holds its change count. Nothing else is ever written there.
+
+    Each room has a file of its own, so that an outdated count can be deleted from a full disk.
+    """
+
+    def __init__(self, folder: Path | None) -> None:
+        # None without a folder the server can use. It then gives no tickets.
+        self.signer: Signer | None = None
+        # Each label on the disk as the server started, with its count then.
+        self.counts: dict[str, int] = {}
+        self._folder = folder
+        # Whether a change failed since the last good write: logged once, not at each new try.
+        self._failing = False
+        if folder is None:
+            return
+        try:
+            self._start(folder)
+        except OSError:
+            _log.warning("the rooms folder cannot be used, so a restart will end every room")
+            self._abandon(folder)
+
+    def _start(self, folder: Path) -> None:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if os.name != "nt" and folder.stat().st_mode & 0o077:
+            folder.chmod(0o700)
+        try:
+            secret = (folder / "secret").read_bytes()
+        except FileNotFoundError:
+            secret = b""
+        counts: dict[str, int] = {}
+        for path in list(folder.iterdir()):
+            if _TEMPORARY.fullmatch(path.name):
+                path.unlink()
+            elif _LABEL.fullmatch(path.name):
+                count = _count(path.read_bytes())
+                # Without its secret, no ticket for the room can be read again.
+                if count is None or len(secret) != SECRET_BYTES:
+                    path.unlink()
+                else:
+                    counts[path.name] = count
+        if not counts:
+            secret = secrets.token_bytes(SECRET_BYTES)
+        # A kept secret is written again too, which shows that the folder takes writes.
+        self._put(folder, "secret", secret, True)
+        self.signer, self.counts = Signer(secret), counts
+
+    def _abandon(self, folder: Path) -> None:
+        """Gives the folder up, with its entries: their rooms end here, and a later start must
+        not take their tickets."""
+        self._folder = None
+        with contextlib.suppress(OSError):
+            for path in list(folder.iterdir()):
+                if _LABEL.fullmatch(path.name):
+                    path.unlink()
+
+    def write(self, label: str, count: int, sync: bool = True) -> bool:
+        """Puts a room's count on the disk. When that fails, the room's entry goes instead, so
+        that no outdated ticket works after a restart, and the caller tries again later.
+
+        Without `sync` the count may be lost if the machine itself stops within seconds."""
+        if self._folder is None:
+            return False
+        try:
+            self._put(self._folder, label, b"%d" % count, sync)
+        except OSError:
+            self._failed()
+            self.drop(label)
+            return False
+        self._failing = False
+        return True
+
+    def drop(self, label: str) -> bool:
+        """Takes a room that is gone off the disk. False when it may still be there."""
+        if self._folder is None:
+            return False
+        try:
+            # The temporary file first: on a full disk, it may be what fills it.
+            (self._folder / f"{label}.tmp").unlink(missing_ok=True)
+            (self._folder / label).unlink(missing_ok=True)
+            self._sync_folder(self._folder)
+        except OSError:
+            self._failed()
+            return False
+        return True
+
+    def _failed(self) -> None:
+        if not self._failing:
+            _log.warning("a room's change count could not be written or deleted")
+        self._failing = True
+
+    def _put(self, folder: Path, name: str, data: bytes, sync: bool) -> None:
+        """Replaces a file whole: a crash leaves the old one or the new one."""
+        temporary = folder / f"{name}.tmp"
+        with open(temporary, "wb", opener=_private) as file:
+            file.write(data)
+            if sync:
+                file.flush()
+                os.fsync(file.fileno())
+        os.replace(temporary, folder / name)
+        if sync:
+            self._sync_folder(folder)
+
+    def _sync_folder(self, folder: Path) -> None:
+        """Puts the folder's own list of files on the disk, which Windows has no way to do."""
+        if os.name == "nt":
+            return
+        descriptor = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)

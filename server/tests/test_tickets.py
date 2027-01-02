@@ -5,12 +5,19 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+import stat
 import string
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
+from typing import Any
+from unittest import mock
 
-from hywt import protocol
-from hywt.tickets import Signer, Ticket, new_label
+from hywt import protocol, tickets
+from hywt.config import from_environment
+from hywt.tickets import Signer, Store, Ticket, new_label
 
 AUTH = "verifier" * 5 + "abc"
 DIGEST = hashlib.sha256(AUTH.encode("ascii")).digest()
@@ -131,3 +138,195 @@ class SignerTest(unittest.TestCase):
         self.assertEqual(len(labels), 100)
         for label in labels:
             self.assertRegex(label, r"^[0-9a-f]{32}$")
+
+
+class StoreCase(unittest.TestCase):
+    def setUp(self) -> None:
+        kept = tempfile.TemporaryDirectory()
+        self.addCleanup(kept.cleanup)
+        self.folder = Path(kept.name) / "rooms"
+        self.label, self.other = new_label(), new_label()
+
+    def on_disk(self) -> dict[str, bytes]:
+        return {path.name: path.read_bytes() for path in self.folder.iterdir()}
+
+    def failing(self, name: str, *only: str) -> Any:
+        """Makes `os.<name>` fail, or only for paths ending in one of `only`."""
+        real = getattr(os, name)
+
+        def fail(path: Any, *args: Any, **named: Any) -> Any:
+            if not only or str(path).endswith(only):
+                raise OSError(28, f"No space left on device: {path}")
+            return real(path, *args, **named)
+
+        return mock.patch.object(tickets.os, name, fail)
+
+
+class StoreTest(StoreCase):
+    def test_the_folder_holds_the_secret_labels_and_counts_and_nothing_else(self) -> None:
+        store = Store(self.folder)
+        self.assertEqual(store.counts, {})
+        self.assertEqual(list(self.on_disk()), ["secret"])
+        self.assertEqual(len(self.on_disk()["secret"]), 32)
+        self.assertTrue(store.write(self.label, 1))
+        self.assertTrue(store.write(self.label, 2))
+        self.assertTrue(store.write(self.other, 5))
+        secret = self.on_disk()["secret"]
+        self.assertEqual(self.on_disk(), {"secret": secret, self.label: b"2", self.other: b"5"})
+        self.assertTrue(store.drop(self.label))
+        self.assertTrue(store.drop(self.label))
+        self.assertEqual(self.on_disk(), {"secret": secret, self.other: b"5"})
+
+    def test_a_restart_with_open_rooms_keeps_the_secret_and_the_counts(self) -> None:
+        # Every byte a secret may hold, line ends and all, comes back as it was.
+        for secret in (bytes(range(32)), b"\r\n" * 16, b"\x1a" * 32):
+            with mock.patch.object(tickets.secrets, "token_bytes", return_value=secret):
+                first = Store(self.folder)
+            first.write(self.label, 3)
+            token = first.signer.sign(made(first.signer))
+            second = Store(self.folder)
+            self.assertEqual(self.on_disk()["secret"], secret)
+            self.assertIsNotNone(second.signer.read(token))
+            self.assertEqual(second.counts, {self.label: 3})
+            second.drop(self.label)
+
+    def test_the_counts_are_those_at_the_start(self) -> None:
+        Store(self.folder).write(self.label, 3)
+        store = Store(self.folder)
+        store.write(self.label, 4)
+        store.write(self.other, 1)
+        self.assertEqual(store.counts, {self.label: 3})
+
+    def test_a_restart_with_no_open_room_makes_a_new_secret(self) -> None:
+        store = Store(self.folder)
+        store.write(self.label, 1)
+        store.drop(self.label)
+        token = store.signer.sign(made(store.signer))
+        before = self.on_disk()["secret"]
+        self.assertIsNone(Store(self.folder).signer.read(token))
+        self.assertNotEqual(self.on_disk()["secret"], before)
+
+    def test_entries_without_a_usable_secret_are_worthless(self) -> None:
+        for damage in (Path.unlink, lambda path: path.write_bytes(b"short")):
+            store = Store(self.folder)
+            store.write(self.label, 1)
+            token = store.signer.sign(made(store.signer))
+            damage(self.folder / "secret")
+            store = Store(self.folder)
+            self.assertEqual(store.counts, {})
+            self.assertIsNone(store.signer.read(token))
+            self.assertEqual(list(self.on_disk()), ["secret"])
+
+    def test_what_a_cut_off_write_left_goes_and_other_files_stay(self) -> None:
+        Store(self.folder).write(self.label, 1)
+        for name, data in (
+            (self.other, b""),
+            (new_label(), b"-1"),
+            (new_label(), b"9" * 5000),
+            (new_label(), b"\xff"),
+            (new_label() + ".tmp", b"2"),
+            ("secret.tmp", b"x"),
+            ("notes.txt", b"mine"),
+        ):
+            (self.folder / name).write_bytes(data)
+        self.assertEqual(Store(self.folder).counts, {self.label: 1})
+        self.assertEqual(set(self.on_disk()), {"secret", self.label, "notes.txt"})
+
+    def test_a_count_is_on_the_disk_before_it_takes_its_place(self) -> None:
+        store = Store(self.folder)
+        done: list[str] = []
+        fsync, replace_ = os.fsync, os.replace
+        with (
+            mock.patch.object(tickets.os, "fsync", lambda fd: (done.append("fsync"), fsync(fd))[1]),
+            mock.patch.object(
+                tickets.os, "replace", lambda a, b: (done.append("replace"), replace_(a, b))[1]
+            ),
+        ):
+            store.write(self.label, 1)
+            # Windows has no way to sync a folder.
+            folder = [] if os.name == "nt" else ["fsync"]
+            self.assertEqual(done, ["fsync", "replace", *folder])
+            done.clear()
+            store.write(self.label, 2, sync=False)
+            self.assertEqual(done, ["replace"])
+        self.assertEqual(self.on_disk()[self.label], b"2")
+
+
+class StoreFailureTest(StoreCase):
+    def test_a_count_that_cannot_be_written_takes_the_entry_with_it(self) -> None:
+        for name in ("fsync", "replace", "open"):
+            store = Store(self.folder)
+            self.assertTrue(store.write(self.label, 1))
+            with self.assertLogs("hywt", "WARNING") as log, self.failing(name):
+                self.assertFalse(store.write(self.label, 2), name)
+                self.assertFalse(store.write(self.label, 2), name)
+            # Once, however often it is tried again.
+            self.assertEqual(len(log.records), 1)
+            self.assertNotIn(self.label, log.output[0])
+            self.assertEqual(list(self.on_disk()), ["secret"], name)
+            self.assertEqual(Store(self.folder).counts, {})
+            self.assertTrue(store.write(self.label, 2))
+            self.assertEqual(self.on_disk()[self.label], b"2")
+            store.drop(self.label)
+
+    def test_an_entry_that_cannot_be_deleted_is_said(self) -> None:
+        store = Store(self.folder)
+        store.write(self.label, 1)
+        with self.assertLogs("hywt", "WARNING"), self.failing("unlink"):
+            self.assertFalse(store.drop(self.label))
+        self.assertTrue(store.drop(self.label))
+
+    def off(self, folder: Path | None) -> None:
+        store = Store(folder)
+        self.assertIsNone(store.signer)
+        self.assertEqual(store.counts, {})
+        self.assertFalse(store.write(self.label, 1))
+        self.assertFalse(store.drop(self.label))
+
+    def test_without_a_folder_there_are_no_tickets(self) -> None:
+        with self.assertNoLogs("hywt"):
+            self.off(None)
+
+    def test_a_folder_that_cannot_be_used_gives_no_tickets(self) -> None:
+        Path(self.folder).write_text("a file", "ascii")
+        with self.assertLogs("hywt", "WARNING") as log:
+            self.off(self.folder)
+        self.assertNotIn(str(self.folder), log.output[0])
+        self.assertEqual(self.folder.read_text("ascii"), "a file")
+
+    def test_a_folder_that_cannot_be_written_gives_no_tickets_and_keeps_no_entry(self) -> None:
+        Store(self.folder).write(self.label, 1)
+        with self.assertLogs("hywt", "WARNING"), self.failing("open", ".tmp"):
+            self.off(self.folder)
+        self.assertEqual(list(self.on_disk()), ["secret"])
+
+    @unittest.skipIf(os.name == "nt", "needs POSIX file modes")
+    def test_a_folder_closed_to_the_server_gives_no_tickets(self) -> None:
+        self.assertNotEqual(os.geteuid(), 0, "root can open anything: run as another user")
+        self.addCleanup(self.folder.chmod, 0o700)
+        for mode in (0o000, 0o500, 0o300):
+            Store(self.folder).write(self.label, 1)
+            self.folder.chmod(mode)
+            with self.assertLogs("hywt", "WARNING"):
+                self.off(self.folder)
+            self.folder.chmod(0o700)
+
+    @unittest.skipIf(os.name == "nt", "needs POSIX file modes")
+    def test_only_the_servers_user_can_read_the_folder(self) -> None:
+        self.folder.mkdir(mode=0o755)
+        self.folder.chmod(0o755)
+        before = os.umask(0)
+        self.addCleanup(os.umask, before)
+        for folder in (self.folder, self.folder / "made"):
+            Store(folder).write(self.label, 1)
+            self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+            for name in ("secret", self.label):
+                self.assertEqual(stat.S_IMODE((folder / name).stat().st_mode), 0o600)
+
+
+class RoomsDirTest(unittest.TestCase):
+    def test_the_folder_is_named_in_the_environment_and_none_by_default(self) -> None:
+        self.assertIsNone(from_environment({}).rooms_dir)
+        self.assertIsNone(from_environment({"HYWT_ROOMS_DIR": "  "}).rooms_dir)
+        config = from_environment({"HYWT_ROOMS_DIR": " /var/lib/hywt-rooms "})
+        self.assertEqual((config.error, config.rooms_dir), ("", Path("/var/lib/hywt-rooms")))

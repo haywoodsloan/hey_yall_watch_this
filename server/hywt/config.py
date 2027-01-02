@@ -28,6 +28,7 @@ DEFAULTS: dict[str, str] = {
     "HYWT_MAX_MEMBERS": str(protocol.DEFAULT_MAX_MEMBERS),
     "HYWT_ALLOWED_ORIGINS": "",
     "HYWT_PROXY_HOPS": "0",
+    "HYWT_ROOMS_DIR": "",
     "HYWT_LIMITS": "1",
     "HYWT_RELAY_PERSON_MB_PER_DAY": str(DEFAULT_RELAY_MB_PER_DAY),
     "HYWT_RELAY_SERVER_MB_PER_DAY": "0",
@@ -56,6 +57,8 @@ class ServerConfig:
     # How many proxies stand in front and append to X-Forwarded-For: 0 behind none, 1 on Azure
     # Container Apps. It decides whose address a connection is counted under (visitors.py).
     proxy_hops: int = 0
+    # The folder that lets open rooms come back after a restart (tickets.py); None ends them.
+    rooms_dir: Path | None = None
     # The limits one visitor is held to (limits.py), and the megabytes a day the relay sends
     # one visitor and everyone together; 0 for no such allowance.
     limits: bool = True
@@ -162,6 +165,8 @@ def from_environment(values: Mapping[str, str]) -> ServerConfig:
         if origin.strip()
     )
     config.proxy_hops = proxy_hops
+    rooms_dir = values.get("HYWT_ROOMS_DIR", DEFAULTS["HYWT_ROOMS_DIR"]).strip()
+    config.rooms_dir = Path(rooms_dir) if rooms_dir else None
     config.limits = values.get("HYWT_LIMITS", DEFAULTS["HYWT_LIMITS"]).strip().lower() not in off
     config.relay_person_mb = relay_person_mb
     config.relay_server_mb = relay_server_mb
