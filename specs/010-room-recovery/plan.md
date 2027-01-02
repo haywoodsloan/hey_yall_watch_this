@@ -46,11 +46,11 @@ Changes in `rooms.py`:
 | --- | --- |
 | New state | `boot` (random), `ends` (start + 120 s), `ended` (the end-of-recovery step has run), `at_start` (labels and counts read once), `taken[label]`, `wrong[label]`. `taken` gets every place given since the start, by ticket or by join. |
 | Room | Adds `label`, `count`, and `check`. A restored room has `check` and no `auth_digest`: a password is tested with `check(label, sha256(auth))`. The first good one also fills `auth_digest`. |
-| Restore | Checks in order: signature, the join's code equals the ticket's, recovery time, label in `at_start`, count equal, place not taken, and, where the open room's password differs from the ticket's `check`, a right `auth`. The room takes the ticket's code, label, count, `check`, and `chosen`. `next_id` is the larger of Unix seconds (a new injectable `wall` clock) and the ticket's number plus 1, and rises again for higher tickets. |
+| Restore | Checks in order: signature, the join's code equals the ticket's (else `bad_ticket`, counted), recovery time, label in `at_start`, count equal, place not taken, and, where the open room's password differs from the ticket's `check`, the failed-join gate and then a right `auth`. The room takes the ticket's code, label, count, `check`, and `chosen`. `next_id` is the larger of Unix seconds (a new injectable `wall` clock) and the ticket's number plus 1, and rises again for higher tickets. |
 | Same code, other label | The ticket gives nothing. The join is a plain one, so the right password gets in under a new number. |
 | Retake | Same number and same public key, while the place is held: closes the old socket and asks no password. |
 | Other public key | Needs the password, gets a new number, and spends the old place. |
-| Count | Raised once for each leave or kick (`_remove`), real password change (`_set_password`), and hand-over (`_set_owner`). It's written before anyone is told. `_kick` does that before it sends `KICKED`, and `_remove` doesn't raise it again. Then `ticket` goes to everyone present. |
+| Count | Raised once for each leave or kick (`_remove`), real password change (`_set_password`), and hand-over (`_set_owner`). It's written before anyone is told, and then `ticket` goes to everyone present. A kick goes: write the count, send `KICKED`, remove (which doesn't raise it again), then send the new tickets. |
 | `stopping()` | Sends `stopping`. From then on `receive` ignores every message, and removals and count changes are off. |
 | End of recovery, in `tick` | Restored rooms get count + 1 and new tickets. A `chosen` who is no longer a member is forgotten. Entries with no open room are dropped. Then `ended` is set. |
 | Empty rooms | Kept until the later of `ends` and last leave + 30 s. `_end_an_empty_room` also drops the entry and takes the label out of `at_start`, so no ticket opens it again (a failed write doesn't). A room joined empty with no entry gets a new label before the welcome. |
@@ -71,13 +71,14 @@ always `fsync`ed.
 | File | Change |
 | --- | --- |
 | `net/signaling.js` | Keeps `ticket` and `boot`. Sends `ticket` only when a refusal's `boot` differs from the one it knew, so it never sends the key to an old server. Keeps `resuming` past 35 s while it holds a ticket. After the first welcome, retry and connect timeouts run from `tick`: a lost connection is tried at least every 4 s, and a hanging one is dropped after 4 s. Before it they stay on `setTimeout`, since `main.js` ticks a room only once `join` resolves. Ends at 120 s after the loss. |
-| `net/signaling.js`, refusals | `bad_ticket`: put the ticket away, join by code every 10 s, and treat `slow_down` as not final. `not_back_yet`, `room_not_found`, `server_full`: try again until the 2 minutes are up, never ending early. `wrong_password`, `password_required`, `try_later` to a ticket join: stop with that reason. At 2 minutes the reason is `not_restored`. |
-| `room.js` | A welcome with `restored: true` takes a third path: keep chat (no gap line), cards, keys, captures, and choices per person. Clear marks. Share the captures again. Keep the old members as `awaited`: not listed, no "left", no `memberLeft`, and no sound or "joined" when they return. Drop `awaited` when the recovery time ends (`welcome.recovery`). The owner rotates the secret once (`leftPending`). A page that isn't the owner sends `key_request`. |
+| `net/signaling.js`, refusals | `bad_ticket`: put the ticket away, join by code every 10 s, and treat `slow_down` as not final. After a first welcome, and once a refusal's `boot` differs from it: `not_back_yet`, `room_not_found`, and `server_full` are tried again until the 2 minutes are up. Before a first welcome, or with the same `boot`, they end it as today. `wrong_password`, `password_required`, `try_later` to a ticket join: stop with that reason. At 2 minutes the reason is `not_restored`. |
+| `room.js` | A welcome with `restored: true` takes a third path: keep chat (no gap line), cards, keys, captures, and choices per person. Clear marks. Share the captures again. Keep the old members as `awaited`: not listed, no "left", no `memberLeft`, and no sound or "joined" when they return. Drop `awaited` when the recovery time ends (`welcome.recovery`). As a resume does, set `rosterAt` to `HANDOVER_MS` from now and put members it didn't know into `joinedPending`. Only then does the owner rotate the secret, once (`leftPending`). A page that isn't the owner sends `key_request`. |
 | `streams.js` | Drop the old streams and keep each watcher's level, mute, and hidden choice. |
 | `seat-memory.js`, `room.js` | `hywt.seat` also holds `ticket` and `boot`. The 60 s freshness stays. A `protocol_version` close calls `keepSeat` too, since no `leave` runs before that reload. |
 | `ui/room-view.js`, `index.html`, `style.css` | A `role="status"` notice at the top of the stage, shown for at least 3 s. |
-| `ui/lobby.js`, `main.js` | The failure words with **Create a new room** highlighted and focused. `hywt.notice` stores a reason code, so it survives a version reload. `not_restored` deletes the room's chat, as `room_not_found` does (`netState`). |
-| `net/protocol.js` | Words for `not_back_yet`. |
+| `ui/lobby.js`, `main.js` | The failure words with **Create a new room** highlighted and focused. `hywt.notice` stores a reason code, so it survives a version reload. |
+| `room.js`, for the screens | `room.restarting` is true from `stopping` or a new `boot` until the room is back. `netState` deletes the room's chat on `not_restored`, as on `room_not_found`. |
+| `net/protocol.js` | `ERROR_TEXT` lines for `not_back_yet` and `bad_ticket`, and any mirrored constants. Group B adds them, since the drift test needs them with the server's. |
 
 A reload joins plainly first, because it holds a `boot` but can't tell whether the server changed.
 A refusal with another `boot` then makes it send the ticket. A room with no password that is
@@ -100,8 +101,8 @@ A join with a ticket:
 | Ticket | Result |
 | --- | --- |
 | Good | The place, with `restored`. |
-| Genuine but outdated, late, place spent, or another label | A plain join with `auth` into the open room. With no open room, `not_back_yet` or `room_not_found`. Never a failed join. |
-| Forged or changed | `bad_ticket`, counted. The signature is checked before the failed-join gate. |
+| Genuine but outdated, late, place spent, or another label | A plain join with `auth` into the open room, through the failed-join gate where it reaches the password check. With no open room, `not_back_yet` or `room_not_found`, not counted. |
+| Forged, changed, or sent with another code | `bad_ticket`, counted. The signature is checked before the failed-join gate. |
 
 Add the new reasons to `JOIN_ERRORS`, and new constants shared with the page to `MIRRORED` in
 `test_protocol_drift.py`.
@@ -112,7 +113,7 @@ Add the new reasons to `JOIN_ERRORS`, and new constants shared with the page to 
 - Log lines are fixed sentences with numbers. No ticket, label, secret, or `boot`.
 - The password check needs the secret, so a ticket can't be used to guess a password offline.
 - Wrong passwords count per label, before and after the room is back.
-- A genuine ticket is never a failed join. It still counts against requests and signaling.
+- Not counted as failed joins: good tickets, and the `not_back_yet` or `room_not_found` that answers a genuine one. A wrong password always counts, ticket or not, and a join that reaches the password check passes the failed-join gate first. Each try still counts against requests and signaling.
 - `ticket` messages are server output of at most 16 per count change. The change itself already
   counts against signaling.
 
@@ -155,14 +156,14 @@ Each one: write the named tests, see them fail, make them pass, run `pytest`, `r
 | 1 | Sign and read tickets. | `tickets.py`, `server/tests/test_tickets.py` | 3, 19 |
 | 2 | The folder store, secret life, and failures. | same, `config.py` | 13 (no folder), 14, 17 |
 | 3 | `boot`, tickets on welcome and resume, labels, counts, `ticket` messages. | `rooms.py`, `app.py`, `protocol.py`, `test_rooms.py` | 4 (counts), 7 (same password), 11 |
-| 4 | Restore: the first ticket opens the room, later ones join. | same | 1, 2, 3, 5, 6, 15 |
+| 4 | Restore: the first ticket opens the room, later ones join. The new refusals, their `ERROR_TEXT` lines, and any `MIRRORED` constants. | `rooms.py`, `protocol.py`, `web/js/net/protocol.js`, `test_rooms.py`, `test_protocol_drift.py` | 1, 2, 3, 5, 6, 15, and the drift test |
 | 5 | Passwords, outdated tickets, and limits. | same, `limits.py` | 7, 8, 10, 12 |
 | 6 | Stop, end of recovery, empty rooms, and failed writes. | `rooms.py`, `transport.py`, `test_transport.py` | 9, 13, 16 (through `Transport`, with nobody connected), 18 |
 | 7 | Unit, environment, and `recoverable`. | `setup.sh`, `infra/tests/test_vm_deploy.py` | 33 (the text of the unit and line) |
-| 8 | Signaling: tickets, refusals, and retries on the tick. | `signaling.js`, `protocol.js`, `tests/web/unit/signaling.test.mjs` | 11, 16, 22 (hidden), 23 |
+| 8 | Signaling: tickets, refusals, and retries on the tick. | `signaling.js`, `tests/web/unit/signaling.test.mjs` | 11, 16, 22 (hidden), 23 |
 | 9 | Seat memory with the ticket, also at a `protocol_version` close. | `seat-memory.js`, `room.js`, `seat-memory.test.mjs` | 26, and the protocol version edge case |
-| 10 | The restored welcome. | `room.js`, `streams.js`, new `tests/web/unit/restore.test.mjs` | 20, 21 |
-| 11 | Notice and failure screen. | `ui/`, `main.js`, `index.html`, `style.css` | 27, 23 |
+| 10 | The restored welcome, `room.restarting`, and the `not_restored` chat deletion. Unit cases: a stand-in back first, a newcomer joins, the owner returns last, and all three hold the same secret; `restarting`; the deletion. | `room.js`, `streams.js`, new `tests/web/unit/restore.test.mjs` | 20, 21 |
+| 11 | Draw the notice (from `room.restarting`) and the failure screen. | `ui/`, `main.js`, `index.html`, `style.css` | 27, 23 |
 | 12 | Browser tests, with `restart()` and `kill()` in `helpers.cjs`. | new `tests/web/e2e/restart.test.cjs` | 20 to 27 |
 | 13 | The evening moment, the docs, and `CLAUDE.md`. | `evening.test.cjs`, `docs/`, `CLAUDE.md` | 28 |
 

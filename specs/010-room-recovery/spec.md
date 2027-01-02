@@ -196,9 +196,13 @@ ticket. Accepted.
 
 ## Limits
 
-- A return with a genuine ticket, outdated or not, isn't a failed join, and nor is the refused
-  resume before it. So a full room behind one address gets back in. Each try still counts
-  against requests and signaling.
+- A good ticket isn't a failed join, and nor is the refusal that answers a genuine ticket when
+  no room is open under its code yet. So a full room behind one address gets back in. During
+  the recovery time, a refused resume isn't counted either. **(choice)**
+- A wrong password is always a failed join, with a ticket or without, and a join that reaches
+  the password check is held to the same limit as today. A forged or changed ticket, or one
+  sent for another code, is a failed join too. Each try still counts against requests and
+  signaling.
 - A restored room counts as a room of the first person back. A valid ticket is never refused
   for that person's number of rooms or new rooms. **(choice)**
 - If the server is full, an empty room makes space as today. Otherwise the page keeps trying.
