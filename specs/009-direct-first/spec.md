@@ -75,13 +75,18 @@ move.
 2. The viewer connects to the friend, or uses the connection they have. Its stream goes on
    untouched, and no second copy is sent. **(choice)** An idle connection is kept open at both
    ends for the length of the test.
+   As a test starts, the viewer opens a short-lived channel with a label nothing takes, so the friend's idle connection stays.
+   The viewer ignores a `try` that names itself, the sharer, or its source.
 3. The viewer asks the connection for its route at once and then every second, and never goes by
    what it last saw. A route may start on TURN and then change, so the test runs for up to 8
    seconds. **(choice)**
+   The test saves each route it finds (`seen` in `peers.js`), so the badge and the note after a move read it.
 4. If the route is direct, the viewer tells the sharer with a second new signal, `reached`.
    Otherwise it says nothing.
 5. The sharer's page checks again that the friend can help, and sends an ordinary `forward`.
    The viewer moves as it does today, with its own viewers.
+   On `reached`, the viewer must also still be on TURN, have the same source, and not be in `moved`. Any move of that viewer ends its try.
+   A `forward` that puts the viewer on a converter calls `begins`, and it runs `agreed` like any move that can wait.
 
 A try with no `reached` within 10 seconds has failed. So has one whose `forward` couldn't be
 sent in that time, because the friend can no longer help or other moves went first, and one
@@ -96,6 +101,8 @@ planned move.
 - Someone new has no wait, so they're tried as soon as they can help. A reload counts as
   someone new. A dropped connection that resumes doesn't.
 - A friend whose direct route is lost after a move has failed too, and waits the same.
+- A viewer moved under a friend and found on TURN there counts as a failed try for the pair.
+- If `reached` arrived but other moves used the time, the pair is tried again after the shortest wait, which doesn't double.
 - The waits are forgotten when either person leaves or the share stops.
 
 ### Beside the other moves
@@ -111,6 +118,7 @@ planned move.
   isn't on TURN now back on it: not on a seat that the sharer's page reaches through TURN, nor
   under a friend while that pair's wait runs. Otherwise the seat it left would call it straight
   back. Needed moves stay free. **(choice)**
+- That veto isn't part of `light` or `sure`, which needed moves use, and `swapMove` vetoes the promoted forwarder too.
 - In a room where nobody is on TURN, every choice stays exactly as it is now.
 
 ## When the direct route is lost
