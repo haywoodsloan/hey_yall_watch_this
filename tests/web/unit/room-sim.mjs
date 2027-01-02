@@ -35,6 +35,7 @@ export const due = () => {
 };
 
 const direct = await import('../../../web/js/engine/direct.js');
+const friends = await import('../../../web/js/engine/friend.js');
 const {route} = await import('../../../web/js/engine/joins.js');
 const {ladder} = await import('../../../web/js/engine/ladder.js');
 const {links} = await import('../../../web/js/engine/state.js');
@@ -379,6 +380,7 @@ export const part = (room, viewer) => {
 	room.viewers.delete(viewer.id);
 	room.share.cannot.delete(viewer.id);
 	peers.sawRoute(viewer.id, null);
+	friends.memberLeft(room.share, viewer.id);
 };
 // Everyone asks, the stream flows, and each direct viewer reports; twice, since what a viewer
 // asks for depends on what it last got.

@@ -4,7 +4,8 @@
 // it with an ordinary planned move.
 //
 // The sharer's page picks one viewer and one friend at a time (`friendTry`, from direct.js's
-// `balance`).
+// `balance`), moves the viewer once it says `reached` (`friendMove`), keeps a pair that failed
+// waiting, and keeps the calm moves from putting anyone back on TURN (`keepOff`).
 // direct.js imports this module back, so what it exports is only ever read inside a function
 // here.
 
@@ -58,13 +59,34 @@ export const startTest = (link, sharer, friend, now, net = peers) => {
 // A viewer is tried once it has been on TURN for TURN_MS: a page looks at a route as it connects
 // and every LOOK_MS after, so a second look has said so too.
 export const TURN_MS = 15000;
+// A try with no `reached` in ANSWER_MS, or whose move could not be made or did not hold in that
+// time, has failed.
+export const ANSWER_MS = 10000;
+// A viewer and friend that failed wait FIRST_WAIT_MS before they are tried again, twice that
+// after each further failure, up to MOST_WAIT_MS, for as long as both are there.
+export const FIRST_WAIT_MS = 60000, MOST_WAIT_MS = 480000;
 // For the tests: `window.__hywtMediaNoFriend` makes a sharer's page as one from before tries.
 const off = () => !!globalThis.__hywtMediaNoFriend;
 
 // What the share link keeps for these rules: by viewer, when it was first seen on TURN and its
-// source then (`since`); the one try under way (`trying`: {viewer, friend, parent, at}), or null.
+// source then (`since`); by `viewer:friend`, a pair's wait (`waits`: {until, step}); the one try
+// under way (`trying`: {viewer, friend, parent, at, reached, held}), or null, `held` whether the
+// friend could still help when last looked; and by viewer, the friend the last planned move put it
+// under (`under`: {friend, at, tried}).
 export const friendsOf = (link) => link.friends || (link.friends = {since: new Map(),
-	trying: null});
+	waits: new Map(), trying: null, under: new Map()});
+const pairOf = (viewer, friend) => `${viewer}:${friend}`;
+// The pair waits: twice as long after each failure (`doubles`), else the shortest wait, which
+// leaves the next failure's as it was.
+const wait = ({waits}, viewer, friend, now, doubles) => {
+	const pair = pairOf(viewer, friend), last = waits.get(pair), was = last ? last.step : 0;
+	const step = !doubles ? was : was ? Math.min(was * 2, MOST_WAIT_MS) : FIRST_WAIT_MS;
+	waits.set(pair, {until: now + (doubles ? step : FIRST_WAIT_MS), step});
+};
+const waits = (link, viewer, friend, now) => {
+	const found = link.friends && link.friends.waits.get(pairOf(viewer, friend));
+	return !!found && now < found.until;
+};
 // Whether a viewer's stream comes to it through the TURN server: a direct viewer's by the
 // sharer's own look at their connection, a deeper one's by its report (TURNED).
 export const onTurn = (node) => (node.level === 1 ? peers.relayed(node.id) === true
@@ -96,9 +118,28 @@ export const able = (room, node, friend, sub = subtree(node, room.nodes)) => {
 const movable = ({seen, moved, now}, node) => !!(node.flags & (node.level < 2 ? DIRECT_MOVE
 	: MOVABLE)) && !moved.has(node.id) && now - seen.get(node.id).since >= SETTLE_MS;
 
-// Each `balance` tick: who is on TURN, and since when.
+// Each `balance` tick, before any of its moves: who is on TURN and since when, a try that has run
+// out of time, and what became of the viewers put under a friend.
 export const friendWatch = (room) => {
-	const {link, nodes, now} = room, {since} = friendsOf(link);
+	const {link, nodes, now} = room, kept = friendsOf(link), {since, trying, under} = kept;
+	if (trying) {
+		const node = nodes.get(trying.viewer), friend = nodes.get(trying.friend);
+		if (trying.reached) trying.held = !!node && !!friend && !!able(room, node, friend);
+		if (now - trying.at >= ANSWER_MS) {
+			kept.trying = null;
+			wait(kept, trying.viewer, trying.friend, now, !trying.held);
+		}
+	}
+	// One missing from the reports is judged when it is back. One beneath its friend directly stays
+	// watched, if a try put it there: to lose that route later is a failure too.
+	for (const [viewer, {friend, at, tried}] of [...under]) {
+		const node = nodes.get(viewer);
+		if (!node || now - at < ANSWER_MS) continue;
+		const there = node.parent === friend;
+		if (there && !onTurn(node)) continue;
+		if (there || tried) wait(kept, viewer, friend, now, true);
+		under.delete(viewer);
+	}
 	for (const id of [...since.keys()]) {
 		const node = nodes.get(id);
 		if (!node || !onTurn(node)) since.delete(id);
@@ -127,7 +168,7 @@ export const friendTry = (room) => {
 		const node = nodes.get(id), sub = subtree(node, nodes);
 		let best = null;
 		for (const friend of nodes.values()) {
-			if (!able(room, node, friend, sub)) continue;
+			if (waits(link, id, friend.id, now) || !able(room, node, friend, sub)) continue;
 			const load = friend.children + pendingAt(link, friend.id, now, parents);
 			const place = {node, target: friend, levels: Math.max(sub.rest, friend.level + sub.height),
 				load: (load + 1) / rated(friend.upload), order: order(friend.id)};
@@ -140,6 +181,56 @@ export const friendTry = (room) => {
 };
 // Starts the try `friendTry` chose. It holds no place: the viewer is only asked.
 export const tryOut = ({link, now}, {node, target}) => {
-	friendsOf(link).trying = {viewer: node.id, friend: target.id, parent: node.parent, at: now};
+	friendsOf(link).trying = {viewer: node.id, friend: target.id, parent: node.parent, at: now,
+		reached: false, held: false};
 	outgoing(link, node.id, 'try', {friend: target.id});
+};
+// Viewer `from` says it reaches `friend` directly. Only the one under try is heard.
+export const reach = (link, from, friend) => {
+	const trying = link.friends && link.friends.trying;
+	if (trying && trying.viewer === from && trying.friend === Number(friend)) trying.reached = true;
+};
+// The move a try ends in, an ordinary planned one: while the viewer is still on TURN under the
+// same source, may be moved, and the friend can still help it.
+export const friendMove = (room) => {
+	const {link, nodes} = room, trying = friendsOf(link).trying;
+	if (!trying || !trying.reached) return null;
+	const node = nodes.get(trying.viewer), friend = nodes.get(trying.friend);
+	if (!node || !friend || !onTurn(node) || node.parent !== trying.parent
+		|| !movable(room, node)) return null;
+	const can = able(room, node, friend);
+	// Off a seat, it is not promoted straight back (seats.js's `noted`).
+	return can && {node, target: friend, tried: true, place: can.place,
+		kind: node.level === 1 ? 'seat' : undefined};
+};
+// A move that can't wait is made: a try under way is over, and its pair waits the shortest wait.
+export const needed = (link, now) => {
+	const kept = friendsOf(link), trying = kept.trying;
+	if (!trying) return;
+	kept.trying = null;
+	wait(kept, trying.viewer, trying.friend, now, false);
+};
+// A planned move is sent: it ends the viewer's own try, and where it puts the viewer under
+// someone, whether it stays there directly is watched (`friendWatch`).
+export const issued = ({link, now}, {node, target, tried}) => {
+	const kept = friendsOf(link);
+	if (kept.trying && kept.trying.viewer === node.id) kept.trying = null;
+	if (target) kept.under.set(node.id, {friend: target.id, at: now, tried: !!tried});
+	else kept.under.delete(node.id);
+};
+// For a calm move's `veto`: a viewer that is not on TURN is never put back on it, on a seat the
+// sharer's page reaches through TURN, or under a friend while their pair waits.
+export const keepOff = ({link, now}) => (node, target) => !onTurn(node)
+	&& (target ? waits(link, node.id, target.id, now) : peers.relayed(node.id) === true);
+// A member left: what was kept about it goes.
+export const memberLeft = (link, id) => {
+	const kept = link.friends;
+	if (!kept) return;
+	kept.since.delete(id);
+	kept.under.delete(id);
+	for (const [viewer, one] of kept.under) if (one.friend === id) kept.under.delete(viewer);
+	for (const pair of [...kept.waits.keys()]) {
+		if (pair.split(':').map(Number).includes(id)) kept.waits.delete(pair);
+	}
+	if (kept.trying && (kept.trying.viewer === id || kept.trying.friend === id)) kept.trying = null;
 };

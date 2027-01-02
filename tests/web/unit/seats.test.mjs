@@ -705,7 +705,11 @@ test('a room of TURN-only viewers is placed as it always was', () => {
 	}
 });
 
-test('a sharer behind the strict network changes nothing', () => {
+test('a sharer behind the strict network changes nothing', (t) => {
+	// Friends who reach each other then gather under one of them (friend.test.mjs), which is not
+	// what this is about: no friend is tried here.
+	globalThis.__hywtMediaNoFriend = true;
+	t.after(() => delete globalThis.__hywtMediaNoFriend);
 	for (const count of [8, 20]) {
 		const list = named('V', count);
 		const turned = turnRoom(list, {before: (room) => { room.sharerTurn = true; }});
@@ -738,8 +742,10 @@ test('viewers already under a TURN-only forwarder stay', () => {
 	links.clear();
 	capacity.forget();
 	const room = makeRoom({strong: false});
-	const {Tia, Cy, Di} = layout(room, [['Tia', T], ['Ann', {}], ['Bo', {}], ['Cy', {}],
-		['Di', {}]], {Cy: 'Tia', Di: 'Tia'});
+	// Cy and Di, on TURN under Tia, reach no friend directly: else they would move to one
+	// (friend.test.mjs).
+	const {Tia, Cy, Di} = layout(room, [['Tia', T], ['Ann', {}], ['Bo', {}],
+		['Cy', {apart: ['Ann', 'Bo', 'Di']}], ['Di', {apart: ['Ann', 'Bo']}]], {Cy: 'Tia', Di: 'Tia'});
 	run(room, 120);
 	assert.equal(Cy.parent, Tia.id, told(room));
 	assert.equal(Di.parent, Tia.id, told(room));

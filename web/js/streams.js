@@ -964,6 +964,9 @@ export class Streams {
 	// shared with it.
 	memberLeft(id) {
 		engine.peers.drop(id);
+		for (const share of this.shares.values()) {
+			if (share.link) engine.memberLeft(share.link, id);
+		}
 		for (const [key, watcher] of [...this.watchers]) {
 			if (watcher.sharer !== id) continue;
 			watcher.forget();

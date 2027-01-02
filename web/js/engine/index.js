@@ -19,7 +19,7 @@ import {
 import {LABEL, laneStats, lanesOf} from './lane.js';
 import {LABEL as PICTURES_LABEL, picsStats} from './pictures.js';
 import * as peers from './peers.js';
-import {startTest} from './friend.js';
+import {memberLeft, startTest} from './friend.js';
 import {DEFAULT, RUNGS, highOf, ladder} from './ladder.js';
 import {qualityStatus} from './quality.js';
 import {riseOf} from './rise.js';
@@ -212,6 +212,11 @@ export const engine = {
 		if (link && link.direct && link.state === 'live' && rtc) {
 			startTest(link, sharer, friend, performance.now());
 		}
+	},
+	// Member `member` left: what this share's planning kept about it goes.
+	memberLeft(id, member) {
+		const link = links.get(id);
+		if (link && link.role === 'share') memberLeft(link, member);
 	},
 	// This page's upload as measured (capacity.js), in bits a second: `upload` 0 until a
 	// shortage measured it, and `held`, the most it was seen to send.

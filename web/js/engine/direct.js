@@ -17,7 +17,9 @@ import {
 	wantsPlain,
 } from './convert.js';
 import {begins, planCover, strongOf} from './cover.js';
-import {friendTry, friendWatch, testTick, tryOut} from './friend.js';
+import {
+	friendMove, friendTry, friendWatch, issued, keepOff, needed, reach, testTick, tryOut,
+} from './friend.js';
 import {elsewhere, pack, rungWork, unpack} from './gpu.js';
 import {route} from './joins.js';
 import {
@@ -968,6 +970,7 @@ export const balance = (link) => {
 	if (bounced || cover.move) link.next = null;
 	if (bounced) return say();
 	if (cover.move) {
+		needed(link, now);
 		issue(room, cover.move);
 		return say();
 	}
@@ -1001,8 +1004,12 @@ export const balance = (link) => {
 		|| !!(cover.pins && cover.pins(node, target))};
 	const calm = {...room, veto: (node, target) => kept.veto(node, target) || back(node, target)
 		|| !worth(room, node, target)};
+	// No calm move puts anyone back on TURN (friend.js's `keepOff`).
+	const off = keepOff(room);
+	const onward = (moves) => ({...moves,
+		veto: (node, target) => moves.veto(node, target) || off(node, target)});
 	const late = () => {
-		const bars = (node, target) => back(node, target) || crowds(room, target);
+		const bars = (node, target) => back(node, target) || crowds(room, target) || off(node, target);
 		const found = cover.late(bars);
 		return found && !bars(found.node, found.target) ? found : null;
 	};
@@ -1010,10 +1017,11 @@ export const balance = (link) => {
 		: (over ? overloadMove(room) : null) || rescueMove(room) || seatSurplus(light)
 			|| surplusMove(light);
 	const found = soon || gap ? null : reliefMove(light) || undoMove(light);
-	const attempt = soon || gap || found ? null : friendTry(room);
-	const waits = soon || gap ? null : found || attempt || (settling ? null
-		: (layers ? layerMove(kept) : null) || promoteMove(sure) || swapMove(light) || peakMove(calm)
-			|| liftMove(calm) || late());
+	const friendly = soon || gap || found ? null : friendMove(room);
+	const attempt = soon || gap || found || friendly ? null : friendTry(room);
+	const waits = soon || gap ? null : found || friendly || attempt || (settling ? null
+		: (layers ? layerMove(onward(kept)) : null) || promoteMove(onward(sure))
+			|| swapMove(onward(light)) || peakMove(onward(calm)) || liftMove(onward(calm)) || late());
 	if (!waits) link.next = null;
 	const best = soon || (waits && agreed(link, waits, now) ? waits : null);
 	// A late cover move marks its viewer as tried when it is found (cover.js's `send`). One that
@@ -1021,6 +1029,7 @@ export const balance = (link) => {
 	if (waits && !best && link.coverAt && link.coverAt.get(waits.node.id) === now) {
 		link.coverAt.delete(waits.node.id);
 	}
+	if (soon) needed(link, now);
 	if (best && best === attempt) tryOut(room, best);
 	else if (best) {
 		issue(room, best);
@@ -1075,9 +1084,10 @@ export const survey = (link, now) => {
 // viewer from is kept for BACK_MS (`cameFrom`: its old source's id, 0 for the sharer, and the
 // id of the one that source was under, `above`). A cover move says too which conversion it brings
 // the viewer to (`place`, cover.js's `begins`).
-const issue = (room, {node, target, invite, place}) => {
-	const {link, moved, now, parents} = room;
+const issue = (room, move) => {
+	const {node, target, invite, place} = move, {link, moved, now, parents} = room;
 	if (place) begins(room, place);
+	issued(room, move);
 	const from = node.parent || 0;
 	(link.cameFrom || (link.cameFrom = new Map())).set(node.id,
 		{from, above: (from && parents.get(from)) || 0, at: now});
@@ -1675,6 +1685,7 @@ export const replayed = (link, name, stamp) => {
 // (return.js), for `route`.
 export const serve = (link, from, kind, payload) => {
 	if (kind === 'ask') asked(link, from, payload.blind === true);
+	else if (kind === 'reached' && link.role === 'share') reach(link, from, payload.friend);
 	else if (kind === 'relay' && link.role === 'share') {
 		const back = link.returning || (link.returning = new Map());
 		if (back.size < SIGNALS) back.set(from, performance.now());
