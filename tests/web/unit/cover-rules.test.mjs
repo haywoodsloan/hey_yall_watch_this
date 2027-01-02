@@ -942,3 +942,18 @@ test('while someone may yet turn out to convert, a joiner waits for that', () =>
 	assert.equal(at({}, (link) => { link.here = new Set([55]); }), true);
 	assert.equal(at({}, (link) => { link.cannot = undefined; link.here = new Set([55]); }), true);
 });
+
+test('a place that is barred gives way to the next best', () => {
+	// C converts for U, which passes it on to P: G, which has nothing to convert, would do too.
+	const tree = {C: {...still, takes: true, gpu: GPU, under: {U: {...still, under: {P: {...watches, ...plain}}}}},
+		G: {...still, takes: true, gpu: GPU}};
+	assert.deepEqual(lately(tree), ['P', 'C']);
+	assert.deepEqual(lately(tree, {bars: (node, target) => target.id === 1}), ['P', 'G']);
+	// The same for one in H.264 that takes HEVC, with two GPUs that make it.
+	const H = {...still, takes: true, gpu: GPU_HEVC};
+	const strong = {G: {...still, gpu: GPU, under: {P: {...watches, ...hevc}}}, B: {...still, id: 8},
+		C: {...H, id: 9}, D: {...H, id: 10}};
+	const best = lately(strong);
+	const other = best[1] === 'C' ? 'D' : 'C', barred = best[1] === 'C' ? 9 : 10;
+	assert.deepEqual(lately(strong, {bars: (node, target) => target.id === barred}), ['P', other]);
+});

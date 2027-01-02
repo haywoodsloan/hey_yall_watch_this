@@ -567,7 +567,7 @@ export const planCover = (room) => {
 				|| !due(node)) continue;
 			const sub = subtree(node, nodes), {inside} = subtree(up, nodes);
 			const place = coverPlaces(room, node, sub).find((found) => !found.borrowed
-				&& !found.downs && !inside.has(found.target.id));
+				&& !found.downs && !inside.has(found.target.id) && !bars(node, found.target));
 			if (place) return send({node, target: place.target, place});
 			pinned.push([node, sub]);
 		}
@@ -578,7 +578,8 @@ export const planCover = (room) => {
 		for (const node of list) {
 			if (node.fed !== H264 || !node.by || node.open || !(node.all & STRONG_CODECS)
 				|| !due(node)) continue;
-			const [place] = coverPlaces(room, node, subtree(node, nodes));
+			const place = coverPlaces(room, node, subtree(node, nodes))
+				.find((found) => !bars(node, found.target));
 			if (place && !place.dull && !place.borrowed && !place.downs) {
 				return send({node, target: place.target, place});
 			}
