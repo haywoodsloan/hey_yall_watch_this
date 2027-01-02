@@ -19,6 +19,7 @@ VERSION: int = 4
 
 SIGNAL_PATH: str = "/ws"
 MEDIA_PATH: str = "/media"
+FEEDBACK_PATH: str = "/feedback"
 
 # What a member can share. A screen carries a picture and, optionally, its program's sound; a
 # mic carries sound only.
@@ -64,6 +65,19 @@ KICK_ERRORS: tuple[str, ...] = ("kick_away", "kick_too_often")
 KICKED: str = "kicked"
 # Why a chat message was not passed on. The member stays in the room.
 CHAT_ERRORS: tuple[str, ...] = ("chat_too_fast",)
+# What a note of feedback is (feedback.py), and why one was not posted.
+FEEDBACK_KINDS: tuple[str, ...] = ("problem", "idea")
+FEEDBACK_ERRORS: tuple[str, ...] = (
+    "feedback_invalid",
+    "feedback_closed",
+    "feedback_too_often",
+    "feedback_failed",
+)
+# The repository whose issues hold it, and the most characters of what the person wrote and of
+# their connection details.
+FEEDBACK_REPO: str = "haywoodsloan/hey_yall_watch_this"
+MAX_FEEDBACK_LENGTH: int = 4000
+MAX_FEEDBACK_DETAILS: int = 16000
 
 DEFAULT_MAX_ROOMS: int = 64
 DEFAULT_MAX_MEMBERS: int = 16
@@ -188,6 +202,12 @@ def _characters(*lists: str) -> re.Pattern[str]:
 
 _NOT_IN_A_NAME = _characters(NAME_DROPPED, NAME_SPACES)
 _UNSEEN = _characters(NAME_UNSEEN)
+_DROPPED = _characters(NAME_DROPPED)
+
+
+def without_dropped(text: str) -> str:
+    """`text` without NAME_DROPPED's characters, line ends among them."""
+    return _DROPPED.sub("", text)
 
 
 def valid_name(value: object) -> bool:

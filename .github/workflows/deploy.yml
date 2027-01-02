@@ -66,6 +66,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          HYWT_FEEDBACK_APP: ${{ secrets.FEEDBACK_APP_ID }}
+          HYWT_FEEDBACK_KEY: ${{ secrets.FEEDBACK_APP_KEY }}
         run: python3 -u infra/azure-vm/release.py
 
   check:

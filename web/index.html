@@ -337,12 +337,38 @@
 		</section>
 
 		<div class="dialog-actions">
-			<button type="button" id="settings-report" class="button quiet" title="Copy a report of how each stream reached you, to send to whoever is looking into a problem" hidden>Copy connection report</button>
+			<button type="button" id="settings-feedback" class="button quiet" aria-haspopup="dialog">Report an issue or feedback</button>
 			<span class="spacer"></span>
 			<button type="submit" id="settings-done" class="button primary">Done</button>
 		</div>
 	</form>
 	<div id="settings-toasts" class="toasts" role="status" aria-live="polite"></div>
+</dialog>
+
+<!-- Opened from Settings, over it: ui/feedback-dialog.js. -->
+<dialog id="feedback-dialog" class="dialog feedback" aria-labelledby="feedback-title">
+	<form id="feedback-form" method="dialog" novalidate autocomplete="off">
+		<h2 id="feedback-title">Report an issue or feedback</h2>
+		<div id="feedback-writing" class="feedback-writing">
+			<div class="choice" role="radiogroup" aria-labelledby="feedback-title">
+				<label><input type="radio" name="feedback-kind" value="problem" checked><span>Issue</span></label>
+				<label><input type="radio" name="feedback-kind" value="idea"><span>Feedback</span></label>
+			</div>
+			<div class="field">
+				<label id="feedback-label" class="field-label" for="feedback-text">What went wrong?</label>
+				<textarea id="feedback-text" rows="5" aria-describedby="feedback-public"></textarea>
+				<p id="feedback-public" class="settings-note">This is posted on GitHub, where anyone can read it. Leave out anything private.</p>
+			</div>
+			<div id="feedback-details"></div>
+			<p id="feedback-error" class="error" role="alert" hidden><span id="feedback-error-text"></span><span id="feedback-around"> You can <a id="feedback-github" class="link" href="https://github.com/haywoodsloan/hey_yall_watch_this/issues" target="_blank" rel="noopener noreferrer">post it on GitHub</a> yourself, with a GitHub account.</span></p>
+		</div>
+		<p id="feedback-sent" class="dialog-text" role="status" hidden>Thank you! It's posted, and you can <a id="feedback-issue" class="link" href="https://github.com/haywoodsloan/hey_yall_watch_this/issues" target="_blank" rel="noopener noreferrer">follow it on GitHub</a>.</p>
+		<div class="dialog-actions">
+			<span class="spacer"></span>
+			<button type="button" id="feedback-cancel" class="button quiet">Cancel</button>
+			<button type="submit" id="feedback-send" class="button primary">Send</button>
+		</div>
+	</form>
 </dialog>
 
 <div id="toasts" class="toasts" role="status" aria-live="polite"></div>

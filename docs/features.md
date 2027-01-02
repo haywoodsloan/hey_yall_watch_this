@@ -104,14 +104,25 @@ the front page. Everything applies at once.
   file's header has an example.
 - Everything remembered between visits is in `settings.js`, stored in `localStorage`.
 
-### The connection report
+### Issues and feedback
 
-In a room, Settings has **Copy connection report**. It's plain text for pasting to whoever
-is looking into a problem (`report.js`). For each stream it gives the route, codec, size,
-frame rate, delay, freezes, route changes, keyframes asked for, and how the sound fared.
+**Report an issue or feedback**, at the foot of Settings, opens a form
+(`ui/feedback-dialog.js`). What you write becomes an issue in the project's repository on
+GitHub, labeled `bug` or `feedback`, and you get a link to it. You don't need a GitHub
+account: the [server posts it](protocol.md#feedback-feedback). Issues are public, and the form
+says so.
 
-The report lives in memory only. It names people as the page shows them and holds no room
-code, password, address, or chat.
+- **When the server can't post it,** the form says why and links to GitHub's own form with
+  your note filled in, for anyone with an account.
+- **Closing the form keeps what you wrote** until the page closes.
+- **Connection details** go along unless you turn them off. Outside a room, that's the browser
+  and the system.
+
+In a room, the details are the **connection report** (`report.js`), as it was when the form
+opened. For each stream it gives the route, codec, size, frame rate, delay, freezes, route
+changes, keyframes asked for, and how the sound fared. It lives in memory only. It numbers
+people ("Person 2", the same number on everyone's page) and holds no name, room code,
+password, address, or chat.
 
 ## Microphone
 

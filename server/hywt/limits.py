@@ -24,6 +24,8 @@ relayed video.
 | | and of the room's owner, told likewise | `owner_too_often` |
 | | and members the owner kicked, told likewise | `kick_too_often` |
 | CHAT | A chat message's bytes times everyone it is sent to | `chat_too_fast` |
+| FEEDBACK | Notes of feedback posted on GitHub | `feedback_too_often` |
+| FEEDBACK_ALL | Notes of feedback posted for anyone | `feedback_too_often` |
 | RELAY | Stream bytes relayed to the visitor | not relayed until some comes back |
 | RELAY_ALL | Stream bytes the relay sends anyone (off unless configured) | nobody is relayed |
 
@@ -49,6 +51,8 @@ FAILED_JOINS: str = "failed_joins"
 NEW_ROOMS: str = "new_rooms"
 RENAMES: str = "renames"
 CHAT: str = "chat"
+FEEDBACK: str = "feedback"
+FEEDBACK_ALL: str = "feedback_all"
 RELAY: str = "relay"
 RELAY_ALL: str = "relay_all"
 SIGNAL_SOCKETS: str = "signal_sockets"
@@ -61,12 +65,13 @@ KINDS: tuple[str, ...] = (
     NEW_ROOMS,
     RENAMES,
     CHAT,
+    FEEDBACK,
     RELAY,
     SIGNAL_SOCKETS,
     MEDIA_SOCKETS,
 )
 
-# RELAY_ALL's one bucket.
+# The one bucket of RELAY_ALL, and of FEEDBACK_ALL.
 EVERYONE: bytes = b"everyone"
 # Whom a table that is full counts every newcomer as: a shared, and so stricter, allowance.
 _CROWD: bytes = b"crowd"
@@ -102,6 +107,7 @@ class Allowance:
 # 15 GB in three days: about five hours of relayed 1080p60.
 DEFAULT_RELAY_PERSON_MB: int = 15_000
 _DEFAULT_RELAY = Allowance.over_days(DEFAULT_RELAY_PERSON_MB * 1e6, RELAY_DAYS)
+_DEFAULT_FEEDBACK_ALL = Allowance.over_days(40, 1)
 
 
 @dataclass(frozen=True)
@@ -133,6 +139,11 @@ class Policy:
     # half the signaling allowance's rate, which counts each message too, so chat alone never
     # reaches the limit that closes the socket.
     chat: Allowance | None = Allowance(1 << 20, 4 << 10)
+    # Each one is an issue anyone can read, and someone has to. A few at once from one address,
+    # then one every 12 minutes; and 40 a day from everyone, since a script with many addresses
+    # could otherwise bury the project in them.
+    feedback: Allowance | None = Allowance(5, 1 / 720)
+    feedback_all: Allowance | None = _DEFAULT_FEEDBACK_ALL
     relay: Allowance | None = _DEFAULT_RELAY
     relay_all: Allowance | None = None
     signal_sockets: int = 32
@@ -142,7 +153,7 @@ class Policy:
     rooms: int = 6
 
 
-UNLIMITED = Policy(None, None, None, None, None, None, None, None, None, 0, 0, 0)
+UNLIMITED = Policy(*(None,) * 11, 0, 0, 0)
 
 
 def relay_policy(person_mb: int, server_mb_per_day: int, base: Policy | None = None) -> Policy:
@@ -170,7 +181,7 @@ class Limits:
         self._spent = spent if policy.relay is not None else None
         self._allowances: dict[str, Allowance] = {
             kind: allowance
-            for kind in (*KINDS, RELAY_ALL)
+            for kind in (*KINDS, FEEDBACK_ALL, RELAY_ALL)
             if isinstance(allowance := getattr(policy, kind), Allowance)
         }
         # kind -> visitor -> [tokens, when they were last counted]. No entry means a full

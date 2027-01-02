@@ -42,6 +42,8 @@ ROOMS_LOOK_SECONDS = 60
 AUDIENCE = "api://AzureADTokenExchange"
 # What lets a program on GitHub's machine ask for that word.
 VOUCHERS = ("ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+# The GitHub App that posts feedback, from the repository's secrets; empty until it is set up.
+FEEDBACK = ("HYWT_FEEDBACK_APP", "HYWT_FEEDBACK_KEY")
 
 
 def on_github() -> bool:
@@ -136,6 +138,7 @@ def release(
     page_host = azure("staticwebapp", "show", "--name", page_name, query="defaultHostname")
     domain = azure("staticwebapp", "show", "--name", page_name, query="customDomains[0]")
     settings = {"HYWT_KEEP_ROOMS": "yes"}
+    settings |= {name: os.environ[name].strip() for name in FEEDBACK if os.environ.get(name)}
     tag, setup = deploy.release_tag(run, now), SETUP.read_text(encoding="utf-8")
     script = deploy.host_script(settings, tag, deploy.bundle(), setup)
     waited = 0.0

@@ -9,6 +9,7 @@ import {Room, errorText} from './room.js';
 import {settings} from './settings.js';
 import {onTv} from './tv.js';
 import {$} from './ui/dom.js';
+import {FeedbackDialog} from './ui/feedback-dialog.js';
 import {Lobby} from './ui/lobby.js';
 import {RoomView} from './ui/room-view.js';
 import {SettingsDialog} from './ui/settings-dialog.js';
@@ -98,6 +99,8 @@ const lobby = new Lobby(async ({name, room: code, password, straight}) => {
 // It tells the lobby of a name changed outside a room; one changed in a room is the room's to
 // tell, once the server has taken it (`onNamed`).
 const settingsDialog = new SettingsDialog({room: () => room, renamed: (name) => lobby.rename(name)});
+const feedbackDialog = new FeedbackDialog({room: () => room});
+$('settings-feedback').addEventListener('click', () => feedbackDialog.open());
 $('room-settings').addEventListener('click', () => settingsDialog.open());
 $('lobby-settings').addEventListener('click', () => settingsDialog.open());
 

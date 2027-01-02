@@ -158,6 +158,13 @@ marks a decision that isn't yours to change.
   thing kept in the browser has a cap and a row in
   [what the browser keeps](docs/security.md#what-the-browser-keeps). The CHAT allowance
   counts a message's bytes times its recipients.
+- **Feedback.** What the form sends becomes a public issue, posted by a bot for anyone at all
+  (`feedback.py`).
+  - Everything a person or a page wrote stays in a fenced block in the issue, or a note could
+    mention people, link, or show pictures in the project's name.
+  - The connection report goes along, so it never holds a name, a room code, or an address.
+    Anything new in `report.js` has to be fit for strangers to read.
+  - Its key may write issues in this one repository. Never give the app another permission.
 - **Chat box.** `#chat-input` is an editable element, not a textarea (`ui/plain-box.js`),
   so its last line can wrap around Send. Read and set its text through `value`
   (`plainOf`), never `textContent` or `innerText`: a browser keeps a line break as a line

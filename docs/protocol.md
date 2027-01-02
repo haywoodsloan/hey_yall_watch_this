@@ -1,11 +1,12 @@
 # Server and protocol
 
-The server (`server/hywt`) is one Python process on one port. It answers four things:
+The server (`server/hywt`) is one Python process on one port. It answers five things:
 
 | Path | What it is |
 | --- | --- |
 | `/ws` | Signaling: a WebSocket that carries JSON messages. |
 | `/media` | The relay: a WebSocket that carries binary media for viewers who can't connect directly. |
+| `/feedback` | [Feedback](#feedback-feedback): a WebSocket for one note and one answer. |
 | `/healthz` | Counts only: rooms, people, sockets, bytes relayed, and how often each limit refused someone. |
 | everything else | The page's files, unless `HYWT_SITE=0`. |
 
@@ -217,3 +218,18 @@ ticket, which takes the audience over. If none comes in time, the stream ends.
 
 So a page that stops a share on purpose must close with 1000 or 1001, or its viewers wait
 15 seconds for nothing.
+
+## Feedback (`/feedback`)
+
+The page opens a WebSocket of its own for each note, because feedback can come from outside a
+room too. It sends one JSON message: `kind` (`problem` or `idea`), `text` (up to 4,000
+characters), and `details` (up to 16,000, or empty). The server answers once and closes:
+
+- `{"url": ...}`: the issue's address.
+- `{"error": ...}`: `feedback_invalid`, `feedback_closed` (no key to post with),
+  `feedback_too_often` (see [the limits](security.md#per-visitor-limits)), or `feedback_failed`
+  (GitHub didn't take it).
+
+`feedback.py` posts the note as a GitHub App. It signs a short-lived token with the app's key,
+trades it for a pass that can only write issues, and creates the issue. Everything the page
+sent goes into a fenced block, where GitHub acts on no mention, link, or picture.

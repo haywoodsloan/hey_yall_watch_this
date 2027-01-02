@@ -885,10 +885,11 @@ export class Room {
 		this.onChange();
 	}
 
-	// The connection report (report.js): how each stream this page shares or has watched went,
-	// naming people as the page shows them.
+	// The connection report (report.js): how each stream this page shares or has watched went.
+	// It may end up where anyone can read it (feedback.js), so it numbers people by their place
+	// in the room, the same on everyone's page, and never names them.
 	report(now = performance.now()) {
-		const name = (id) => (this.members.get(id) || {}).name || 'someone who left';
+		const name = (id) => `Person ${id}`;
 		const shares = [...this.streams.shares].filter(([, share]) => share.journal.since !== null)
 			.map(([kind, share]) => shareLines(share.journal, {kind, now}));
 		const watches = [...this.streams.watchers.values()]
