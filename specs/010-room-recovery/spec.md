@@ -95,7 +95,9 @@ Three more facts matter here:
     page puts the ticket away and tries to join by code every 10 seconds until its 2 minutes
     are up. `slow_down` isn't final in that time. **(choice)**
 17. Captures stop then, and not before. The room's chat is deleted from the browser as today
-    when a room is gone, and kept when the server was only unreachable.
+    when a room is gone, and kept when the server was only unreachable. One exception: when the
+    room is open again and answers the page with `wrong_password`, `password_required`, or
+    `try_later`, the page stops at once with those words.
 
 ### Someone who wasn't in the room
 
@@ -244,8 +246,8 @@ ticket. Accepted.
 ## With the new password rules
 
 `origin/password-kex` ([012](https://github.com/haywoodsloan/hey_yall_watch_this/blob/password-kex/specs/012-password-kex/spec.md))
-changes only the page's keys, not what the server checks. Whichever merges second makes these
-true:
+changes only the page's keys, not what the server checks. It isn't merged here, so this section
+and AC29 to AC32 are **deferred: needs 012**. Whichever merges second makes these true:
 
 1. **A recovered page keeps its key pair, `kex`, era, epochs, and whether it's waiting.** 012
    already says that no later welcome changes them. Being the first one back isn't starting a
@@ -264,6 +266,15 @@ true:
 5. **After a removal** the ticket says there's no password. Pages that had one still wait and
    join again with a new link, as 012 says.
 6. **Links with a dash** (`#-HYWT22`) keep it through recovery and on the front page.
+
+Notes for whoever integrates them:
+
+- A restore doesn't call `keys.begin`, so `kex`, era, and epochs stay. The secret is made in the
+  same era.
+- An owner who is back runs `ownerBack()` (`room.js`).
+- `onHeir` isn't called before the recovery time ends (`welcome.recovery`).
+- A waiting page that the open room answers with `password_required` waits, as 012 says, and
+  isn't ended by Behavior 17's exception.
 
 Without 012, the page keeps the `kex` it has, which today may have come from the owner's box.
 
@@ -356,7 +367,7 @@ memory would be lost in the restart it's for.
 27. The notice shows for at least 3 seconds, is a polite status, and doesn't move the focus.
 28. `evening.test.cjs` gets a server restart as a moment.
 
-With 012 merged, also:
+**Deferred: needs 012.**
 
 29. The first one back is a stand-in and the owner returns last: both hold the same secret, and
     nobody is asked for a password.
