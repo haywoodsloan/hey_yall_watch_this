@@ -80,7 +80,7 @@ test('each command sets its status on one Enter, and posts its note after 3 seco
 			await command(ben, typed);
 			assert.equal(await box(ben), '', typed);
 		}
-		await sees(ana, 'Ben', label && `Ben: ${label}`);
+		await sees(ana, 'Ben', label);
 		await noted(ana, ++count);
 		await noted(ben, count);
 		assert.equal((await notes(ana)).at(-1), note);
@@ -115,7 +115,7 @@ test('a refused /status stays in the box, and other slashes go as messages', run
 	await ben.keyboard.press('Shift+Enter');
 	await ben.keyboard.type('at 3');
 	await ben.keyboard.press('Enter');
-	await sees(ana, 'Ben', 'Ben: Back at 3');
+	await sees(ana, 'Ben', 'Back at 3');
 	await noted(ana, 1);
 	assert.deepEqual(await notes(ana), ['set their status: Back at 3']);
 	assert.deepEqual((await texts(ana)).filter((text) => text.includes('away')),
@@ -148,7 +148,7 @@ test('a pick posts a note unless the setting is off, and a quick run posts only 
 	await ben.reload();
 	await ben.waitForSelector('#room:not([hidden])');
 	await ready(ben);
-	await sees(ana, 'Ben', 'Ben: Away');
+	await sees(ana, 'Ben', 'Away');
 	await ben.click('#room-settings');
 	assert.equal(await ben.locator('#settings-status-notes').getAttribute('aria-checked'), 'false');
 	await ben.click('#settings-done');

@@ -296,6 +296,8 @@ scene('a slider under the Mic row moves a voice, Auto puts it back, and the choi
 		// The keyboard, in tens: reached by Tab from the volume slider, with a ring.
 		await ana.page.focus('input[aria-label="Volume of Ben\'s mic"]');
 		await ana.page.keyboard.press('Tab');
+		assert.equal(await focused(ana.page), 'Volume of Ben\'s mic, as a percentage');
+		await ana.page.keyboard.press('Tab');
 		assert.equal(await focused(ana.page), 'Left and right of Ben\'s mic');
 		assert.notEqual(await ana.page.$eval(SLIDER, (node) => getComputedStyle(node).outlineStyle),
 			'none');

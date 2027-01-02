@@ -323,8 +323,7 @@ scene('in Solarized Light, what is over a picture stays dark, and signs are back
 	await bare(Ben, '#tool-hand .sign-mark', 'beside Lower hand');
 	await Ana.locator('#chat-input').fill('/status out to lunch');
 	await Ana.press('#chat-input', 'Enter');
-	await Ben.waitForSelector('.person > .status-sign.custom');
-	await bare(Ben, '.person > .status-sign.custom .sign-mark', 'beside its own words');
+	await Ben.waitForSelector('.tile-status.custom');
 	await backed(Ben, '.tile-status.custom .sign-mark', 'a balloon on a tile');
 
 	// Forced colors: every sign is backed, in Dark's text; the exempt keep the system's.
@@ -336,7 +335,7 @@ scene('in Solarized Light, what is over a picture stays dark, and signs are back
 			assert.deepEqual([rgb(color), adjust], [hex(DARK.text), 'none'], selector);
 		}
 	}
-	for (const selector of ['.person > .status-sign.custom .sign-mark', '#tool-hand .sign-mark']) {
+	for (const selector of ['#tool-hand .sign-mark']) {
 		for (const [, , adjust] of await signs(Ben, selector)) assert.equal(adjust, 'auto', selector);
 	}
 	await Ben.emulateMedia({forcedColors: 'none'});

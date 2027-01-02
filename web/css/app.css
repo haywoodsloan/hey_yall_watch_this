@@ -1248,14 +1248,14 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
    and the equal negative margin change no size. A message of the person's own in a row, and the
    raised button on a wider window, have words beside the sign that say the same, so no backing. */
 :is(:root[data-theme="solarized-light"], .tile)
-.sign-mark:not(.person > .status-sign.custom > .sign-mark, .tool.raised > .sign-mark) {
+.sign-mark:not(.tool.raised > .sign-mark) {
 	margin: -1px -2px;
 	padding: 1px 2px;
 	border-radius: 4px;
 	background: var(--note-bg);
 }
 @media (forced-colors: active) {
-	.sign-mark:not(.person > .status-sign.custom > .sign-mark, .tool.raised > .sign-mark) {
+	.sign-mark:not(.tool.raised > .sign-mark) {
 		margin: -1px -2px;
 		padding: 1px 2px;
 		border-radius: 4px;

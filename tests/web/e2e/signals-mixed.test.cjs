@@ -12,7 +12,7 @@ const statusIs = (page, who, label) => page.waitForFunction(([name, wanted]) => 
 	const row = [...document.querySelectorAll('.person')].find((each) =>
 		each.querySelector('.person-name').textContent.startsWith(name));
 	const sign = row && row.querySelector('.person-status');
-	return !!sign && !sign.hidden && sign.getAttribute('aria-label') === `${name}: ${wanted}`;
+	return !!sign && !sign.hidden && sign.getAttribute('aria-label') === wanted;
 }, [who, label]);
 const command = async (page, text) => {
 	await page.click('#chat-input');
@@ -64,6 +64,13 @@ test('what changed just before a page got new keys reaches it', run(async () => 
 	await Ana.click('#room-lock');
 	await Ana.fill('#password-input', 'a new password');
 	await Ana.click('#password-save');
+	// Each of the others types the new password; Cy's new keys are still on their way.
+	const type = async (page) => {
+		await page.fill('#question-input', 'a new password');
+		await page.press('#question-input', 'Enter');
+		await page.waitForSelector('#question-field', {state: 'hidden'});
+	};
+	await type(Ben);
 	await sleep(1000);
 	await command(Ben, '/busy');
 	await Ben.click('#tool-hand');
@@ -72,6 +79,7 @@ test('what changed just before a page got new keys reaches it', run(async () => 
 	await sleep(500);
 	assert.equal(await Cy.isVisible('#topic'), false, 'Cy cannot open it yet');
 	late.release();
+	await type(Cy);
 	await statusIs(Cy, 'Ben', 'Busy');
 	await queueIs(Cy, ['Ben']);
 	await topicIs(Cy, 'Said under the new keys');

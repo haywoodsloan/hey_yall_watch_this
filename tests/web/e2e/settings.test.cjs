@@ -433,7 +433,9 @@ scene('settings sit evenly apart, each heading by its own section, and a slider 
 		// names and without it.
 		const spaces = (noted) => page.evaluate((shown) => {
 			document.getElementById('settings-devices-note').hidden = !shown;
-			const parts = [...document.querySelectorAll('.settings-section > *')]
+			// Focus mode's switches are a section inside a section, measured as one part.
+			const parts = [...document.querySelectorAll(
+				'.settings-section:not(.settings-section .settings-section) > :not(.visually-hidden)')]
 				.filter((node) => !node.hidden);
 			return parts.slice(1).map((node, index) => ({
 				kind: node.className,
@@ -443,11 +445,13 @@ scene('settings sit evenly apart, each heading by its own section, and a slider 
 		}, noted);
 		for (const noted of [false, true]) {
 			const found = await spaces(noted);
-			assert.equal(found.filter(({kind}) => kind === 'settings-note').length, noted ? 1 : 0);
+			assert.equal(found.filter(({kind}) => kind === 'settings-note').length, noted ? 2 : 1);
 			assert.ok(found.length >= 8, JSON.stringify(found));
 			for (const {kind, after, space} of found) {
 				const wanted = kind === 'settings-title' ? 36
-					: after === 'settings-title' || after === 'settings-note' ? 12 : 20;
+					
+					// Noise cancelling and Easier listening each sit below a rule, a little further down.
+					: after === 'settings-title' || after === 'settings-note' ? 12 : kind === 'noise' || kind === 'comfort' ? 28 : 20;
 				assert.ok(Math.abs(space - wanted) < 0.1, `${kind} after ${after}: ${space}`);
 			}
 		}

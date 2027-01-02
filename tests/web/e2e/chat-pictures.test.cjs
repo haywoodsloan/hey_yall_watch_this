@@ -493,6 +493,15 @@ scene('showing and hiding never scroll the list, with Hide or the cover out of v
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		return list.scrollTop;
 	}, selector);
+	// The smaller window takes the list to its end a frame later: only then to the top.
+	await ben.page.waitForFunction(() => {
+		const list = document.getElementById('chat-list');
+		return list.scrollTop > 0 && list.scrollHeight - list.scrollTop - list.clientHeight < 2;
+	});
+	await ben.page.$eval('#chat-list', (list) => new Promise((done) => {
+		list.addEventListener('scroll', done, {once: true});
+		list.scrollTop = 0;
+	}));
 	assert.ok(await ben.page.$eval('.chat-picture-hide', (node) => node.getBoundingClientRect()
 		.bottom > document.getElementById('chat-list').getBoundingClientRect().bottom));
 	assert.equal(await press('.chat-cover'), 0, 'showing');
