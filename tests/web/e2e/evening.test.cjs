@@ -101,8 +101,9 @@ const evening = async (number) => {
 	const next = dice(number), pick = (list) => list[Math.floor(next() * list.length)];
 	const names = [...NAMES], everyone = [];
 	let code = '', lines = 0, tv = null, password = '';
-	// A page that waits for the password shows no screen until it is typed, on purpose.
-	const changes = number % 8 === 7, rough = changes ? ['freeze'] : [];
+	// On purpose, a page that waits for the password shows no screen until it is typed, and one
+	// that has moved to new keys opens nothing still sealed under the old ones.
+	const changes = number % 8 === 7, rough = changes ? ['freeze', 'unopened'] : [];
 	const link = () => `${server.url}#${password ? '-' : ''}${code}`;
 	tell(`Evening ${number}, again with HYWT_EVENING=${number}:`);
 
