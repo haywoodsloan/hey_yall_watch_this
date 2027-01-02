@@ -385,9 +385,10 @@ export class Room {
 		return capture && share && share.live ? loudness(capture.gauge) : 0;
 	}
 
-	// The link that invites someone to this room.
+	// The link that invites someone to this room. One to a room with a password says so.
 	get link() {
-		return `${location.origin}${location.pathname}#${this.code}`;
+		const dash = this.keys && (this.hasPassword || this.keys.waiting) ? '-' : '';
+		return `${location.origin}${location.pathname}#${dash}${this.code}`;
 	}
 
 	netState(state, why) {

@@ -618,3 +618,14 @@ test('a hand-over by someone who typed it says who did it', async () => {
 	await world.pass(8);
 	assert.equal(world.from(ben.id, 'set_password').length, 0);
 });
+
+test('the invite link says so while its page has a password, or waits for one', async () => {
+	const {world, ana, ben} = await pair();
+	assert.equal(ana.room.link, `http://test/#${CODE}`);
+	await setPassword(world, ana, 'one');
+	assert.equal(ana.room.link, `http://test/#-${CODE}`);
+	assert.equal(ben.room.link, `http://test/#-${CODE}`, 'waiting');
+	await setPassword(world, ana, '');
+	assert.equal(ana.room.link, `http://test/#${CODE}`);
+	assert.equal(ben.room.link, `http://test/#-${CODE}`);
+});

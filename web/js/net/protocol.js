@@ -39,6 +39,12 @@ export const cleanRoomCode = (text) => {
 	const hash = raw.includes('#') ? raw.slice(raw.lastIndexOf('#') + 1) : raw;
 	return hash.replace(/[\s-]/g, '').toUpperCase();
 };
+// Whether an invite link says its room has a password: a dash after the `#`, which browsers
+// never send to a server (`cleanRoomCode` drops it).
+export const linkAsks = (text) => {
+	const raw = String(text || '');
+	return raw.includes('#') && raw.slice(raw.lastIndexOf('#') + 1).trim().startsWith('-');
+};
 export const validRoomCode = (code) => typeof code === 'string'
 	&& code.length >= MIN_ROOM_CODE_LENGTH && code.length <= MAX_ROOM_CODE_LENGTH
 	&& [...code].every((char) => ROOM_CODE_ALPHABET.includes(char));

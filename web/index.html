@@ -92,6 +92,7 @@
 				<span class="field-label">Room code</span>
 				<input id="lobby-code" type="text" maxlength="80" placeholder="Paste a code or an invite link" autocapitalize="characters" spellcheck="false">
 			</label>
+			<p id="lobby-link-password" class="fine" hidden>This link is for a room with a password.</p>
 			<!-- Not type="password": a browser would offer to save each room's (app.css, .secret). -->
 			<label class="field" id="lobby-password-field" hidden>
 				<span class="field-label">Room password</span>
@@ -105,7 +106,7 @@
 			</div>
 		</form>
 	</div>
-	<p class="fine">Streams are encrypted in your browser. The server passes them along without being able to watch.</p>
+	<p class="fine">Streams are encrypted in your browser. With a strong password, the server can't watch them.</p>
 </main>
 
 <div id="room" class="room" hidden>
