@@ -1,5 +1,5 @@
 // A busy evening: up to six people in one room, coming, leaving, closing their tabs, reloading,
-// sharing screens, talking, chatting, and handing the room over, often two or three of them in the
+// sharing screens, talking, chatting, handing the room over, and once the server restarting, often two or three of them in the
 // same moment, all through the real pages' own buttons, each as far from the server as a friend
 // might be (10 to 150 ms). After each moment everyone still there must see everyone, get every
 // screen, hear every voice, and have read every message; and the recorder (recorder.cjs) holds
@@ -13,6 +13,9 @@
 // that many new ones, as the nightly run does. A failure says the number and what had happened.
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 // Named for the functions that run in the page.
 /* global ClipboardEvent, DataTransfer, File */
 const {after, before, test} = require('node:test');
@@ -27,14 +30,17 @@ const MOMENTS = 14, MOST = 6, MOST_SCREENS = 2;
 const NAMES = ['Ana', 'Ben', 'Cy', 'Dee', 'Eve', 'Fay', 'Gus', 'Hal', 'Ivy', 'Jo', 'Kit', 'Lou',
 	'Max', 'Nia', 'Oz', 'Pam', 'Quin', 'Rae', 'Sam', 'Tia', 'Uma', 'Vic', 'Wes', 'Xan', 'Yao', 'Zoe'];
 
-let server, browser;
+let server, browser, folder;
 before(async () => {
-	server = await startServer();
+	// The folder of the room server's tickets, so that a restart brings the room back.
+	folder = fs.mkdtempSync(path.join(os.tmpdir(), 'hywt-rooms-'));
+	server = await startServer({HYWT_ROOMS_DIR: folder});
 	browser = await launch();
 });
 after(async () => {
 	if (browser) await browser.close();
 	if (server) await server.stop();
+	if (folder) fs.rmSync(folder, {recursive: true, force: true, maxRetries: 10});
 });
 
 // The same numbers from 0 to 1 every time for the same `seed` (mulberry32).
@@ -303,6 +309,23 @@ const evening = async (number) => {
 		}));
 	};
 
+	// The server stops and starts again, with nothing else happening: every page gets its place
+	// back by itself. The moment it comes at has dice of its own too.
+	const restartAt = Math.floor(dice(number + 4)() * MOMENTS);
+	const restart = async () => {
+		// What is still on its way when the server stops is lost, which nobody promised.
+		await whole();
+		tell('the server restarts');
+		const boots = await Promise.all(everyone.map(({page}) =>
+			page.evaluate(() => window.__hywtTest.room().net.boot)));
+		await server.restart();
+		await Promise.all(everyone.map(({page}, at) => page.waitForFunction((boot) => {
+			const room = window.__hywtTest.room();
+			return !!room && room.connection === 'open' && room.net.boot !== boot;
+		}, boots[at], {timeout: WAIT_MS})));
+		await whole();
+	};
+
 	try {
 		for (const name of names.splice(0, 3)) await arrive(name, distance());
 		await everyone[0].page.click('#tool-screen');
@@ -310,6 +333,7 @@ const evening = async (number) => {
 		tell('Ana, Ben and Cy, Ana sharing');
 		await whole();
 		for (let moment = 0; moment < MOMENTS; moment++) {
+			if (moment === restartAt) await restart();
 			// One thing, or two or three within 0.3 seconds, to different people.
 			const things = [], busy = new Set();
 			for (let count = pick([1, 1, 2, 2, 3]); count > 0; count--) {

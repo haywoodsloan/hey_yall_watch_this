@@ -388,8 +388,8 @@ EOF
 }
 
 # Security updates. The room server keeps its rooms in memory, so restarting it, or the
-# machine, ends every room; restarting the TURN server or Caddy drops every pair or socket
-# they carry for a moment. Left to itself Ubuntu does all of that after its nightly install:
+# machine, interrupts every room until its pages bring it back; restarting the TURN server or
+# Caddy drops every pair or socket they carry for a moment. Left to itself Ubuntu does all of that after its nightly install:
 # needrestart, which apt runs after every install, restarts each service still running a
 # library the install replaced (the room server, after updates to Python, Expat or OpenSSL),
 # and unattended-upgrades restarts the machine at a set hour when an update needs it. Both
@@ -400,8 +400,8 @@ EOF
 restart_rules() {
 	cat <<'EOF'
 # Written by infra/azure-vm/host/setup.sh. The next deployment overwrites changes made here.
-# Restarting the room server ends every room, and the TURN server and Caddy drop what they
-# carry: hywt-updates restarts them while no room is open.
+# Restarting the room server interrupts every room, and the TURN server and Caddy drop what
+# they carry: hywt-updates restarts them while no room is open.
 $nrconf{override_rc}{qr(^hywt\.service$)} = 0;
 $nrconf{override_rc}{qr(^coturn\.service$)} = 0;
 $nrconf{override_rc}{qr(^caddy\.service$)} = 0;

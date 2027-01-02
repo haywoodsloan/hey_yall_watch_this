@@ -37,10 +37,12 @@ coturn, and gets its certificate. Later runs take two or three.
 
 Things to know:
 
-- **A deployment ends open rooms only when the server changed.** The machine compares the
-  new release's server files with the ones it's running and keeps the running server when
-  they match. A change to the page alone restarts nothing. The script's last line says
-  what happened (`server=`, `room_server_restarted=`, `rooms_ended=`).
+- **A deployment restarts the room server only when the server changed.** The machine
+  compares the new release's server files with the ones it's running and keeps the running
+  server when they match. A change to the page alone restarts nothing. Open rooms come back
+  by themselves after a restart. The script's last line says what happened (`server=`,
+  `room_server_restarted=`, `rooms_ended=`), and `rooms_ended` counts only rooms the
+  restart ends for good, as on the first deployment with tickets or without the folder.
 - **Terraform's state stays in this folder.** `terraform.tfstate` is the only record of
   what was created, so every later deployment and `--destroy` must run from the same
   folder. Git ignores it and `terraform.tfvars`. Never commit them.
@@ -86,6 +88,16 @@ only what changed.
 | coturn | The TURN and STUN server, on UDP 3478. |
 | `hywt-turn-quota.service` | A firewall rule that holds each address to its TURN allowance. |
 | unattended-upgrades, `hywt-updates.timer` | Nightly security updates, with the restarts they need held until no room is open. |
+
+## The room folder
+
+The room server keeps `/var/lib/hywt-rooms`, which only its own user can read: a secret that
+signs [tickets](../../docs/protocol.md#after-a-server-restart) and a file for each open room
+with its change count. systemd makes it. It's never in Terraform or the repository.
+
+To replace the secret, for instance if it may have leaked, delete it and restart the room
+server (`sudo rm /var/lib/hywt-rooms/secret && sudo systemctl restart hywt`). That ends the
+rooms open at that moment. A machine that is replaced or loses its disk ends them too.
 
 ## TURN
 
@@ -151,21 +163,22 @@ A build or trial that fails stops the deployment with the old coturn still runni
 previous build is kept on the machine, so going back is the same two lines.
 
 Keep a coturn update in a commit of its own. A change under `server/` in the same commit
-would restart the room server too and end its rooms.
+would restart the room server too, and its rooms would pause while they come back.
 
 ## Security updates
 
 Ubuntu installs its security updates by itself at about 06:00 UTC. Some need a restart to
 take effect, and Ubuntu would do that by itself at any hour. But restarting the machine or
-the room server ends every open room, and restarting coturn or Caddy drops what they
-carry for a moment. So the machine makes these restarts only while no room is open:
+the room server interrupts every open room, and restarting coturn or Caddy drops what they
+carry for a moment. So the machine makes these restarts only while no room is open or may
+still come back:
 
 - unattended-upgrades never restarts the machine (`Automatic-Reboot "false"`), and
   needrestart leaves the room server, coturn, and Caddy alone
   (`/etc/needrestart/conf.d/hywt.conf`). It still restarts Ubuntu's own services.
 - `hywt-updates.timer` looks every quarter hour from 2 AM to 7:45 AM Eastern
   (`HYWT_UPDATE_HOURS`, `HYWT_UPDATE_ZONE`). If a restart is needed and the room server
-  reports no room and no socket, it restarts the machine or the services that need it.
+  reports no room, no socket, and no room that may still come back, it restarts the machine or the services that need it.
 - A restart that's still waiting the next night, because a room was open at every look,
   goes ahead at 3 AM Eastern with the room open (`HYWT_UPDATE_WAIT_DAYS`,
   `HYWT_UPDATE_LATE_TIME`). A room left open for days can't hold security fixes back.

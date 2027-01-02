@@ -1,6 +1,6 @@
 # Room recovery: implementation plan
 
-Plan for [spec.md](spec.md), checked against `5cdefb9` on `room-recovery`. Groups A, B, and C are built.
+Plan for [spec.md](spec.md), checked against `5cdefb9` on `room-recovery`. Groups A to D are built.
 
 ## Before you start
 

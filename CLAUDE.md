@@ -181,6 +181,18 @@ marks a decision that isn't yours to change.
   goes through `say`, which waits for it to close.
 - **One server.** Rooms are in memory. Don't add a second machine or scaling rules.
 
+### Restarts
+
+- **Stop before closing.** `rooms.stopping()` runs before any socket closes, or every member
+  counts as having left.
+- **Disk first.** A room's change count is on the disk before anyone is told of the change.
+- **The recovery end.** `needs_ticking` stays true until the end-of-recovery step has run.
+- **One file a room**, so an outdated entry can be removed from a full disk.
+- **Retries.** A page that lost the server retries from `tick`. Only the first join may use
+  `setTimeout`.
+- **Tiles kept.** A screen whose sharer isn't back yet keeps its tile and popped-out window
+  (`awaitedScreens`).
+
 ### Sharing and codecs
 
 - **Stronger compression.**

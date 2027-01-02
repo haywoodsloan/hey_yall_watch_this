@@ -96,6 +96,7 @@ Python on the `websockets` library: one process, one port.
 | `media_signal.py` | Which members may ask which for a stream. |
 | `peer_signal.py` | The WebRTC handshake between two members. |
 | `media_relay.py` | The relay: tickets, the two video layers, the keyframe cache, and slow viewers. |
+| `tickets.py` | The signed tickets, and the folder that holds their secret and each room's change count. |
 | `protocol.py` | Constants, validators, and JSON framing. The page mirrors these. |
 | `static.py` | The page's files, served from memory with a strict Content-Security-Policy. |
 | `turn.py` | Day passes to the TURN server. |
@@ -173,9 +174,10 @@ The site needs a server, so GitHub Pages alone can't host it. It runs in two par
 The server can also serve the page itself (`HYWT_SITE=1`, the default). That's how it runs
 on a developer's computer and in the tests.
 
-Because rooms live in memory, restarting the server ends every open room. A deployment
-restarts it only when the server's code changed, and the restarts that security updates
-need wait until no room is open. The [hosting guide](../infra/azure-vm/README.md) has the
+Rooms live in memory. After a restart, the pages that were in one bring it back by
+themselves, with [tickets](protocol.md#after-a-server-restart). A deployment restarts the
+server only when its code changed, and the restarts that security updates need wait until no
+room is open. The [hosting guide](../infra/azure-vm/README.md) has the
 details.
 
 ## Glossary
@@ -206,7 +208,8 @@ The code and these docs use a few terms of their own.
 
 ## Known limits
 
-- **One server, in memory.** A restart ends open rooms, and people land on the front page.
+- **One server, in memory.** A restart brings open rooms back only while their pages are
+  there to do it: a room with nobody connected, or a machine whose disk is lost, is gone.
   Spreading rooms over several servers would need shared state and isn't built.
 - **TURN over UDP only.** Where UDP is blocked altogether, a stream uses the WebSocket
   relay. Either way a relayed 1080p60 viewer costs the server about 6 Mbit/s, within that

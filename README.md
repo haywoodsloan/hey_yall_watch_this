@@ -89,6 +89,7 @@ command line.
 | `HYWT_BIND_ADDRESS` | `0.0.0.0` | Address to listen on. |
 | `HYWT_MAX_ROOMS` | `64` | Rooms that can exist at once. |
 | `HYWT_MAX_MEMBERS` | `16` | People per room (64 at most). |
+| `HYWT_ROOMS_DIR` | none | Folder for the [tickets](docs/protocol.md#after-a-server-restart)' secret and each open room's change count. Without it, a restart ends rooms. |
 | `HYWT_ALLOWED_ORIGINS` | any | Comma-separated origins whose pages may connect. |
 | `HYWT_STUN_URLS` | Google's and Cloudflare's | STUN servers that help browsers find each other. |
 | `HYWT_TURN_URLS` | none | Your own TURN server (coturn with `use-auth-secret`), such as `turn:host:3478?transport=udp`. |

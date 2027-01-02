@@ -765,6 +765,19 @@ A page keeps the version it loaded for as long as it's open. So when a room ends
 checks whether the site was deployed again (`version.js`) and, if so, reloads before the
 front page shows. An open room is never interrupted.
 
+A deployment that restarts the server doesn't end open rooms. Their pages bring them back:
+
+- **The notice.** "Server restarted, getting your room back…" lies over the top of the stage,
+  from when the page knows of the restart until the room is back, and for at least 3 seconds.
+  It's a polite status, takes no focus, and makes no sound. Until then the page says
+  "Reconnecting…".
+- **What stays.** Chat, the unsent message, the topic, raised hands, status, volumes, mutes,
+  and hidden screens. Screens and microphones are shared again without a new screen picker.
+  Marks are cleared. People who return make no join sound and no "joined" message.
+- **If it can't.** After 2 minutes, the front page opens with the name and room code still
+  there, says that the room could not be brought back, and highlights **Create a new room**.
+  If the server never answered, it says that the server could not be reached.
+
 ## Browsers that can't share a screen
 
 Only Chromium browsers can share a screen (`browser.js`). Any other browser with

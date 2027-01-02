@@ -53,6 +53,39 @@ one the server accepts. `tests/names.json` holds names both sides are tested aga
   messages and 256 KB. A member that resumes gets them after its welcome, each marked
   `again`, and drops any it already has. A member that joins fresh gets none.
 
+### After a server restart
+
+Rooms are in memory, but each member can bring theirs back. A ticket (`tickets.py`) is a
+note the server signs, and the server keeps its secret and each open room's change count in
+a folder (`HYWT_ROOMS_DIR`). Without one, there are no tickets and a restart ends rooms.
+
+- Every welcome carries the server's `boot` ID. The welcome, or a later `ticket` message,
+  gives the member a ticket: the code, the room's random label, the change count, the member's number, the chosen
+  owner, the page's public key, and a check for the password that can't be tested without
+  the secret.
+- The change count goes up when someone leaves or is kicked, when the password changes, and
+  when the room is handed on. It's on the disk before anyone hears of the change, and then
+  everyone gets a new ticket. The server's own stop doesn't raise it: it says `stopping`, and
+  from then on nobody counts as having left.
+- A page uses its ticket only when a refusal carries another `boot` than the one it knew. It
+  tries at least every 4 seconds, on the upkeep tick, for 2 minutes after it lost the server.
+- For the first 2 minutes after a start (`RECOVERY_MS`), the first good ticket opens the room
+  with its code, password, and chosen owner, and the others join it, each with the number it
+  had. The welcome says `restored`. A ticket counts only with the count the room had at the
+  start, and takes its place once. The same ticket from the same page key can retake it while
+  it's held.
+- A ticket from another page key, as after a reload, doesn't stand for the password, and the
+  page gets a new number. An outdated ticket is a plain join once the room is open.
+- When the time ends, each restored room's count goes up once more, and rooms nobody brought
+  back are forgotten.
+- A page that wasn't in the room can't bring it back. During the recovery time it reads
+  `not_back_yet`.
+
+Pages keep the room's secrets and choices, and the owner's page rotates the secret once, so
+someone kicked just before the restart can't open what follows. A page told that the room has
+no password now keeps its password key until someone who knew the password says it's gone,
+and leaves with `password_gone` if nobody can in 10 seconds.
+
 ### The owner
 
 One member owns the room. The owner sets the password and hands out the
@@ -64,6 +97,8 @@ One member owns the room. The owner sets the password and hands out the
   in, and the owner gets the room back on return. A stand-in can hand the room on for good.
 - When a chosen owner leaves, reloads, or stays away past the grace, the choice is
   forgotten and the lowest id owns the room again.
+- A [restart](#after-a-server-restart) keeps the choice. A chosen owner who isn't back when
+  the recovery time ends is forgotten.
 
 ### Kicking
 
@@ -87,7 +122,8 @@ unloads (`seat-memory.js`), and the next page in that tab names the old place in
 `back: true`, so nobody hears a second join sound.
 
 The saved place lasts one page load and at most a minute. A duplicated tab doesn't start
-with it, so it never takes the first tab's place.
+with it, so it never takes the first tab's place. The page's ticket is saved with it, so a
+reload while the server is down can still bring the room back, with the password typed again.
 
 ## Signaling (`/ws`)
 
@@ -99,7 +135,7 @@ Messages are JSON objects with a `type`. The protocol version is `VERSION` in
 | Message | Meaning |
 | --- | --- |
 | `create {v, name, pub, no_av1?, no_hevc?}` | Start a room. `pub` is the member's ECDH public key. `no_av1: true` and `no_hevc: true` say this browser can't decode that codec. They're only ever `true`, and they show in the member's roster entry. |
-| `join {v, room, name, pub, auth?, resume?, replaces?, …}` | Join a room. `auth` proves the password, `resume` takes a held place back, and `replaces` names the place a reloaded page held. |
+| `join {v, room, name, pub, auth?, resume?, replaces?, ticket?, …}` | Join a room. `auth` proves the password, `resume` takes a held place back, `replaces` names the place a reloaded page held, and `ticket` (never beside `resume`) brings a place back after a [restart](#after-a-server-restart). |
 | `leave` | Leave for good. |
 | `ping` | Keep-alive. |
 | `rename {name}` | Take another display name. |
@@ -131,20 +167,22 @@ The media signals:
 
 | Message | Meaning |
 | --- | --- |
-| `welcome` | The roster, the streams being shared, STUN servers, a TURN pass where there is one, a resume token, and flags for what this server supports (`replaces`, `set_owner`, `kick`, `marks`, `pictures`). |
+| `welcome` | The roster, the streams being shared, STUN servers, a TURN pass where there is one, a resume token, and flags for what this server supports (`replaces`, `set_owner`, `kick`, `marks`, `pictures`). With tickets it also has `boot`, `ticket`, `restored`, and `recovery` (milliseconds left of the recovery time). |
 | `member_joined`, `member_left`, `member_away`, `member_renamed` | Roster changes. `member_joined` carries `back: true` for a reload. `member_left` carries `kicked: true` and `by` for a kick. `member_renamed` goes to the sender too. |
 | `room` | The owner and whether the room is locked, with `given: true` when the owner handed the room on. |
 | `stream` | Someone started or stopped sharing. |
 | `chat` | A message, sent to everyone present including the sender, so every page shows the same order. One sent again after a resume has `again: true`. |
 | `key`, `key_request`, `card` | Passed to one member, with who sent it. |
 | `mark` | A box for marks, with who sent it. Never sent back to its sender, and never held for a resume. A `to` that names nobody present is dropped. |
-| `error` | A refusal, with a code. |
+| `error` | A refusal, with a code. A fatal one carries `boot`. |
+| `ticket` | The member's new [ticket](#after-a-server-restart). |
+| `stopping` | The server is about to restart. |
 
 Refusals leave everything as it was:
 
 | For | Codes |
 | --- | --- |
-| A join or create | `protocol_version`, `invalid_join`, `room_not_found`, `room_full`, `server_full`, `password_required`, `wrong_password`, `try_later`, `resume_expired`, `slow_down` |
+| A join or create | `protocol_version`, `invalid_join`, `room_not_found`, `room_full`, `server_full`, `password_required`, `wrong_password`, `try_later`, `resume_expired`, `slow_down`, `not_back_yet`, `bad_ticket` |
 | A rename | `invalid_name`, `too_many_renames` |
 | A change of owner | `not_owner`, `owner_away`, `owner_too_often` |
 | A kick | `not_owner`, `kick_away`, `kick_too_often` |

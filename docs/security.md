@@ -157,6 +157,27 @@ person.
 | Names, room codes, key boxes, WebRTC descriptions | While the room exists. | Never |
 | How much is going on | Counts. | Counts |
 
+So that a restart doesn't end rooms, the server also keeps a folder on its disk, readable
+only by its own user: one random secret, and for each open room a random label and its
+change count. No code, name, address, password, or member. The folder shows how many rooms
+were open, how often each changed, and, by the files' modified times, when. The secret is
+never logged, committed, or deployed. Whoever reads it already has the server's files. During
+a recovery time they could open a room under a code they know and get past its password
+check, and with a ticket in hand test password guesses. They still couldn't open anything in
+a room with a strong password. Deleting the secret and restarting ends that, and the rooms
+open then.
+
+[Tickets](protocol.md#after-a-server-restart) are built so that:
+
+- A forged or changed ticket is refused and counts as a failed join. Knowing a code gives
+  nothing.
+- A ticket from before a kick, leave, password change, or hand-over is refused, as the count
+  has moved on. Each place is taken once per start.
+- A stolen ticket is worth what a resume token is: its holder can take that one place during
+  the recovery time, but can't open the keys sent to that page without its private key.
+- A tampered server gains nothing new. It can't take a page's password key away: only a
+  member who knew that password can.
+
 ### Addresses
 
 `visitors.py` turns the address of each connection into a keyed hash at once (an IPv6
@@ -217,8 +238,9 @@ The page stores these in the browser and sends them to nobody:
 | `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
 | `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, status notes included, as plain text, and [polls](#polls-and-pictures) with your vote. No picture, only that there was one. | 200 messages and 100,000 characters a room, polls included, six rooms, seven days, cleaned as the site loads. |
 | `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people, and the [place](features.md#left-and-right-voices) you chose for a voice, a number from -100 to 100 in tens, and a voice's own [cleanup switches](features.md#settings-for-one-friend). | 200 people. |
+| `hywt.notice` (`sessionStorage`) | Why the room ended, as a code, for the front page after a reload to a new version. | One, until read. |
 | `hywt.mic` (`sessionStorage`) | The room this tab's microphone is on in. | One. |
-| `hywt.seat` (`sessionStorage`) | The place this tab held, for a reload. | One, for a minute. |
+| `hywt.seat` (`sessionStorage`) | The place this tab held, and its [ticket](protocol.md#after-a-server-restart), for a reload. | One, for a minute. |
 | `hywt.status` (`sessionStorage`) | This tab's status in its room, when it isn't Here: a preset, or up to 32 characters you typed. | One. |
 
 The [self-check's](features.md#hear-what-friends-hear) recording is only ever in the page's
@@ -238,7 +260,8 @@ steadily:
 | Requests and WebSocket handshakes | 2,000 | 25 a second | `429` |
 | The page's files (a `304` is free) | 128 MB | 32 KB a second | `429` |
 | Signaling: a message's bytes plus every byte sent on because of it | 4 MB | 8 KB a second | Socket closed |
-| Failed joins | 20 | One every 10 seconds | `slow_down` |
+| Failed joins. In the 2 minutes after a start, a refused resume isn't one, and nor is the refusal of a genuine ticket whose room isn't back yet. | 20 | One every 10 seconds | `slow_down` |
+| Changes of a room's entry on disk | 60 | 1 a second | Nothing is refused. The room's entry goes, and the server writes it again within seconds, with new tickets. |
 | Rooms created | 30 | One every 20 seconds | `slow_down` |
 | Renames, owner changes, and kicks | 30 | One every 10 seconds | `too_many_renames`, `owner_too_often`, `kick_too_often` |
 | Chat: a message's bytes times its recipients | 1 MB | 4 KB a second | `chat_too_fast` |
