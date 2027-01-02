@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import protocol
+from .feedback import GITHUB_API
 from .limits import DEFAULT_RELAY_PERSON_MB
 from .turn import MIN_SECRET_CHARACTERS
 from .visitors import MAX_PROXY_HOPS
@@ -32,6 +33,8 @@ DEFAULTS: dict[str, str] = {
     "HYWT_RELAY_PERSON_MB": str(DEFAULT_RELAY_PERSON_MB),
     "HYWT_RELAY_SERVER_MB_PER_DAY": "0",
     "HYWT_SPENT_DIR": "",
+    "HYWT_FEEDBACK_KEY_FILE": "",
+    "HYWT_FEEDBACK_API": GITHUB_API,
     "HYWT_DEV": "",
 }
 # The most megabytes either relay allowance takes: 10 TB.
@@ -65,6 +68,10 @@ class ServerConfig:
     # Where the machine's firewall says who has had that allowance (spent.py). None when
     # nothing counts for the server, which then counts what it relays itself.
     spent_dir: Path | None = None
+    # Where the key that posts feedback on GitHub is (feedback.py), or will be: None for no
+    # feedback. `feedback_api` is GitHub's own API, or a stand-in for the tests.
+    feedback_key_file: Path | None = None
+    feedback_api: str = GITHUB_API
     # Reads the site's files on every request instead of once at startup.
     dev: bool = False
     error: str = ""
@@ -171,5 +178,9 @@ def from_environment(values: Mapping[str, str]) -> ServerConfig:
     config.relay_server_mb = relay_server_mb
     spent_dir = values.get("HYWT_SPENT_DIR", "").strip()
     config.spent_dir = Path(spent_dir) if spent_dir else None
+    key_file = values.get("HYWT_FEEDBACK_KEY_FILE", "").strip()
+    config.feedback_key_file = Path(key_file) if key_file else None
+    api = values.get("HYWT_FEEDBACK_API", "").strip() or DEFAULTS["HYWT_FEEDBACK_API"]
+    config.feedback_api = api.rstrip("/")
     config.dev = values.get("HYWT_DEV", "").strip().lower() not in off
     return config

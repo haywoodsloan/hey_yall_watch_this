@@ -70,7 +70,7 @@ scene('Settings opens from the lobby and the room, and closes every way', async 
 	assert.ok(await isOpen(page));
 	assert.deepEqual(await page.locator('.settings-title').allTextContents(),
 		['You', 'Sound', 'Streaming']);
-	assert.deepEqual(await page.locator('.switch-label').allTextContents(),
+	assert.deepEqual(await page.locator('#settings-dialog .switch-label').allTextContents(),
 		['Always ask for my name before joining', 'Join and stream sounds', 'Chat message sound',
 			'Play /tts messages', 'Bandwidth saver', 'Stronger compression']);
 	// Each sound's switch says what it does in one line.

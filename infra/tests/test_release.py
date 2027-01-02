@@ -14,6 +14,7 @@ from pathlib import Path
 import deploy
 import pytest
 import release
+from hywt import feedback
 from test_vm_deploy import BASH, FOLDER, functions, needs_bash
 
 NOW = datetime.datetime(2026, 12, 28, 6, 7, 8, tzinfo=datetime.UTC)
@@ -64,7 +65,7 @@ def elsewhere(monkeypatch) -> list[str]:
     """Not on GitHub, with tests that passed and a site that serves what it is given. Returns what
     was asked of the tests and the site."""
     asked: list[str] = []
-    for name in (*release.VOUCHERS, "GITHUB_OUTPUT", "GITHUB_TOKEN"):
+    for name in (*release.VOUCHERS, *release.FEEDBACK, "GITHUB_OUTPUT", "GITHUB_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(deploy, "tested", lambda run: asked.append("tests"))
     monkeypatch.setattr(deploy, "nightly", lambda run, now: "")
@@ -291,7 +292,9 @@ def test_the_machine_keeps_every_setting_terraform_sends_it() -> None:
 
 def on_the_machine(folder: Path, body: str, **env: str) -> subprocess.CompletedProcess:
     """Runs functions of the setup script in `folder`, with the machine's own commands stood in."""
-    named = functions("fail", "write", "settings", "quiet", "room_server_stale", "room_server")
+    named = functions(
+        "fail", "write", "settings", "quiet", "feedback_key", "room_server_stale", "room_server"
+    )
     script = f"""set -euo pipefail
 shopt -s lastpipe
 say() {{ printf '%s\\n' "$*"; }}
@@ -308,6 +311,7 @@ unit() {{ echo "unit ${{UNIT:-}}"; }}
 room_environment() {{ echo "env ${{HYWT_MAX_ROOMS:-}}"; }}
 ROOT="{folder}" ETC="{folder}/etc" HEALTH=http://127.0.0.1/healthz HYWT_TAG=abc
 HYWT_HOST="${{HYWT_HOST:-}}" HYWT_KEEP_ROOMS="${{HYWT_KEEP_ROOMS:-}}"
+HYWT_FEEDBACK_APP="${{HYWT_FEEDBACK_APP:-}}" HYWT_FEEDBACK_KEY="${{HYWT_FEEDBACK_KEY:-}}"
 ROOM_RESTARTED=no ROOMS_BEFORE=""
 KEPT_SETTINGS=({" ".join(names_kept())})
 {named.replace("/etc/systemd/system", str(folder))}
@@ -333,6 +337,58 @@ def test_a_release_without_settings_runs_with_the_ones_the_machine_kept(tmp_path
     # What Terraform sends next replaces what was kept.
     on_the_machine(tmp_path, show, **{**KEPT, "HYWT_MAX_ROOMS": "10"})
     assert "HYWT_MAX_ROOMS=10" in on_the_machine(tmp_path, show).stdout
+
+
+# The key that posts feedback ---------------------------------------------------------------------
+
+
+def test_the_feedback_key_goes_from_the_repositorys_secrets_to_the_machine(monkeypatch) -> None:
+    azure = Azure()
+    run_release(azure)
+    assert "export HYWT_FEEDBACK" not in azure.sent[0]
+    monkeypatch.setenv("HYWT_FEEDBACK_APP", "123")
+    monkeypatch.setenv("HYWT_FEEDBACK_KEY", "-----BEGIN\nabc'\n-----END\n")
+    azure = Azure()
+    run_release(azure)
+    assert "export HYWT_FEEDBACK_APP='123'\n" in azure.sent[0]
+    assert "export HYWT_FEEDBACK_KEY='-----BEGIN\nabc'\\''\n-----END'\n" in azure.sent[0]
+    assert "BEGIN" not in json.dumps(azure.commands)
+    step = (WORKFLOWS / "deploy.yml").read_text("utf-8").split("- name: Deploy\n", 1)[1]
+    for name, secret in zip(release.FEEDBACK, ("FEEDBACK_APP_ID", "FEEDBACK_APP_KEY"), strict=True):
+        assert f"{name}: ${{{{ secrets.{secret} }}}}\n" in step
+
+
+@needs_bash
+def test_the_machine_keeps_a_feedback_key_that_is_one_and_the_server_can_sign_with_it(
+    tmp_path,
+) -> None:
+    made = ["openssl", "genrsa", "-traditional", "2048"]
+    key = subprocess.run(made, capture_output=True, check=True, text=True).stdout.strip()
+    (tmp_path / "etc").mkdir()
+    kept = tmp_path / "etc" / "feedback.key"
+
+    def send(app: str, key: str) -> str:
+        sent = {"HYWT_FEEDBACK_APP": app, "HYWT_FEEDBACK_KEY": key}
+        done = on_the_machine(tmp_path, "feedback_key", **sent)
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    for app, text in (("", ""), ("123", ""), ("", key)):
+        assert send(app, text) == "" and not kept.exists()
+    for app, text in (("123", "nonsense"), ("1 23", key), ("12\n3", key)):
+        said = send(app, text)
+        assert said.startswith("Look at this: ") and not kept.exists()
+        assert "nonsense" not in said
+    # As GitHub keeps one that was pasted on Windows.
+    assert send("123", key.replace("\n", "\r\n")) == ""
+    assert kept.read_text("ascii") == f"123\n{key}\n"
+    assert kept.stat().st_mode & 0o777 == 0o640
+    assert feedback.app_word(kept, 0.0).count(".") == 2
+    # A release that brings none leaves it.
+    assert send("", "") == "" and kept.exists()
+    setup = (FOLDER / "host" / "setup.sh").read_text("utf-8")
+    assert "HYWT_FEEDBACK_KEY_FILE=${ETC}/feedback.key\n" in setup
+    assert "\tfeedback_key\n\troom_server\n" in setup
 
 
 class RoomServer:

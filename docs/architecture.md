@@ -91,7 +91,7 @@ Python on the `websockets` library: one process, one port.
 
 | Module | Role |
 | --- | --- |
-| `transport.py` | The listener: static files, the `/ws` and `/media` WebSockets, and `/healthz`. |
+| `transport.py` | The listener: static files, the `/ws`, `/media`, and `/feedback` WebSockets, and `/healthz`. |
 | `rooms.py` | Rooms, members, the owner, passwords, resuming after a dropped socket, and passing chat along. |
 | `media_signal.py` | Which members may ask which for a stream. |
 | `peer_signal.py` | The WebRTC handshake between two members. |
@@ -101,6 +101,7 @@ Python on the `websockets` library: one process, one port.
 | `turn.py` | Day passes to the TURN server. |
 | `visitors.py`, `limits.py` | Who a connection belongs to (as a keyed hash, never an address) and what one visitor may use. |
 | `spent.py` | Who the machine's firewall says has had their allowance of relayed data. |
+| `feedback.py` | Posts feedback from the page as issues on GitHub. |
 | `logs.py` | The one log handler. |
 | `config.py`, `app.py` | Settings and the entry point. |
 
@@ -120,7 +121,7 @@ or style, which is why workers and audio worklets are separate files.
 | `chat.js`, `chat-store.js`, `cards.js`, `person-prefs.js`, `status.js` | Chat, its local history, who is who, what this person set for others, and statuses. |
 | `auto-quality.js`, `return.js` | Stepping a share's quality down and back, and returning from the relay. |
 | `settings.js` | Everything remembered in `localStorage`. |
-| `awake.js`, `version.js`, `chimes.js`, `muted-talk.js`, `report.js` | Small features: staying awake, reloading after a deployment, sounds, the muted-talk warning, and the connection report. |
+| `awake.js`, `version.js`, `chimes.js`, `muted-talk.js`, `report.js`, `feedback.js` | Small features: staying awake, reloading after a deployment, sounds, the muted-talk warning, the connection report, and feedback. |
 | `ui/` | The lobby, the stage and its tiles, the people panel, chat (with slash commands, pasted code, and reading aloud), settings, and full screen. |
 | `ui/robot/` | The robot voice, made in a worker. |
 | `tv.js`, `ui/tv-view.js`, `ui/spatial.js` | The page on a TV, for a remote. The app around it is in `tv/android`. |

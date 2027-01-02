@@ -46,6 +46,29 @@ To set it up for a repository of your own:
    `terraform output github_client_id` and `terraform output github_tenant_id`.
 3. Put your repository's name in the `if` of `deploy.yml`.
 
+### Feedback
+
+The server posts [feedback](../../docs/features.md#issues-and-feedback) as a GitHub App, which
+may write issues in this one repository and nothing else. Until you set the app up, the form
+sends people to GitHub's own. To set it up:
+
+1. [Create the app](https://github.com/settings/apps/new?name=Hey+Yall+Watch+This+Feedback&description=Posts+feedback+from+the+site+as+issues&url=https%3A%2F%2Fgithub.com%2Fhaywoodsloan%2Fhey_yall_watch_this&public=false&webhook_active=false&issues=write).
+   The link fills in the form. Select **Create GitHub App**.
+2. On the app's page, note the **App ID**, and select **Generate a private key**, which
+   downloads a `.pem` file.
+3. Select **Install App**, and install it on this repository only.
+4. Add two [repository secrets](https://github.com/haywoodsloan/hey_yall_watch_this/settings/secrets/actions):
+   `FEEDBACK_APP_ID` with the App ID, and `FEEDBACK_APP_KEY` with everything in the `.pem`
+   file. Then delete the file.
+
+The next deployment puts the key on the machine (`/etc/hywt/feedback.key`), where only root and
+the room server can read it. It restarts nothing. A key that isn't one is left out, and the
+deployment says so (`Look at this: the feedback app's`). To replace the key, generate another
+and update the secret. To stop all posting at once, suspend the app's installation on GitHub.
+
+For a repository of your own, also change `FEEDBACK_REPO` in `protocol.py` and `protocol.js`,
+and the two links in the form in `web/index.html`.
+
 ### By hand
 
 You need the Azure CLI (signed in with `az login`), Terraform 1.6 or newer, and Node.js 18

@@ -1,9 +1,9 @@
 // The connection report: plain text that says how each stream this page shares or watches has
-// gone since it started, for the person to paste to whoever looks into a problem (Settings'
-// "Copy connection report"). It is made only when asked and kept nowhere: each watch and share
-// keeps a `Journal` in memory while the page is in the room, and the room writes the report
-// from them. It names the room's people as the page shows them, and never holds a room's code,
-// a password, an address, or anything said in chat.
+// gone since it started, for whoever looks into a problem. The feedback form (feedback.js) sends
+// it along as the connection details. It is made only when asked and kept nowhere: each watch and
+// share keeps a `Journal` in memory while the page is in the room, and the room writes the report
+// from them. Feedback is public, so it numbers the room's people ("Person 2"), and never holds a
+// name, a room's code, a password, an address, or anything said in chat.
 
 // A picture shown more than FREEZE_MS after the one before, with the page showing and the
 // picture on all along, is a freeze. A still desktop still sends a picture every half second.

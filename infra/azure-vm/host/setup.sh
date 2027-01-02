@@ -3,8 +3,9 @@
 #
 # deploy.py and release.py send this to the machine through Azure's Run Command with the
 # settings below exported ahead of it, and it runs there as root. It is safe to run again: it
-# changes only what differs, and restarts only what changed. Nothing here is a secret; the one
-# secret the machine holds (the TURN server's) is made on the machine and never leaves it.
+# changes only what differs, and restarts only what changed. Nothing in this file is a secret.
+# The machine holds two: the TURN server's is made on the machine and never leaves it, and the
+# key that posts feedback on GitHub comes from the repository's secrets with each release.
 #
 # What ends up running:
 #   caddy    HTTPS on 443 with a certificate it gets and renews itself, passing everything
@@ -54,6 +55,10 @@ HYWT_MAX_MEMBERS="${HYWT_MAX_MEMBERS:-16}"
 # own relay together, and the megabytes a day that relay sends everyone; 0 for no limit.
 HYWT_RELAY_PERSON_MB="${HYWT_RELAY_PERSON_MB:-15000}"
 HYWT_RELAY_SERVER_MB_PER_DAY="${HYWT_RELAY_SERVER_MB_PER_DAY:-0}"
+# The GitHub App that posts feedback (server/hywt/feedback.py): its id and its private key. The
+# machine keeps them when they're sent, and goes on with the ones it has when they aren't.
+HYWT_FEEDBACK_APP="${HYWT_FEEDBACK_APP:-}"
+HYWT_FEEDBACK_KEY="${HYWT_FEEDBACK_KEY:-}"
 # The TURN server's port, and the UDP ports its relays use. No relay port is open to the
 # internet: relays only ever talk to each other, on this machine.
 HYWT_TURN_PORT="${HYWT_TURN_PORT:-3478}"
@@ -531,6 +536,7 @@ HYWT_MAX_MEMBERS=${HYWT_MAX_MEMBERS}
 HYWT_RELAY_PERSON_MB=${HYWT_RELAY_PERSON_MB}
 HYWT_RELAY_SERVER_MB_PER_DAY=${HYWT_RELAY_SERVER_MB_PER_DAY}
 HYWT_SPENT_DIR=/run/hywt
+HYWT_FEEDBACK_KEY_FILE=${ETC}/feedback.key
 PYTHONUNBUFFERED=1
 PYTHONDONTWRITEBYTECODE=1
 EOF
@@ -1283,6 +1289,22 @@ release() {
 	VENV="$venv"
 }
 
+# Keeps the key that posts feedback, when one was sent. The room server reads the file for each
+# note, so a new key restarts nothing. Its first line is the app's id, which OpenSSL skips.
+feedback_key() {
+	local key="$ETC/feedback.key"
+	[ -n "$HYWT_FEEDBACK_APP" ] && [ -n "$HYWT_FEEDBACK_KEY" ] || return 0
+	case "$HYWT_FEEDBACK_APP" in
+		*[!A-Za-z0-9.]*) say "Look at this: the feedback app's id is not one"; return 0 ;;
+	esac
+	if ! openssl pkey -noout 2>/dev/null <<< "$HYWT_FEEDBACK_KEY"; then
+		say "Look at this: the feedback app's private key is not one"
+		return 0
+	fi
+	printf '%s\n%s\n' "$HYWT_FEEDBACK_APP" "$HYWT_FEEDBACK_KEY" | tr -d '\r' \
+		| write "$key" 0640 root:hywt
+}
+
 # Whether the room server has to restart for this release: something it was started with
 # differs, or it does not run.
 room_server_stale() {
@@ -1370,6 +1392,7 @@ install_everything() {
 	machine_settings
 	release
 	turn_server
+	feedback_key
 	room_server
 	proxy
 	tidy

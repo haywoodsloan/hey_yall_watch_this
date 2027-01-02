@@ -17,6 +17,7 @@ from collections.abc import Sequence
 
 from . import logs
 from .config import ServerConfig, from_environment
+from .feedback import Feedback
 from .limits import UNLIMITED, Limits, Policy, relay_policy
 from .rooms import Clock, Rooms
 from .spent import Spent
@@ -61,6 +62,7 @@ class Service:
             StaticSite(config.web_root if config.serve_site else None, config.dev),
             config.allowed_origins,
             Visitors(config.proxy_hops, spent.seed if spent else None),
+            Feedback(self.limits, config.feedback_key_file, config.feedback_api),
         )
 
     async def start(self) -> bool:

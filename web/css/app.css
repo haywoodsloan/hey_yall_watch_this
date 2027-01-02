@@ -107,7 +107,7 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .field-label { color: var(--muted); font-size: 13px; font-weight: 550; }
 .field-row { display: flex; gap: 8px; }
 .field-row input { flex: 1; min-width: 0; }
-input[type="text"], select {
+input[type="text"], textarea, select {
 	width: 100%;
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
@@ -127,7 +127,7 @@ select {
 	background-size: 16px;
 }
 input::placeholder { color: #5f6878; }
-input[type="text"]:focus, select:focus {
+input[type="text"]:focus, textarea:focus, select:focus {
 	outline: none;
 	border-color: var(--accent);
 }
@@ -1334,6 +1334,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 }
 .settings-note { color: #7b8394; font-size: 12px; line-height: 1.35; }
 .field-row select { flex: 1; min-width: 0; }
+/* Its words start where the settings do, and wrap on a phone rather than widen the dialog. */
+#settings-feedback { min-width: 0; margin-left: -15px; text-align: left; white-space: normal; }
 
 /* A switch (`addSwitch`): the button, then its name and a dimmer line on what it does. */
 .switch-row { display: flex; align-items: flex-start; gap: 12px; }
@@ -1382,6 +1384,42 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .switch:disabled + .switch-text .switch-label { cursor: default; }
 .switch[aria-checked="true"] { border-color: #2f6b48; background: #16301f; }
 .switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--on); }
+
+/* Feedback (ui/feedback-dialog.js), which opens over Settings */
+
+.dialog.feedback {
+	width: min(460px, calc(100% - 32px));
+	max-height: calc(100% - 32px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.dialog.feedback form, .feedback-writing { display: grid; gap: 20px; }
+.feedback textarea { display: block; min-height: 6em; max-height: 40vh; resize: vertical; line-height: 1.4; }
+/* One of a few, side by side: radio buttons drawn as one control. */
+.choice {
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: 1fr;
+	gap: 4px;
+	padding: 4px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--bg);
+}
+.choice label { position: relative; cursor: pointer; }
+.choice input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.choice span {
+	display: block;
+	padding: 7px 4px;
+	border-radius: 7px;
+	color: var(--muted);
+	font-size: 14px;
+	font-weight: 550;
+	text-align: center;
+}
+.choice label:hover span { color: var(--text); }
+.choice input:checked + span { background: var(--raised); color: var(--text); }
+.choice input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* On a TV (ui/tv-view.js): read from across a room, with a remote. Sizes go by the screen's
    width (--u is a 960th of it), because a TV's app draws it as 960 pixels and a TV's browser as

@@ -1,8 +1,9 @@
-"""The network side: one listener for the site's files, room signaling and the media relay.
+"""The network side: one listener for the site's files, room signaling, the media relay, and
+feedback.
 
 The request path picks the service: ``protocol.SIGNAL_PATH`` is room signaling,
-``protocol.MEDIA_PATH`` the media relay, ``/healthz`` the health check, and every other path a
-static file.
+``protocol.MEDIA_PATH`` the media relay, ``protocol.FEEDBACK_PATH`` a note of feedback,
+``/healthz`` the health check, and every other path a static file.
 
 The ``Peer`` adapter and the relay's stepping follow the game's coordinator
 (``server/coordinator/transport.py`` in Untitled Friends Game): sends go straight to the TCP
@@ -30,9 +31,11 @@ from websockets.http11 import Request, Response
 from websockets.protocol import State
 
 from . import media_relay, protocol
+from .feedback import Feedback
 from .limits import (
     CHAT,
     FAILED_JOINS,
+    FEEDBACK,
     MEDIA_SOCKETS,
     NEW_ROOMS,
     PAGE_BYTES,
@@ -53,6 +56,8 @@ MEDIA_TICK_SECONDS: float = 0.05
 ROOM_TICK_SECONDS: float = 0.25
 OPEN_TIMEOUT_SECONDS: float = 5.0
 CLOSE_TIMEOUT_SECONDS: float = 1.0
+# How long a feedback socket may stay open without its one message.
+FEEDBACK_WAIT_SECONDS: float = 10.0
 # The server pings every socket, so a dead TCP connection is noticed without the client's help.
 SOCKET_PING_INTERVAL_SECONDS: float = 5.0
 # websockets' own receive queue in front of a relay socket's inbox.
@@ -211,6 +216,7 @@ class Transport:
         site: StaticSite,
         allowed_origins: tuple[str, ...] = (),
         visitors: Visitors | None = None,
+        feedback: Feedback | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
         self.rooms = rooms
@@ -218,6 +224,7 @@ class Transport:
         self.site = site
         self.allowed_origins = allowed_origins
         self.visitors = visitors or Visitors()
+        self.feedback = feedback or Feedback(rooms.limits, None)
         self._logger = logger or logging.getLogger("hywt.websockets")
         self._server: Server | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -287,7 +294,7 @@ class Transport:
         visitor = self._visitor(connection, request)
         if not self.limits.take(REQUESTS, visitor):
             return _too_many()
-        if path in (protocol.SIGNAL_PATH, protocol.MEDIA_PATH):
+        if path in (protocol.SIGNAL_PATH, protocol.MEDIA_PATH, protocol.FEEDBACK_PATH):
             if "Sec-WebSocket-Protocol" in request.headers:
                 return connection.respond(http.HTTPStatus.BAD_REQUEST, "Unsupported subprotocol.\n")
             origin = request.headers.get("Origin", "")
@@ -323,6 +330,8 @@ class Transport:
         visitor = self._visitor(connection, request)
         if path == protocol.MEDIA_PATH:
             await self._handle_media(connection, visitor)
+        elif path == protocol.FEEDBACK_PATH:
+            await self._handle_feedback(connection, visitor)
         else:
             await self._handle_signal(connection, visitor)
 
@@ -365,6 +374,19 @@ class Transport:
             await self._serve_media(connection, peer, visitor)
         finally:
             self.limits.release(MEDIA_SOCKETS, visitor)
+
+    async def _handle_feedback(self, connection: ServerConnection, visitor: bytes) -> None:
+        """One note from the page and one answer, then the socket closes."""
+        if not self.limits.hold(SIGNAL_SOCKETS, visitor):
+            return
+        try:
+            message = await asyncio.wait_for(connection.recv(), FEEDBACK_WAIT_SECONDS)
+            answer = await self.feedback.receive(message, visitor)
+            await connection.send(protocol.encode(answer).decode("ascii"))
+        except (ConnectionClosed, TimeoutError):
+            pass
+        finally:
+            self.limits.release(SIGNAL_SOCKETS, visitor)
 
     async def _serve_media(self, connection: ServerConnection, peer: Peer, visitor: bytes) -> None:
         if self.rooms.media.accept(peer, visitor) == 0:
@@ -436,8 +458,8 @@ class Transport:
         refused, visitors = report
         _ERRORS.warning(
             "visitors held back by a limit in the last minute: %d (requests %d, page files %d,"
-            " signaling %d, joins %d, new rooms %d, renames %d, chat messages %d, relayed streams"
-            " %d, sockets %d)",
+            " signaling %d, joins %d, new rooms %d, renames %d, chat messages %d, feedback %d,"
+            " relayed streams %d, sockets %d)",
             visitors,
             refused[REQUESTS],
             refused[PAGE_BYTES],
@@ -446,6 +468,7 @@ class Transport:
             refused[NEW_ROOMS],
             refused[RENAMES],
             refused[CHAT],
+            refused[FEEDBACK],
             refused[RELAY],
             refused[SIGNAL_SOCKETS] + refused[MEDIA_SOCKETS],
         )

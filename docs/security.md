@@ -94,6 +94,7 @@ person.
 | A room's password | Never. Only a SHA-256 of its verifier, while the room exists. | Never |
 | Network addresses | Never kept. Only a keyed hash of each, for the limits below. | Never |
 | Names, room codes, key boxes, WebRTC descriptions | While the room exists. | Never |
+| Feedback | While it's posted to GitHub, [where it's public](features.md#issues-and-feedback). | Never |
 | How much is going on | Counts. | Counts |
 
 ### Addresses
@@ -171,7 +172,11 @@ steadily:
 | Rooms created | 30 | One every 20 seconds | `slow_down` |
 | Renames, owner changes, and kicks | 30 | One every 10 seconds | `too_many_renames`, `owner_too_often`, `kick_too_often` |
 | Chat: a message's bytes times its recipients | 1 MB | 4 KB a second | `chat_too_fast` |
+| Notes of feedback | 5 | One every 12 minutes | `feedback_too_often` |
 | Data received through TURN and the relay together | 15 GB | All of it, three days after the first byte | [Not relayed](#the-relay-allowance) |
+
+Feedback also has one allowance for everyone together, 40 notes a day, because each becomes a
+public issue that someone has to read.
 
 A visitor also holds at most 6 rooms with people in them, 32 signaling sockets, and 128
 relay sockets at once.
