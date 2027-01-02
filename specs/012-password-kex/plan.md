@@ -49,8 +49,8 @@ New state:
 | `taken` | Sender's public key to the highest epoch taken from it (rule 9). |
 | `earlier` | Earlier `kex` values of this visit. |
 | `waiting` | `null`, or `{box, mark, removed, someoneLeft}`. `box` is `{from, pub, to, room, text}` or `null`. |
-| `cut` | Counts new lists, so kits and chat know to forget at once. |
-| `returning` | `{me, until}` after a resume that names this page owner. |
+| `cut` | Counts new lists, so queued work, kits, and chat know to forget at once. It rises in `begin`, on a new list, and on entering a wait, not for a later box while waiting or for a rotation. |
+| `returning` | `{me, until}`, the window after this page becomes owner. |
 | `had` | Whether this page ever held secrets (the question's title). |
 
 - `begin` sets `kex` only the first time (rule 10). A later one (a rejoin) empties
@@ -66,6 +66,19 @@ New state:
 - `roster`: a waiting page never rotates. It only notes that someone left. The first secret
   of a page that's alone starts an era. With others there, it keeps the era it has (`''` if
   it was never told one).
+
+**Stale work.** Every queued step (`received`, `give`, `unlock`, and the diagnostic tries)
+notes `cut` and `kex` as it starts. After any `await`, it drops its result if either changed,
+other than by its own doing (a step that takes a box notes them again before it passes it
+on). `begin` raises `cut`, so a rejoin drops what was in flight. `unlock` runs in the queue
+after the derivation, and a dropped one tries again with the newest kept box. `Chat.seal` notes
+the same two before `sealChat` and sends nothing if either changed. The new list seals the
+message again. `Cards` reads `kex` and `era` together, after its last `await` before sealing,
+and once for opening, so a proof records the pair that was used.
+
+**A new list.** `onCut` runs synchronously wherever `cut` rises. `engine.dropKeys(cut)` hands
+every share, watch, return probe, and call tag an empty list, so nothing is sealed or opened
+until the new keys are derived.
 
 `received`, in order. "Counts" is the spec's rule: the sender owned the room when the box
 came, or this page did.
@@ -100,19 +113,23 @@ and call `onWaiting(true)`. `tick`, `repair`, and `requested` send no keys and a
   everyone a box.
 - `requested(member)` while waiting and owner: call `onHeir(member)` when `member.id > mark`
   and `!member.tv`.
-- `resumed(me, until)` sets `returning`. **(plan)** It applies to every resume whose welcome
-  names this page owner, whether or not it owned the room before. Today `keys.owner` is
-  still stale for `HANDOVER_MS`, so a stand-in's box would be dropped.
+- `returning` opens for `HANDOVER_MS + 5000` whenever the page becomes owner: in `roster`
+  when `owner` changes to this page, and in `resumed(me)` for a resume whose welcome names
+  it. The second is needed because `keys.owner` is stale until the delayed `roster`, so a
+  stand-in's box would be dropped.
 - `resend(members)` queues a box for each member, with no rotation.
-- `repair(now, members, proven = true)`: an owner with a password does nothing when `proven`
-  is false.
+- `repair(now, members, lacking = false)`: an owner does nothing when `lacking`, which is
+  `cards.lacksProof(sharer)`.
 
 ### Kits
 
 `keysFor` entries gain `cut`. `engine.keys(link, current, list, since, cut)` passes it to
-`link.kit.set(list, cut)` and, through `callKeys`, to the call worker's kits. `sealKit.set`
-remembers the last `cut`. When it changes, every key that isn't in the list goes at once.
-`keyTurn` and `timing.js` need no change.
+`link.kit.set(list, cut)` and, through `callKeys`, to the call worker's kits, which pass it
+to `kit.set` before `turn.take`. `sealKit.set` remembers the last `cut`. When it changes,
+every key that isn't in the list goes at once. `engine.dropKeys(cut)` is `keys` with an empty
+list for every link, and `callKeys` with an empty list for every tag `call.js` holds, which
+covers converters too. A sharer's `kit.seal` under a dropped key already returns nothing, and
+every caller checks. `keyTurn` and `timing.js` need no change.
 
 ### Cards and proof
 
@@ -125,9 +142,11 @@ remembers the last `cut`. When it changes, every key that isn't in the list goes
   era. A card that isn't valid never replaces a valid proof. A card can arrive before the
   box that starts its era, so proof is compared when read, not cleared.
 - `eraChanged(now, want)`: send the card to everyone present, and restart `since` and
-  `tries`. `tick` also asks a member whose proof is missing while proof is needed.
-- `unproven(id, now)`: proof is needed (`kex` isn't open, or this page removed the
-  password), not proven, and `ASK_MS` past `since`.
+  `tries`. It runs on every new era: this page's own set, change, or removal, an era it
+  starts alone or on starting over, one it takes, and a typed password. `tick` also asks a
+  member whose proof is missing while proof is needed.
+- `lacksProof(id)`: proof is needed (`kex` isn't open, or this page removed the password),
+  and not proven. `unproven(id, now)` is that, `ASK_MS` past `since`.
 
 ### Room
 
@@ -139,22 +158,31 @@ remembers the last `cut`. When it changes, every key that isn't in the list goes
 - `typePassword(text)`: derive with the kept box's room code, `keys.unlock`, then once more
   trimmed. On success set `net.hello.auth`, and send `set_password` if owner. Returns false
   otherwise.
-- `netState('reconnecting')` records `ownedAtDrop` the first time. A resumed welcome that
-  doesn't name this page owner sends `key_request` unless waiting. One that does calls
-  `keys.resumed(me, now + HANDOVER_MS + 5000)`.
-- After the deferred `syncKeys`, for an `ownedAtDrop` owner, inside `keys.queue` so boxes
-  that already came are read first: if `locked`, no password, and no unanswered removal,
-  `keys.wait`. Otherwise send `set_password` again (as the spec says) and `keys.resend`.
+- `setPassword`: after the derivation, return false unless `net.connected`. Then
+  `keys.repassword` (which runs `onCut`), and only then send `set_password`.
+- `netState('reconnecting')` records `ownedAtDrop`. It keeps the first value until the resume
+  steps below finish, however often the socket drops meanwhile.
+- A resumed welcome naming someone else owner: `rosterAt = 0`, `syncKeys` at once, then one
+  `key_request`, waiting or not. The order matters: the box must find `keys.owner` current.
+  A `room` message naming someone else also ends a pending delay.
+- A resumed welcome naming this page owner: `keys.resumed(me)` and the `HANDOVER_MS` delay.
+- At `HANDOVER_MS`, for an `ownedAtDrop` owner, inside `keys.queue` so boxes that already
+  came are read first: if `locked`, no password, and no unanswered removal, `keys.wait`.
+  Otherwise `keys.resend`.
+- When the window ends, for the same page: unless waiting or no longer owner, send
+  `set_password` again if it has a password or an unanswered removal, and set `resent`.
   At most once every 5 seconds. A later one is put off, not dropped.
 - `unanswered` is `{locked}` from each `set_password` sent. A `room` message that fits
-  clears it. One that doesn't sends again after 5 seconds. Waiting or losing the room
-  clears it.
+  clears it. One that doesn't sends again, after 5 seconds and never inside the window.
+  Waiting or losing the room clears it. These timers run from `Room.tick`, never from a page
+  timer.
 - `onHeir(member)`: `setOwner(member.id)`, which refuses while one is pending. The server's
-  refusal clears that, so the next `key_request` tries again.
+  refusal clears that, so the next `key_request` tries again. It does nothing while `resent`,
+  which the next resume, `typePassword`, or `setPassword` clears.
 - A new owner whose `kex` isn't open, told `locked: false` once it holds secrets, sends
-  `set_password` (after a removal and an old link).
-- `handedOver`: the neutral words when `!cards.proven(was)`. **(plan)** This also covers the
-  removal case, where the room has no password and the waiting owner's card doesn't open.
+  `set_password` (after a removal and an old link). It waits for the window to end, and does
+  nothing while waiting.
+- `handedOver`: the neutral words when `!cards.proven(was)`.
 - `link` is `#-CODE` when `kex` isn't open or the page waits, else `#CODE`. `main.js`
   replaces the address in `onChange` when it differs.
 
@@ -169,10 +197,13 @@ remembers the last `cut`. When it changes, every key that isn't in the list goes
 - **Mic** and **Share screen**: while waiting and off, `aria-disabled` with the tooltip.
   While on, they turn off as today.
 - Chat box while waiting: switched off, placeholder "Type the room password to write".
-  **(plan)** It keeps `tabindex="0"`, or it loses the focus that test 27 wants kept.
+  **(plan)** It has `tabindex="0"` only while waiting, or it loses the focus that test 27
+  wants kept. When the box comes back, `ChatView` refocuses it only if the focus is on the
+  body or the box, never out of the question's field.
 - Lock: "Password on" or "Password protected" only with a `kex` and no wait. Otherwise
-  "Password needed" in the warning color when `locked` or waiting. The dialog's words and
-  **Remove password** follow `kex || locked`.
+  "Password needed" in the warning color when `locked` or waiting. Whether the lock shows, its
+  icon, **Copy invite link**'s toast, the dialog's words, and **Remove password** follow
+  `kex || locked`, where `kex` means one that isn't open.
 - Owner's row: a second `.person-note` with the spec's line, and the star hidden, while
   `unproven`. `TvView.handOn` skips unproven heirs and does nothing while waiting.
 - TV: while the question shows, the arrows move inside it (`TvView.take` and `move`), and
@@ -189,7 +220,7 @@ No new message, field in the clear, or server change, and `VERSION` stays.
 | --- | --- |
 | Key box | Always a join box. Payload loses `kex` and gains `era`. |
 | Card | Gains `era`. |
-| `key_request` | Also sent by every resumed page that isn't owner or waiting. |
+| `key_request` | Also sent once by every resumed page that isn't owner, waiting or not. |
 | `set_password`, `set_owner` | Also sent by the page itself, as above. |
 
 ## Privacy
@@ -204,6 +235,7 @@ No new message, field in the clear, or server change, and `VERSION` stays.
 
 No new kind of message or socket, so `limits.py` doesn't change.
 
+- A waiting page's one `key_request` a resume gets one box, which is a few hundred bytes.
 - Resends after a resume are at most once every 5 seconds: for 16 members, about 15 boxes of
   under 1 KB. With the server counting both directions, that's under the 8 KiB a second
   that `SIGNALING` gives back. Resume `key_request`s are a few bytes each.
@@ -221,14 +253,14 @@ only as one merge.
 | # | Task | Tests |
 | --- | --- | --- |
 | 1 | Write the server-in-the-middle harness and the reproducing test. Run it and see it fail on today's code. Commit it with task 2. | 1 |
-| 2 | `RoomKeys`: no `kex` out or in, join boxes only, `repassword` starts a new list at once. Change the "changing the password" test to expect Ben to wait. | 1, 2, 3, 5, 6, 12 |
+| 2 | `RoomKeys`: no `kex` out or in, join boxes only, `repassword` starts a new list at once, and stale queued work is dropped. Change the "changing the password" test to expect Ben to wait. | 1, 2, 3, 5, 6, 12, and `openBox` held open across a set, a change, and a removal |
 | 3 | `RoomKeys`: eras, per-sender epochs, `begin` on a rejoin. | 9, 10, part of 7 and 8 |
 | 4 | `RoomKeys`: waiting, `unlock`, the kept `kex`, `removed`. | 4, 7, 8, 11, 14 |
-| 5 | `sealKit.set(list, cut)`, and `cut` through `keysFor`, the engine, and calls. | 15, `call.test.mjs` |
-| 6 | `Chat`: send again after a new list. | 16 |
+| 5 | `sealKit.set(list, cut)`, `cut` through `keysFor`, the engine, and calls, and `engine.dropKeys`. | 15, nothing sealed or opened between the empty list and the derived keys, `call.test.mjs` |
+| 6 | `Chat`: drop a seal that crossed a change, and send again after a new list. | 16, a change during `sealChat` |
 | 7 | `Cards`: `era`, proof, `unproven`, and the `repair` gate. | 14, 20 |
 | 8 | `Room`: waiting pauses and restarts, `typePassword`, rule 10 through welcomes. | 16, 18 |
-| 9 | `RoomKeys` and `Room`: resume, returning owner, resend, `unanswered`, the locked wait. | 13, 17 |
+| 9 | `RoomKeys` and `Room`: the window, resume, returning owner, resend, `unanswered`, the locked wait. | 13, 17, the missed second change, a resume under a new owner, a 2 s box then a joiner with the old password |
 | 10 | `Room`: automatic hand-over, neutral notice, `set_password` from a new owner. | 13, 19 |
 | 11 | `linkAsks`, `room.link`, address, lobby field, trim. | 21, 24, 26 |
 | 12 | The question, its words, tools, chat box, lock, dialog and toast words. | 22, 23, 25, 27, 28, 30 |
@@ -238,8 +270,9 @@ only as one merge.
 
 Old browser tests that expect a password to reach people by itself:
 
-- `passing.test.cjs`: Ben sets a password with Ana and Cy there. Both now type it. Check
-  the later scene that waits for "Password protected" too.
+- `passing.test.cjs`: before Ana hands the room on, wait until Ben and Cy hold her card, or
+  they get the neutral words. Ben sets a password with Ana and Cy there. Both now type it.
+  Check the later scene that waits for "Password protected" too.
 - `room.test.cjs`, `chat.test.cjs`, `settings.test.cjs`: new toast and dialog words, and
   anyone present at a set or removal.
 
@@ -276,10 +309,9 @@ Also add `password.test.cjs` to `docs/testing.md` only if it lists files.
 
 ## Risks
 
-- A stand-in's box that takes longer than `HANDOVER_MS` to reach a returning owner lets the
-  owner send the old password first. The box then makes the owner wait, and the server
-  keeps the old `auth` until the owner types or sets a password.
-- An owner that's behind learns it only inside the returning window. One named owner
-  outside it keeps its old password: members' boxes don't count for an owner.
+- A stand-in's box that arrives after the window is ignored, and the owner sends its old
+  password. That takes a box more than 6 seconds late.
+- A member can make a new owner wait by sending it a box it can't open inside the window.
+- An owner that's behind learns it only inside a window.
 - `room.js` tests need stubs for the engine. If they grow past a page, move the resume and
   hand-over logic into a small class that takes `send` and a clock.

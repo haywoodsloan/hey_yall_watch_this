@@ -92,7 +92,9 @@ each side follows its own owner. The owner sees that they
 5. **A password set, changed, or removed starts a new list of secrets.** From the moment the
    owner's page sends `set_password`, it forgets every earlier secret and seals nothing more
    under one. Whoever takes a box from after it does the same. Streams change key at once,
-   without the 1.5-second wait, since nobody else can hold the new key yet.
+   without the 1.5-second wait, since nobody else can hold the new key yet. Every share,
+   watch, and call drops its old keys before `set_password` goes out, and nothing is sealed or
+   opened until the new ones are ready. Work begun under the old list is thrown away.
 6. **What is sealed under a secret from before no longer opens** on a page that has moved on,
    without the 30-second linger. **(choice)** Otherwise a server that held it could pass off
    its own sound or messages as a friend's.
@@ -165,7 +167,8 @@ While a page waits:
 - It keeps the last password's `kex` and tries it on each newer join box too. One that opens,
   with a higher epoch than any the page has taken from that sender, ends the wait. So someone
   who typed the right password while the stand-in was behind gets in when the owner is back.
-- It sends no `key_request`.
+- It sends no `key_request`, except one after each resume, since the password may have
+  changed again while it was away.
 - It doesn't start the room over, even if the server names it the owner.
 
 When the person types a password:
@@ -205,23 +208,33 @@ itself. The new owner starts the room over with the password they joined with.
   which a page takes only if it has the same one.
 - If the new owner typed a password and the server says the room has none, as after a removal
   and an old link, their page sends `set_password`. The room then has that password again,
-  and the server and the owner agree.
+  and the server and the owner agree. The page does this only once the
+  [window](#when-the-owners-connection-drops) has ended, and not while it waits.
 - Nobody pressed anything, so the notice doesn't say someone did: "You're the room owner
   now." to the new owner, and "Cy is the room owner now." to others. A page uses these words
   whenever the one who handed the room on has given it no
-  [proof](#what-the-owner-sees) in a room with a password.
+  [proof](#what-the-owner-sees).
 
 ### When the owner's connection drops
 
-What an owner sent just before their connection dropped may never have arrived. So after
-every resume, once the secrets had time to be handed back (`HANDOVER_MS`), a page that is
-still the owner and isn't waiting does the two things below. "Still the owner" means it was
-the owner when its connection dropped, and the server names it the owner now. A page that
-only became the owner while it was away sends neither.
+**Whenever a page becomes the owner,** by a welcome or a `room` message, a window opens.
+It lasts while the page waits for the secrets to be handed back (`HANDOVER_MS`) and 5 seconds
+after. A join box from a member that it can't open in that time makes it wait.
 
-1. **Sends `set_password` again** if it has a password. If it has none, it does so only for a
-   removal the server hasn't answered.
-2. **Sends everyone their boxes again,** with the secrets, era, and epoch it has.
+**After a resume,** a page the server names someone else the owner follows that at once and
+sends `key_request`. Only an owner holds back for `HANDOVER_MS`.
+
+What an owner sent just before their connection dropped may never have arrived. So after
+every resume, a page that is still the owner and isn't waiting does two things. "Still the
+owner" means it was the owner when its connection dropped, and the server names it the owner
+now. A page that only became the owner while it was away does neither.
+
+1. At `HANDOVER_MS`, it **sends everyone their boxes again,** with the secrets, era, and
+   epoch it has.
+2. When the window ends, it **sends `set_password` again** if it has a password and hasn't
+   started to wait. If it has none, it does so only for a removal the server hasn't answered.
+   A page that did this doesn't [hand the room on by itself](#someone-who-hasnt-typed-it)
+   until it resumes again or someone types or sets a password on it.
 
 It does this at most once every 5 seconds, however many welcomes come.
 
@@ -231,7 +244,7 @@ the one time it waits on the server's word, and it can only make the page say le
 
 An answer is a `room` message whose `locked` fits what was sent. One that doesn't fit, while
 the page is still the owner and isn't waiting, means sending again, at most once every 5
-seconds. A page that starts waiting or stops being the owner forgets what was unanswered.
+seconds and never before the window ends. A page that starts waiting or stops being the owner forgets what was unanswered.
 
 ### What the owner sees
 
@@ -282,11 +295,12 @@ seconds. A page that starts waiting or stops being the owner forgets what was un
 | **Link copied before a password was set** | It has no dash, so a server could hide the password from whoever opens it. The owner sends a new one. |
 | **Link copied before a removal** | It still asks for a password. Whoever types one is let in by the server, but their page waits and says to ask for a new link. |
 | **The server hides a change from someone** | Their page sees no question and stays in the old room, which the server can read. Nobody with the new password hears them, and the owner sees that they haven't typed it. They open a new invite link. |
-| **Away during a change or removal** | The server sends an away member nothing, and a resume doesn't check the password. So every resumed page that isn't the owner or waiting sends `key_request` at once. The box doesn't open, and it waits. |
+| **Away during a change or removal** | The server sends an away member nothing, and a resume doesn't check the password. So every resumed page that isn't the owner sends one `key_request` at once, waiting or not. A box that doesn't open makes it wait, and a page that waits already keeps the newest one. |
 | **Joining with the password as it's removed** | The same as an old link. |
 | **Lost place, joined again** | The page joins with the last `auth` that worked. If the password changed since, the lobby asks, as today. |
 | **Reload** | A new page with no password. It asks, as today. |
 | **Owner returns after a stand-in changed or removed the password** | For as long as it waits for the secrets on return, and for 5 seconds after, a join box it can't open from a member makes it wait like anyone else. Later ones are ignored, so a member can't silence the owner. |
+| **Becomes the owner while away, having missed a change** | A box it can't open in the window makes it wait, as for a returning owner. It sends no password of its own. |
 | **Owner returns, and the stand-in missed the last change** | The owner ignores the stand-in's boxes and sends theirs, and the password, to everyone again. The stand-in then waits like anyone who hasn't typed it. |
 | **Someone joins while a stand-in is behind** | They typed the new password, but the stand-in's box is under the last one, so they wait. When the owner is back, their box opens by itself. |
 | **Owner restores an earlier password after a stand-in changed it** | The owner, who is waiting, sets it with **Set a new password**. Whoever still waits with it gets in by itself, and whoever typed the stand-in's types it again. |
@@ -404,7 +418,14 @@ Write the first test before any fix, and see it fail on today's code.
 12. Saving the same password again sends no new secret, and nobody waits.
 13. Each other row of [Edge cases](#edge-cases) about resuming, the owner's return, a
     stand-in who is behind, an owner who is waiting, and handing the room on.
-14. With someone waiting and an older page still sending, the owner's secrets don't change in
+    Also: Ben waits, goes away, the owner changes the password again, and Ben is back: he gets
+    the new box, and the second password lets him in. A page resumed under a new owner takes
+    that owner's box. A box that opens while a set, change, or removal is made takes no
+    effect, and nothing is sealed or opened between the change and the new keys. A returning
+    owner that gets a stand-in's box 2 seconds after its welcome sends no `set_password`, and
+    someone who then joins with the old password doesn't get the room.
+14. With someone waiting and an older page still sending, and the same after a removal, the
+    owner's secrets don't change in
     30 seconds.
 15. After a set, change, or removal, `keyTurn` seals with the new key at once and `sealKit`
     opens nothing under the old one. After someone leaves, both waits are as today.
