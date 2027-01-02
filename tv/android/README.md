@@ -1,8 +1,9 @@
 # The TV app
 
 An app for sticks, boxes, and TVs that run Google TV or Android TV (Android 8 or newer). It
-shows the live site in Android's own WebView and adds the two things a page can't do on a TV:
-ask the video chip what it plays, and keep the screen on. Everything a person sees is the site's
+shows the live site in Android's own WebView and adds three things a page can't do on a TV:
+ask the video chip what it plays, keep the screen on, and open Google Play on the WebView itself
+when that needs an update. Everything a person sees is the site's
 ([On a TV](../../docs/features.md#on-a-tv)), so a deployment updates the app too. Only a change
 in this folder needs a new app.
 
@@ -40,14 +41,20 @@ covers 50 devices. `adb` keeps working without one.
 
 | File | Role |
 | --- | --- |
-| `MainActivity.java` | The WebView, the remote's Back, leaving the room with the app and coming back to it, opening a page again whose process died, and a screen for when the site can't be reached or the page keeps stopping. |
-| `Bridge.java` | What the page can call, as `HywtTV`: `plays` and `awake`. `web/js/tv.js` is the page's side. |
+| `MainActivity.java` | The WebView, the remote's Back, leaving the room with the app and coming back to it, opening a page again whose process died, and a screen for when the site can't be reached, the page keeps stopping, or the TV has no working WebView. |
+| `Bridge.java` | What the page can call, as `HywtTV`: `plays`, `awake`, `updates`, and `update`. `web/js/tv.js` is the page's side. |
+| `Store.java` | Google Play's page for the TV's WebView, the one thing the app opens outside itself. |
 | `res/` | The name, the colors, and the launcher's icon and banner. |
 | `build.sh` | The build. |
 
 The WebView never leaves the site's own address, because the bridge is for the site alone. A
 site on another address needs `SITE` changed (`MainActivity.java`), and the name of it in
 `strings.xml`.
+
+A TV whose WebView is missing, switched off, or too old for the page gets **Open Google Play**,
+which shows Play's page for that WebView. It's there only where the TV has Google Play and
+Google's own WebView: another maker's, such as a Fire TV's, comes with its system's updates, so
+those TVs get the words alone. The page can't name what Play opens on.
 
 ## Build it
 
@@ -66,11 +73,13 @@ A bundle is the release build in the form Google Play takes. It needs Google's
 
 GitHub builds all three on each change here, and tries the debug one, and the app a store
 would make from the bundle, on an emulated TV
-([tests](../../docs/testing.md#the-tv-app-teststv)). A debug build also opens another page:
+([tests](../../docs/testing.md#the-tv-app-teststv)). A debug build also opens another page, and
+can start as on a TV with no working WebView:
 
 ```sh
 adb reverse tcp:8080 tcp:8080
 adb shell am start -n hywt.tv/.MainActivity --es address "http://localhost:8080/?tv"
+adb shell am start -n hywt.tv/.MainActivity --ez no_webview true
 ```
 
 ## Release it
@@ -107,7 +116,7 @@ What Google checks in a TV app, and where the app answers it:
 | Every control works with the remote's arrows, OK, and Back, and Back leads out. | [On a TV](../../docs/features.md#on-a-tv) |
 | The screen stays on only while video plays. | `wake` in `web/js/ui/tv-view.js` |
 | No sound once the app is left. | `onStop` in `MainActivity.java` |
-| Nothing opens a browser. | `shouldOverrideUrlLoading` |
+| Nothing opens a browser. | `shouldOverrideUrlLoading`, and `Store.java` names Google Play alone |
 | A launcher banner with the app's name, 320 by 180. | `res/drawable-nodpi/banner.png` |
 | Text and controls stay off the screen's outer 5%. | `.tv` in `web/css/app.css` |
 

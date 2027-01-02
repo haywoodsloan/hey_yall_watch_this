@@ -114,7 +114,11 @@ export class Lobby {
 		this.invite(cleanRoomCode(location.hash));
 		this.say(message || '');
 		if (opened && this.straight()) return;
-		(this.name.value ? (this.invited ? this.join : this.code) : this.name).focus();
+		// A TV that can't play streams starts on the way to what would change that, where it has
+		// one (ui/tv-view.js).
+		const update = $('lobby-update');
+		(!update.hidden ? update : this.name.value ? (this.invited ? this.join : this.code)
+			: this.name).focus();
 	}
 
 	// The name changed in Settings.

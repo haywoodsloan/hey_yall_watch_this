@@ -51,6 +51,8 @@ export class TvRules {
 		this.agreement = agreement;
 		this.root = $('tv-rules');
 		this.lobby = $('lobby');
+		// The words themselves are the ones a computer shows in a dialog (`#rules-dialog`).
+		this.root.querySelector('h2').after($('rules-words'));
 		// What the ask that is open waits for, and where the remote was before it.
 		this.answer = null;
 		this.from = null;

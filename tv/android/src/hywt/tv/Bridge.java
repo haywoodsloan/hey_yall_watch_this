@@ -60,6 +60,26 @@ final class Bridge {
 		return !name.startsWith("omx.google.") && !name.startsWith("c2.android.");
 	}
 
+	/**
+	 * Whether the app can show Google Play's page for the TV's WebView (Store). The page offers it
+	 * on a TV whose WebView is too old to play streams.
+	 */
+	@JavascriptInterface
+	public boolean updates() {
+		return Store.webView(activity) != null;
+	}
+
+	/** Shows that page. Coming back from it opens the site again. */
+	@JavascriptInterface
+	public void update() {
+		activity.runOnUiThread(new Runnable() {
+			@Override
+			public void run() {
+				Store.open(activity);
+			}
+		});
+	}
+
 	/** Keeps the TV from going to sleep or to its screen saver while the person is in a room. */
 	@JavascriptInterface
 	public void awake(final boolean on) {

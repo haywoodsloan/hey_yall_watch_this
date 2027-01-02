@@ -7,8 +7,8 @@
 const query = typeof location === 'object' && location ? new URLSearchParams(location.search) : null;
 export const onTv = !!globalThis.HywtTV || (!!query && query.has('tv'));
 
-// Calls one of the app's own methods: `plays` or `awake` (tv/android's Bridge.java says what each
-// does). Undefined outside the app, and in one too old to have it.
+// Calls one of the app's own methods: `plays`, `awake`, `updates`, or `update` (tv/android's
+// Bridge.java says what each does). Undefined outside the app, and in one too old to have it.
 export const app = (method, ...args) => {
 	const bridge = globalThis.HywtTV;
 	try {

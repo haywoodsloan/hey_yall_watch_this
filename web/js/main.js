@@ -105,6 +105,11 @@ if (tv) lobby.gate = () => tv.rules.ask();
 const settingsDialog = new SettingsDialog({room: () => room, renamed: (name) => lobby.rename(name)});
 const feedbackDialog = new FeedbackDialog({room: () => room});
 $('settings-feedback').addEventListener('click', () => feedbackDialog.open());
+// The room rules, to read on a computer: from the front page, and from Settings, over it. Only a
+// TV is asked to agree to them.
+for (const from of ['lobby-rules-link', 'settings-rules']) {
+	$(from).addEventListener('click', () => $('rules-dialog').showModal());
+}
 $('room-settings').addEventListener('click', () => settingsDialog.open());
 $('lobby-settings').addEventListener('click', () => settingsDialog.open());
 

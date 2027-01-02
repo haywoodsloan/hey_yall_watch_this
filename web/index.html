@@ -100,23 +100,20 @@
 			</label>
 			<p id="lobby-error" class="error" role="alert" hidden></p>
 			<div class="actions">
+				<!-- In the TV app on a TV that can't play streams, in Join room's place: Google Play's
+				     page for the TV's WebView (ui/tv-view.js). -->
+				<button type="button" id="lobby-update" class="button primary" hidden>Open Google Play</button>
 				<button type="submit" id="lobby-join" class="button primary">Join room</button>
 				<span class="or" id="lobby-or">or</span>
 				<button type="button" id="lobby-create" class="button">Create a new room</button>
 				<button type="button" id="lobby-rules" class="button">Room rules</button>
 			</div>
 		</form>
-		<!-- On a TV, the room rules, agreed to before the first room there (ui/tv-rules.js). -->
+		<!-- On a TV, the room rules, agreed to before the first room there (ui/tv-rules.js, which
+		     puts the words themselves, `#rules-words`, under the heading). -->
 		<div id="tv-rules" class="tv-rules" hidden>
 			<h2>Room rules</h2>
-			<p class="dialog-text">Rooms are for sharing a screen with people you invited. What is shared in a room is encrypted, so the site itself can't see or hear it. Don't use a room for any of these:</p>
-			<ul class="dialog-text">
-				<li>Sexual content that involves anyone under 18, or anything else that is illegal.</li>
-				<li>Sexual or violent content shown to people who haven't agreed to see it.</li>
-				<li>Threats, harassment, or hate aimed at a person or a group.</li>
-				<li>Someone else's private information.</li>
-			</ul>
-			<p class="dialog-text">In a room, press OK, then People, to hide someone's screen or block them. The room's owner can remove anyone.</p>
+			<p class="dialog-text">If someone breaks these rules, press OK in the room, then People, to hide their screen or block them. The room's owner can remove anyone.</p>
 			<p id="tv-rules-agreed" class="dialog-text" hidden>You agreed to these rules on this TV.</p>
 			<div class="actions">
 				<button type="button" id="tv-rules-agree" class="button primary">I agree</button>
@@ -124,7 +121,7 @@
 			</div>
 		</div>
 	</div>
-	<p class="fine">Streams are encrypted in your browser. The server passes them along without being able to watch.</p>
+	<p class="fine">Streams are encrypted in your browser. The server passes them along without being able to watch. <button type="button" id="lobby-rules-link" class="link" aria-haspopup="dialog">Room rules</button></p>
 </main>
 
 <div id="room" class="room" hidden>
@@ -366,11 +363,38 @@
 
 		<div class="dialog-actions">
 			<button type="button" id="settings-feedback" class="button quiet" aria-haspopup="dialog">Report an issue or feedback</button>
+			<button type="button" id="settings-rules" class="button quiet" aria-haspopup="dialog">Room rules</button>
 			<span class="spacer"></span>
 			<button type="submit" id="settings-done" class="button primary">Done</button>
 		</div>
 	</form>
 	<div id="settings-toasts" class="toasts" role="status" aria-live="polite"></div>
+</dialog>
+
+<!-- The room rules, to read on a computer: from the front page, and from Settings, over it
+     (main.js). A TV shows `#rules-words` in its front page's place and is asked to agree to them
+     (ui/tv-rules.js). The words speak for Sloan (CLAUDE.md, "On a TV"). -->
+<dialog id="rules-dialog" class="dialog rules" aria-labelledby="rules-title">
+	<form method="dialog">
+		<h2 id="rules-title">Room rules</h2>
+		<div id="rules-words" class="rules-words">
+			<p class="dialog-text">A room is a private place to share screens and talk with people you invite. Everything shared in a room is encrypted, so this site can't see or hear it. You are responsible for what you share. In a room, do not:</p>
+			<ul class="dialog-text">
+				<li>Share content that exploits or abuses children.</li>
+				<li>Share pornography or other sexually explicit content.</li>
+				<li>Share graphic violence or gore involving real people or animals.</li>
+				<li>Harass, bully, or threaten anyone, or use hate speech.</li>
+				<li>Share someone's private information without their permission.</li>
+				<li>Share anything you don't have the right to share.</li>
+				<li>Do anything illegal.</li>
+			</ul>
+		</div>
+		<p class="dialog-text">If someone breaks these rules, hide their screen or mute them. The room's owner can remove anyone.</p>
+		<div class="dialog-actions">
+			<span class="spacer"></span>
+			<button type="submit" id="rules-done" class="button primary">Done</button>
+		</div>
+	</form>
 </dialog>
 
 <!-- Opened from Settings, over it: ui/feedback-dialog.js. -->

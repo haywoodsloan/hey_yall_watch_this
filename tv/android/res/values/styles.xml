@@ -9,4 +9,6 @@
 	<color name="accent">#ffb020</color>
 	<color name="accent_ink">#1c1400</color>
 	<color name="text">#e9ebf0</color>
+	<color name="raised">#1e222b</color>
+	<color name="border">#2b303c</color>
 </resources>

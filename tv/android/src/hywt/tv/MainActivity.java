@@ -7,6 +7,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
@@ -54,6 +55,8 @@ public final class MainActivity extends Activity {
 	private long diedAt = -DIED_MS;
 	/** Whether the page now loading was refused for its certificate. */
 	private boolean unsafe;
+	/** Whether a build for testing was started as on a TV with no working WebView (tests/tv). */
+	private boolean broken;
 
 	@Override
 	protected void onCreate(Bundle saved) {
@@ -61,6 +64,7 @@ public final class MainActivity extends Activity {
 		testing = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
 		String address = getIntent().getStringExtra("address");
 		if (testing && address != null) site = Uri.parse(address);
+		broken = testing && getIntent().getBooleanExtra("no_webview", false);
 		if (saved != null) room = saved.getString(ROOM, "");
 	}
 
@@ -125,14 +129,16 @@ public final class MainActivity extends Activity {
 	}
 
 	private void open() {
-		if (web == null) {
+		if (web == null && !broken) {
 			try {
 				web = page();
 			} catch (RuntimeException noWebView) {
 				// Android throws where the WebView is missing or switched off.
-				trouble(R.string.no_webview);
-				return;
 			}
+		}
+		if (web == null) {
+			trouble(R.string.no_webview);
+			return;
 		}
 		sleepy();
 		unsafe = false;
@@ -222,57 +228,86 @@ public final class MainActivity extends Activity {
 		return made;
 	}
 
-	/** Says what is wrong, with a button to try again, in the page's own look (web/css/app.css). */
+	/**
+	 * Says what is wrong, with a button to try again, in the page's own look (web/css/app.css). A
+	 * TV with no working WebView also gets the way to it in Google Play, where it has one (Store).
+	 */
 	private void trouble(int what) {
 		sleepy();
 		float unit = getResources().getDisplayMetrics().density;
+		boolean play = what == R.string.no_webview && Store.webView(this) != null;
 		LinearLayout box = new LinearLayout(this);
 		box.setOrientation(LinearLayout.VERTICAL);
 		box.setGravity(Gravity.CENTER);
 		box.setPadding((int) (96 * unit), 0, (int) (96 * unit), 0);
 		TextView words = new TextView(this);
-		words.setText(what);
+		words.setText(play ? R.string.no_webview_play : what);
 		words.setTextSize(20);
 		words.setTextColor(getColor(R.color.text));
 		words.setGravity(Gravity.CENTER);
 		words.setPadding(0, 0, 0, (int) (22 * unit));
-		Button again = new Button(this);
-		again.setText(R.string.again);
-		again.setAllCaps(false);
-		again.setTextSize(18);
-		again.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-		again.setTextColor(getColor(R.color.accent_ink));
-		again.setBackground(button(unit));
-		// Android's own button lifts and casts a shadow, which the page's never do.
-		again.setStateListAnimator(null);
-		again.setMinHeight(0);
-		again.setMinimumHeight(0);
-		again.setPadding((int) (34 * unit), (int) (17 * unit), (int) (34 * unit), (int) (17 * unit));
+		LinearLayout row = new LinearLayout(this);
+		row.setGravity(Gravity.CENTER);
+		Button again = button(R.string.again, !play, unit);
 		again.setOnClickListener(new View.OnClickListener() {
 			@Override
 			public void onClick(View view) {
 				open();
 			}
 		});
+		Button first = again;
+		if (play) {
+			first = button(R.string.play, true, unit);
+			first.setOnClickListener(new View.OnClickListener() {
+				@Override
+				public void onClick(View view) {
+					Store.open(MainActivity.this);
+				}
+			});
+			row.addView(first, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+					ViewGroup.LayoutParams.WRAP_CONTENT));
+		}
+		row.addView(again, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT));
 		box.addView(words);
-		box.addView(again, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+		box.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
 				ViewGroup.LayoutParams.WRAP_CONTENT));
 		setContentView(box);
-		again.requestFocus();
+		first.requestFocus();
 	}
 
 	/**
-	 * The page's main button with the remote on it, which here it always is: amber, inside a ring
-	 * of the same a little way out.
+	 * One of the page's buttons: its main one amber, another dark, and the one the remote is on
+	 * inside a ring of amber a little way out.
 	 */
-	private Drawable button(float unit) {
-		int accent = getColor(R.color.accent), gap = (int) (6 * unit);
+	private Button button(int says, boolean main, float unit) {
+		Button made = new Button(this);
+		made.setText(says);
+		made.setAllCaps(false);
+		made.setTextSize(18);
+		made.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+		made.setTextColor(getColor(main ? R.color.accent_ink : R.color.text));
+		StateListDrawable look = new StateListDrawable();
+		look.addState(new int[] {android.R.attr.state_focused}, face(main, true, unit));
+		look.addState(new int[0], face(main, false, unit));
+		made.setBackground(look);
+		// Android's own button lifts and casts a shadow, which the page's never do.
+		made.setStateListAnimator(null);
+		made.setMinHeight(0);
+		made.setMinimumHeight(0);
+		made.setPadding((int) (34 * unit), (int) (17 * unit), (int) (34 * unit), (int) (17 * unit));
+		return made;
+	}
+
+	private Drawable face(boolean main, boolean on, float unit) {
+		int gap = (int) (6 * unit);
 		GradientDrawable ring = new GradientDrawable();
 		ring.setColor(Color.TRANSPARENT);
-		ring.setStroke((int) (3 * unit), accent);
+		if (on) ring.setStroke((int) (3 * unit), getColor(R.color.accent));
 		ring.setCornerRadius(16 * unit);
 		GradientDrawable face = new GradientDrawable();
-		face.setColor(accent);
+		face.setColor(getColor(main ? R.color.accent : R.color.raised));
+		if (!main) face.setStroke(Math.max(1, (int) unit), getColor(R.color.border));
 		face.setCornerRadius(10 * unit);
 		LayerDrawable both = new LayerDrawable(new Drawable[] {ring, face});
 		both.setLayerInset(1, gap, gap, gap, gap);

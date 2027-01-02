@@ -10,6 +10,7 @@
 // The keys are taken before anything else on the page sees them: full screen's own Escape would
 // bring the toolbar back, which has nothing for a remote.
 
+import {canWatch} from '../browser.js';
 import {resumeAudio} from '../engine/audio.js';
 import {codecName, familyOf} from '../engine/ladder.js';
 import {settings} from '../settings.js';
@@ -85,9 +86,17 @@ export class TvView {
 		document.documentElement.classList.add('tv');
 		$('lobby-tagline').textContent = 'Watch a friend\'s screen on this TV. Enter the code of the '
 			+ 'room they are in.';
-		$('lobby-unsupported').textContent = globalThis.HywtTV ? 'This TV cannot play streams yet. '
-			+ 'Update Android System WebView in the TV\'s app store, then open this app again.'
-			: 'This TV\'s browser cannot play streams.';
+		// A TV that can't play streams is told what would change that, in the tagline's place. Where
+		// the app can show Google Play's page for the TV's WebView (`updates`, which an app from
+		// before 1.3 doesn't have), the way there takes Join room's place.
+		const jump = !canWatch && app('updates') === true;
+		$('lobby').classList.toggle('unable', !canWatch);
+		$('lobby-unsupported').textContent = !globalThis.HywtTV ? 'This TV\'s browser cannot play streams.'
+			: `This TV cannot play streams yet. Update Android System WebView${
+				jump ? '' : ' in the TV\'s app store'}, then open this app again.`;
+		$('lobby-update').hidden = !jump;
+		$('lobby-join').hidden = jump;
+		$('lobby-update').addEventListener('click', () => app('update'));
 		$('lobby-code').placeholder = 'The code at the top of their page';
 		$('stage-sound').lastElementChild.textContent = 'Press OK to turn sound on';
 		// The room rules, agreed to before the first room (`Lobby.gate`, set in main.js).

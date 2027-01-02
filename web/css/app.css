@@ -1234,6 +1234,10 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .dialog h2 { font-size: 20px; overflow-wrap: anywhere; }
 .dialog-text { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .dialog-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+/* The room rules: in a dialog on a computer, and in the front page's place on a TV (.tv-rules). */
+.dialog.rules { width: min(520px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow-y: auto; }
+.rules-words { display: grid; gap: 14px; }
+.rules-words ul { display: grid; gap: 6px; margin: 0; padding-left: 1.2em; }
 
 .toasts {
 	position: fixed;
@@ -1336,6 +1340,8 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .field-row select { flex: 1; min-width: 0; }
 /* Its words start where the settings do, and wrap on a phone rather than widen the dialog. */
 #settings-feedback { min-width: 0; margin-left: -15px; text-align: left; white-space: normal; }
+/* Close beside it, so that both fit on one line with Done. */
+#settings-rules { margin-left: -8px; padding-inline: 10px; }
 
 /* A switch (`addSwitch`): the button, then its name and a dimmer line on what it does. */
 .switch-row { display: flex; align-items: flex-start; gap: 12px; }
@@ -1434,9 +1440,9 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 .tv .brand { font-size: calc(var(--u) * 28); }
 .tv .tagline { margin: calc(var(--u) * 6) 0 calc(var(--u) * 14); }
 /* A room's password takes the tagline's place, and the card closes up a little, or the button
-   under it would leave the screen. */
-.tv .lobby.asking .tagline { display: none; }
-.tv .lobby.asking .brand { margin-bottom: calc(var(--u) * 12); }
+   under it would leave the screen. So do the words for a TV that can't play streams. */
+.tv .lobby:is(.asking, .unable) .tagline { display: none; }
+.tv .lobby:is(.asking, .unable) .brand { margin-bottom: calc(var(--u) * 12); }
 .tv .lobby.asking .card { padding-block: calc(var(--u) * 16); }
 .tv .lobby.asking .lobby-form { gap: calc(var(--u) * 8); }
 .tv .lobby-form { gap: calc(var(--u) * 12); }
@@ -1453,13 +1459,15 @@ input[type="range"]:disabled { opacity: .4; cursor: default; }
 /* Beside Join room, so the front page is no taller for it. */
 .tv :is(.lobby-form, .tv-rules) .actions { grid-template-columns: 2fr 1fr; }
 .tv .lobby.ruling .card > :not(.tv-rules), .tv .lobby.ruling .fine { display: none; }
-.tv-rules { display: grid; gap: calc(var(--u) * 10); }
+/* Wider and closer than the front page, so the rules fit a TV in a font wider than most. */
+.tv .lobby.ruling .card { width: calc(var(--u) * 600); padding-block: calc(var(--u) * 16); }
+.tv-rules, .tv-rules .rules-words { display: grid; gap: calc(var(--u) * 10); }
 .tv-rules h2 { font-size: calc(var(--u) * 22); }
-.tv-rules ul { display: grid; gap: calc(var(--u) * 4); margin: 0; padding-left: 1.2em; }
+.tv-rules ul { gap: calc(var(--u) * 4); }
 .tv-rules .actions { margin-top: calc(var(--u) * 4); }
 /* What is for sharing, for another browser, or for a mouse. */
 .tv :is(#lobby-settings, #lobby-create, #lobby-or, #lobby-no-screen, #lobby-no-av1,
-	#lobby-get-hevc, #lobby-gpu-off, .toolbar, .people) { display: none; }
+	#lobby-get-hevc, #lobby-gpu-off, #lobby-rules-link, .toolbar, .people) { display: none; }
 .tv .empty h2 { font-size: calc(var(--u) * 24); }
 .tv .tile-name { left: 5vw; top: auto; bottom: 5vh; font-size: calc(var(--u) * 16); }
 .tv .tile-badges { right: 5vw; top: 5vh; font-size: calc(var(--u) * 14); }

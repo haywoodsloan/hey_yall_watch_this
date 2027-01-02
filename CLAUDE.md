@@ -113,8 +113,12 @@ marks a decision that isn't yours to change.
   - A block is the TV's alone, by person ID (`person-prefs.js`), and nothing of it is sent.
     There's no reporting in the TV app (Sloan, 2027-01-02): people in a room can tell its
     owner, and anyone can be hidden or blocked.
-  - The room rules' words (`#tv-rules` in `index.html`) speak for Sloan, so a change to them
-    is his to approve. Raise `RULES` (`tv-rules.js`) with one that people should agree to anew.
+  - The room rules' words (`#rules-words` in `index.html`, and the line after them for a
+    computer and for a TV) speak for Sloan, so a change to them is his to approve. Raise `RULES`
+    (`tv-rules.js`) with one that people should agree to anew.
+  - The app opens one thing outside itself: Google Play's page for the TV's WebView
+    (`Store.java`), which is free. The page can ask for it (`update`) but can't say what opens,
+    so keep it without arguments.
   - The app is also in store form. A change under `tv/android` needs a new signed app on the
     site and the same version as a bundle for the stores (`tv/android/README.md`).
 

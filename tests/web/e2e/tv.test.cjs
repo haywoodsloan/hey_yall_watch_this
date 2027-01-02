@@ -344,9 +344,13 @@ scene('a new TV agrees to the room rules before its first room, and can read the
 	assert.equal(await focused(page), 'tv-rules-agree');
 	assert.deepEqual([await page.isVisible('#lobby-form'), await page.isVisible('#tv-rules-agreed')],
 		[false, false]);
-	const ends = await page.evaluate(() => document.querySelector('#lobby .card')
-		.getBoundingClientRect().bottom / window.innerHeight);
-	assert.ok(ends <= 0.95, `the rules end at ${Math.round(ends * 100)}% of the screen`);
+	// All of it inside the part of the screen that every TV shows.
+	const fits = async () => {
+		const ends = await page.evaluate(() => document.querySelector('#lobby .card')
+			.getBoundingClientRect().bottom / window.innerHeight);
+		assert.ok(ends <= 0.95, `the rules end at ${Math.round(ends * 100)}% of the screen`);
+	};
+	await fits();
 	// Back: no room, and the form again with the remote on Join.
 	await press(page, 'Escape');
 	assert.deepEqual([await page.isVisible('#tv-rules'), await page.isVisible('#lobby-form'),
@@ -377,12 +381,52 @@ scene('a new TV agrees to the room rules before its first room, and can read the
 	assert.deepEqual([await page.isVisible('#tv-rules'), await page.isVisible('#tv-rules-agree'),
 		await page.isVisible('#tv-rules-agreed'), await focused(page)],
 	[true, false, true, 'tv-rules-back']);
+	// A line longer than when they were asked.
+	await fits();
 	await press(page, 'Escape');
 	assert.deepEqual([await page.isVisible('#tv-rules'), await focused(page)], [false, 'lobby-rules']);
 	await press(page, 'ArrowLeft', 'Enter');
 	await inRoom(page);
 	await page.reload();
 	await inRoom(page);
+});
+
+scene('a computer shows the room rules a TV agrees to, from the front page and from Settings', async () => {
+	const words = (page) => page.evaluate(() => [...document.querySelectorAll(
+		'#rules-words > p, #rules-words li')].map((node) => node.textContent.trim()));
+	const {page} = await visit();
+	await page.waitForSelector('#lobby:not([hidden])');
+	// Nobody is asked to agree here: the button that asks is a TV's alone.
+	assert.deepEqual([await page.isVisible('#lobby-rules'), await page.isVisible('#rules-dialog')],
+		[false, false]);
+	await page.click('#lobby-rules-link');
+	await page.waitForSelector('#rules-dialog[open]');
+	const read = await words(page);
+	assert.equal(read.length, 8, 'what a room is for, and seven rules');
+	assert.ok(await page.isVisible('#rules-dialog li'));
+	assert.match(await page.textContent('#rules-dialog'), /hide their screen or mute them/);
+	assert.doesNotMatch(await page.textContent('#rules-dialog'), /press OK/);
+	await page.click('#rules-done');
+	assert.equal(await page.isVisible('#rules-dialog'), false);
+	// In a room they are behind Settings, which stays open under them.
+	await create(page, 'Ana');
+	await page.click('#room-settings');
+	await page.click('#settings-rules');
+	await page.waitForSelector('#rules-dialog[open]');
+	assert.ok(await page.isVisible('#rules-dialog li'));
+	await page.keyboard.press('Escape');
+	assert.deepEqual([await page.isVisible('#rules-dialog'), await page.isVisible('#settings-dialog')],
+		[false, true]);
+
+	// A TV reads the same words in its front page's place, with its own way to act on them.
+	const {page: tv} = await visit('?tv', TV);
+	await tv.waitForSelector('#lobby:not([hidden])');
+	assert.equal(await tv.isVisible('#lobby-rules-link'), false, 'a mouse\'s alone');
+	await press(tv, 'ArrowDown', 'ArrowDown', 'ArrowRight', 'Enter');
+	await tv.waitForSelector('#tv-rules:not([hidden])');
+	assert.deepEqual(await words(tv), read);
+	assert.ok(await tv.isVisible('#tv-rules li'));
+	assert.match(await tv.textContent('#tv-rules'), /press OK in the room, then People/);
 });
 
 // The app's bridge alone: the boxes take typing only from OK on them.
@@ -436,6 +480,60 @@ scene('the front page keeps the remote its place, and everything it asks and say
 	await type('lakehouse');
 	await press(page, 'ArrowDown', 'ArrowDown', 'Enter');
 	await inRoom(page);
+});
+
+// The app on a TV whose WebView is too old for the page: one that can show Google Play's page for
+// the WebView, one on a TV where it can't, and one from before the app could.
+const tooOld = (bridge) => `delete window.VideoDecoder; window.__opened = 0;
+	window.HywtTV = {plays: () => true, awake: () => {}, ${bridge}};`;
+const SHOWS = 'updates: () => true, update: () => { window.__opened += 1; }';
+const CANNOT = 'updates: () => false, update: () => { window.__opened += 1; }';
+
+scene('a TV that cannot play streams is shown the way to its WebView in Google Play, where the app has one', async () => {
+	const notice = (page) => page.textContent('#lobby-unsupported');
+	const {page} = await visit('?tv', {...TV, init: tooOld(SHOWS)});
+	await page.waitForSelector('#lobby:not([hidden])');
+	// The way there is where Join room was, with the remote on it.
+	assert.equal(await notice(page),
+		'This TV cannot play streams yet. Update Android System WebView, then open this app again.');
+	assert.deepEqual([await page.isVisible('#lobby-update'), await page.isVisible('#lobby-join'),
+		await page.textContent('#lobby-update'), await focused(page)],
+	[true, false, 'Open Google Play', 'lobby-update']);
+	const low = await page.evaluate(() => Object.fromEntries(['#lobby-update', '#lobby .fine']
+		.map((which) => [which, document.querySelector(which).getBoundingClientRect().bottom
+			/ window.innerHeight])));
+	for (const [which, at] of Object.entries(low)) {
+		assert.ok(at <= 0.95, `${which} ends at ${Math.round(at * 100)}% of the screen`);
+	}
+	// The arrows leave it and find it again, and OK opens the page.
+	await press(page, 'ArrowRight');
+	assert.equal(await focused(page), 'lobby-rules');
+	await press(page, 'ArrowLeft');
+	assert.equal(await focused(page), 'lobby-update');
+	await press(page, 'ArrowUp', 'ArrowDown');
+	assert.equal(await focused(page), 'lobby-update');
+	assert.equal(await page.evaluate(() => window.__opened), 0);
+	await press(page, 'Enter');
+	assert.equal(await page.evaluate(() => window.__opened), 1);
+
+	// Where the app can't show it, or is from before it could, the words say where to look.
+	for (const bridge of [CANNOT, 'none: 0']) {
+		const {page: other} = await visit('?tv', {...TV, init: tooOld(bridge)});
+		await other.waitForSelector('#lobby:not([hidden])');
+		assert.equal(await notice(other), 'This TV cannot play streams yet. Update Android System '
+			+ 'WebView in the TV\'s app store, then open this app again.', bridge);
+		assert.deepEqual([await other.isVisible('#lobby-update'), await other.isVisible('#lobby-join'),
+			await other.isDisabled('#lobby-join')], [false, true, true], bridge);
+		assert.equal(await other.evaluate(() => window.__opened), 0, bridge);
+	}
+	// A TV that plays has no such button, and neither has a computer.
+	for (const [where, options] of [['?tv', {...TV, init: `window.HywtTV = {plays: () => true, `
+		+ `awake: () => {}, ${SHOWS}};`}], ['', {}]]) {
+		const {page: able} = await visit(where, options);
+		await able.waitForSelector('#lobby:not([hidden])');
+		assert.deepEqual([await able.isVisible('#lobby-update'), await able.isVisible('#lobby-join'),
+			await able.isVisible('#lobby-unsupported')], [false, true, false], where);
+	}
 });
 
 // The app, on a chip with H.264 and HEVC up to 1080p60.

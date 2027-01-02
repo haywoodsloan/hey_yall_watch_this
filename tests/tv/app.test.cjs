@@ -378,6 +378,69 @@ test('a site whose certificate this TV does not trust is said, with a button to 
 	}
 });
 
+// Google Play, which this emulated TV has as a Google TV does, and whether Android was asked to
+// show something of its: by its own log, or by a screen of Play's being there.
+const PLAY = 'com.android.vending';
+const asked = () => (adb('logcat', '-d', '-s', 'ActivityTaskManager')
+	.match(/START u0 \{act=android\.intent\.action\.VIEW[^}]*pkg=com\.android\.vending/g) || []).length;
+const playUp = () => shell('dumpsys', 'activity', 'activities').split('\n')
+	.filter((line) => /ActivityRecord\{[^}]*com\.android\.vending\//.test(line));
+// What Android shows now, for the log.
+const top = () => shell('dumpsys', 'activity', 'activities').split('\n')
+	.filter((line) => /ResumedActivity/.test(line)).map((line) => line.trim()).join(' | ');
+
+test('the page can ask for Google Play\'s page of the TV\'s WebView, and coming back opens the site again', async () => {
+	shell('am', 'force-stop', APP);
+	shell('am', 'force-stop', PLAY);
+	start('--es', 'address', `http://localhost:${port}/?tv`);
+	await until('showed the lobby', () => visible('lobby-code'));
+	// What this TV has, and which of Play's two addresses it takes.
+	console.log(shell('dumpsys', 'webviewupdate').split('\n')
+		.filter((line) => /Current WebView package/.test(line)).join('').trim());
+	for (const address of ['market://details?id=', 'https://play.google.com/store/apps/details?id=']) {
+		let answer;
+		try {
+			answer = shell('cmd', 'package', 'resolve-activity', '--brief', '-a',
+				'android.intent.action.VIEW', '-d', `${address}com.google.android.webview`, '-p', PLAY);
+		} catch (e) {
+			answer = e.message;
+		}
+		console.log(`${address}: ${answer.split('\n').pop()}`);
+	}
+	assert.equal(await inApp(() => window.HywtTV.updates()), true, 'the app has the way there');
+	const before = asked();
+	await inApp(() => window.HywtTV.update());
+	await until('left for Google Play', () => !running() && (asked() > before || playUp().length > 0));
+	await sleep(4000);
+	console.log(`On the screen: ${top()}`);
+	console.log(`Google Play's: ${playUp().map((line) => line.trim()).join(' | ')}`);
+	shot('10-play');
+	start('--es', 'address', `http://localhost:${port}/?tv`);
+	await until('showed the lobby again', () => visible('lobby-code'));
+});
+
+test('a TV with no working WebView is said so, with the way to it in Google Play', async () => {
+	shell('am', 'force-stop', APP);
+	shell('am', 'force-stop', PLAY);
+	start('--ez', 'no_webview', 'true');
+	await until('said so', () => /no working Android System WebView/.test(screen())
+		&& /Install or update it in Google Play/.test(screen()));
+	// The words of the button the remote is on.
+	const on = () => (screen().match(/<node[^>]*focused="true"[^>]*>/g) || [])
+		.map((node) => (/text="([^"]*)"/.exec(node) || [])[1]).join();
+	await until('put the remote on the way there', () => on() === 'Open Google Play');
+	shot('11-no-webview');
+	press(RIGHT);
+	await until('moved to Try again', () => on() === 'Try again');
+	// Trying again finds the same, and the remote is where it started.
+	press(CENTER);
+	await until('said so again', () => on() === 'Open Google Play');
+	const before = asked();
+	press(CENTER);
+	await until('left for Google Play', () => !running() && (asked() > before || playUp().length > 0));
+	console.log(`On the screen: ${top()}`);
+});
+
 // An app that is not the debug build: signed with another key, so it can't go over that one.
 const opens = async (file) => {
 	adb('uninstall', APP);

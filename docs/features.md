@@ -21,6 +21,12 @@ invite link.
   (anything but Chromium), decode AV1, or play HEVC until something is installed or
   switched on. The HEVC and graphics-acceleration notices can be dismissed for good.
 
+### Room rules
+
+What a room may not be used for, in a dialog (`#rules-dialog` in `index.html`). **Room rules**
+opens it from under the front page and from the foot of Settings, so it's there in a room too.
+Nobody is asked to agree on a computer. A [TV](#on-a-tv) shows the same words and asks.
+
 ### Owner controls
 
 The owner's row in the people panel has a filled star. On everyone else's row the owner
@@ -384,9 +390,13 @@ It's a TV when the page runs in the [TV app](../tv/android/README.md), or at the
 - **The front page** asks for the room code and has a name filled in, "TV". A room's
   password takes the tagline's place, so that the whole card stays on the screen, and a join
   that fails leaves the remote on what to change.
-- **The room rules** come before a TV's first room, with **I agree** and **Back**
-  (`ui/tv-rules.js`). The TV remembers the answer and asks again only when the rules change.
-  **Room rules**, beside **Join room**, shows them at any time.
+- **A TV that can't play streams,** because its WebView is too old, is told to update Android
+  System WebView. Where the app can show Google Play's page for it
+  ([the app](../tv/android/README.md#how-it-works)), **Open Google Play** takes **Join room**'s
+  place.
+- **The [room rules](#room-rules)** come before a TV's first room, with **I agree** and
+  **Back** (`ui/tv-rules.js`). The TV remembers the answer and asks again only when the rules
+  change. **Room rules**, beside **Join room**, shows them at any time.
 - **The room** is the shared screens alone, edge to edge, as in [full screen](#full-screen).
   A chat message shows for a moment, as it does while the chat is out of sight.
 - **OK** opens a menu: who is there, the size, rate, and codec each screen is playing at,
