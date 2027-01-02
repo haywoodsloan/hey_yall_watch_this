@@ -1926,6 +1926,11 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	.room-id { margin-left: 0; padding-left: 0; border-left: 0; }
 }
 
+/* The topic's button is one more in the bar: its sign alone says it from a wider window. */
+@media (max-width: 1000px) {
+	#room-topic-add span { display: none; }
+}
+
 /* Narrow screens: the people panel covers the stage instead of squeezing it. */
 
 /* A window too narrow for the toolbar's one row at its usual size, before the words go. */

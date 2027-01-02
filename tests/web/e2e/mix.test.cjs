@@ -745,6 +745,9 @@ scene('the new controls have names and values, a focus ring, and work from the k
 		await page.keyboard.press('Enter');
 		assert.equal(await page.getByRole('button', {name: 'Test the loudness ceiling'}).count(), 1);
 		await page.click('#settings-done');
+		// The dialog hands the focus back a frame later: not before the slider takes it.
+		await page.evaluate(() => new Promise((done) =>
+			requestAnimationFrame(() => requestAnimationFrame(done))));
 		const slider = page.getByRole('slider', {name: 'Left and right of Ben\'s mic'});
 		await slider.waitFor();
 		await slider.press('ArrowRight');
