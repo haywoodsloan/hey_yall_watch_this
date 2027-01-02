@@ -641,7 +641,7 @@ export class RoomView {
 		for (const [key, watcher] of wanted) {
 			const name = room.nameOf(watcher.sharer);
 			const tile = this.tiles.get(key);
-			if (tile) tile.update(name);
+			if (tile) tile.update(name, watcher.via ? room.nameOf(watcher.via) : '');
 			else {
 				if (!this.screens.has(key)) {
 					this.screens.set(key, {zoom: fresh(), draw: 0, cross: null});

@@ -280,6 +280,11 @@ export class ScreenTile extends Tile {
 		this.screen = screen;
 		this.changed = changed;
 		this.seen = false;
+		// Who sends this screen, where it came through TURN before (engine/friend.js): words, where
+		// Relayed was, that are no control.
+		this.via = el('span', {className: 'tile-via', hidden: true});
+		this.via.dataset.theme = 'dark';
+		this.badges.append(this.via);
 		// The cell the tile was last sized for, and the timer of the words said of the zoom.
 		this.cell = {width: 0, height: 0};
 		this.saying = 0;
@@ -461,7 +466,7 @@ export class ScreenTile extends Tile {
 			|| drawn.height * ratio > SMALL_TILE_HEIGHT + 1;
 	}
 
-	update(name) {
+	update(name, via = '') {
 		const watcher = this.watcher;
 		this.name = name;
 		set(this.label, 'textContent', name);
@@ -476,6 +481,10 @@ export class ScreenTile extends Tile {
 		const lowered = watcher.lowered;
 		this.lowered.show(name, lowered);
 		this.frame.classList.toggle('lowered', !!lowered);
+		const friend = relayed ? '' : via;
+		set(this.via, 'textContent', friend && `Via ${friend}`);
+		set(this.via, 'hidden', !friend);
+		this.frame.classList.toggle('via', !!friend);
 		// A stream that drops keeps its last picture up while it comes back.
 		if (watcher.live) this.seen = true;
 		set(this.wait, 'textContent', watcher.live ? '' : this.seen ? 'Reconnecting…' : 'Connecting…');

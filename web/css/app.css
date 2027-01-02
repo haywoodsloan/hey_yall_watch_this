@@ -834,6 +834,23 @@ input[type="text"]:focus, select:focus {
 .tile-frame.zoomed .tile-name { max-width: calc(100% - 76px); }
 .tile-frame.zoomed:is(.relayed, .plain, .lowered) .tile-name { max-width: calc(100% - 180px); }
 .tile-frame.zoomed.relayed.lowered .tile-name { max-width: calc(100% - 278px); }
+/* "Via" and a friend's name, where Relayed was (ui/tiles.js): words in the name's backing. Its
+   name and the tile's share the width. */
+.tile-via {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 3px 9px;
+	border-radius: 999px;
+	background: var(--backing);
+	color: #fff;
+	font-size: 12px;
+	line-height: 1.45;
+}
+.tile-frame.via .tile-badges { max-width: calc(50% - 4px); }
+.tile-frame.via .tile-name,
+.tile-frame.via.zoomed.lowered .tile-name { max-width: calc(50% - 16px); }
 
 /* The note a badge opens (ui/tip.js): a floating panel, placed by the script. */
 .tip {
@@ -2160,7 +2177,7 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 	input[type="range"]::-moz-range-thumb { border: 1px solid Canvas; background: CanvasText; forced-color-adjust: none; }
 	.chat-thumb { background: CanvasText; forced-color-adjust: none; }
 	.icon-button, .relay-badge, .plain-badge, .lowered-badge, .unread { border: 1px solid CanvasText; }
-	.tile-zoom, .tile-reset, .tile-corner-reset, .chip { border: 1px solid CanvasText; }
+	.tile-zoom, .tile-reset, .tile-corner-reset, .tile-via, .chip { border: 1px solid CanvasText; }
 	/* The picture's ring keeps both its colors: forced colors drop the shadow that is one. */
 	.tile-view:focus-visible::after { forced-color-adjust: none; }
 	/* Marks are content, like the picture they lie on: they keep their own colors. */
