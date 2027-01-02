@@ -195,7 +195,9 @@ test('danger text is never on raised or hover, where it fails', () => {
 	const drawn = rules.filter((rule) => value(rule, 'color') === 'var(--danger)')
 		.flatMap(selectors);
 	assert.deepEqual(drawn.sort(), ['.button.danger-quiet', '.chat-count.over', '.error',
-		'.icon-button.off', '.people .icon-button.off', '.person-end .person-kick:hover']);
+		'.icon-button.off', '.people .icon-button.off', '.person-end .person-kick:hover',
+		'.person-end .person-report.on', '.person-end .person-report:hover',
+		'.person-tags .reported']);
 });
 
 // The colors the spec keeps the same in every theme, by the rule that writes them.

@@ -172,3 +172,43 @@ test('own settings of a wrong shape are ignored, and so is a bad person', () => 
 	prefs.setOwn('nobody', {gate: true, denoise: true});
 	assert.equal(prefs.own('nobody'), null);
 });
+
+test('a block is kept by itself, beside the other choices, and goes when it is taken off', () => {
+	const storage = new FakeStorage();
+	const prefs = new PersonPrefs(storage, () => 1000);
+	assert.equal(prefs.blocked(ANA), false);
+	prefs.block(ANA, true);
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)), {[ANA]: {at: 1000, blocked: true}});
+	assert.equal(new PersonPrefs(storage).blocked(ANA), true, 'a new page reads the same');
+	// A stream's choice comes and goes beside it.
+	prefs.set(ANA, 'mic', {level: 0.5});
+	prefs.set(ANA, 'mic', DEFAULTS);
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)), {[ANA]: {at: 1000, blocked: true}});
+	prefs.set(ANA, 'screen', {off: true});
+	prefs.block(ANA, false);
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)), {[ANA]: {at: 1000, screen: {off: true}}});
+	prefs.set(ANA, 'screen', {});
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)), {});
+	// Not a person ID, or anything but true in storage: nobody is blocked.
+	prefs.block('someone', true);
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)), {});
+	storage.setItem(KEY, JSON.stringify({[ANA]: {at: 1, blocked: 'yes'}}));
+	assert.equal(prefs.blocked(ANA), false);
+	assert.deepEqual(prefs.read(), {});
+});
+
+test('a block outlasts every other choice when the list is full', () => {
+	const storage = new FakeStorage();
+	let now = 1000;
+	const prefs = new PersonPrefs(storage, () => now);
+	prefs.block(ANA, true);
+	for (let index = 2; index <= MAX_PEOPLE + 5; index++) {
+		now += 1;
+		prefs.set(person(index), 'mic', {level: 0.5});
+	}
+	const kept = JSON.parse(storage.getItem(KEY));
+	assert.equal(Object.keys(kept).length, MAX_PEOPLE);
+	assert.equal(prefs.blocked(ANA), true, 'the oldest entry, and still kept');
+	assert.equal(prefs.has(person(2), 'mic'), false, 'the oldest choice went instead');
+	assert.deepEqual([...prefs.blockedPeople()], [ANA]);
+});

@@ -69,7 +69,7 @@ test('16 pages: a password change sends nothing, unless cards were lost', async 
 	}
 	const sent = room.sent.slice(before);
 	assert.ok(sent.length <= 480, `${sent.length} boxes`);
-	assert.ok(bytes(sent) <= 450000, `${bytes(sent)} bytes`);
+	assert.ok(bytes(sent) <= 480000, `${bytes(sent)} bytes`);
 	current(room);
 });
 

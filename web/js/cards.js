@@ -44,6 +44,11 @@
 // older page's, except on the page that removed the password. A page that waits for the password
 // sends no card.
 //
+// A card can also carry a report to the room's owner (`report`, the member reported, and `why`
+// for a graver reason), and the owner's answer to one (`heard`, with that `why`): reports.js.
+// None is signed: the box itself says who sent it. Each goes in a card of its own (`tell`), as
+// long as any other card, and an older page ignores them.
+//
 // Sealing, sending, and opening all go through one queue, shared with the chat (chat.js): a card
 // leaves before a message typed after it, unless pacing holds it, and one that arrives is read
 // before the messages behind it.
@@ -106,15 +111,20 @@ export class Cards {
 		// `proof` is the last card's {kex, named, held}: the `kex` that opened it, the era it named
 		// (null for an older page), and this page's era then.
 		this.members = new Map();
-		// `${kind}:${id}` -> {id, kind: 'card' or 'topic', queued, want, wantTopic, lower}, and
-		// `poll:${id}:${poll}` -> {id, kind: 'poll', queued, poll}: the boxes not sent yet, and
-		// when those of the last second went.
+		// `${kind}:${id}` -> {id, kind: 'card' or 'topic', queued, want, wantTopic, lower},
+		// `poll:${id}:${poll}` -> {id, kind: 'poll', queued, poll}, and `card:${id}:${fields}` ->
+		// {id, kind: 'card', queued, fields} for a report or its answer: the boxes not sent yet,
+		// and when those of the last second went.
 		this.pending = new Map();
 		this.sends = [];
 		// A member's person ID became known, or changed: (id, person).
 		this.onChange = () => {};
 		// A member's status became known, or changed: (id, status).
 		this.onStatus = () => {};
+		// A member's card reports someone to this page, or says it heard this page's report:
+		// (sender, member reported, why).
+		this.onReport = () => {};
+		this.onHeard = () => {};
 		// The speaker queue changed.
 		this.onHand = () => {};
 		// A member whose card this page held raised their hand: (id, since when).
@@ -350,8 +360,14 @@ export class Cards {
 		this.post(id, 'card', flags);
 	}
 
-	post(id, kind, flags = {}) {
-		const key = flags.poll ? `${kind}:${id}:${flags.poll}` : `${kind}:${id}`;
+	// Sends member `id` this page's card with `fields` added: a report, or the answer to one
+	// (reports.js). Each waits by itself, so one never takes another's place.
+	tell(id, fields) {
+		this.post(id, 'card', {fields}, JSON.stringify(fields));
+	}
+
+	post(id, kind, flags = {}, part = flags.poll) {
+		const key = part ? `${kind}:${id}:${part}` : `${kind}:${id}`;
 		const entry = this.pending.get(key) || {id, kind, queued: false};
 		for (const [flag, value] of Object.entries(flags)) if (value) entry[flag] = value;
 		this.pending.set(key, entry);
@@ -405,7 +421,7 @@ export class Cards {
 		return this.statusPrivate && sameBytes(this.env.kex, OPEN_KEX) ? HERE : this.status;
 	}
 
-	async card({id, want, wantTopic, lower}) {
+	async card({id, want, wantTopic, lower, fields}) {
 		const card = await makeCard(this.env.person, this.room, this.me, this.env.identity.pub,
 			!!want);
 		// Before the padding, so a page that waits sends a box as long as any other.
@@ -415,6 +431,7 @@ export class Cards {
 		const polls = noExtras() ? [] : this.askPolls(id);
 		if (polls.length) card.askPolls = polls;
 		if (this.sharedStatus !== HERE) card.status = this.sharedStatus;
+		if (fields) Object.assign(card, fields);
 		if (noSignals()) return card;
 		if (this.hand) {
 			const ms = Math.min(MAX_HAND, Math.max(0, Math.round(this.clock() - this.hand.at)));
@@ -473,6 +490,8 @@ export class Cards {
 				member.status = status;
 				this.onStatus(sender.id, status);
 			}
+			if (Number.isInteger(card.report)) this.onReport(sender.id, card.report, card.why);
+			if (Number.isInteger(card.heard)) this.onHeard(sender.id, card.heard, card.why);
 			const now = this.clock();
 			if (!noSignals()) this.signals(member, card, now);
 			if (Array.isArray(card.askPolls) && !noExtras()) {

@@ -125,12 +125,26 @@ const evening = async (number) => {
 	tell(`Evening ${number}, again with HYWT_EVENING=${number}:`);
 
 	const distance = () => 10 + Math.floor(next() * 140);
+	let arrivals = 0;
 	const arrive = async (name, late) => {
+		// Every third to come is on a new browser, and agrees to the room rules on the way in
+		// (ui/rules-dialog.js). Counted, not drawn, so that an evening's number still plays the
+		// same moments.
+		const fresh = !!code && arrivals++ % 3 === 1;
 		const {page, close} = await person(browser, code ? link() : server.url,
-			{init: `${init}(${lag})(${late});`});
+			{init: `${init}(${lag})(${late});`, fresh});
 		const one = {name, page, close, screen: false, mic: false, lines: [], turn: Promise.resolve()};
-		if (code) await join(page, name, {password});
-		else code = await create(page, name);
+		if (fresh) {
+			await page.fill('#lobby-name', name);
+			if (password) await page.fill('#lobby-password', password);
+			await page.click('#lobby-join');
+			await page.click('#rules-agree');
+			await page.waitForSelector('#room:not([hidden])');
+		} else if (code) {
+			await join(page, name, {password});
+		} else {
+			code = await create(page, name);
+		}
 		// So that a shared screen costs this machine little.
 		await pickQuality(page, '540p · 30 fps');
 		everyone.push(one);
@@ -314,6 +328,7 @@ const evening = async (number) => {
 		}));
 	};
 
+	// A TV that agreed to the room rules on an earlier visit, as every TV but a new one has.
 	const watchTv = async () => {
 		const {page, close} = await person(browser, `${server.url}?tv#${code}`,
 			{init: `(${lag})(${distance()});`});

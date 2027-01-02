@@ -212,7 +212,7 @@ between two members (`cards.js`). The server can't read them. A box is one of tw
 
 | Box | Holds |
 | --- | --- |
-| Card | `{pub, sig, want?, wantTopic?, askPolls?, status?, hand?, mark?, lower?, pad}` |
+| Card | `{pub, sig, want?, wantTopic?, askPolls?, status?, hand?, mark?, lower?, report?, heard?, why?, pad}` |
 | Topic | `{status?, topic: {rev, by, name, text}, pad?}` |
 
 A card with `pub` is its sender's whole state: a field that's absent is off.
@@ -225,6 +225,10 @@ A card with `pub` is its sender's whole state: a field that's absent is off.
   higher `by`, so every page agrees. A removed topic is one with empty `text`.
 - A topic box repeats `status`, so a page from before the topic, which reads it as a card,
   keeps the status.
+- `report` is the member id of someone this card [reports](security.md#chat-cards-and-marks)
+  to the room's owner, and `heard` is the owner's answer that it arrived. `why: 1` with either
+  says the report is for child abuse material (`reports.js`). Each goes in a card of its own,
+  to that one member, and an older page ignores them.
 
 ### Asking
 
@@ -237,7 +241,8 @@ times. A page answers one member at most once every 2 seconds.
 ### Padding and pacing
 
 The server sees how long each box is, so `pad`, a run of zeros, makes every preset status
-and hand state the same length (`pad.js`). A status of your own isn't padded. A page sends
+and hand state the same length, with a report or without (`pad.js`). A status of your own
+isn't padded. A page sends
 at most 32 card and topic boxes a second, and at most one of each kind waits for each
 member, sealed when it goes, so it says the newest state.
 

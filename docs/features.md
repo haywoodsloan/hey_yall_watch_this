@@ -21,6 +21,50 @@ invite link.
   (anything but Chromium), decode AV1, or play HEVC until something is installed or
   switched on. The HEVC and graphics-acceleration notices can be dismissed for good.
 
+### Room rules
+
+What a room may not be used for, and that it's for people 18 or older (`#rules-dialog` in
+`index.html`). An app store asks an app that shows what other people share for rules, an age
+check, and a way to [report someone](#reporting-someone).
+
+- **Before your first room** in a browser, the dialog asks with **Agree**
+  (`ui/rules-dialog.js`). The rules' first line says you must be 18 or older. That includes a
+  room an invite link would join by itself. **Cancel** and Escape join nothing, and the ask
+  starts on the heading, so a second Enter after **Join room** doesn't agree.
+- **The browser remembers** the answer and sends it to nobody (`rules.js`). It asks again only
+  when the rules change.
+- **Rules**, under the front page and at the foot of Settings, opens the dialog to read.
+
+A [TV](#on-a-tv) shows the same words in its front page's place.
+
+### Reporting someone
+
+Anyone but the room's owner has a flag on everyone else's row in the people panel
+(`ui/report-dialog.js`). It asks what the report is about, breaking the room rules or child
+abuse material, says what a report does, and starts on Cancel.
+
+- **A report tells the room's owner** who reported whom, and for which of the two. The owner's
+  page shows a notice and marks the person's row with a flag, beside the
+  [kick button](#owner-controls). Acting on it is the owner's choice.
+- **Child abuse material goes to the authorities too.** The site can't see what is shared in
+  a room, so it can't report anything itself, and telling the owner tells no authority. The
+  question says to call the emergency number if a child is in danger now. In the US, sexual
+  abuse goes to the CyberTipline of the National Center for Missing & Exploited Children, which
+  takes nothing else. Other abuse, and everything anywhere else, goes to the local police. It
+  says not to save, record, or share what was seen, which can be a crime even to report it, and
+  to write down the time and the names people used instead. The owner's notice carries the same
+  help and stays a minute. Someone already reported for breaking the rules can still be
+  reported for this.
+- **Nobody else learns of it.** The report is [sealed for the owner alone](security.md#chat-cards-and-marks),
+  so the site never sees it, the person reported isn't told, and nothing is kept or made public.
+- **You're told what came of it.** The owner's page answers, and a notice says your report
+  reached the owner. With no answer after a few tries, it says the report may not have, and you
+  can report again (`reports.js`). After a report for child abuse material, the question says
+  how to stop seeing it: hide the screen, or leave.
+- **There's nobody to report the owner to.** The flag on the owner's row says so, and that you
+  can hide their screen, mute them, or leave. It asks nothing and tells nobody in the room. It
+  says how to reach the authorities, which is all anyone can do about an owner.
+
 ### Owner controls
 
 The owner's row in the people panel has a filled star. On everyone else's row the owner
@@ -747,9 +791,9 @@ it is the same in every room (`crypto/person.js`). Members exchange it encrypted
 server never sees it ([how](security.md#identity-across-rooms)).
 
 That's what lets your choices follow someone. A screen's volume, mute, and hidden state,
-and a microphone's volume and mute, are remembered by person ID (`person-prefs.js`). Ana's
-microphone at 150% is still at 150% when she comes back under another name or in another
-room.
+a microphone's volume and mute, and a [TV's block](#on-a-tv) are remembered by person ID
+(`person-prefs.js`). Ana's microphone at 150% is still at 150% when she comes back under
+another name or in another room.
 
 Clearing the site's data makes you a new person.
 
@@ -796,18 +840,39 @@ It's a TV when the page runs in the [TV app](../tv/android/README.md), or at the
 - **The front page** asks for the room code and has a name filled in, "TV". A room's
   password takes the tagline's place, so that the whole card stays on the screen, and a join
   that fails leaves the remote on what to change.
+- **A TV that can't play streams,** because its WebView is too old, is told to update Android
+  System WebView. Where the app can show Google Play's page for it
+  ([the app](../tv/android/README.md#how-it-works)), **Open Google Play** takes **Join room**'s
+  place.
+- **The [room rules](#room-rules)** come before a TV's first room, with **Agree** and **Back**
+  (`ui/tv-rules.js`). **Rules**, beside **Join room**, shows them at any time.
 - **The room** is the shared screens alone, edge to edge, as in [full screen](#full-screen).
   A chat message shows for a moment, as it does while the chat is out of sight.
 - **OK** opens a menu: who is there, the size, rate, and codec each screen is playing at,
-  **Mute voices** (remembered, for a TV in the same room as your computer), and **Leave the
-  room**. After the stick fell behind, **Try the best quality again** is there too. A key
-  held down counts once, so OK held a moment too long doesn't also press the menu's first
-  button.
+  **Mute voices** (remembered, for a TV in the same room as your computer), **People**, and
+  **Leave the room**. After the stick fell behind, **Try the best quality again** is there
+  too. A key held down counts once, so OK held a moment too long doesn't also press the
+  menu's first button.
+- **People** lists everyone else in the room (`ui/tv-people.js`). For each person:
+  - **Hide their screen** takes that picture and its sound off the TV until you show it
+    again or leave the room.
+  - **Block** takes everything of theirs off the TV: their screen, their voice, their chat
+    messages, and the notices that name them. The TV keeps a block
+    [by person](#the-same-person-across-names-and-rooms), so it holds in later rooms and
+    under other names. Nothing is sent to anyone, and the person isn't told. While a TV has
+    anyone blocked, a newcomer's streams wait until the TV knows who they are.
+  - **Report** [tells the room's owner](#reporting-someone), on a page of its own that says so
+    first. **Report rule break** there makes the report, and the page then says what came of
+    it. **Report child abuse material** opens a page that also says how to reach the
+    authorities, as words, since the app opens nothing. The button of the same name there
+    makes that report.
+    These pages are wider than the menu, so all their words show at once under any names. A TV
+    that owns the room, which it does only while nobody but TVs is in it, has no Report.
 - **Left and right** go through the screens where several are shared: all together, then each
   alone. A screen left out gives no picture and no sound, but stays connected
   (`Watcher.aside`).
-- **Back** closes the menu, and pressed twice, leaves the room. On the front page it closes
-  the app.
+- **Back** closes the menu, a People page at a time, and pressed twice, leaves the room. On
+  the front page it closes the room rules, or the app.
 
 A TV always has the [bandwidth saver](#bandwidth-saver) on, so it never passes a stream on.
 It asks for the full picture whatever size its browser thinks the screen is, and [what its

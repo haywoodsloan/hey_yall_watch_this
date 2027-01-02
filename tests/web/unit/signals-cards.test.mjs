@@ -56,6 +56,52 @@ test('cards are as long whatever the preset status, and with a hand up or down',
 	assert.equal(last(room, 1, 2).box.length, up);
 });
 
+test('a card with a report, or the answer to one, is as long as any other', async () => {
+	const room = hub();
+	await room.join(1);
+	const ben = await room.join(2);
+	await room.join(3);
+	const lengths = new Set();
+	const told = async (fields) => {
+		ben.cards.tell(1, fields);
+		await room.settle();
+		const sent = last(room, 2, 1), card = await read(room, sent);
+		for (const [field, value] of Object.entries(fields)) assert.equal(card[field], value);
+		return sent.box.length;
+	};
+	for (const {code} of STATUSES) {
+		for (const up of [false, true]) {
+			room.clock.now += STATUS_GAP_MS;
+			ben.cards.setStatus(code);
+			room.clock.now += STATUS_GAP_MS;
+			if (up) ben.cards.raiseHand();
+			else ben.cards.lowerOwn();
+			await room.tick(STATUS_GAP_MS);
+			lengths.add(last(room, 2, 1).box.length);
+			for (const fields of [{report: 3}, {report: 3, why: 1}, {heard: 9999, why: 1}]) {
+				lengths.add(await told(fields));
+			}
+		}
+	}
+	assert.equal(lengths.size, 1, [...lengths].join());
+	// With a status of one's own, its length shows, and the report's share is still padded.
+	ben.cards.setStatus(customStatus('brb'));
+	await room.tick(STATUS_GAP_MS);
+	const plain = last(room, 2, 1).box.length;
+	assert.equal(await told({report: 3, why: 1}), plain);
+	// Two reports in one moment go in a card each, and neither takes the other's place.
+	const before = boxes(room, 2, 1).length;
+	ben.cards.tell(1, {report: 3});
+	ben.cards.tell(1, {report: 1, why: 1});
+	await room.settle();
+	const reports = [];
+	for (const message of boxes(room, 2, 1).slice(before)) {
+		const {report, why} = await read(room, message);
+		reports.push([report, why]);
+	}
+	assert.deepEqual(reports, [[3, undefined], [1, 1]]);
+});
+
 test('topic boxes are as long whatever the preset status, and the worst boxes fit', async () => {
 	const room = hub();
 	const ana = await room.join(1);

@@ -944,6 +944,7 @@ export class Streams {
 		let watcher = this.watchers.get(key);
 		if (!watcher) {
 			watcher = new Watcher(this.env, sharer, kind);
+			if (this.env.made) this.env.made(watcher);
 			this.watchers.set(key, watcher);
 		}
 		return watcher;

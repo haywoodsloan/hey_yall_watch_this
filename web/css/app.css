@@ -1288,11 +1288,17 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 		forced-color-adjust: none;
 	}
 }
-/* The owner's ways to make this member the owner and to kick them: muted beside the owner's own
-   star, and no taller than the avatar, so a row is as high with them as without. */
-.person-end .person-hand, .person-end .person-kick { width: 28px; height: 28px; margin-right: -6px; }
-.person-hand .icon, .person-kick .icon { width: 15px; height: 15px; }
-.person-end .person-kick:hover { color: var(--danger); }
+/* The owner's ways to make this member the owner and to kick them, and everyone else's way to
+   report them: muted beside the owner's own star, and no taller than the avatar, so a row is as
+   high with them as without. */
+.person-end .person-hand, .person-end .person-kick, .person-end .person-report { width: 28px; height: 28px; margin-right: -6px; }
+/* On the owner's row the flag stands before the tags, which end in the owner's star. */
+.person-end .person-report:first-child { margin-right: 0; }
+.person-hand .icon, .person-kick .icon, .person-report .icon { width: 15px; height: 15px; }
+.person-end .person-kick:hover, .person-end .person-report:hover { color: var(--danger); }
+/* Someone this person reported to the room's owner, and for the owner, someone reported to them. */
+.person-end .person-report.on, .person-tags .reported { color: var(--danger); }
+.person-report.on .icon, .person-tags .reported .icon { fill: currentColor; }
 .person-note { margin: 2px 0 0 40px; color: var(--muted); font-size: 12px; }
 .person-row, .person-status-row {
 	display: flex;
@@ -1888,6 +1894,12 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .dialog h2 { font-size: 20px; overflow-wrap: anywhere; }
 .dialog-text { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .dialog-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+/* The room rules: in a dialog on a computer, and in the front page's place on a TV (.tv-rules). */
+.dialog.rules { width: min(520px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow-y: auto; }
+.rules-words { display: grid; gap: 14px; }
+.rules-words ul { display: grid; gap: 6px; margin: 0; padding-left: 1.2em; }
+/* The age a room asks for is the rules' first line, and the one a person must not miss. */
+.rules-age { color: var(--text); font-weight: 600; }
 
 .toasts {
 	position: fixed;
@@ -2099,6 +2111,8 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .theme-choice:has(:checked) .icon { visibility: visible; }
 /* Its words start where the settings do, and wrap on a phone rather than widen the dialog. */
 #settings-feedback { min-width: 0; margin-left: -15px; text-align: left; white-space: normal; }
+/* Close beside it, so that both fit on one line with Done. */
+#settings-rules { margin-left: -8px; padding-inline: 10px; }
 
 /* A switch (`addSwitch`): the button, then its name and a dimmer line on what it does. */
 .switch-row { display: flex; align-items: flex-start; gap: 12px; }
@@ -2281,6 +2295,8 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 
 /* Feedback (ui/feedback-dialog.js), which opens over Settings */
 
+/* Wide enough for its two reasons side by side. */
+.dialog.report { width: min(460px, calc(100% - 32px)); }
 .dialog.feedback {
 	width: min(460px, calc(100% - 32px));
 	max-height: calc(100% - 32px);
@@ -2328,9 +2344,9 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .tv .brand { font-size: calc(var(--u) * 28); }
 .tv .tagline { margin: calc(var(--u) * 6) 0 calc(var(--u) * 14); }
 /* A room's password takes the tagline's place, and the card closes up a little, or the button
-   under it would leave the screen. */
-.tv .lobby.asking .tagline { display: none; }
-.tv .lobby.asking .brand { margin-bottom: calc(var(--u) * 12); }
+   under it would leave the screen. So do the words for a TV that can't play streams. */
+.tv .lobby:is(.asking, .unable) .tagline { display: none; }
+.tv .lobby:is(.asking, .unable) .brand { margin-bottom: calc(var(--u) * 12); }
 .tv .lobby.asking .card { padding-block: calc(var(--u) * 16); }
 .tv .lobby.asking .lobby-form { gap: calc(var(--u) * 8); }
 .tv .lobby-form { gap: calc(var(--u) * 12); }
@@ -2341,14 +2357,27 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 /* The code first: it's what the person came to type. Their name has one already. */
 .tv .lobby-form > * { order: 2; }
 .tv :is(#lobby-code-field, #lobby-invited, #lobby-password-field) { order: 1; }
+/* The room rules take the front page's place in its card (ui/tv-rules.js). */
+#lobby-rules { display: none; }
+.tv #lobby-rules { display: inline-flex; }
+/* Beside Join room, so the front page is no taller for it. */
+.tv :is(.lobby-form, .tv-rules) .actions { grid-template-columns: 2fr 1fr; }
+.tv .lobby.ruling .card > :not(.tv-rules), .tv .lobby.ruling .fine { display: none; }
+/* Wider and closer than the front page, so the rules fit a TV in a font wider than most. */
+.tv .lobby.ruling .card { width: calc(var(--u) * 720); padding-block: calc(var(--u) * 14); }
+.tv-rules, .tv-rules .rules-words { display: grid; gap: calc(var(--u) * 8); }
+.tv-rules h2 { font-size: calc(var(--u) * 22); }
+.tv-rules ul { gap: calc(var(--u) * 4); }
+.tv-rules .actions { margin-top: calc(var(--u) * 4); }
 /* What is for sharing, for another browser, or for a mouse. */
 .tv :is(#lobby-settings, #lobby-create, #lobby-or, #lobby-no-screen, #lobby-no-av1,
-	#lobby-get-hevc, #lobby-gpu-off, .toolbar, .people) { display: none; }
+	#lobby-get-hevc, #lobby-gpu-off, #lobby-rules-link, .toolbar, .people) { display: none; }
 .tv .empty h2 { font-size: calc(var(--u) * 24); }
 .tv .tile-name { left: 5vw; top: auto; bottom: 5vh; font-size: calc(var(--u) * 16); }
 .tv .tile-badges { right: 5vw; top: 5vh; font-size: calc(var(--u) * 14); }
-/* On the right, clear of the menu. */
+/* On the right, clear of the menu, and of its wider pages (ui/tv-people.js). */
 .tv .toasts { left: auto; right: 5vw; bottom: 7vh; width: 50vw; transform: none; justify-items: end; }
+.tv .toasts.beside { width: 27vw; }
 .tv .toast { font-size: calc(var(--u) * 16); }
 .tv-menu {
 	position: fixed;
@@ -2372,6 +2401,15 @@ body.popout { margin: 0; height: 100vh; overflow: hidden; background: var(--bg);
 .tv-screens { display: grid; gap: calc(var(--u) * 8); margin: 0; padding: 0; list-style: none; }
 .tv-screens li { display: grid; overflow-wrap: anywhere; }
 .tv-playing { color: var(--muted); font-size: calc(var(--u) * 14); }
+/* The People menu's pages take the menu's own buttons' place (ui/tv-people.js). */
+.tv-menu.paging > :not(.tv-panel) { display: none; }
+/* A page about a report has the most to read, under names of any length. */
+.tv-menu.wide { width: calc(var(--u) * 600); }
+.tv-panel, .tv-panel-list { display: grid; gap: calc(var(--u) * 10); }
+/* A name is up to 32 letters, with no space to break at if the person chose so, and a remote
+   can't scroll words: each breaks where it must, on a button too. */
+.tv-panel-list .button { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.tv-panel h2, .tv-panel .dialog-text { overflow-wrap: anywhere; }
 
 /* Forced colors replace every fill with the system's, so what a fill alone said gets an edge or
    a system color of its own. Last in the file, so that no rule of the same weight comes after

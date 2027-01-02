@@ -120,6 +120,10 @@ const launch = () => chromium.launch({args: [
 // How many people have had a page, which numbers their addresses.
 let people = 0;
 
+// What a browser keeps once its person agreed to the room rules on the site at `url` (rules.js).
+const agreed = (url) => ({cookies: [], origins: [{origin: new URL(url).origin,
+	localStorage: [{name: 'hywt.rules.v1', value: '1'}]}]});
+
 // One person's page. On the test server each person comes from an address of their own, as
 // friends in a room do on the site, and so has the allowances of one visitor (`limits.py`): with
 // one address for them all, a long file ran out of them and a late page loaded blank. The header
@@ -128,10 +132,13 @@ let people = 0;
 // `options.storage` carries a browser's remembered settings to another visit; `options.touch`
 // gives the page a touch screen to tap; `options.rough` names what the page is put through on
 // purpose, which would otherwise fail the test (recorder.cjs, which watches every page).
+//
+// Everyone has agreed to the room rules on an earlier visit, as every browser but a new one has
+// (`agreed`), so a join goes straight to its room. `options.fresh` is a browser that has not.
 const person = async (browser, url, options = {}) => {
 	const context = await browser.newContext({
 		viewport: options.viewport || {width: 1280, height: 800},
-		storageState: options.storage,
+		storageState: options.storage || (options.fresh ? undefined : agreed(url)),
 		hasTouch: !!options.touch,
 		extraHTTPHeaders: /^(127|10)\./.test(new URL(url).hostname)
 			? {'X-Forwarded-For': `10.0.${++people >> 8}.${people & 255}`} : {},

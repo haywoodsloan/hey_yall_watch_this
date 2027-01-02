@@ -39,6 +39,9 @@ export class Lobby {
 		this.create = $('lobby-create');
 		this.busy = false;
 		this.invited = '';
+		// Asked before every join: resolves false when the person did not agree to the room rules
+		// (rules.js; set in main.js).
+		this.gate = null;
 		// Whether the link the lobby is on says its room has a password.
 		this.linked = false;
 		this.name.value = remembered();
@@ -115,8 +118,11 @@ export class Lobby {
 		this.invite(cleanRoomCode(location.hash), linkAsks(location.hash));
 		this.say(message || '');
 		if (opened && this.straight()) return;
+		// A TV that can't play streams starts on the way to what would change that, where it has
+		// one (ui/tv-view.js).
+		const update = $('lobby-update');
 		const next = this.linked ? this.password : this.invited ? this.join : this.code;
-		(this.name.value ? next : this.name).focus();
+		(!update.hidden ? update : this.name.value ? next : this.name).focus();
 	}
 
 	// The name changed in Settings.
@@ -218,6 +224,11 @@ export class Lobby {
 	// shows the form, asking for what is missing.
 	async attempt({name, room, password, asking, straight = false}) {
 		const joining = !!room;
+		if (this.gate && !await this.gate()) {
+			// Back from the rules of a join nobody pressed a button for: the form, as after a refusal.
+			if (straight) this.join.focus();
+			return;
+		}
 		settings.set('name', name);
 		this.say('');
 		// The button that was pressed loses the focus while it can't be pressed.

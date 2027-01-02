@@ -322,3 +322,58 @@ test('a status typed while waiting for the password counts as typed under one', 
 	await room.settle();
 	assert.equal(ben.cards.statusOf(1), 'here');
 });
+
+test('a report rides a card to the owner alone, who answers the same way', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2), cy = await room.join(3);
+	const seen = [];
+	for (const page of [ana, ben, cy]) {
+		page.cards.onReport = (from, about, why) => seen.push([page.id, 'report', from, about, why]);
+		page.cards.onHeard = (from, about, why) => seen.push([page.id, 'heard', from, about, why]);
+	}
+	const before = cards(room).length;
+	ben.cards.tell(1, {report: 3});
+	await room.settle();
+	ana.cards.tell(2, {heard: 3});
+	await room.settle();
+	assert.deepEqual(seen, [[1, 'report', 2, 3, undefined], [2, 'heard', 1, 3, undefined]]);
+	// One card each way, to nobody else, and neither asks for a card back.
+	assert.deepEqual(cards(room).slice(before).map(({from, to}) => [from, to]), [[2, 1], [1, 2]]);
+	// A graver report says why, and so does its answer (reports.js).
+	seen.length = 0;
+	ben.cards.tell(1, {report: 3, why: 1});
+	await room.settle();
+	ana.cards.tell(2, {heard: 3, why: 1});
+	await room.settle();
+	assert.deepEqual(seen, [[1, 'report', 2, 3, 1], [2, 'heard', 1, 3, 1]]);
+	seen.length = 0;
+	// The card is still the person's own: who they are, and what they are doing.
+	assert.ok(knows(ana, ben) && knows(ben, ana));
+	// The next card says nothing of it.
+	ben.cards.setStatus('away');
+	await room.settle();
+	assert.equal(seen.length, 0);
+});
+
+test('a card says who it reports only with a whole number, and a report keeps the status', async () => {
+	const room = hub();
+	const ana = await room.join(1), ben = await room.join(2);
+	const seen = [];
+	ana.cards.onReport = (from, about) => seen.push(about);
+	ana.cards.onHeard = (from, about) => seen.push(about);
+	ben.cards.setStatus(customStatus('\u{1F355}'.repeat(100)));
+	await room.settle();
+	for (const report of ['3', 3.5, null, true, [3], {}]) {
+		ben.cards.tell(1, {report, heard: report});
+	}
+	await room.settle();
+	assert.deepEqual(seen, []);
+	ben.cards.tell(1, {report: 2147483647, why: 1});
+	await room.settle();
+	assert.deepEqual(seen, [2147483647]);
+	assert.equal(ana.cards.statusOf(2), ben.cards.status, 'the status it carried is kept');
+	// With the longest status and the highest member ID, it stays well inside what the server
+	// passes.
+	const box = cards(room).at(-1).box.length;
+	assert.ok(box < MAX_CARD_BOX_LENGTH * 0.6, `${box} characters`);
+});

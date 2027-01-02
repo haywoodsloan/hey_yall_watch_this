@@ -22,6 +22,7 @@ import {micMeter} from './mic-meter.js';
 import {Menu} from './menu.js';
 import {PasswordQuestion} from './password-question.js';
 import {People} from './people.js';
+import {ReportDialog} from './report-dialog.js';
 import {stageEmpty} from './stage-empty.js';
 import {ScreenTile, SelfTile} from './tiles.js';
 import {tip, warn} from './tip.js';
@@ -113,8 +114,10 @@ export class RoomView {
 		this.laidOut = '';
 		this.busy = new Set();
 		this.peopleOver = false;
+		// The question whether to report someone to the room's owner.
+		this.reporting = new ReportDialog();
 		this.people = new People($('people-list'), () => this.render(), (id) => this.askOwner(id),
-			(id) => this.askKick(id));
+			(id) => this.askKick(id), (id) => this.reporting.ask(this.room, id));
 		// The member the owner is asked about making the new owner, while that is open, and the
 		// one they are asked about kicking.
 		this.heir = 0;
@@ -125,6 +128,10 @@ export class RoomView {
 			this.render();
 			this.layout(true);
 		}, () => this.render());
+		// On a TV (ui/tv-view.js): whether a chat message is from someone blocked there, and how
+		// many shared screens the person there left out.
+		this.hush = () => false;
+		this.leftOut = () => 0;
 		// Where a focused Lower that goes away sends the focus: Raise hand, shown in full screen.
 		this.hands = new HandQueue(() => {
 			$('tool-hand').focus();
@@ -139,7 +146,8 @@ export class RoomView {
 		this.topic = new TopicBar();
 		this.chat = new ChatView({changed: () => this.render(), preview: (message) => {
 			if (document.visibilityState !== 'visible' || this.chatOnScreen() || !this.room
-				|| (focusMode.value.notices && !this.room.namesMe(message))) {
+				|| (focusMode.value.notices && !this.room.namesMe(message))
+				|| this.hush(message)) {
 				return false;
 			}
 			const plain = !!(message.poll || message.picture);
@@ -325,6 +333,7 @@ export class RoomView {
 		if ($('password-dialog').open) $('password-dialog').close();
 		if ($('owner-dialog').open) $('owner-dialog').close();
 		if ($('kick-dialog').open) $('kick-dialog').close();
+		this.reporting.close();
 		// Settings acts on the room it was opened in: with the room gone, it closes too.
 		if ($('settings-dialog').open) $('settings-dialog').close();
 		this.immersive.exit();
@@ -347,6 +356,7 @@ export class RoomView {
 		this.renderTop(room);
 		this.renderOwner(room);
 		this.renderKick(room);
+		this.reporting.render(room);
 		this.renderTools(room);
 		this.renderStage(room);
 		this.hands.render();
@@ -745,7 +755,7 @@ export class RoomView {
 		}
 		set($('stage-empty'), 'hidden', asking || keys.length > 0 || popped.length > 0);
 		if (!asking && !keys.length && !popped.length) {
-			const words = stageEmpty(!!capture, hidden, 0, onTv);
+			const words = stageEmpty(!!capture, hidden, 0, onTv, this.leftOut());
 			set($('stage-empty-title'), 'textContent', words.title);
 			set($('stage-empty-hint'), 'textContent', words.hint);
 		}

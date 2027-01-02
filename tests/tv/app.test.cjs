@@ -15,13 +15,13 @@ const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const {after, before, test} = require('node:test');
-const {closeAll, create, person, pickQuality, sleep, startServer} = require('../web/e2e/helpers.cjs');
+const {closeAll, create, join, person, pickQuality, sleep, startServer} = require('../web/e2e/helpers.cjs');
 const {chromium} = require('playwright');
 
 const APP = 'hywt.tv';
 const {HYWT_TV_APK: APK, HYWT_TV_SHOTS: SHOTS, HYWT_TV_BUNDLED: BUNDLED} = process.env;
 const WAIT_MS = 30000, ANSWER_MS = 10000, GONE_MS = 2000;
-const CENTER = 23, UP = 19, DOWN = 20, RIGHT = 22, BACK = 4, HOME = 3, ENTER = 66;
+const CENTER = 23, UP = 19, DOWN = 20, LEFT = 21, RIGHT = 22, BACK = 4, HOME = 3, ENTER = 66;
 
 const adb = (...args) => execFileSync('adb', args, {encoding: 'utf8', timeout: 120000,
 	maxBuffer: 1 << 26}).trim();
@@ -48,8 +48,11 @@ const until = async (what, ask, most = WAIT_MS) => {
 		if (Date.now() > end) {
 			shot(`failed-${what.replace(/\W+/g, '-')}`);
 			const at = await focused().catch((e) => e.message);
+			// The keys the page heard last, where a test listens for them (`__keys`).
+			const keys = await inApp(() => (window.__keys || []).slice(-6).join(', ')).catch(() => '');
 			throw new Error(`Never ${what}${error ? ` (${error.message})` : ''}: the focus is on ${
-				at || 'nothing'}, and the keyboard is ${typing() ? 'up' : 'down'}`);
+				at || 'nothing'}, and the keyboard is ${typing() ? 'up' : 'down'}${
+				keys ? `. The page heard: ${keys}` : ''}`);
 		}
 		await sleep(300);
 	}
@@ -108,6 +111,22 @@ const watch = () => inApp(() => {
 });
 
 let server, browser, ana, code, port;
+// With the menu open, down to People and into it. An emulated TV falls behind, so Try the best
+// quality again may be on the way there, and may go again while the remote is on it, which puts
+// the remote back on Keep watching.
+const toPeople = async () => {
+	for (let presses = 0; await focused() !== 'tv-who'; presses++) {
+		assert.ok(presses < 8, `Down never reached People: the focus is on ${await focused()}`);
+		const from = await focused();
+		press(DOWN);
+		await until(`moved down from ${from}`, async () => await focused() !== from);
+	}
+	press(CENTER);
+	await until('listed the people', () => visible('tv-panel'));
+};
+// What the People page showing says: its title, its text, and the button the remote is on.
+const paged = () => inApp(() => [document.getElementById('tv-panel-title').textContent,
+	document.getElementById('tv-panel-text').textContent, document.activeElement.textContent]);
 const start = (...extra) => shell('am', 'start', '-W', '-n', `${APP}/.MainActivity`, ...extra);
 const people = () => ana.page.evaluate(() => window.__hywtTest.room().others()
 	.filter((member) => !member.away).map((member) => member.name));
@@ -166,7 +185,7 @@ test('the app opens on the lobby, and the chip answers the page', async () => {
 	shot('1-lobby');
 });
 
-test('OK brings the keyboard up, and a code typed on it joins the room', async () => {
+test('OK brings the keyboard up, and a code typed on it joins the room once the rules are agreed to', async () => {
 	press(CENTER);
 	await until('showed the keyboard', typing);
 	shell('input', 'text', code);
@@ -180,6 +199,29 @@ test('OK brings the keyboard up, and a code typed on it joins the room', async (
 	await until('moved down', async () => await focused() === 'lobby-name');
 	press(DOWN);
 	await until('moved down', async () => await focused() === 'lobby-join');
+	// A new TV: the room rules come first. Back closes them and keeps the app, with no room joined.
+	press(CENTER);
+	await until('showed the rules', () => visible('tv-rules'));
+	assert.equal(await focused(), 'tv-rules-agree');
+	// The rules' first line says the age, the button agrees, and all of it is inside the part of
+	// the screen that every TV shows, in this TV's own font.
+	assert.deepEqual(await inApp(() => [document.querySelector('#tv-rules h2').textContent,
+		document.querySelector('#tv-rules .rules-words p').textContent,
+		document.getElementById('tv-rules-agree').textContent]),
+	['Rules', 'You must be 18 or older to join a room.', 'Agree']);
+	const ends = await inApp(() => document.querySelector('#lobby .card').getBoundingClientRect().bottom
+		/ window.innerHeight);
+	assert.ok(ends <= 0.95, `the rules end at ${Math.round(ends * 100)}% of the screen`);
+	shot('2-rules');
+	press(BACK);
+	await until('closed the rules', async () => !(await visible('tv-rules')));
+	assert.ok(running(), 'Back closed the rules alone');
+	assert.equal(await focused(), 'lobby-join');
+	assert.deepEqual(await people(), []);
+	press(RIGHT);
+	await until('moved right', async () => await focused() === 'lobby-rules');
+	press(LEFT, CENTER);
+	await until('showed the rules again', () => visible('tv-rules'));
 	press(CENTER);
 	await until('joined', async () => (await people()).includes('TV'));
 });
@@ -213,6 +255,18 @@ test('the shared screen plays, edge to edge, and the menu opens and closes', asy
 	console.log(`The menu says ${says}`);
 	shot('3-menu');
 	assert.ok(awake(), 'the TV stays awake while it shows a screen');
+	// Down to People: Ana's page, and Back a page at a time.
+	await toPeople();
+	press(CENTER);
+	await until('showed Ana\'s page', () => inApp(() =>
+		document.getElementById('tv-panel-title').textContent === 'Ana'));
+	shot('3-person');
+	press(BACK);
+	await until('went back to the list', () => inApp(() =>
+		document.getElementById('tv-panel-title').textContent === 'People'));
+	press(BACK);
+	await until('went back to the menu', async () => !(await visible('tv-panel')));
+	assert.equal(await focused(), 'tv-who');
 	press(BACK);
 	await until('closed the menu', async () => !(await visible('tv-menu')));
 	assert.deepEqual(await people(), ['TV']);
@@ -221,6 +275,68 @@ test('the shared screen plays, edge to edge, and the menu opens and closes', asy
 		const {stats} = window.__hywtTest.room().streams.shares.get('screen');
 		return {viewers: stats.viewers, direct: stats.direct, codec: stats.codec, width: stats.width};
 	}))}`);
+});
+
+test('People reports someone to the room\'s owner, who is told on their computer', async () => {
+	// Ben joins from this computer: someone the TV can report who doesn't own the room.
+	const ben = await person(browser, `${server.url}#${code}`);
+	try {
+		assert.equal(await join(ben.page, 'Ben'), '');
+		await until('saw Ben', async () => (await people()).length === 2);
+		press(CENTER);
+		await until('opened the menu', () => visible('tv-menu'));
+		await toPeople();
+		// Ana, Ben, and Back: Ben is one down. On his page Report is under Block.
+		press(DOWN);
+		await until('moved to Ben', async () => (await paged())[2] === 'Ben');
+		press(CENTER);
+		await until('showed Ben\'s page', async () => (await paged())[0] === 'Ben');
+		press(DOWN);
+		await until('moved to Report', async () => (await paged())[2] === 'Report Ben');
+		press(CENTER);
+		await until('said what a report does', async () =>
+			/^This tells Ana, the room's owner, /.test((await paged())[1]));
+		shot('5-report');
+		press(CENTER);
+		await until('told the owner', () => ana.page.evaluate(() =>
+			[...document.querySelectorAll('#toasts .toast')].some((node) => node.textContent
+				=== 'TV reported Ben for breaking the room rules. You can kick Ben from the room in People.')));
+		await until('said the report arrived', async () => /reached/.test((await paged())[1]));
+		assert.deepEqual((await paged()).slice(1), ['Your report of Ben reached Ana, the room\'s owner. '
+			+ 'You can also block Ben on this TV.', 'Back']);
+		shot('5-reported');
+		// The page for child abuse material is one up from Back. It says how to reach the
+		// authorities, inside the part of the screen that every TV shows. Nothing more is sent.
+		press(UP);
+		await until('moved to the graver report', async () =>
+			(await paged())[2] === 'Report child abuse material');
+		press(CENTER);
+		await until('said how to reach the authorities', () => visible('tv-panel-more'));
+		const help = await inApp(() => {
+			const {top, bottom} = document.getElementById('tv-menu').getBoundingClientRect();
+			return {words: document.getElementById('tv-panel-more').textContent,
+				top: top / window.innerHeight, bottom: bottom / window.innerHeight};
+		});
+		assert.match(help.words, /^If a child is in danger right now, call 911 or your local emergency number\. /);
+		assert.match(help.words, /report\.cybertip\.org or 1-800-843-5678\. For other abuse, /);
+		assert.ok(help.top >= 0.05 && help.bottom <= 0.95, `the page runs from ${
+			Math.round(help.top * 100)}% to ${Math.round(help.bottom * 100)}% of the screen`);
+		shot('5-child');
+		press(BACK);
+		await until('went back to the report', async () => !(await visible('tv-panel-more')));
+		// Back a page at a time: Ben's page, the list, the menu, and the screen.
+		for (const title of ['Ben', 'People']) {
+			press(BACK);
+			await until(`went back to ${title}`, async () => (await paged())[0] === title);
+		}
+		press(BACK);
+		await until('went back to the menu', async () => !(await visible('tv-panel')));
+		press(BACK);
+		await until('closed the menu', async () => !(await visible('tv-menu')));
+	} finally {
+		await ben.close();
+	}
+	await until('saw Ben leave', async () => (await people()).join() === 'TV');
 });
 
 test('Home leaves the room, and coming back goes back in', async () => {
@@ -338,6 +454,69 @@ test('a site whose certificate this TV does not trust is said, with a button to 
 		unsafe.close();
 		fs.rmSync(folder, {recursive: true, force: true});
 	}
+});
+
+// Google Play, which this emulated TV has as a Google TV does, and whether Android was asked to
+// show something of its: by its own log, or by a screen of Play's being there.
+const PLAY = 'com.android.vending';
+const asked = () => (adb('logcat', '-d', '-s', 'ActivityTaskManager')
+	.match(/START u0 \{act=android\.intent\.action\.VIEW[^}]*pkg=com\.android\.vending/g) || []).length;
+const playUp = () => shell('dumpsys', 'activity', 'activities').split('\n')
+	.filter((line) => /ActivityRecord\{[^}]*com\.android\.vending\//.test(line));
+// What Android shows now, for the log.
+const top = () => shell('dumpsys', 'activity', 'activities').split('\n')
+	.filter((line) => /ResumedActivity/.test(line)).map((line) => line.trim()).join(' | ');
+
+test('the page can ask for Google Play\'s page of the TV\'s WebView, and coming back opens the site again', async () => {
+	shell('am', 'force-stop', APP);
+	shell('am', 'force-stop', PLAY);
+	start('--es', 'address', `http://localhost:${port}/?tv`);
+	await until('showed the lobby', () => visible('lobby-code'));
+	// What this TV has, and which of Play's two addresses it takes.
+	console.log(shell('dumpsys', 'webviewupdate').split('\n')
+		.filter((line) => /Current WebView package/.test(line)).join('').trim());
+	for (const address of ['market://details?id=', 'https://play.google.com/store/apps/details?id=']) {
+		let answer;
+		try {
+			answer = shell('cmd', 'package', 'resolve-activity', '--brief', '-a',
+				'android.intent.action.VIEW', '-d', `${address}com.google.android.webview`, '-p', PLAY);
+		} catch (e) {
+			answer = e.message;
+		}
+		console.log(`${address}: ${answer.split('\n').pop()}`);
+	}
+	assert.equal(await inApp(() => window.HywtTV.updates()), true, 'the app has the way there');
+	const before = asked();
+	await inApp(() => window.HywtTV.update());
+	await until('left for Google Play', () => !running() && (asked() > before || playUp().length > 0));
+	await sleep(4000);
+	console.log(`On the screen: ${top()}`);
+	console.log(`Google Play's: ${playUp().map((line) => line.trim()).join(' | ')}`);
+	shot('10-play');
+	start('--es', 'address', `http://localhost:${port}/?tv`);
+	await until('showed the lobby again', () => visible('lobby-code'));
+});
+
+test('a TV with no working WebView is said so, with the way to it in Google Play', async () => {
+	shell('am', 'force-stop', APP);
+	shell('am', 'force-stop', PLAY);
+	start('--ez', 'no_webview', 'true');
+	await until('said so', () => /is missing the required Android System WebView/.test(screen())
+		&& /Install or update it in Google Play/.test(screen()));
+	// The words of the button the remote is on.
+	const on = () => (screen().match(/<node[^>]*focused="true"[^>]*>/g) || [])
+		.map((node) => (/text="([^"]*)"/.exec(node) || [])[1]).join();
+	await until('put the remote on the way there', () => on() === 'Open Google Play');
+	shot('11-no-webview');
+	press(RIGHT);
+	await until('moved to Try again', () => on() === 'Try again');
+	// Trying again finds the same, and the remote is where it started.
+	press(CENTER);
+	await until('said so again', () => on() === 'Open Google Play');
+	const before = asked();
+	press(CENTER);
+	await until('left for Google Play', () => !running() && (asked() > before || playUp().length > 0));
+	console.log(`On the screen: ${top()}`);
 });
 
 // An app that is not the debug build: signed with another key, so it can't go over that one.

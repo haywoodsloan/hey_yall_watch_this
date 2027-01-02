@@ -324,10 +324,13 @@ test('the speakers and the microphone chosen are the ones used on the next visit
 	// remembered there. Chromium itself keeps them with the site's data, as a person's browser
 	// does: this runs it on a profile folder, closes it, and opens it again.
 	const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'hywt-profile-'));
+	// The browser that is open, closed whatever happens: left open, it keeps this file waiting.
+	let open = null;
 	const visit = async () => {
 		const context = await chromium.launchPersistentContext(profile, {channel: 'chromium', args: [
 			'--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
 			'--autoplay-policy=no-user-gesture-required']});
+		open = context;
 		const page = await context.newPage();
 		const errors = [];
 		page.on('pageerror', (error) => errors.push(String(error && error.stack || error)));
@@ -347,6 +350,11 @@ test('the speakers and the microphone chosen are the ones used on the next visit
 			return {speaker, mic, picked: await devices.setSpeaker(speaker)};
 		});
 		assert.equal(chosen.picked, true);
+		// A new browser's person agrees to the room rules before their first room (rules.js).
+		await first.page.fill('#lobby-name', 'Ana');
+		await first.page.click('#lobby-create');
+		await first.page.click('#rules-agree');
+		await first.page.waitForSelector('#room:not([hidden])');
 		assert.deepEqual(first.errors, []);
 		await first.context.close();
 
@@ -354,6 +362,7 @@ test('the speakers and the microphone chosen are the ones used on the next visit
 		// The remembered speakers play from the moment the page's sound clock is made.
 		await clock(second.page);
 		await second.page.waitForFunction((id) => window.__hywtClock.sinkId === id, chosen.speaker);
+		// The agreement is remembered too: this visit goes straight to its room.
 		await create(second.page, 'Ana');
 		const opened = await second.page.evaluate(async () => {
 			const capture = await window.__hywtTest.room().startMic();
@@ -361,8 +370,8 @@ test('the speakers and the microphone chosen are the ones used on the next visit
 		});
 		assert.equal(opened, chosen.mic);
 		assert.deepEqual(second.errors, []);
-		await second.context.close();
 	} finally {
+		if (open) await open.close().catch(() => {});
 		fs.rmSync(profile, {recursive: true, force: true});
 	}
 });

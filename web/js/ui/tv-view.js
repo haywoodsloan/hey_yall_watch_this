@@ -2,14 +2,15 @@
 // Back. A person there only watches and listens, so the lobby only joins, and the room is the
 // screens alone, edge to edge, as in full screen (ui/immersive.js).
 //
-// In a room OK opens the menu: what each screen is playing at, the room's voices on or off, and
-// the way out. Left and right go through the screens where several are shared: all of them
+// In a room OK opens the menu: what each screen is playing at, the room's voices on or off,
+// People (ui/tv-people.js: hide a screen, or block someone), and the way out. Left and right go through the screens where several are shared: all of them
 // together, then each alone. Back leaves, once it is pressed twice; in the menu it closes that.
 // In the lobby the arrows go to the nearest control and Back is the app's, which closes.
 //
 // The keys are taken before anything else on the page sees them: full screen's own Escape would
 // bring the toolbar back, which has nothing for a remote.
 
+import {canWatch} from '../browser.js';
 import {resumeAudio} from '../engine/audio.js';
 import {codecName, familyOf} from '../engine/ladder.js';
 import {settings} from '../settings.js';
@@ -17,6 +18,8 @@ import {app} from '../tv.js';
 import {$, el, set, swap} from './dom.js';
 import {nextIn} from './spatial.js';
 import {toast} from './toast.js';
+import {TvPeople} from './tv-people.js';
+import {TvRules} from './tv-rules.js';
 
 // How long a first Back waits for the second, and how long its words and the room's first ones
 // stay up (ms).
@@ -83,11 +86,31 @@ export class TvView {
 		document.documentElement.classList.add('tv');
 		$('lobby-tagline').textContent = 'Watch a friend\'s screen on this TV. Enter the code of the '
 			+ 'room they are in.';
-		$('lobby-unsupported').textContent = globalThis.HywtTV ? 'This TV cannot play streams yet. '
-			+ 'Update Android System WebView in the TV\'s app store, then open this app again.'
-			: 'This TV\'s browser cannot play streams.';
+		// A TV that can't play streams is told what would change that, in the tagline's place. Where
+		// the app can show Google Play's page for the TV's WebView (`updates`, which an app from
+		// before 1.3 doesn't have), the way there takes Join room's place.
+		const jump = !canWatch && app('updates') === true;
+		$('lobby').classList.toggle('unable', !canWatch);
+		$('lobby-unsupported').textContent = !globalThis.HywtTV ? 'This TV\'s browser cannot play streams.'
+			: `This TV cannot play streams yet. Update Android System WebView${
+				jump ? '' : ' in the TV\'s app store'}, then open this app again.`;
+		$('lobby-update').hidden = !jump;
+		$('lobby-join').hidden = jump;
+		$('lobby-update').addEventListener('click', () => app('update'));
 		$('lobby-code').placeholder = 'The code at the top of their page';
 		$('stage-sound').lastElementChild.textContent = 'Press OK to turn sound on';
+		// The room rules, agreed to before the first room (`Lobby.gate`, set in main.js).
+		this.rules = new TvRules();
+		// Hiding a screen, and blocking someone.
+		this.people = new TvPeople(() => {
+			this.tick();
+			this.render();
+			this.view.render();
+			this.view.layout(true);
+		});
+		view.hush = (message) => this.people.blocksMessage(message);
+		view.leftOut = () => this.screens().length - this.shown().length;
+		$('tv-who').addEventListener('click', () => this.people.show('people'));
 		$('tv-stay').addEventListener('click', () => this.close());
 		$('tv-voices').addEventListener('click', () => {
 			settings.set('tvVoices', !settings.get('tvVoices'));
@@ -119,9 +142,16 @@ export class TvView {
 	}
 
 	// The room opened: the screens alone, and how to get about.
+	// Before `room` is joined: each watch is marked as it is made, so that nothing of someone
+	// left out shows or sounds before the upkeep gets to it.
+	joining(room) {
+		this.only = 0;
+		this.people.opened(room);
+		room.onWatcher = (watcher) => { watcher.aside = this.asideFor(watcher); };
+	}
+
 	opened(room) {
 		this.room = room;
-		this.only = 0;
 		this.told = 0;
 		this.rates.clear();
 		this.view.immersive.set(true);
@@ -133,6 +163,7 @@ export class TvView {
 	closed() {
 		this.wake(false);
 		this.close();
+		this.people.closed();
 		$('toasts').replaceChildren();
 		this.room = null;
 		this.backAt = -Infinity;
@@ -142,6 +173,20 @@ export class TvView {
 	screens() {
 		return !this.room ? [] : this.room.streams.remote('screen')
 			.sort((a, b) => a.sharer - b.sharer);
+	}
+
+	// Whether the TV leaves a watch out for now: what the person there left out (People), the
+	// streams of someone whose card has yet to say they are not blocked (`unsure`), a screen while
+	// another one fills the TV, and a voice while the TV plays none.
+	asideFor(watcher) {
+		const id = watcher.sharer;
+		if (this.people.leavesOut(id, watcher.kind) || this.people.unsure(id)) return true;
+		return watcher.voice ? !settings.get('tvVoices') : !!this.only && id !== this.only;
+	}
+
+	// Those of them this TV may show: not a hidden one, and none of someone blocked.
+	shown() {
+		return this.screens().filter((watcher) => !this.people.leavesOut(watcher.sharer, 'screen'));
 	}
 
 	// The app keeps the TV awake while it shows a screen, and no longer: a TV left in a room where
@@ -170,14 +215,14 @@ export class TvView {
 	tick(now = performance.now()) {
 		if (!this.room) return;
 		this.handOn(now);
-		const screens = this.screens();
+		this.people.tick();
+		const screens = this.shown();
 		this.wake(screens.length > 0);
 		if (!screens.some((watcher) => watcher.sharer === this.only)) this.only = 0;
-		for (const watcher of screens) {
-			watcher.aside = !!this.only && watcher.sharer !== this.only;
+		// Every watch, one of a stream that has stopped too: it may start again before the next tick.
+		for (const watcher of this.room.streams.watchers.values()) {
+			watcher.aside = this.asideFor(watcher);
 		}
-		const voices = settings.get('tvVoices');
-		for (const watcher of this.room.streams.remote('mic')) watcher.aside = !voices;
 		if (screens.length > 1 && !this.told) {
 			this.told = screens.length;
 			toast('Press left or right to show one screen at a time.', false, HINT_MS);
@@ -196,12 +241,13 @@ export class TvView {
 					rate: (frames - was.frames) * 1000 / (now - was.at)});
 			}
 		}
+		this.people.refresh();
 		this.render();
 	}
 
 	// Shows the next screen alone, or all of them again.
 	turn(step) {
-		const screens = this.screens();
+		const screens = this.shown();
 		if (screens.length < 2) return;
 		this.only = turnTo([0, ...screens.map((watcher) => watcher.sharer)], this.only, step);
 		this.tick();
@@ -222,6 +268,7 @@ export class TvView {
 
 	close() {
 		this.menu.hidden = true;
+		this.people.show('');
 		if (document.activeElement) document.activeElement.blur();
 	}
 
@@ -234,8 +281,10 @@ export class TvView {
 			: 'Nobody else is here right now.');
 		const screens = this.screens(), lines = screens.map((watcher) => {
 			const rate = this.rates.get(watcher.sharer);
-			return [`${room.nameOf(watcher.sharer)}'s screen`, watcher.aside ? 'Not shown now'
-				: playing(watcher.stats, rate ? rate.rate : null)];
+			return [`${room.nameOf(watcher.sharer)}'s screen`,
+				this.people.blocks(watcher.sharer) ? 'Blocked'
+					: this.people.leavesOut(watcher.sharer, 'screen') ? 'Hidden'
+						: watcher.aside ? 'Not shown now' : playing(watcher.stats, rate ? rate.rate : null)];
 		});
 		const list = $('tv-screens');
 		if (list.dataset.lines !== JSON.stringify(lines)) {
@@ -243,10 +292,12 @@ export class TvView {
 			list.replaceChildren(...lines.map(([who, what]) => el('li', {}, el('span', {text: who}),
 				el('span', {className: 'tv-playing', text: what}))));
 		}
-		set($('tv-turn'), 'hidden', screens.length < 2);
+		set($('tv-turn'), 'hidden', this.shown().length < 2);
+		// A button that goes while it has the focus hands it on.
+		if (!room.others().length && document.activeElement === $('tv-who')) $('tv-stay').focus();
+		set($('tv-who'), 'hidden', !room.others().length);
 		const behind = screens.some((watcher) => !watcher.aside && watcher.lowered
 			&& watcher.lowered.cause === 'behind');
-		// A button that goes while it has the focus hands it on.
 		if (!behind && document.activeElement === $('tv-again')) $('tv-stay').focus();
 		set($('tv-again'), 'hidden', !behind);
 		const voices = settings.get('tvVoices');
@@ -254,12 +305,12 @@ export class TvView {
 		set($('tv-voices-text'), 'textContent', voices ? 'Mute voices' : 'Turn voices on');
 	}
 
-	// Back: closes the menu, or leaves the room on its second press. False in the lobby, where
-	// it is the app's.
+	// Back: closes the menu, or leaves the room on its second press. In the lobby it closes the
+	// room rules, and is otherwise the app's (false).
 	back() {
-		if (!this.room) return false;
+		if (!this.room) return this.rules.back();
 		if (!this.menu.hidden) {
-			this.close();
+			if (!this.people.back()) this.close();
 			return true;
 		}
 		const now = performance.now();

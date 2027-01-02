@@ -128,6 +128,10 @@ through `person`. Pages that share one address share one visitor's allowances, a
 file used to run out and fail for no real reason. A file whose server refused a page
 anything now fails and says what was refused.
 
+Everyone `person` opens a page for has agreed to the [room rules](features.md#room-rules) on
+an earlier visit, so a join goes straight to its room. `{fresh: true}` is a new browser, which
+is asked first (`rules.test.cjs`, and every third newcomer of an evening).
+
 ### Network tests (`tests/web/net`)
 
 These put one person's browser in a home of its own: a Linux network namespace behind
@@ -158,10 +162,13 @@ What Playwright's Chromium can't show:
 ### The TV app (`tests/tv`)
 
 `app.test.cjs` installs the Android TV app on an emulated TV and uses it with key presses
-alone: it types the code on the TV's keyboard, watches a screen shared from Chromium, leaves
-with Home and comes back, and leaves with Back. It also ends the page's process, as Android
-does to one that takes too much memory, opens a site whose certificate the TV doesn't trust,
-and installs the signed app and the app a store makes from the bundle. The rest of the TV view
+alone: it types the code on the TV's keyboard, agrees to the room rules, watches a screen
+shared from Chromium, opens People, reports someone to the room's owner, leaves with Home and
+comes back, and leaves with Back. It
+also ends the page's process, as Android does to one that takes too much memory, opens a site
+whose certificate the TV doesn't trust, leaves for Google Play's page of the TV's WebView from
+the page and from the app's own screen, and installs the signed app and the app a store makes
+from the bundle. The emulated TV has Google Play, with nobody signed in. The rest of the TV view
 is in the browser tests (`tv.test.cjs`). An emulator has no video chip, so how fast a stick
 plays is only ever checked on a real one: its menu says the size, rate, and codec.
 

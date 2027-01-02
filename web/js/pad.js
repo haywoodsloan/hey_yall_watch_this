@@ -1,7 +1,8 @@
 // Padding: a sealed box is exactly as long as what is in it, so `pad`, a run of zeros, evens out
 // what the server must not tell apart: which preset status a card, a topic box, or a note says,
-// and whether a card carries a hand. A status of one's own is not padded, so its length shows,
-// as a typed message's does.
+// whether a card carries a hand, and whether it carries a report or the answer to one
+// (reports.js). A status of one's own is not padded, so its length shows, as a typed message's
+// does.
 //
 // Widths are the UTF-8 bytes of the JSON fields concerned, `"pad":""` and the commas included.
 
@@ -18,12 +19,17 @@ const size = (object) => encoder.encode(JSON.stringify(object)).length - 1;
 const zeros = (fields, width) => '0'.repeat(Math.max(0, width - size({...fields, pad: ''})));
 const own = (status) => statusOf(status).code === CUSTOM;
 
-// `status` and `hand` and `pad` of a card with a preset status, `hand` and `pad` of one with a
-// status of its own, and `status` and `pad` of a topic box.
-export const CARD_WIDTH = 64, HAND_WIDTH = 47, TOPIC_WIDTH = 26;
+// A report's share of a card: `report` or `heard` with a member id of up to REPORT_DIGITS
+// digits, and `why`.
+export const REPORT_DIGITS = 4;
+const REPORT_WIDTH = size({report: 10 ** REPORT_DIGITS - 1, why: 1});
+// `status`, `hand`, a report, and `pad` of a card with a preset status, the same without
+// `status` of one with a status of its own, and `status` and `pad` of a topic box.
+export const CARD_WIDTH = 64 + REPORT_WIDTH, HAND_WIDTH = 47 + REPORT_WIDTH, TOPIC_WIDTH = 26;
 
-export const cardPad = ({status, hand}) => (status && own(status)
-	? zeros({hand}, HAND_WIDTH) : zeros({status, hand}, CARD_WIDTH));
+export const cardPad = ({status, hand, report, heard, why}) => (status && own(status)
+	? zeros({hand, report, heard, why}, HAND_WIDTH)
+	: zeros({status, hand, report, heard, why}, CARD_WIDTH));
 
 // A topic box's `pad`, or undefined with a status of one's own, which leaves no room even for
 // an empty one.

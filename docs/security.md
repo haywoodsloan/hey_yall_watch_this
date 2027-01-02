@@ -55,8 +55,14 @@ one member at a time. It also carries that member's [status](features.md#status)
 topic itself goes in a box of the same kind, with its writer's name, so unlike chat both
 reach people who join later. A status's chat note is a chat message, so it leaves a timed
 record in each member's browser, which a status sign doesn't.
-[Padding](protocol.md#padding-and-pacing) keeps a preset status, a hand, and a preset note
-from showing in a box's length.
+[Padding](protocol.md#padding-and-pacing) keeps a preset status, a hand, a report, and a
+preset note from showing in a box's length.
+
+A card sometimes carries a [report](features.md#reporting-someone): the card for the room's
+owner says which member is reported and for which of two reasons, and the owner's card back
+says it was heard. None of those fields is signed, as the box itself says who sent it. The
+server can't read a report, and a card with one is as long as a card without. It still sees
+that a card went to the owner alone and that one came back.
 
 Text is cleaned on the page on the way out and on the way in (`cleanChat`), because the
 server can't see it to check it.
@@ -224,7 +230,8 @@ The page stores these in the browser and sends them to nobody:
 | `hywt.marks` (`localStorage`) | Whether marks are on for screens you share. | One. |
 | `hywt.person.v1` (`localStorage`) | This browser's person key pair. | One. |
 | `hywt.chat.v1.<CODE>` (`localStorage`) | Messages received in a room, status notes included, as plain text, and [polls](#polls-and-pictures) with your vote. No picture, only that there was one. | 200 messages and 100,000 characters a room, polls included, six rooms, seven days, cleaned as the site loads. |
-| `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people, and the [place](features.md#left-and-right-voices) you chose for a voice, a number from -100 to 100 in tens, and a voice's own [cleanup switches](features.md#settings-for-one-friend). | 200 people. |
+| `hywt.people.v1` (`localStorage`) | Volume, mute, and hidden choices for other people, the [place](features.md#left-and-right-voices) you chose for a voice, a number from -100 to 100 in tens, a voice's own [cleanup switches](features.md#settings-for-one-friend), and who a TV blocked. | 200 people. A block is the last to go. |
+| `hywt.rules.v1` (`localStorage`) | The number of the room rules the person agreed to, which say they must be 18 or older. | One. |
 | `hywt.mic` (`sessionStorage`) | The room this tab's microphone is on in. | One. |
 | `hywt.seat` (`sessionStorage`) | The place this tab held, for a reload. | One, for a minute. |
 | `hywt.status` (`sessionStorage`) | This tab's status in its room, when it isn't Here: a preset, or up to 32 characters you typed. | One. |

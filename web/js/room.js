@@ -36,6 +36,8 @@ import {ASKED, PollSync} from './poll-sync.js';
 import {HERE, cleanStatus, noteText, recallPrivate, recallStatus, rememberStatus} from './status.js';
 import {StatusNote} from './status-note.js';
 import {MutedTalk} from './muted-talk.js';
+import {answerWords, ownerWords} from './report-words.js';
+import {CHILD, RULES, Reports} from './reports.js';
 import {VoiceCleanup, plan} from './voice-cleanup.js';
 import {VoicePlaces} from './voice-places.js';
 import {
@@ -67,6 +69,8 @@ const SHARE_TROUBLE = {
 // Said when this person talks with their microphone off (muted-talk.js), and for how long (ms).
 export const MUTED_TALK = 'Your mic is off, so nobody can hear you.';
 const MUTED_TALK_MS = 8000;
+// How long what a report came to stays, for the person who made it and for the owner (ms).
+const REPORT_SHOWN_MS = 15000;
 
 export class Room {
 	constructor() {
@@ -82,6 +86,14 @@ export class Room {
 		// Catching up on the polls in it.
 		this.sync = null;
 		this.marks = null;
+		// Who this person reported to the room's owner, and who was reported to this person
+		// (reports.js).
+		this.reports = new Reports({
+			owner: () => this.owner,
+			has: (id) => this.members.has(id),
+			name: (id) => this.nameOf(id),
+			send: (to, fields) => this.cards.tell(to, fields)});
+		this.reports.onAnswer = (id, heard) => this.reportAnswered(id, heard);
 		this.store = new ChatStore();
 		this.prefs = new PersonPrefs();
 		// watch -> {person, level, muted, off}: what was last applied to it or saved for it.
@@ -98,6 +110,12 @@ export class Room {
 		this.handing = false;
 		// Whether this server lets the owner kick someone (`kick`).
 		this.kicks = false;
+		// Whether this person wants to hear nothing of member `id` (a TV's block, ui/tv-people.js):
+		// a notice that names one of them is not given.
+		this.muted = () => false;
+		// On a TV, called with each watch as it is made, to mark the ones left out there
+		// (`Watcher.aside`) before anything of them shows or sounds (ui/tv-view.js).
+		this.onWatcher = null;
 		// Whether this server takes pasted pictures, and marks the messages it sends again.
 		this.pictures = false;
 		this.locked = false;
@@ -226,6 +244,9 @@ export class Room {
 		const self = this;
 		this.streams = new Streams({
 			get me() { return self.me; },
+			made: (watcher) => {
+				if (this.onWatcher) this.onWatcher(watcher);
+			},
 			get ice() { return self.ice; },
 			get mediaUrl() { return self.mediaUrl; },
 			// Whether every watch of this page is an end of the relay tree, read each tick. A
@@ -277,6 +298,8 @@ export class Room {
 			send: (message) => this.net.send(message)});
 		this.cards.onChange = (id, person) => this.personKnown(id, person);
 		this.cards.onStatus = () => this.onChange();
+		this.cards.onReport = (from, about, why) => this.reportReceived(from, about, why);
+		this.cards.onHeard = (from, about, why) => this.reports.heard(from, about, why);
 		this.cards.onHand = () => this.onChange();
 		this.cards.onRaise = (id, at) => this.raised(id, at);
 		this.cards.onLowered = (id) => this.onNotice(`${this.nameOf(id)} lowered your hand.`);
@@ -486,7 +509,8 @@ export class Room {
 	// A member raised their hand: the owner is told.
 	raised(id, at) {
 		if (this.isOwner && this.handToasts.due(id, at, performance.now())) {
-			this.news(`\u270b ${this.nameOf(id)} raised a hand \u00b7 only the owner sees this`);
+			this.news(`\u270b ${this.nameOf(id)} raised a hand \u00b7 only the owner sees this`,
+				[id]);
 		}
 	}
 
@@ -588,6 +612,7 @@ export class Room {
 			this.forgetPassword();
 			this.keys.begin(this.code, this.me, this.owner, kex || (before.size ? this.keys.kex : null));
 			this.cards.begin(this.code, this.me);
+			this.reports.begin(this.me);
 			// A reload into this room keeps what this person said they were doing.
 			this.cards.status = recallStatus(this.code);
 			this.handToasts.begin(performance.now());
@@ -608,6 +633,7 @@ export class Room {
 			for (const id of gone) {
 				this.streams.memberLeft(id);
 				this.chat.left(old.get(id));
+				this.reports.left(id);
 			}
 			this.places.keep(this.members.keys());
 			this.cleanup.keep(this.members.keys());
@@ -762,7 +788,7 @@ export class Room {
 			this.sync.forget(message.member.id);
 			this.cards.joined(message.member);
 			this.marks.joined(message.member);
-			this.news(`${message.member.name} joined.`);
+			this.news(`${message.member.name} joined.`, [message.member.id]);
 			// Someone whose page reloaded back into the room (`back`) makes no sound.
 			if (!message.back) this.chimeFor('join', message.member.name, true);
 			this.onChange();
@@ -773,6 +799,7 @@ export class Room {
 			// While the card is still held: a message of theirs on its way is still theirs.
 			this.chat.left(member);
 			this.cards.left(message.id);
+			this.reports.left(message.id);
 			this.sync.forget(message.id);
 			this.marks.left(message.id);
 			this.places.drop(message.id);
@@ -782,10 +809,14 @@ export class Room {
 			this.syncKeys([], true);
 			if (member && message.kicked === true) {
 				// Not a coming and going: the same name back makes a sound like anyone's join.
-				if (message.by === this.me) this.onNotice(`You kicked ${member.name} from the room.`);
-				else this.news(`${this.nameOf(message.by)} kicked ${member.name} from the room.`);
+				if (message.by === this.me) {
+					this.tell([message.id], `You kicked ${member.name} from the room.`);
+				} else {
+					this.news(`${this.nameOf(message.by)} kicked ${member.name} from the room.`,
+						[message.id]);
+				}
 			} else if (member) {
-				this.news(`${member.name} left.`);
+				this.news(`${member.name} left.`, [message.id]);
 				this.chimeFor('join', member.name, false);
 			}
 			this.onChange();
@@ -797,7 +828,7 @@ export class Room {
 			if (message.id === this.me) {
 				this.named(member.name);
 			} else if (old !== member.name) {
-				this.news(`${old} is now ${member.name}.`);
+				this.news(`${old} is now ${member.name}.`, [message.id]);
 			}
 			this.chat.namesChanged();
 			this.nameTopic();
@@ -885,9 +916,10 @@ export class Room {
 	}
 
 	// News about other people, which Focus's Pop-up notices quiets. Every other notice goes
-	// straight to `onNotice`, so a new one gets through.
-	news(text) {
-		if (!focusMode.value.notices) this.onNotice(text);
+	// straight to `onNotice`, so a new one gets through. `about` are the members it names: news
+	// of one this person hears nothing of is not given (`muted`).
+	news(text, about = []) {
+		if (!focusMode.value.notices) this.tell(about, text);
 	}
 
 	// Whether `message` is another person's and names this one, by the name the room has now
@@ -960,6 +992,38 @@ export class Room {
 		const member = this.members.get(id);
 		if (!this.canKick || !member || member.away || id === this.me) return false;
 		return this.net.send({type: 'kick', to: id});
+	}
+
+	// Reports member `id` to the room's owner, for breaking the room rules or for a graver `why`
+	// (reports.js). False where that cannot be done now; true once the report is on its way.
+	// What comes of it is said with a notice (`reportAnswered`).
+	reportPerson(id, why = RULES) {
+		if (this.connection !== 'open' || !this.cards || !this.reports.report(id, why)) return false;
+		this.onChange();
+		return true;
+	}
+
+	// The owner's page answered this person's report of member `id`, or never did.
+	reportAnswered(id, heard) {
+		this.onNotice(answerWords(heard, this.nameOf(id), this.nameOf(this.owner)), REPORT_SHOWN_MS);
+		this.onChange();
+	}
+
+	// Member `from` reported member `about` to this person, who owns the room, for `why`. A TV's
+	// owner can't kick anyone (ui/tv-view.js), so it is only told.
+	reportReceived(from, about, why) {
+		if (!this.reports.received(from, about, why)) return;
+		// The graver one says how to reach the authorities, so it stays long enough to write a
+		// number down.
+		this.tell([from, about], ownerWords(this.nameOf(from), this.nameOf(about), why, onTv),
+			why === CHILD ? 4 * REPORT_SHOWN_MS : REPORT_SHOWN_MS);
+		this.onChange();
+	}
+
+	// Gives a notice that names the members `about`, unless this person hears nothing of one.
+	// `shown` is how long it stays, where that isn't the usual.
+	tell(about, text, shown) {
+		if (!about.some((id) => this.muted(id))) this.onNotice(text, shown);
 	}
 
 	// The owner, `was`, made someone else the owner: everyone is told, each in their own words.
@@ -1376,6 +1440,7 @@ export class Room {
 			this.assertPassword(now);
 			this.keys.tick(now);
 			this.cards.tick(now);
+			this.reports.tick(now);
 		}
 		this.catchUp();
 		this.chat.tick();
