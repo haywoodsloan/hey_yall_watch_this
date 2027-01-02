@@ -80,7 +80,7 @@ def test_every_reason_the_server_can_refuse_someone_for_has_words_for_the_person
     assert set(protocol.KICK_ERRORS) <= worded
     assert set(protocol.CHAT_ERRORS) <= worded
     assert set(protocol.MARK_ERRORS) <= worded
-    assert {"rate", "unreachable", "not_restored", protocol.KICKED} <= worded
+    assert {"rate", "unreachable", "not_restored", "password_gone", protocol.KICKED} <= worded
 
 
 def test_the_server_takes_every_name_the_page_would_send_and_no_other() -> None:

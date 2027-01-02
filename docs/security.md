@@ -66,6 +66,11 @@ A member who was away while the room's keys changed asks the owner for the curre
 resumes, or when boxes don't open. The owner only answers with the keys it has; asking never
 makes it change them.
 
+A page that was away while the password was removed keeps the password's key, because the server's
+word isn't enough to give it up. While a room has no password, its pages also seal the keys they
+hand out under the last two passwords they knew, so someone who knew the password can tell the
+page. If nobody can within 10 seconds, the page leaves the room and says why.
+
 ### Polls and pictures
 
 Polls, votes, closes, and pictures travel in [chat boxes](protocol.md#chat-boxes), and the

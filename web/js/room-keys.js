@@ -23,6 +23,12 @@
 // over with a new secret for everyone. When the owner leaves, the next owner carries on with
 // the secrets it holds, or starts over if it holds none.
 //
+// A page keeps its password's key whatever the server says: only a box from someone who knew the
+// password changes it. So while the room has no password, a join box also goes sealed under each
+// of the last ones this page knew (`past`), for whoever was away as the password was removed.
+// Until such a box comes, a page told of a room with no password is in `doubt` (room.js ends it
+// if none does).
+//
 // A member that was away may have missed a change, and only a stream that will not open says
 // so. Marks and chat cannot wait for one, so a resumed page asks (`ask`) and is told what the
 // answer brought (`onAnswer`), without making anything new: marks-sync.js says when.
@@ -33,6 +39,9 @@ import {
 } from './crypto/keys.js';
 
 const REQUEST_MS = 2000, REPAIR_MS = 6000;
+
+// How many replaced passwords' keys a page remembers.
+const PAST_KEXES = 2;
 
 const same = (a, b) => a.length === b.length && a.every((byte, at) => byte === b[at]);
 
@@ -47,6 +56,10 @@ export class RoomKeys {
 		// Who owned the room before the owner there is now.
 		this.before = 0;
 		this.kex = OPEN_KEX;
+		// The `kex` of the last passwords this one replaced, oldest first.
+		this.past = [];
+		// Whether the server says the password is gone, and nobody who knew it has.
+		this.doubt = false;
 		// id -> 32 bytes, oldest first; `current` seals, and this page has had it since `since`.
 		this.secrets = new Map();
 		this.current = 0;
@@ -71,6 +84,8 @@ export class RoomKeys {
 		this.owner = owner;
 		this.before = 0;
 		this.kex = kex || OPEN_KEX;
+		this.past = [];
+		this.doubt = false;
 		this.secrets = new Map();
 		this.current = 0;
 		this.epoch = 0;
@@ -83,6 +98,26 @@ export class RoomKeys {
 
 	get ready() {
 		return this.current !== 0;
+	}
+
+	// Whether the room has no password, as far as this page knows.
+	get open() {
+		return same(this.kex, OPEN_KEX);
+	}
+
+	// The server says the room has no password, and this page still has one's key.
+	doubted() {
+		this.doubt = true;
+		// It asks at once.
+		this.requestedAt = -Infinity;
+	}
+
+	// Takes another password's key, or none's.
+	rekex(kex) {
+		if (same(this.kex, kex)) return;
+		if (!this.open) this.past = [...this.past, this.kex].slice(-PAST_KEXES);
+		this.kex = kex;
+		this.doubt = false;
 	}
 
 	// One step at a time: boxes open and seal in the order the room's events arrived.
@@ -116,12 +151,17 @@ export class RoomKeys {
 	}
 
 	// Sends `member` ({id, pub}) the secrets: sealed under `salt`, a secret it already holds,
-	// or without one under `kex`, as a join box.
+	// or without one under `kex`, as a join box. With no password there is nothing to keep from
+	// those who knew an earlier one, so it also goes under those.
 	async give(member, salt) {
 		if (!this.ready || !member || member.id === this.me) return;
-		const box = await sealBox(this.identity, member.pub, this.room, this.me, member.id,
-			salt || {kex: this.kex}, this.payload());
-		this.send({type: 'key', to: member.id, box});
+		const salts = salt ? [salt] : [this.kex, ...(this.open ? this.past : [])]
+			.map((kex) => ({kex}));
+		for (const each of salts) {
+			const box = await sealBox(this.identity, member.pub, this.room, this.me, member.id,
+				each, this.payload());
+			this.send({type: 'key', to: member.id, box});
+		}
 	}
 
 	// The roster or the owner changed. `members` are the others in the room ({id, pub});
@@ -172,7 +212,7 @@ export class RoomKeys {
 		this.queue(async () => {
 			const salt = this.ready
 				? {id: this.current, secret: this.secrets.get(this.current)} : null;
-			this.kex = kex || OPEN_KEX;
+			this.rekex(kex || OPEN_KEX);
 			this.rotate();
 			for (const member of members) await this.give(member, salt);
 		});
@@ -221,7 +261,7 @@ export class RoomKeys {
 				this.onAnswer(isNew);
 				return;
 			}
-			this.kex = kex;
+			this.rekex(kex);
 			this.secrets = secrets;
 			if (this.current !== payload.current) this.since = performance.now();
 			this.current = payload.current;
@@ -243,9 +283,10 @@ export class RoomKeys {
 		if (this.owner && this.owner !== this.me) this.send({type: 'key_request'});
 	}
 
-	// Each tick: a member without secrets asks the owner for them, every REQUEST_MS.
+	// Each tick: a member without secrets, or in doubt of those it has, asks the owner for them,
+	// every REQUEST_MS.
 	tick(now) {
-		if (this.ready || !this.owner || this.owner === this.me) return;
+		if ((this.ready && !this.doubt) || !this.owner || this.owner === this.me) return;
 		if (now - this.requestedAt < REQUEST_MS) return;
 		this.requestedAt = now;
 		this.send({type: 'key_request'});

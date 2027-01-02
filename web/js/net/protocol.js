@@ -88,6 +88,7 @@ export const ERROR_TEXT = {
 	not_back_yet: 'The server just restarted, and no room with that code is back yet. Try again in a minute.',
 	bad_ticket: 'The server restarted and your room could not be brought back.',
 	not_restored: 'The server restarted and your room could not be brought back. Create a new room and send the new link.',
+	password_gone: 'The server says your room has no password now, but nobody there could confirm it. Ask them, then join again.',
 	kicked: 'The room owner kicked you from the room.',
 	invalid_name: 'The server did not take that name. Try another.',
 	too_many_renames: 'Too many name changes. Wait a minute and try again.',

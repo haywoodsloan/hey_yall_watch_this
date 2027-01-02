@@ -449,3 +449,83 @@ test('a resumed owner hears its stand-in hand over what changed', async () => {
 	assert.ok(heard.length && heard.every((each) => each.id === 1));
 	assert.equal(heard[0].isNew, true);
 });
+
+// A page whose server restarted keeps its place, and its password's key, while others change both.
+const removed = async (room, by, leaves) => {
+	by.keys.repassword(null, room.others(by));
+	await room.settle();
+	// More than the secrets kept: none that the one away holds is left.
+	for (const id of leaves) {
+		await room.join(id);
+		await room.leave(id);
+	}
+};
+
+test('an owner back after the password was removed, and the keys changed since, is let in by one '
+	+ 'who knew it', async () => {
+	const room = hub();
+	const {kex} = await passwordKeys('several words', ROOM);
+	const ana = await room.join(1, kex), ben = await room.join(2, kex);
+	await room.away(1);
+	await removed(room, ben, [10, 11, 12]);
+	assert.ok(![...ben.keys.secrets.keys()].some((id) => ana.keys.secrets.has(id)));
+	ana.keys.doubted();
+	await room.back(1);
+	assert.equal(current(ana), current(ben));
+	assert.deepEqual(ana.keys.kex, OPEN_KEX, 'a member\'s word, sealed under the password it knew');
+	assert.equal(ana.keys.doubt, false);
+	assert.equal(current(await room.join(4)), current(ana));
+});
+
+test('a member back after the password was removed gets the keys by asking', async () => {
+	const room = hub();
+	const {kex} = await passwordKeys('several words', ROOM);
+	const ana = await room.join(1, kex), ben = await room.join(2, kex);
+	await room.away(2);
+	await removed(room, ana, [10, 11, 12]);
+	ben.gone = false;
+	ben.keys.doubted();
+	// It asks until it is told, though it holds keys.
+	const now = performance.now() + 10000;
+	ben.keys.tick(now);
+	await room.settle();
+	assert.equal(current(ben), current(ana));
+	assert.equal(ben.keys.doubt, false);
+	const sent = room.sent.length;
+	ben.keys.tick(now + 10000);
+	assert.equal(room.sent.length, sent);
+});
+
+test('a box that only opens without a password never reaches a page that knows one', async () => {
+	const room = hub();
+	const {kex} = await passwordKeys('several words', ROOM);
+	const ana = await room.join(1, kex);
+	const held = current(ana);
+	ana.gone = true;
+	// Someone who never knew the password, or a server in the middle, owns the room by now.
+	const eve = await room.join(2);
+	eve.keys.rotate();
+	ana.keys.doubted();
+	await room.back(1);
+	assert.equal(current(ana), held);
+	assert.deepEqual(ana.keys.kex, kex);
+	assert.equal(ana.keys.doubt, true);
+});
+
+test('a password that was replaced, and not removed, opens no box any more', async () => {
+	const room = hub();
+	const {kex} = await passwordKeys('several words', ROOM);
+	const {kex: next} = await passwordKeys('other words', ROOM);
+	const ana = await room.join(1, kex);
+	ana.keys.repassword(next, []);
+	await room.settle();
+	const eve = await room.join(2, kex);
+	assert.ok(!eve.keys.ready);
+	// Removed since: then anyone may come in, with the first password or the second.
+	ana.keys.repassword(null, room.others(ana));
+	await room.settle();
+	eve.keys.tick(performance.now() + 10000);
+	await room.settle();
+	assert.equal(current(eve), current(ana));
+	assert.equal(current(await room.join(3, next)), current(ana));
+});

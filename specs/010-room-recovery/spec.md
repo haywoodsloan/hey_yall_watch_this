@@ -99,10 +99,15 @@ Three more facts matter here:
     room is open again and answers the page with `wrong_password`, `password_required`, or
     `try_later`, the page stops at once with those words.
 
+18. If the server says the room has no password now and the page still has one's key, the page
+    keeps its key until someone who knew that password says it's gone, in a box sealed under it.
+    If nobody does within 10 seconds, the page leaves, and the front page says that the server
+    calls the password gone and nobody there could confirm it. **(choice)**
+
 ### Someone who wasn't in the room
 
-18. They can't bring a room back. Once it's back, they join by link and password as usual.
-19. Before that, during the recovery time, they read "The server just restarted, and no room
+19. They can't bring a room back. Once it's back, they join by link and password as usual.
+20. Before that, during the recovery time, they read "The server just restarted, and no room
     with that code is back yet. Try again in a minute." **(choice)**
 
 ## Tickets
@@ -174,7 +179,7 @@ guess.
 | **Two pages restoring at once** | The first opens the room and the second joins it. There's never a second room with that code. Both tickets have the same count, so both say the same password and owner. |
 | **Someone takes the code first** | Only a ticket opens a room under a given code. New rooms get random codes. In the very unlikely case of the same one, the room that is open stays, and the old one can't come back. |
 | **Restart in the middle of a change** | The disk is written first, so an old ticket never wins. If the server dies before the new tickets arrive, that room can't come back. Accepted. |
-| **A tampered server** | It gains nothing new. It can already end rooms and name any owner. A page keeps its password key whatever the server says. |
+| **A tampered server** | It gains nothing new. It can already end rooms and name any owner. A page keeps its password key whatever the server says: only a member who knew that password can tell it that there's none now. |
 
 **If the secret leaks,** its reader already has the server's files. During a recovery time
 they could open a room under a code they know, claim any place or owner, and get past the
@@ -202,6 +207,10 @@ ticket. Accepted.
 - A good ticket isn't a failed join, and nor is the refusal that answers a genuine ticket when
   no room is open under its code yet. So a full room behind one address gets back in. During
   the recovery time, a refused resume isn't counted either. **(choice)**
+- After that time a refused resume is counted, so a page away for more than 35 seconds doesn't
+  ask for its place, which is gone by then. With a ticket it first asks which start of the
+  server this is, by a join of version 0, which the server refuses without counting it. Then it
+  joins with its ticket if the server restarted, and by code if not. **(choice)**
 - A wrong password is always a failed join, with a ticket or without, and a join that reaches
   the password check is held to the same limit as today. A forged or changed ticket, or one
   sent for another code, is a failed join too. Each try still counts against requests and

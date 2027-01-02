@@ -94,6 +94,7 @@ class Server {
 
 	hello(socket, message) {
 		const recovering = clock < this.endsAt;
+		if (message.v === 0) return this.refuse(socket, 'protocol_version');
 		if (this.refuseAll) return this.refuse(socket, this.refuseAll);
 		if (message.resume) return this.refuse(socket, 'resume_expired');
 		const ticket = message.ticket && recovering && this.before.tickets.get(message.ticket);
@@ -637,3 +638,68 @@ test('a page whose ticket is outdated joins as someone new once the room is open
 	await pass(2000, [ann, bo]);
 	agree(ann, bo);
 });
+
+// Bo stands in, removes the password, and changes the keys past any that the others hold.
+const unlocked = async (bo) => {
+	await comeBack(bo);
+	await pass(HANDOVER_MS + 50, [bo]);
+	assert.equal(await bo.setPassword(null), true);
+	await settle();
+	for (let n = 0; n < 3; n++) {
+		const passer = await enter('Passer');
+		passer.leave();
+		server.remove(passer.me);
+		await settle();
+	}
+	assert.equal(server.auth, '');
+};
+
+test('whoever returns after a stand-in removed the password gets the room\'s keys from it',
+	async () => {
+		for (const order of [[0, 2], [2, 0]]) {
+			server = new Server();
+			pages = [];
+			const all = await three({password: 'several words'}), bo = all[1];
+			await restart();
+			await unlocked(bo);
+			for (const at of order) {
+				await comeBack(all[at]);
+				await pass(3000, [bo, all[at]]);
+				agree(bo, all[at]);
+			}
+			await pass(15000, all);
+			agree(...all);
+			assert.deepEqual(all.map((page) => page.closed), ['', '', '']);
+			assert.equal(all[0].isOwner, true);
+			const eve = await enter('Eve');
+			assert.equal(secret(eve), secret(bo), 'with no password');
+		}
+	});
+
+test('a page that nobody can tell the password is gone ends with words, and keeps its key',
+	async () => {
+		for (const back of [0, 2]) {
+			server = new Server();
+			pages = [];
+			const all = await three({password: 'several words'}), bo = all[1], page = all[back];
+			await restart();
+			await unlocked(bo);
+			// Only someone who never knew the password is left.
+			const eve = await enter('Eve');
+			bo.leave();
+			server.remove(bo.me);
+			await settle();
+			const {kex} = page.keys;
+			await comeBack(page);
+			assert.equal(page.locked, false, 'says the server');
+			await pass(8000, [page, eve]);
+			assert.equal(page.closed, '', 'it may take a moment');
+			assert.equal(await page.setPassword('new words'), false);
+			await pass(4000, [page, eve]);
+			assert.equal(page.closed, 'password_gone');
+			assert.equal(page.keys.kex, kex);
+			assert.ok(page.chat.messages);
+			assert.equal(eve.closed, '');
+			assert.ok(eve.keys.ready);
+		}
+	});

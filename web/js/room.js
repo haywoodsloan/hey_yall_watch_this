@@ -53,6 +53,9 @@ import {Streams, streamKey} from './streams.js';
 
 // A returning owner waits this long for whoever stood in to hand the secrets back.
 const HANDOVER_MS = 1000;
+// How long a page back in the room waits for someone who knew the password to say that it is gone,
+// where the server says so (room-keys.js's `doubt`).
+const DOUBT_MS = 10000;
 // With a server from before `again`: after a resume's welcome, messages that come this soon
 // are its replay of the room's last ones, which make no sound.
 const REPLAY_MS = 1000;
@@ -594,6 +597,11 @@ export class Room {
 			// Whoever stood in as owner hands the secrets back first.
 			this.rosterAt = performance.now() + HANDOVER_MS;
 		}
+		// The server's word alone never takes a password's key away.
+		if (before.size && !this.locked && !this.keys.open) {
+			this.keys.doubted();
+			this.doubtAt = performance.now();
+		}
 		// Cards go to everyone here, who may have missed this page's, and messages still
 		// waiting for their echo go again. The cards ask about the newest polls here.
 		const others = this.others();
@@ -923,9 +931,9 @@ export class Room {
 
 	// Sets the room's password, or with null or '' removes it. The owner's to do, and not while
 	// the room is changing hands: a password the server no longer takes from this page would
-	// change the keys all the same.
+	// change the keys all the same. Nor while this page may hold other keys than everyone else.
 	async setPassword(password) {
-		const may = () => this.isOwner && !this.handing;
+		const may = () => this.isOwner && !this.handing && !this.keys.doubt;
 		if (!may()) return false;
 		const secret = password ? await passwordKeys(password, this.code) : null;
 		if (!may()) return false;
@@ -1253,6 +1261,11 @@ export class Room {
 			this.askKeys = false;
 			for (const id of this.asking) this.keys.requested(this.members.get(id));
 			this.asking.clear();
+		}
+		if (this.keys.doubt && this.net.connected && now - this.doubtAt >= DOUBT_MS) {
+			// Nobody here shares keys with this page, and it never could tell.
+			this.net.leave('password_gone');
+			return;
 		}
 		if ((this.awaited.size || this.awaitedScreens.size) && !this.recovering) this.forgetAwaited();
 		if (this.net.connected) {
