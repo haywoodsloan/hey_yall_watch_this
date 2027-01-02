@@ -1,0 +1,10 @@
+{
+  "name": "hywt-roku-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "What the Roku app's tests run it in. The app itself has no dependencies.",
+  "devDependencies": {
+    "brighterscript": "0.73.10",
+    "brs-node": "2.7.4"
+  }
+}

@@ -60,6 +60,13 @@ export default [
 		rules,
 	},
 	{
+		// What writes parts of the Roku app, run by hand in Node.
+		files: ['tv/roku/tools/**/*.mjs'],
+		languageOptions: {ecmaVersion: 2023, sourceType: 'module', globals: {process: 'readonly',
+			console: 'readonly', URL: 'readonly'}},
+		rules,
+	},
+	{
 		// The browser tests: CommonJS in Node, with functions that run inside the page.
 		files: ['tests/**/*.cjs'],
 		languageOptions: {ecmaVersion: 2023, sourceType: 'commonjs', globals: {...browser,
