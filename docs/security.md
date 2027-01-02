@@ -113,6 +113,9 @@ Polls, votes, closes, and pictures travel in [chat boxes](protocol.md#chat-boxes
   anything.
 - **A link copied before the password was set** can't say that the room has one, so a
   server could hide the password from whoever opens it. Send a new invite link.
+- **Someone with the password can help the server undo a key change.** With a changed page,
+  and a server that held back an earlier key box, they can make the room use an old key again,
+  which someone who has since left may still hold.
 - **Without a password,** the exchange protects against a server that only watches. A
   server that actively swapped public keys could put itself in the middle and read
   everything. For rooms where that matters, set a password and share it some other way.

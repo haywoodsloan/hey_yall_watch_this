@@ -75,6 +75,12 @@ in the room as it was. It can also tell two people that each of them owns the ro
 each side follows its own owner. The owner sees that they
 [haven't typed the password](#what-the-owner-sees).
 
+**An accepted limit.** A page [counts on from no epoch](#keys) above 2^51. Near that number, a
+server working with a changed page of someone who has the password can replay a held-back key
+box and bring back an old secret. A possible fix is for `take` to learn whether the box is the
+owner's (`take(pub, read, fromOwner)`), count an owner's epoch well past that bound, and count a
+member's only a little past the page's own.
+
 ## Required behavior
 
 ### Keys
