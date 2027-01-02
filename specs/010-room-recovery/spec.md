@@ -141,11 +141,14 @@ Three more facts matter here:
 | Kept | Until |
 | --- | --- |
 | One random secret of 32 bytes. It signs the tickets. | The server starts with no open room on its disk. It then makes a new one. **(choice)** |
-| For each open room, a random label and its change count. | The room's last member goes. During the recovery time it stays even then, and goes at the end if nobody is in the room. |
+| For each open room, a random label and its change count. | The room's last member goes. For a room emptied during the recovery time, until that time ends or 30 seconds after its last member left, whichever is later. |
 
 Nothing else is ever written: no code, name, address, password, password check, member, or
 time. The label is random and not made from the code, because codes are short enough to guess.
 
+- Someone who joins an empty room whose entry is gone, as after a reload alone, gives it a new
+  random label. That's on the disk before their welcome. Tickets with the old label are
+  worthless.
 - The folder is the server's own, such as `/var/lib/hywt-rooms`. It isn't `/var/lib/hywt`,
   where a script run by root keeps its notes.
 - Only the server's own user can read the folder. The secret is never logged, committed, or
@@ -199,8 +202,8 @@ ticket. Accepted.
 - If the server is full, an empty room makes space as today. Otherwise the page keeps trying.
 - No seat is held for people on their way back. If newcomers fill the room, they read "That
   room is full." **(choice)**
-- An emptied room stays open until the recovery time ends, with its password and the places
-  taken, so a latecomer doesn't bring back an older state. A full server may still end it to
+- A room emptied during the recovery time stays open until that time ends or 30 seconds after
+  its last member left, whichever is later. It keeps its password and the places taken, so a latecomer doesn't bring back an older state. A full server may still end it to
   make space, and its entry then goes too.
 
 ## Edge cases
@@ -211,7 +214,7 @@ ticket. Accepted.
 | Connection was down when the server stopped | Their ticket works unless the count went up meanwhile. |
 | The server restarts again during recovery | It works again the same way. People who returned have tickets, and those on their way keep theirs unless the count went up. |
 | The room was empty at the restart | It's gone. |
-| The first one back leaves before the others return | The room waits for them until the recovery time ends. |
+| The first one back leaves before the others return | The room waits for them until the recovery time ends, and never less than today's 30 seconds. |
 | The welcome is lost on the way | The page sends the same ticket again and gets the same place. |
 | Pressing **Leave** or closing the tab while the server is down | They don't come back, and nobody is told. |
 | Reload while the server is down | The new page can bring the room back within a minute, with the password if there is one. The screen has to be shared again by hand, since the browser ended the capture. The mic follows today's reload rule. |
@@ -310,56 +313,60 @@ memory would be lost in the restart it's for.
     told `slow_down`. Forged tickets from one address are, after 20.
 11. A dropped connection with the server still running never uses a ticket.
 12. The first one back leaves, and 40 seconds later another ticket gets the same room. With a
-    password changed in between, it needs the new one.
+    password changed in between, it needs the new one. If the last member leaves 2 seconds
+    before the recovery time ends and joins again 5 seconds later, it's the same room with the
+    same password.
 13. A kick whose count can't be written leaves no entry for the room, and the kicked member's
     ticket is refused after a restart. With no folder, an unreadable one, or one that can't be
     written, the server starts and rooms work.
 14. The secret is readable only by the server's user. It's the same after a restart with open
     rooms, and new after one without.
+15. A room's only member reloads, and then the server restarts. The ticket from after the reload
+    brings the room back, and the one from before it is refused.
 
 ### Privacy tests
 
-15. After a run with names, codes, passwords, and addresses in flight, the folder holds only the
+16. After a run with names, codes, passwords, and addresses in flight, the folder holds only the
     secret, labels, and counts, and none of those strings. The same code opened twice under the
     same secret gets two different labels.
-16. `test_privacy.py` finds no ticket, label, secret, or server ID in the log, also when the
+17. `test_privacy.py` finds no ticket, label, secret, or server ID in the log, also when the
     disk fails.
-17. Two servers that differ only in their secret give different password checks for the same
+18. Two servers that differ only in their secret give different password checks for the same
     room, label, and password. A ticket holds neither `auth` nor its SHA-256.
 
 ### Browser tests
 
-18. Three people, one sharing a screen and one talking, in a room with a password. The server
+19. Three people, one sharing a screen and one talking, in a room with a password. The server
     restarts on the same port. All see the notice, then picture and sound are back with no
     click, no password, the same address, and no join sound or "joined" message. A new chat
     message reaches everyone, and someone new joins by the link and password.
-19. The topic, a raised hand, a status, a volume, and a half-written message with its focus are
+20. The topic, a raised hand, a status, a volume, and a half-written message with its focus are
     as they were. A mic that was off is off.
-20. The same with the server killed instead of stopped, and with a page whose tab is hidden.
-21. The server comes back with an empty folder: 2 minutes after the loss, and not sooner, the
+21. The same with the server killed instead of stopped, and with a page whose tab is hidden.
+22. The server comes back with an empty folder: 2 minutes after the loss, and not sooner, the
     front page opens with the words, the code, and **Create a new room** highlighted and
     focused. That button makes a room. The same after the page reloads to a newer version.
-22. Someone alone with an outdated ticket gets the same. Both tests move the clock, and neither
+23. Someone alone with an outdated ticket gets the same. Both tests move the clock, and neither
     page ever shows `slow_down`'s words, also with four pages at one address.
-23. A link opened before the room is back shows the "not back yet" words, and works after.
-24. A reload while the server is down brings the room back, with the password typed again.
-25. The notice shows for at least 3 seconds, is a polite status, and doesn't move the focus.
-26. `evening.test.cjs` gets a server restart as a moment.
+24. A link opened before the room is back shows the "not back yet" words, and works after.
+25. A reload while the server is down brings the room back, with the password typed again.
+26. The notice shows for at least 3 seconds, is a polite status, and doesn't move the focus.
+27. `evening.test.cjs` gets a server restart as a moment.
 
 With 012 merged, also:
 
-27. The first one back is a stand-in and the owner returns last: both hold the same secret, and
+28. The first one back is a stand-in and the owner returns last: both hold the same secret, and
     nobody is asked for a password.
-28. Someone waiting is still waiting after a restart, holds no secret, and sends nothing. As the
+29. Someone waiting is still waiting after a restart, holds no secret, and sends nothing. As the
     first one back, they don't hand the room to a newcomer before the recovery time ends.
-29. The owner changes the password and the server dies before it hears: once the owner is back,
+30. The owner changes the password and the server dies before it hears: once the owner is back,
     the server has the new password.
-30. The owner is back and sends the same password again as 012 asks. Someone who returns after
+31. The owner is back and sends the same password again as 012 asks. Someone who returns after
     that with an unused ticket gets in with their old number and no password.
 
 ### On the host
 
-31. A deployment that restarts the server, with a room open, brings the room back. So does a
+32. A deployment that restarts the server, with a room open, brings the room back. So does a
     reboot that takes less than the page's 2 minutes. The deploy's last line no longer calls
     such rooms ended.
 
